@@ -412,10 +412,11 @@ async fn test_trash_purge_all() {
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["files"].as_array().unwrap().len(), 2);
-    let owner_before = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .unwrap();
+    let owner_before =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(
         owner_before.storage_used,
         "test content".len() as i64 + "second".len() as i64
@@ -517,10 +518,11 @@ async fn test_trash_purge_all() {
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["files"].as_array().unwrap().len(), 0);
-    let owner_after = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .unwrap();
+    let owner_after =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(owner_after.storage_used, 0);
 }
 
@@ -961,7 +963,7 @@ async fn test_restore_folder_moves_to_root_when_parent_is_deleted() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config() {
-    use aster_drive::db::repository::{config_repo, file_repo, folder_repo};
+    use aster_drive::db::repository::{file_repo, folder_repo};
     use aster_drive::services::{files::file, files::folder, files::trash};
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, Set};
@@ -1010,14 +1012,10 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
     file::delete(&state, root_file.id, user.id).await.unwrap();
     folder::delete(&state, folder.id, user.id).await.unwrap();
 
-    config_repo::upsert(
-        state.system_config(),
+    state.runtime_config.apply(common::system_config_model(
         "trash_retention_days",
         "not-a-number",
-        user.id,
-    )
-    .await
-    .unwrap();
+    ));
 
     let expired_at = Utc::now() - Duration::days(8);
 

@@ -19,6 +19,7 @@ use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::services::media::processing;
 use crate::storage::DriverRegistry;
 use aster_drive_model::entities::{
+    account_profile::{self, Entity as AccountProfile},
     file::{self, Entity as File},
     file_blob::{self, Entity as FileBlob},
     file_revision::{self, Entity as FileRevision},
@@ -26,7 +27,6 @@ use aster_drive_model::entities::{
     folder::{self, Entity as Folder},
     team::{self, Entity as Team},
     upload_session::{self, Entity as UploadSession},
-    user::{self, Entity as User},
 };
 use aster_drive_storage::{StoragePathVisitControl, StoragePathVisitor};
 
@@ -667,14 +667,14 @@ pub async fn audit_storage_usage_with_limit<C: ConnectionTrait>(
 
     let mut last_user_id = None;
     loop {
-        let mut query = User::find()
+        let mut query = AccountProfile::find()
             .select_only()
-            .column(user::Column::Id)
-            .column(user::Column::StorageUsed)
-            .order_by_asc(user::Column::Id)
+            .column(account_profile::Column::Id)
+            .column(account_profile::Column::StorageUsed)
+            .order_by_asc(account_profile::Column::Id)
             .limit(INTEGRITY_BATCH_SIZE);
         if let Some(id) = last_user_id {
-            query = query.filter(user::Column::Id.gt(id));
+            query = query.filter(account_profile::Column::Id.gt(id));
         }
         let rows = query
             .into_tuple::<(i64, i64)>()
@@ -1026,14 +1026,14 @@ pub async fn repair_storage_usage(db: &DatabaseConnection) -> Result<usize> {
     let mut fixed = 0;
     let mut last_user_id = None;
     loop {
-        let mut query = User::find()
+        let mut query = AccountProfile::find()
             .select_only()
-            .column(user::Column::Id)
-            .column(user::Column::StorageUsed)
-            .order_by_asc(user::Column::Id)
+            .column(account_profile::Column::Id)
+            .column(account_profile::Column::StorageUsed)
+            .order_by_asc(account_profile::Column::Id)
             .limit(INTEGRITY_BATCH_SIZE);
         if let Some(id) = last_user_id {
-            query = query.filter(user::Column::Id.gt(id));
+            query = query.filter(account_profile::Column::Id.gt(id));
         }
         let rows = query
             .into_tuple::<(i64, i64)>()

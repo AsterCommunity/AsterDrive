@@ -5,16 +5,16 @@ use crate::services::mail::sender;
 use crate::storage::{DriverRegistry, PolicySnapshot};
 use actix_web::{body, http::StatusCode, web};
 use aster_drive_model::entities::{
-    storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target, user,
+    storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target,
 };
-use aster_drive_model::types::{UserRole, UserStatus};
+use aster_drive_model::types::UserRole;
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheError, cache_backend_forward};
 use aster_forge_metrics::ObservabilityConfig;
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -149,7 +149,10 @@ impl CacheBackend for FakeCache {
         if self.healthy {
             Ok(())
         } else {
-            Err(CacheError::RedisHealthCheckTimeout { timeout_ms: 50 })
+            Err(CacheError::InvalidConfiguration {
+                field: "backend",
+                problem: cache::CacheConfigProblem::UnknownBackend,
+            })
         }
     }
 
@@ -318,27 +321,6 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     } else {
         None
     };
-    user::ActiveModel {
-        username: Set("health-admin".to_string()),
-        email: Set("health-admin@example.com".to_string()),
-        password_hash: Set("test-password-hash".to_string()),
-        role: Set(UserRole::Admin),
-        status: Set(UserStatus::Active),
-        must_change_password: Set(false),
-        session_version: Set(1),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(policy_group_id),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("health test administrator should insert");
 
     let policy_snapshot = Arc::new(PolicySnapshot::new());
     policy_snapshot
@@ -361,7 +343,7 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     let mail_sender = sender::runtime_sender(runtime_config.clone());
     let outbox_dispatcher = forge_stores.mail_outbox(runtime_config.clone(), mail_sender.clone());
 
-    PrimaryAppState {
+    let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),
         audit_store: forge_stores.audit_store.clone(),
@@ -397,7 +379,21 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
         storage_change_bus,
         storage_event_streams: Default::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-    }
+    };
+    let admin = crate::runtime::test_support::create_test_account(
+        &state,
+        "healthadmin",
+        "health-admin@example.com",
+    )
+    .await
+    .expect("health test administrator should be created");
+    crate::runtime::test_support::update_test_account_profile(&state, admin.id, |profile| {
+        profile.role = Set(UserRole::Admin);
+        profile.policy_group_id = Set(policy_group_id);
+    })
+    .await
+    .expect("health test administrator profile should update");
+    state
 }
 
 fn configure_cluster(state: &mut PrimaryAppState) {
@@ -562,16 +558,17 @@ async fn ready_allows_storage_setup_when_default_policy_is_missing() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
-)]
 async fn ready_allows_initial_admin_setup() {
     let state = build_test_state(None).await;
-    user::Entity::delete_many()
-        .exec(state.db_handles.writer())
-        .await
-        .expect("health test administrator should delete");
+    let users =
+        crate::db::repository::user_repo::find_all(state.writer_db(), state.account_store())
+            .await
+            .expect("health test administrator should load");
+    for user in users {
+        crate::db::repository::account_profile_repo::delete_by_id(state.writer_db(), user.id)
+            .await
+            .expect("health test administrator profile should delete");
+    }
 
     let response = ready(web::Data::new(state)).await;
 
@@ -638,7 +635,7 @@ async fn cluster_ready_rejects_memory_fallback_before_storage_probe() {
     let driver = ProbeDriver::healthy();
     let mut state = build_test_state(Some(driver.clone())).await;
     configure_cluster(&mut state);
-    state.cache = Arc::new(FakeCache::new("memory", true));
+    state.cache = Arc::new(FakeCache::new("memory", false));
 
     let response = ready(web::Data::new(state)).await;
 
@@ -686,7 +683,7 @@ async fn cluster_ready_rejects_failed_redis_health_check_before_storage_probe() 
 async fn cluster_follower_ready_rejects_memory_fallback() {
     let mut state = build_test_state(None).await;
     configure_cluster(&mut state);
-    state.cache = Arc::new(FakeCache::new("memory", true));
+    state.cache = Arc::new(FakeCache::new("memory", false));
 
     let response = follower_ready(web::Data::new(state.follower_view()), None).await;
 

@@ -318,12 +318,20 @@ pub(super) async fn resolve_target_user(
         (None, None) => Err(AsterError::validation_error(
             "user_id or identifier is required",
         )),
-        (Some(user_id), None) => user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await,
+        (Some(user_id), None) => {
+            user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await
+        }
         (None, Some(identifier)) => {
-            if let Some(user) = user_repo::find_by_username(state.writer_db(), state.account_store(), identifier).await? {
+            if let Some(user) =
+                user_repo::find_by_username(state.writer_db(), state.account_store(), identifier)
+                    .await?
+            {
                 return Ok(user);
             }
-            if let Some(user) = user_repo::find_by_email(state.writer_db(), state.account_store(), identifier).await? {
+            if let Some(user) =
+                user_repo::find_by_email(state.writer_db(), state.account_store(), identifier)
+                    .await?
+            {
                 return Ok(user);
             }
             Err(AsterError::record_not_found(format!("user '{identifier}'")))

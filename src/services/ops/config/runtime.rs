@@ -165,7 +165,13 @@ pub(crate) async fn refresh_user_policy_group(
     state: &impl SharedRuntimeState,
     user_id: i64,
 ) -> Result<()> {
-    match crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await {
+    match crate::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        user_id,
+    )
+    .await
+    {
         Ok(user) => match user.policy_group_id {
             Some(group_id) => state
                 .policy_snapshot()

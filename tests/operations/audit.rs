@@ -498,7 +498,7 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
 }
 
 #[actix_web::test]
-async fn test_audit_log_pagination_fields_and_offset() {
+async fn test_audit_log_pagination_fields_and_cursor() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -517,7 +517,7 @@ async fn test_audit_log_pagination_fields_and_offset() {
     }
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/admin/audit-logs?limit=1&offset=1")
+        .uri("/api/v1/admin/audit-logs?limit=1")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -526,9 +526,10 @@ async fn test_audit_log_pagination_fields_and_offset() {
     let body: Value = test::read_body_json(resp).await;
 
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 1);
     assert!(body["data"]["total"].as_u64().unwrap() >= 3);
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+    assert!(body["data"]["next_cursor"].is_object());
+    assert!(body["data"].get("offset").is_none());
 }
 
 #[actix_web::test]
@@ -549,7 +550,8 @@ async fn test_audit_log_limit_is_clamped() {
     let body: Value = test::read_body_json(resp).await;
 
     assert_eq!(body["data"]["limit"], 200);
-    assert_eq!(body["data"]["offset"], 0);
+    assert_eq!(body["data"]["next_cursor"], Value::Null);
+    assert!(!body["data"]["items"].as_array().unwrap().is_empty());
 }
 
 #[actix_web::test]
@@ -940,6 +942,7 @@ async fn test_audit_log_recorded_on_setup_register_and_login_after_refactor() {
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/setup")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .insert_header(("Origin", "http://localhost:8080"))
         .set_json(serde_json::json!({
             "username": "setupadmin",
             "email": "setupadmin@example.com",

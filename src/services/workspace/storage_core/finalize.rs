@@ -47,7 +47,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransa
             &crate::services::files::lock::SubmittedLockCredentials::none(),
         )
         .await?;
-    let created = create_file_from_blob(CreateFileFromBlobParams {
+    let created = Box::pin(create_file_from_blob(CreateFileFromBlobParams {
         creation: &creation,
         accounts,
         activity_source: crate::services::workspace::activity::ActivitySource::Rest,
@@ -58,7 +58,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransa
         name_mode: NewFileNameMode::ResolveUnique,
         actor_username,
         mime_type: None,
-    })
+    }))
     .await?;
     let create_elapsed_ms = started_at.elapsed().as_millis();
 
@@ -101,7 +101,7 @@ pub(crate) async fn finalize_upload_session_file(
         state.metrics().clone(),
         params.session.session_kind.as_str(),
         aster_drive_metrics::UploadPhase::Finalize,
-        finalize_upload_session_file_impl(state, params),
+        Box::pin(finalize_upload_session_file_impl(state, params)),
     )
     .await
 }
@@ -126,60 +126,68 @@ async fn finalize_upload_session_file_impl(
     let transaction_file_hash = file_hash.to_owned();
     let transaction_storage_path = storage_path.to_owned();
     let transaction_actor_username = actor_username.map(str::to_owned);
-    let created = aster_forge_db::transaction::with_transaction_effects_retrying(
-        state.writer_db(),
-        &aster_forge_db::retry::RetryConfig::deadlock(),
-        move || fresh_effects.clone(),
-        |attempt| {
-            let txn = attempt.txn;
-            let effects = attempt.effects;
-            let session = transaction_session.clone();
-            let file_hash = transaction_file_hash.clone();
-            let storage_path = transaction_storage_path.clone();
-            let actor_username = transaction_actor_username.clone();
-            Box::pin(async move {
-                let session = &session;
-                let file_hash = file_hash.as_str();
-                let storage_path = storage_path.as_str();
-                let actor_username = actor_username.as_deref();
-                // Namespace/权限 guard 必须先于 quota/blob 行，所有发布入口顺序一致。
-                authorize_workspace_mutation_on(
-                    txn,
-                    scope,
-                    WorkspaceOperation::CreateFile,
-                    &WorkspaceAccessConstraints::default(),
-                )
-                .await?;
-                super::quota::lock_storage_usage(txn, scope).await?;
-                let blob =
-                    file_repo::find_or_create_blob(txn, file_hash, size, policy_id, storage_path)
-                        .await?;
-                let created = finalize_upload_session_blob_with_actor_username(
-                    txn,
-                    state.account_store(),
-                    session,
-                    &blob.model,
-                    now,
-                    actor_username,
-                )
-                .await?;
-                effects.publish_storage_change(
-                    storage_change::StorageChangeEvent::new(
-                        storage_change::StorageChangeKind::FileCreated,
+    let created = Box::pin(
+        aster_forge_db::transaction::with_transaction_effects_retrying(
+            state.writer_db(),
+            &aster_forge_db::retry::RetryConfig::deadlock(),
+            move || fresh_effects.clone(),
+            |attempt| {
+                let txn = attempt.txn;
+                let effects = attempt.effects;
+                let session = transaction_session.clone();
+                let file_hash = transaction_file_hash.clone();
+                let storage_path = transaction_storage_path.clone();
+                let actor_username = transaction_actor_username.clone();
+                Box::pin(async move {
+                    let session = &session;
+                    let file_hash = file_hash.as_str();
+                    let storage_path = storage_path.as_str();
+                    let actor_username = actor_username.as_deref();
+                    // Namespace/权限 guard 必须先于 quota/blob 行，所有发布入口顺序一致。
+                    authorize_workspace_mutation_on(
+                        txn,
                         scope,
-                        vec![created.id],
-                        vec![],
-                        vec![created.folder_id],
+                        WorkspaceOperation::CreateFile,
+                        &WorkspaceAccessConstraints::default(),
                     )
-                    .with_storage_delta(size),
-                );
-                Ok::<_, crate::errors::AsterError>(created)
-            })
-        },
-        move |error: &crate::errors::AsterError| {
-            retry_on_mysql_deadlock
-                && error.database_error_kind() == Some(aster_forge_db::DatabaseErrorKind::Deadlock)
-        },
+                    .await?;
+                    super::quota::lock_storage_usage(txn, scope).await?;
+                    let blob = file_repo::find_or_create_blob(
+                        txn,
+                        file_hash,
+                        size,
+                        policy_id,
+                        storage_path,
+                    )
+                    .await?;
+                    let created = Box::pin(finalize_upload_session_blob_with_actor_username(
+                        txn,
+                        state.account_store(),
+                        session,
+                        &blob.model,
+                        now,
+                        actor_username,
+                    ))
+                    .await?;
+                    effects.publish_storage_change(
+                        storage_change::StorageChangeEvent::new(
+                            storage_change::StorageChangeKind::FileCreated,
+                            scope,
+                            vec![created.id],
+                            vec![],
+                            vec![created.folder_id],
+                        )
+                        .with_storage_delta(size),
+                    );
+                    Ok::<_, crate::errors::AsterError>(created)
+                })
+            },
+            move |error: &crate::errors::AsterError| {
+                retry_on_mysql_deadlock
+                    && error.database_error_kind()
+                        == Some(aster_forge_db::DatabaseErrorKind::Deadlock)
+            },
+        ),
     )
     .await?;
     Ok(created)

@@ -30,10 +30,7 @@ pub fn encode_cursor_value<T: Serialize>(value: &T) -> String {
 /// # Errors
 ///
 /// A validation error when `value` does not decode as `T`.
-pub fn decode_cursor_value<T: DeserializeOwned>(
-    value: &str,
-    cursor: &'static str,
-) -> Result<T> {
+pub fn decode_cursor_value<T: DeserializeOwned>(value: &str, cursor: &'static str) -> Result<T> {
     serde_json::from_str(value)
         .map_err(|_| AsterError::validation_error(format!("invalid {cursor} cursor value")))
 }
@@ -47,7 +44,13 @@ pub fn after_id<C: ColumnTrait>(id_column: C, id: i64, order: SortOrder) -> Cond
 }
 
 /// Restricts to rows strictly after `(value, id)` for a non-null sort column.
-pub fn after_value<C, I, V>(column: C, id_column: I, value: V, id: i64, order: SortOrder) -> Condition
+pub fn after_value<C, I, V>(
+    column: C,
+    id_column: I,
+    value: V,
+    id: i64,
+    order: SortOrder,
+) -> Condition
 where
     C: ColumnTrait,
     I: ColumnTrait,
@@ -61,23 +64,16 @@ where
         SortOrder::Asc => column.gt(value.clone()),
         SortOrder::Desc => column.lt(value.clone()),
     };
-    Condition::any().add(ordered_after).add(
-        Condition::all()
-            .add(column.eq(value))
-            .add(id_condition),
-    )
+    Condition::any()
+        .add(ordered_after)
+        .add(Condition::all().add(column.eq(value)).add(id_condition))
 }
 
 /// Orders a nullable sort column with `NULL` rows last, then the id tie-breaker.
 ///
 /// Pair with [`after_optional_value`]: the explicit `column IS NULL ASC` term makes
 /// the placement identical on SQLite, PostgreSQL and MySQL in both directions.
-pub fn order_by_optional_value<E, C, I>(
-    query: E,
-    column: C,
-    order: SortOrder,
-    id_column: I,
-) -> E
+pub fn order_by_optional_value<E, C, I>(query: E, column: C, order: SortOrder, id_column: I) -> E
 where
     E: QueryOrder,
     C: ColumnTrait,
@@ -110,9 +106,7 @@ where
         SortOrder::Desc => id_column.lt(id),
     };
     let Some(value) = value else {
-        return Condition::all()
-            .add(column.is_null())
-            .add(id_condition);
+        return Condition::all().add(column.is_null()).add(id_condition);
     };
     let ordered_after = match order {
         SortOrder::Asc => column.gt(value.clone()),
@@ -120,10 +114,6 @@ where
     };
     Condition::any()
         .add(ordered_after)
-        .add(
-            Condition::all()
-                .add(column.eq(value))
-                .add(id_condition),
-        )
+        .add(Condition::all().add(column.eq(value)).add(id_condition))
         .add(column.is_null())
 }

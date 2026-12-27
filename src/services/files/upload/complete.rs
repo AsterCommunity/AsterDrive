@@ -137,7 +137,10 @@ async fn complete_upload_impl_with_hints(
             aster_drive_metrics::UploadPhase::Complete,
         )
     });
-    let completion = async move {
+    // Box the plan future: its branches and the lease wrapper otherwise inline several
+    // hundred KiB of state into every caller's async frame (debug builds overflow a
+    // 2 MiB test/worker stack on completion).
+    let completion = Box::pin(async move {
         match plan {
             CompletionPlan::ReturnCompleted => {
                 find_file_by_session(state.writer_db(), &session).await
@@ -149,7 +152,12 @@ async fn complete_upload_impl_with_hints(
                 complete_presigned_multipart(state, session, parts, hints.actor_username).await
             }
             CompletionPlan::CompleteRelayMultipart => {
-                complete_relay_multipart(state, session, hints.actor_username).await
+                Box::pin(complete_relay_multipart(
+                    state,
+                    session,
+                    hints.actor_username,
+                ))
+                .await
             }
             CompletionPlan::CompleteProviderResumable => {
                 complete_provider_resumable_upload(state, session, hints.actor_username).await
@@ -164,7 +172,7 @@ async fn complete_upload_impl_with_hints(
                 .await
             }
         }
-    };
+    });
     let result = if !should_refresh_lease {
         completion.await
     } else {

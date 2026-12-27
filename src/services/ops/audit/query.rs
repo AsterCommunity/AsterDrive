@@ -90,9 +90,8 @@ fn decode_cursor(
     sort_order: SortOrder,
 ) -> Result<AuditLogCursor> {
     let (value, id) = cursor;
-    let payload: AuditCursorPayload = serde_json::from_str(&value).map_err(|_| {
-        AsterError::validation_error("invalid audit log cursor value")
-    })?;
+    let payload: AuditCursorPayload = serde_json::from_str(&value)
+        .map_err(|_| AsterError::validation_error("invalid audit log cursor value"))?;
     if payload.sort_by != sort_by || payload.direction != sort_order {
         return Err(AsterError::validation_error(
             "audit log cursor belongs to a different order than the query",
@@ -101,18 +100,18 @@ fn decode_cursor(
     let invalid = || AsterError::validation_error("invalid audit log cursor value");
     let sort_value = match sort_by {
         AdminAuditLogSortBy::Id => AuditLogSortValue::Id,
-        AdminAuditLogSortBy::CreatedAt => {
-            AuditLogSortValue::CreatedAt(serde_json::from_value(payload.value).map_err(|_| invalid())?)
-        }
+        AdminAuditLogSortBy::CreatedAt => AuditLogSortValue::CreatedAt(
+            serde_json::from_value(payload.value).map_err(|_| invalid())?,
+        ),
         AdminAuditLogSortBy::UserId => {
             AuditLogSortValue::UserId(serde_json::from_value(payload.value).map_err(|_| invalid())?)
         }
         AdminAuditLogSortBy::Action => {
             AuditLogSortValue::Action(serde_json::from_value(payload.value).map_err(|_| invalid())?)
         }
-        AdminAuditLogSortBy::EntityType => {
-            AuditLogSortValue::EntityType(serde_json::from_value(payload.value).map_err(|_| invalid())?)
-        }
+        AdminAuditLogSortBy::EntityType => AuditLogSortValue::EntityType(
+            serde_json::from_value(payload.value).map_err(|_| invalid())?,
+        ),
         AdminAuditLogSortBy::EntityName => AuditLogSortValue::EntityName(
             serde_json::from_value::<Option<String>>(payload.value).map_err(|_| invalid())?,
         ),
@@ -171,11 +170,7 @@ async fn fetch_page(
         })
         .await
         .map_err(store_query_error)?;
-    let next_cursor = page
-        .next_cursor
-        .as_ref()
-        .map(encode_cursor)
-        .transpose()?;
+    let next_cursor = page.next_cursor.as_ref().map(encode_cursor).transpose()?;
     Ok(RawPage {
         items: page.items,
         total: page.total,
@@ -284,14 +279,13 @@ fn build_team_audit_entry(
     entry: ForgeAuditLogEntry,
     users: &HashMap<i64, account::UserSummary>,
 ) -> Result<TeamAuditEntryInfo> {
-    let action = aster_drive_model::types::AuditAction::from_str_name(&entry.action).ok_or_else(
-        || {
+    let action =
+        aster_drive_model::types::AuditAction::from_str_name(&entry.action).ok_or_else(|| {
             AsterError::database_operation(format!(
                 "unsupported audit action in audit log row {}: {}",
                 entry.id, entry.action
             ))
-        },
-    )?;
+        })?;
     let entity_type = aster_drive_model::types::AuditEntityType::from_str_name(&entry.entity_type);
     let parsed_details = entry
         .details
@@ -403,10 +397,7 @@ mod tests {
                 AdminAuditLogSortBy::CreatedAt,
                 AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
             ),
-            (
-                AdminAuditLogSortBy::UserId,
-                AuditLogSortValue::UserId(42),
-            ),
+            (AdminAuditLogSortBy::UserId, AuditLogSortValue::UserId(42)),
             (
                 AdminAuditLogSortBy::Action,
                 AuditLogSortValue::Action("file_download".to_string()),

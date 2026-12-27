@@ -530,8 +530,6 @@ pub fn avatar_image_response(bytes: Vec<u8>) -> HttpResponse {
 mod tests {
     use std::time::Duration;
 
-    use chrono::Utc;
-
     use super::{
         AvatarPublishContext, SLOW_AVATAR_PUBLISH_THRESHOLD, avatar_publish_status,
         avatar_revision_matches, next_avatar_version, record_avatar_publish_observation,
@@ -551,8 +549,8 @@ mod tests {
             avatar_source: source,
             avatar_key: None,
             avatar_version: version,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            updated_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
             config: None,
         }
     }

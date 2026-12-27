@@ -1248,6 +1248,10 @@ async fn finish_callback_verifies_jwks_and_issues_asterdrive_cookies() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
+)]
 async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     let state = common::setup().await;

@@ -803,6 +803,9 @@ fn map_store_error_to_write(error: crate::errors::AsterError) -> DavWriteError {
     tracing::warn!("WebDAV store failed: {error}");
     match error {
         crate::errors::AsterError::PreconditionFailed(_) => DavWriteError::PreconditionFailed,
+        crate::errors::AsterError::FolderNotFound(_) => {
+            DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::Conflict))
+        }
         crate::errors::AsterError::ResourceLocked(_) => {
             DavWriteError::Locked(DavLockRefusal::NotUsable {
                 lock_root: aster_forge_webdav::path::DavPath::root(),

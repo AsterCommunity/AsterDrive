@@ -550,19 +550,19 @@ impl DavLockSystem for DbLockSystem {
 
         let submitted_lock_tokens = self.submitted_lock_tokens.clone();
         let workspace = lock_workspace(self.scope);
+        #[cfg(test)]
+        let lock_transaction_test_barrier = self
+            .lock_transaction_test_barrier
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        #[cfg(test)]
+        if let Some(barrier) = lock_transaction_test_barrier {
+            barrier.wait().await;
+        }
         let (model, target, created) = loop {
             let transaction_result =
                 transaction::with_transaction(self.state.writer_db(), async |txn| {
-                    #[cfg(test)]
-                    let lock_transaction_test_barrier = self
-                        .lock_transaction_test_barrier
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .take();
-                    #[cfg(test)]
-                    if let Some(barrier) = lock_transaction_test_barrier {
-                        barrier.wait().await;
-                    }
                     let namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
                         txn, workspace,
                     )

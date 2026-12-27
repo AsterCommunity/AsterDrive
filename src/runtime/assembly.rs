@@ -161,10 +161,7 @@ pub async fn run_primary(
 pub async fn run_follower(
     prepared: crate::runtime::startup::PreparedFollowerRuntime,
 ) -> io::Result<()> {
-    let crate::runtime::startup::PreparedFollowerRuntime {
-        state,
-        flow_worker,
-    } = prepared;
+    let crate::runtime::startup::PreparedFollowerRuntime { state, flow_worker } = prepared;
     let host = state.config.server.host.clone();
     let port = state.config.server.port;
     let workers = http_worker_count(state.config.server.workers, true);

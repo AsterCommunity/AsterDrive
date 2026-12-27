@@ -403,10 +403,10 @@ mod tests {
     use crate::services::workspace::storage::WorkspaceStorageScope;
     use crate::services::{mail::sender, media::processing, storage_policy::policy};
     use crate::storage::{DriverRegistry, PolicySnapshot};
-    use aster_drive_model::entities::{file, file_blob, storage_policy, user};
+    use aster_drive_model::entities::{file, file_blob, storage_policy};
     use aster_drive_model::types::{
         ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy, ProviderDownloadFilenameMode,
-        ProviderDownloadStrategy, UserRole, UserStatus,
+        ProviderDownloadStrategy,
     };
     use aster_drive_storage::traits::driver::DirectDownloadOptions;
     use aster_drive_storage::traits::extensions::DirectDownloadStorageDriver;
@@ -599,27 +599,6 @@ mod tests {
             .await
             .expect("resource handle policy should be inserted");
 
-        let test_user = user::ActiveModel {
-            username: Set("resource-handle".to_string()),
-            email: Set("resource-handle@example.com".to_string()),
-            password_hash: Set("unused".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            session_version: Set(0),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .expect("resource handle user should be inserted");
-
         let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
         policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
             .await
@@ -692,6 +671,13 @@ mod tests {
             mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),
         };
+        let test_user = crate::runtime::test_support::create_test_account(
+            &state,
+            "resourceuser",
+            "resource-handle@example.com",
+        )
+        .await
+        .expect("resource handle user should be created");
 
         let blob = file_repo::create_blob(
             &db,

@@ -91,9 +91,7 @@ pub use users::{
 
 /// Builds the `/api/v1/admin` route scope: public storage-authorization callback plus
 /// the JWT-authenticated admin-only endpoints with rate limiting applied.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/admin")
         .wrap(limits.write())
         .route(

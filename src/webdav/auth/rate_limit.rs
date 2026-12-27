@@ -56,7 +56,10 @@ impl WebdavAuthProtection {
         }
     }
 
-    pub(super) async fn client_address(&self, request: &HttpRequest) -> aster_forge_utils::net::ClientAddress {
+    pub(super) async fn client_address(
+        &self,
+        request: &HttpRequest,
+    ) -> aster_forge_utils::net::ClientAddress {
         let peer = request
             .peer_addr()
             .map(|address| address.ip())

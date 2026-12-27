@@ -110,12 +110,15 @@ pub async fn find_admin_files_paginated(
             ))),
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(CursorPage::from_overfetch(items, total, limit, |(file, blob)| {
-        StringIdCursor {
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |(file, blob)| StringIdCursor {
             value: admin_file_cursor_value(file, blob, filters.sort_by),
             id: file.id,
-        }
-    }))
+        },
+    ))
 }
 
 fn admin_file_cursor_value(

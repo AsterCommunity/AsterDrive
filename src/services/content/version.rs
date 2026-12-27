@@ -109,7 +109,8 @@ async fn restore_version_inner(
                 )
                 .await?;
                 access.file(&file).await?;
-                let actor_username = storage::load_scope_actor_username(txn, state.account_store(), scope).await?;
+                let actor_username =
+                    storage::load_scope_actor_username(txn, state.account_store(), scope).await?;
                 let current = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &file,

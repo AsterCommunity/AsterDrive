@@ -75,6 +75,10 @@ fn drain_events(
     events
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture stamps a purge blob row with the current wall clock"
+)]
 async fn insert_purge_file(
     state: &PrimaryAppState,
     policy: &aster_drive_model::entities::storage_policy::Model,
@@ -209,6 +213,10 @@ async fn deletion_closes_access_and_queues_exactly_one_purge_before_content_remo
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture stamps the purged folder row with the current wall clock while exercising Forge account purge batches"
+)]
 async fn purge_batches_advance_storage_usage_events_and_release_objects_after_commit() {
     let state = common::setup().await;
     let db = state.writer_db().clone();

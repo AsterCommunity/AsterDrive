@@ -1232,7 +1232,7 @@ async fn test_batch_purge_releases_all_versioned_storage_used() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
-    use aster_drive::db::repository::{file_repo, folder_repo, revision_repo, user_repo};
+    use aster_drive::db::repository::{file_repo, folder_repo, revision_repo};
     use aster_drive::services::ops::integrity;
     use aster_drive_model::entities::{
         file, file_blob, file_revision, file_revision_history, folder,
@@ -1301,13 +1301,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         issue.file_id == Some(live_file.id) && issue.detail == "history current pointer is dangling"
     }));
 
-    let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .into();
-    user_active.storage_used = Set(999);
-    user_active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_storage_used(state.writer_db(), user.id, 999).await;
 
     let mut blob_active: file_blob::ActiveModel = live_blob.clone().into();
     blob_active.ref_count = Set(7);
@@ -1594,7 +1588,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
-    use aster_drive::db::repository::{file_repo, user_repo};
+    use aster_drive::db::repository::file_repo;
     use aster_drive::services::ops::integrity;
     use aster_drive_model::entities::file_blob;
 
@@ -1607,13 +1601,7 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
         .await
         .unwrap();
 
-    let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .into();
-    user_active.storage_used = Set(0);
-    user_active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_storage_used(state.writer_db(), user.id, 0).await;
 
     let mut blob_active: file_blob::ActiveModel = blob.clone().into();
     blob_active.ref_count = Set(0);
@@ -1731,34 +1719,19 @@ async fn quota_repair_recounts_after_a_concurrent_upload_commits() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn healthy_quota_repair_keeps_query_count_constant_with_more_owners() {
     use aster_drive::services::ops::integrity;
-    use aster_drive_model::{
-        entities::user,
-        types::{UserRole, UserStatus},
-    };
     use std::sync::{Arc, Mutex};
     let mut count = None;
     for owners in [1, 64] {
         let state = common::setup().await;
         for i in 0..owners {
-            user::ActiveModel {
-                username: Set(format!("healthy-{i}")),
-                email: Set(format!("healthy-{i}@example.com")),
-                password_hash: Set("unused".into()),
-                role: Set(UserRole::User),
-                status: Set(UserStatus::Active),
-                storage_used: Set(0),
-                storage_quota: Set(0),
-                created_at: Set(Utc::now()),
-                updated_at: Set(Utc::now()),
-                ..Default::default()
-            }
-            .insert(state.writer_db())
+            common::create_test_account(
+                &state,
+                &format!("healthy-{i}"),
+                &format!("healthy-{i}@example.com"),
+                "password123",
+            )
             .await
             .unwrap();
         }

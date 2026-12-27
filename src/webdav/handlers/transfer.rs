@@ -216,14 +216,6 @@ pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
         }
         DownloadAttempt::Failed(response) => return response,
     };
-    let mut response = response;
-    let content_type = response
-        .headers
-        .get(http::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_owned();
-    apply_browser_content_isolation(&mut response, &content_type);
     aster_forge_webdav::transport::actix::into_response(response)
 }
 
@@ -253,6 +245,8 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
             if_evaluation_error_response(&error),
         ));
     }
+    // 304 and HEAD responses need the stored MIME type, not a response header that may be absent.
+    let representation_content_type = DavMetaData::content_type(&representation).map(str::to_owned);
     let downloaded = match plan_download_response_with_multi_range(
         headers,
         method,
@@ -309,6 +303,12 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
         }
     };
     let mut response = downloaded.response;
+    apply_browser_content_isolation(
+        &mut response,
+        representation_content_type
+            .as_deref()
+            .unwrap_or("application/octet-stream"),
+    );
     if let Some(opened) = opened {
         let stream: aster_forge_webdav::ports::backend::DavContentStream =
             if dav_fs.metrics().enabled() {

@@ -32,8 +32,7 @@ pub struct StringIdCursorQuery {
 impl StringIdCursorQuery {
     /// Validates and returns the `(value, id)` cursor, or `None` on the first page.
     pub fn cursor(&self, cursor: &'static str) -> Result<Option<(String, i64)>> {
-        parse_string_id_cursor(self.after_value.clone(), self.after_id, cursor)
-            .map_err(Into::into)
+        parse_string_id_cursor(self.after_value.clone(), self.after_id, cursor).map_err(Into::into)
     }
 }
 
@@ -423,8 +422,12 @@ impl FolderListQuery {
 
     /// 文件夹 cursor：两个字段同时存在且合法时返回，否则为第一页或校验错误。
     pub fn folder_cursor(&self) -> Result<Option<(String, i64)>> {
-        parse_string_id_cursor(self.folder_after_value.clone(), self.folder_after_id, "folder")
-            .map_err(Into::into)
+        parse_string_id_cursor(
+            self.folder_after_value.clone(),
+            self.folder_after_id,
+            "folder",
+        )
+        .map_err(Into::into)
     }
 
     /// 文件 cursor：两个字段同时存在且合法时返回，否则为第一页或校验错误。
@@ -477,13 +480,11 @@ impl TrashListQuery {
     ) -> Result<Option<(DateTime<Utc>, i64)>> {
         let parsed = match value {
             None => None,
-            Some(value) => Some(
-                value.parse::<DateTime<Utc>>().map_err(|_| {
-                    crate::errors::AsterError::validation_error(format!(
-                        "invalid {cursor} cursor: expires_at must be an ISO 8601 timestamp"
-                    ))
-                })?,
-            ),
+            Some(value) => Some(value.parse::<DateTime<Utc>>().map_err(|_| {
+                crate::errors::AsterError::validation_error(format!(
+                    "invalid {cursor} cursor: expires_at must be an ISO 8601 timestamp"
+                ))
+            })?),
         };
         parse_datetime_id_cursor(parsed, id, cursor).map_err(Into::into)
     }

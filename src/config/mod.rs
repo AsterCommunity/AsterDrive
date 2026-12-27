@@ -28,11 +28,11 @@ pub mod webdav;
 pub mod wopi;
 pub mod worker;
 
+pub use aster_forge_db::DatabaseConfig;
 pub use deployment::{DeploymentConfig, DeploymentProfile};
 pub(crate) use loader::map_forge_config_error;
 pub use loader::{ConfigLocation, LoadedConfig};
 pub use runtime_config::RuntimeConfig;
-pub use aster_forge_db::DatabaseConfig;
 pub use schema::{
     AuthConfig, Config, MasterKeySetting, NetworkTrustConfig, RateLimitConfig, RateLimitTier,
     ServerConfig, ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,

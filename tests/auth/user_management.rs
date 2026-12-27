@@ -726,6 +726,10 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
 /// before the deletion commits. The listing holds row locks on PostgreSQL and
 /// MySQL; SQLite serializes writers and has nothing to check.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test seeds an in-flight upload session with a wall-clock expiry and issues a bulk competing status update while the force-delete listing holds the row lock"
+)]
 async fn test_force_delete_upload_session_listing_blocks_concurrent_completion() {
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use aster_drive_model::entities::upload_session;
@@ -782,10 +786,6 @@ async fn test_force_delete_upload_session_listing_blocks_concurrent_completion()
     .await
     .unwrap();
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "holds the force-delete listing open while a competitor tries to complete"
-    )]
     let deletion = db.begin().await.unwrap();
     let listed = upload_session_repo::lock_all_by_user(&deletion, victim_id)
         .await

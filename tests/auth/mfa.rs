@@ -12,6 +12,10 @@ use serde_json::Value;
 
 type Response = actix_web::dev::ServiceResponse<actix_web::body::BoxBody>;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
+)]
 async fn setup_totp(
     app: &impl actix_web::dev::Service<
         actix_http::Request,
@@ -62,6 +66,10 @@ async fn fixture() -> PrimaryAppState {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
+)]
 async fn totp_setup_and_login_requires_pending_cookie() {
     let state = fixture().await;
     let app = create_test_app!(state.clone());
@@ -184,6 +192,10 @@ async fn recovery_code_is_single_use() {
     assert_eq!(second.status(), 401);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture seeds a legacy recovery-code row with the current wall clock"
+)]
 async fn seed_legacy_recovery_code(
     state: &PrimaryAppState,
     user_id: i64,
@@ -285,6 +297,10 @@ impl MigratorTrait for PreAccountAdoptionMigrator {
 
 /// Builds a file-backed legacy database that still has `users` and `mfa_factors` rows, so
 /// `common::setup_with_database_url` runs the real adoption migrations over it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy fixtures stamp user and factor rows relative to the current wall clock before running adoption migrations"
+)]
 async fn legacy_mfa_database(username: &str, email: &str, secret: &[u8]) -> (TempDirGuard, String) {
     let directory = std::env::temp_dir().join(format!(
         "asterdrive-mfa-import-{}",
@@ -374,6 +390,10 @@ async fn legacy_mfa_database(username: &str, email: &str, secret: &[u8]) -> (Tem
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
+)]
 async fn imported_legacy_totp_factor_completes_sign_in() {
     let secret = b"12345678901234567890".to_vec();
     let (_guard, url) = legacy_mfa_database("legacy-mfa", "legacy-mfa@example.com", &secret).await;

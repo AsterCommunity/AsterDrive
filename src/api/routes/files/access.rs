@@ -1103,10 +1103,12 @@ mod tests {
     use actix_web::http::{StatusCode, header};
     use actix_web::{App, test, web};
     use aster_drive_model::entities::{file, file_blob, team, team_member, user};
-    use aster_drive_model::types::{BackgroundTaskStatus, TeamMemberRole, UserRole, UserStatus};
+    use aster_drive_model::types::{BackgroundTaskStatus, TeamMemberRole};
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_middleware::client_ip::actix::ClientAddressMiddleware;
+    use aster_forge_utils::net::TrustedProxies;
     use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
@@ -1203,27 +1205,6 @@ mod tests {
             .await
             .expect("image preview route policy should insert");
 
-        let user = user::ActiveModel {
-            username: Set("preview-route-user".to_string()),
-            email: Set("preview-route@example.com".to_string()),
-            password_hash: Set("unused".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            session_version: Set(1),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .expect("image preview route user should insert");
-
         let source_bytes = tiny_png();
         let source_hash = aster_forge_crypto::sha256_hex(&source_bytes);
         let driver = Arc::new(
@@ -1257,31 +1238,6 @@ mod tests {
         )
         .await
         .expect("image preview route blob should insert");
-
-        let file = file_repo::create_with_blob(
-            &db,
-            file_repo::CreateFileWithBlobInput {
-                name: "source.png",
-                folder_id: None,
-                team_id: None,
-                blob_id: blob.id,
-                size: blob.size,
-                owner_user_id: Some(user.id),
-                created_by_user_id: Some(user.id),
-                created_by_username: &user.username,
-                mime_type: "image/png",
-                now,
-            },
-        )
-        .await
-        .expect("image preview route file should insert");
-        crate::db::repository::revision_repo::create_initial(
-            &db,
-            &file,
-            crate::db::repository::revision_repo::RevisionReason::Create,
-        )
-        .await
-        .expect("image preview route revision should insert");
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -1349,6 +1305,37 @@ mod tests {
             mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),
         };
+        let user = crate::runtime::test_support::create_test_account(
+            &state,
+            "previewuser",
+            "preview-route@example.com",
+        )
+        .await
+        .expect("image preview route user should be created");
+        let file = file_repo::create_with_blob(
+            state.writer_db(),
+            file_repo::CreateFileWithBlobInput {
+                name: "source.png",
+                folder_id: None,
+                team_id: None,
+                blob_id: blob.id,
+                size: blob.size,
+                owner_user_id: Some(user.id),
+                created_by_user_id: Some(user.id),
+                created_by_username: &user.username,
+                mime_type: "image/png",
+                now,
+            },
+        )
+        .await
+        .expect("image preview route file should insert");
+        crate::db::repository::revision_repo::create_initial(
+            state.writer_db(),
+            &file,
+            crate::db::repository::revision_repo::RevisionReason::Create,
+        )
+        .await
+        .expect("image preview route revision should insert");
 
         (state, user, file)
     }
@@ -1434,16 +1421,20 @@ mod tests {
         let limits =
             crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
                 .await;
-        let app =
-            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
-            ))
-            .await;
+        let app = test::init_service(
+            App::new()
+                .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+                .app_data(web::Data::new(state.clone()))
+                .service(web::scope("/api/v1").service(crate::api::routes::files::routes(&limits))),
+        )
+        .await;
 
         let response = test::call_service(
             &app,
             test::TestRequest::post()
                 .uri(&format!("/api/v1/files/{}/resource-handle", file.id))
+                .peer_addr("127.0.0.1:12345".parse().unwrap())
+                .insert_header(("Host", "localhost"))
                 .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
                 .set_json(serde_json::json!({
                     "purpose": "preview",
@@ -1497,11 +1488,13 @@ mod tests {
         let limits =
             crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
                 .await;
-        let app =
-            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-                web::scope("/api/v1").service(crate::api::routes::teams::routes(&limits)),
-            ))
-            .await;
+        let app = test::init_service(
+            App::new()
+                .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+                .app_data(web::Data::new(state.clone()))
+                .service(web::scope("/api/v1").service(crate::api::routes::teams::routes(&limits))),
+        )
+        .await;
 
         let response = test::call_service(
             &app,
@@ -1510,6 +1503,8 @@ mod tests {
                     "/api/v1/teams/{}/files/{}/resource-handle",
                     team.id, team_file.id
                 ))
+                .peer_addr("127.0.0.1:12345".parse().unwrap())
+                .insert_header(("Host", "localhost"))
                 .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
                 .set_json(serde_json::json!({
                     "purpose": "preview",
@@ -1636,16 +1631,20 @@ mod tests {
         let limits =
             crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
                 .await;
-        let app =
-            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
-            ))
-            .await;
+        let app = test::init_service(
+            App::new()
+                .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+                .app_data(web::Data::new(state.clone()))
+                .service(web::scope("/api/v1").service(crate::api::routes::files::routes(&limits))),
+        )
+        .await;
 
         let response = test::call_service(
             &app,
             test::TestRequest::get()
                 .uri(&format!("/api/v1/files/{}/image-preview", file.id))
+                .peer_addr("127.0.0.1:12345".parse().unwrap())
+                .insert_header(("Host", "localhost"))
                 .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
                 .to_request(),
         )
@@ -1696,16 +1695,20 @@ mod tests {
         let limits =
             crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
                 .await;
-        let app =
-            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
-            ))
-            .await;
+        let app = test::init_service(
+            App::new()
+                .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+                .app_data(web::Data::new(state.clone()))
+                .service(web::scope("/api/v1").service(crate::api::routes::files::routes(&limits))),
+        )
+        .await;
 
         let response = test::call_service(
             &app,
             test::TestRequest::get()
                 .uri(&format!("/api/v1/files/{}/image-preview", file.id))
+                .peer_addr("127.0.0.1:12345".parse().unwrap())
+                .insert_header(("Host", "localhost"))
                 .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
                 .to_request(),
         )
@@ -1745,6 +1748,8 @@ mod tests {
             &app,
             test::TestRequest::get()
                 .uri(&format!("/api/v1/files/{}/image-preview", file.id))
+                .peer_addr("127.0.0.1:12345".parse().unwrap())
+                .insert_header(("Host", "localhost"))
                 .insert_header((header::AUTHORIZATION, format!("Bearer {token}")))
                 .insert_header((header::IF_NONE_MATCH, etag))
                 .to_request(),

@@ -12,7 +12,7 @@ use aster_drive_model::entities::{
 };
 use aster_drive_model::types::{
     ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy, ProviderDownloadFilenameMode,
-    ProviderDownloadStrategy, UploadSessionKind, UploadSessionStatus, UserRole, UserStatus,
+    ProviderDownloadStrategy, UploadSessionKind, UploadSessionStatus,
 };
 use aster_drive_storage::{
     BlobMetadata, ListStorageDriver, LocalPathStorageDriver, StorageDriver, StoragePathVisitor,
@@ -901,10 +901,6 @@ impl std::ops::Deref for StorageTestState {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn build_test_state() -> (
     StorageTestState,
     PathBuf,
@@ -935,7 +931,6 @@ pub(crate) async fn build_test_state() -> (
     .unwrap();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         uploads_root.to_string_lossy().into_owned(),
     );
@@ -946,27 +941,6 @@ pub(crate) async fn build_test_state() -> (
         .insert(&db)
         .await
         .unwrap();
-
-    let user = user::ActiveModel {
-        username: Set("storage-conflict-user".to_string()),
-        email: Set("storage-conflict@example.com".to_string()),
-        password_hash: Set("not-used".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .unwrap();
 
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(
@@ -1027,6 +1001,13 @@ pub(crate) async fn build_test_state() -> (
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
     };
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "storageuser",
+        "storage-conflict@example.com",
+    )
+    .await
+    .expect("storage test user should be created");
 
     (
         StorageTestState {
@@ -1930,12 +1911,12 @@ async fn stream_publish_rolls_back_file_blob_quota_when_session_completion_loses
         .count(state.writer_db())
         .await
         .unwrap();
-    let storage_used_before = user::Entity::find_by_id(user.id)
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap()
-        .storage_used;
+    let storage_used_before =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+            .await
+            .unwrap()
+            .expect("storage test user profile should exist")
+            .storage_used;
 
     let error = store_from_temp_with_hints(
         &state,
@@ -1969,11 +1950,10 @@ async fn stream_publish_rolls_back_file_blob_quota_when_session_completion_loses
         blobs_before
     );
     assert_eq!(
-        user::Entity::find_by_id(user.id)
-            .one(state.writer_db())
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
             .await
             .unwrap()
-            .unwrap()
+            .expect("storage test user profile should exist")
             .storage_used,
         storage_used_before
     );
@@ -2043,9 +2023,13 @@ async fn temp_store_silent_exact_name_updates_storage_without_storage_event() {
     .expect("silent temp store should succeed");
     assert_eq!(silent.name, "silent.txt");
 
-    let owner = crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .expect("owner should still exist");
+    let owner = crate::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        user.id,
+    )
+    .await
+    .expect("owner should still exist");
     assert_eq!(
         owner.storage_used,
         normal_bytes.len() as i64 + silent_bytes.len() as i64
@@ -2072,9 +2056,16 @@ async fn temp_preupload_quota_failure_does_not_write_blob() {
     let temp_file = temp_root.join("quota-fail-temp.bin");
     tokio::fs::write(&temp_file, payload).await.unwrap();
 
-    let mut active: user::ActiveModel = user.clone().into();
-    active.storage_quota = Set((payload.len() as i64) - 1);
-    active.update(state.writer_db()).await.unwrap();
+    let mut profile =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+            .await
+            .unwrap()
+            .expect("storage test user profile should exist")
+            .into_active_model();
+    profile.storage_quota = Set((payload.len() as i64) - 1);
+    crate::db::repository::account_profile_repo::update(state.writer_db(), profile)
+        .await
+        .unwrap();
 
     let upload_tree_before = snapshot_dir_tree(&uploads_root).unwrap();
     let err = store_from_temp_with_hints(
@@ -2141,9 +2132,16 @@ async fn preuploaded_quota_failure_cleans_local_blob() {
         "preuploaded blob should exist before quota failure"
     );
 
-    let mut active: user::ActiveModel = user.clone().into();
-    active.storage_quota = Set((payload.len() as i64) - 1);
-    active.update(state.writer_db()).await.unwrap();
+    let mut profile =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+            .await
+            .unwrap()
+            .expect("storage test user profile should exist")
+            .into_active_model();
+    profile.storage_quota = Set((payload.len() as i64) - 1);
+    crate::db::repository::account_profile_repo::update(state.writer_db(), profile)
+        .await
+        .unwrap();
 
     let err = store_preuploaded_nondedup(
         &state,

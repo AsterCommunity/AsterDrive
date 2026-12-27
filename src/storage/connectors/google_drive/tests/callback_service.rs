@@ -5,7 +5,7 @@ use crate::storage::connectors::{
     StorageConnectorRegistry,
 };
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::Set;
 use serde_json::json;
 
 // The real connector still owns flow validation, PKCE, token parsing, encrypted
@@ -98,10 +98,6 @@ impl StorageConnector for LocalOAuthEndpoint {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
     use crate::services::storage_policy::credential::{
         StorageAuthorizationCallbackQuery, finish_authorization_callback, start_authorization,
@@ -111,38 +107,48 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
     // Pause the provider so a duplicate callback can race while the first one
     // is outside its consume transaction. Only the first may exchange a code.
     let context = TestContext::new(json!({}), Some(payload())).await;
-    let now = Utc::now();
-    let user = aster_drive_model::entities::user::ActiveModel {
-        username: Set("oauth-admin".into()),
-        email: Set("oauth@example.test".into()),
-        password_hash: Set("unused".into()),
-        role: Set(aster_drive_model::types::UserRole::Admin),
-        status: Set(aster_drive_model::types::UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&context.db)
-    .await
-    .unwrap();
     let gate = Arc::new(ResponseGate::default());
     let peer = HttpFixture::new([HttpReply::json(200, json!({"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"token_type":"Bearer","scope":"https://www.googleapis.com/auth/drive"})).gated(gate.clone())]).await;
     let mut state = crate::runtime::tasks::test_support::setup_primary_state()
         .await
         .get_ref()
         .clone();
-    state.db_handles = aster_forge_db::DbHandles::single(context.db.clone());
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&context.db).await;
+    let outbox_dispatcher =
+        forge_stores.mail_outbox(state.runtime_config.clone(), state.mail_sender.clone());
+    state.account_store = forge_stores.account_store.clone();
+    state.account_kernel = forge_stores
+        .account_kernel(
+            &context.db,
+            state.runtime_config.clone(),
+            context.config.clone(),
+            state.cache.clone(),
+            &outbox_dispatcher,
+        )
+        .await;
+    state.audit_store = forge_stores.audit_store.clone();
+    state.audit_health_checkpoint = forge_stores.audit_health_checkpoint.clone();
+    state.runtime_lease_store = forge_stores.runtime_lease_store.clone();
+    state.scheduled_task_store = forge_stores.scheduled_task_store.clone();
+    state.mail_outbox_store = forge_stores.mail_outbox_store.clone();
+    state.mail_outbox = outbox_dispatcher;
+    state.task_queue = forge_stores.task_queue.clone();
+    state.db_handles = aster_forge_db::DbHandles::single(context.db.clone());
     state.audit_writer = forge_stores.audit_writer.clone();
     state.system_config = forge_stores.system_config.clone();
     state.config = Arc::new(context.config.clone());
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "oauthadmin",
+        "oauth@example.test",
+    )
+    .await
+    .unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user.id, |profile| {
+        profile.role = Set(aster_drive_model::types::UserRole::Admin);
+    })
+    .await
+    .unwrap();
     crate::db::repository::config_repo::upsert(
         &forge_stores.system_config,
         crate::config::site_url::PUBLIC_SITE_URL_KEY,
@@ -171,6 +177,19 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
         .unwrap()
         .unwrap();
     let request = actix_web::test::TestRequest::with_uri("https://drive.test/").to_http_request();
+    {
+        use actix_web::HttpMessage as _;
+        let origin = aster_forge_utils::net::TrustedProxies::default().request_origin(
+            "127.0.0.1".parse().expect("test peer address should parse"),
+            aster_forge_utils::net::OriginFields {
+                scheme: aster_forge_utils::net::Scheme::Https,
+                host: Some("drive.test"),
+                forwarded_proto: None,
+                forwarded_host: None,
+            },
+        );
+        request.extensions_mut().insert(origin);
+    }
     let start = start_authorization(&state, &request, context.policy.id, user.id)
         .await
         .unwrap();

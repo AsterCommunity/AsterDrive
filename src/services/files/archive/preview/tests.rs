@@ -727,7 +727,11 @@ async fn bounded_copy_stops_before_reading_when_shutdown_requested() {
     .await
     .expect_err("shutdown should stop copy before reading");
 
-    assert!(error.message().contains("shutdown"));
+    assert_eq!(
+        error.api_error_code_override(),
+        Some(ApiErrorCode::TaskWorkerShutdownRequested)
+    );
+    assert!(error.message().contains("told to stop"));
 }
 
 #[tokio::test]

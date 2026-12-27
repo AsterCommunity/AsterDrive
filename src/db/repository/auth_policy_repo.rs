@@ -18,9 +18,9 @@ pub async fn acquire_login_method_lock(
         .await
     {
         Ok(_) => Ok(()),
-        Err(SystemConfigStoreError::KeyNotFound { .. }) => Err(AsterError::internal_error(format!(
-            "login policy lock config '{AUTH_PASSWORD_LOGIN_ENABLED_KEY}' is missing"
-        ))),
+        Err(SystemConfigStoreError::KeyNotFound { .. }) => Err(AsterError::internal_error(
+            format!("login policy lock config '{AUTH_PASSWORD_LOGIN_ENABLED_KEY}' is missing"),
+        )),
         Err(error) => Err(AsterError::from(error)),
     }
 }

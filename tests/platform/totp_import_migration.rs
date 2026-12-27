@@ -6,10 +6,10 @@ use aster_drive_migration::{CurrentMigrator, MigrationContext, Migrator, Migrato
 use aster_forge_auth::AccountId;
 use aster_forge_auth::mfa::{ImportedTotp, MfaSecretKeys, MfaStore, TotpImport, TotpImportSecret};
 use aster_forge_crypto::{MasterKey, encrypt_secret};
-use aster_forge_db::clock::Clock;
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::schema::ForgeStore as _;
 use aster_forge_db_migration::{ForgeMigrationsErrorKind, run_product_migrations};
-use aster_forge_utils::time::{ManualClock, TimeSource as _};
+use aster_forge_utils::time::ManualClock;
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 
@@ -32,9 +32,8 @@ impl MigratorTrait for PreAccountAdoptionMigrator {
             .iter()
             .position(|migration| migration.name() == IMPORT_ACCOUNTS_MIGRATION)
             .expect("account import migration should be registered");
-        let count = usize::try_from(position).expect("migration count should fit usize");
         let mut prefix = migrations;
-        prefix.truncate(count);
+        prefix.truncate(position);
         prefix
     }
 }
@@ -224,7 +223,7 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str, values: Vec<sea_orm::Val
 
 #[tokio::test]
 async fn legacy_totp_factors_import_with_replay_mark_and_keep_legacy_tables() {
-    let (clock, manual) = test_clock();
+    let (clock, _manual) = test_clock();
     let db = pre_adoption_database(clock.clone()).await;
     let enabled_at =
         DateTime::from_timestamp(T0 - 86_400, 0).expect("enabled timestamp should be valid");
@@ -241,7 +240,11 @@ async fn legacy_totp_factors_import_with_replay_mark_and_keep_legacy_tables() {
     seed_factor(&db, 1, 101, &alice_ciphertext, enabled_at).await;
     seed_factor(&db, 2, 102, &bob_ciphertext, enabled_at).await;
 
-    let current_step = manual.now().timestamp() / STEP;
+    let current_step = clock
+        .now_unlocked(WaitBound::NoLock)
+        .expect("fixture clock should read")
+        .timestamp()
+        / STEP;
     seed_used_step(&db, 1, current_step - 5, now).await;
     seed_used_step(&db, 1, current_step, now).await;
 

@@ -132,12 +132,10 @@ async fn test_aster_dav_file_write_mode_persists_empty_and_written_content() {
 #[actix_web::test]
 async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     use aster_drive::db::repository::property_repo;
-    use aster_drive::db::repository::user_repo;
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::AsterDavFs;
     use aster_drive_model::types::EntityType;
     use aster_forge_webdav::ports::backend::DavProp;
-    use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
     let user =
@@ -171,13 +169,7 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     assert_eq!(used, content.len() as u64);
     assert_eq!(total, None);
 
-    let mut updated_user: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .into();
-    updated_user.storage_quota = Set(128);
-    updated_user.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), user.id, 128).await;
 
     let (used, total) = dav_fs.get_quota().await.unwrap();
     assert_eq!(used, content.len() as u64);

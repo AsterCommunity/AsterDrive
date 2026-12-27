@@ -2386,10 +2386,15 @@ async fn fresh_postgres_concurrent_primaries_share_startup_and_setup_state_machi
             .await
             .expect("load default policy group after setup")
             .expect("default policy group should exist after setup");
-    let admin = aster_drive::db::repository::user_repo::find_by_username(&database, "admin")
-        .await
-        .expect("load setup administrator")
-        .expect("setup administrator should exist");
+    let forge = forge_stores(&database).await;
+    let admin = aster_drive::db::repository::user_repo::find_by_username(
+        &database,
+        &forge.account_store,
+        "admin",
+    )
+    .await
+    .expect("load setup administrator")
+    .expect("setup administrator should exist");
     assert_eq!(admin.policy_group_id, Some(default_group.id));
 
     primary_a.terminate();

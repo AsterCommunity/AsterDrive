@@ -239,7 +239,7 @@ async fn test_properties_rest_validates_xml_names_and_keeps_existing_rows() {
 
     let req = test::TestRequest::delete()
         .uri(&format!(
-            "/api/v1/properties/file/{file_id}/urn:aster:legacy/my prop"
+            "/api/v1/properties/file/{file_id}/urn:aster:legacy/my%20prop"
         ))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))

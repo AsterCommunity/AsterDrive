@@ -5,12 +5,10 @@ use crate::common;
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};
 use aster_drive::db::repository::webdav_account_repo;
-use aster_drive_model::entities::{audit_log, team, team_member, user, webdav_account};
-use aster_drive_model::types::{AuditAction, TeamMemberRole, UserRole, UserStatus};
+use aster_drive_model::entities::{team, team_member, user, webdav_account};
+use aster_drive_model::types::{AuditAction, TeamMemberRole};
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -85,53 +83,34 @@ pub(super) async fn add_team_member_for_webdav_account_test(
     .expect("team membership should be inserted");
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn seed_active_user_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     username: &str,
 ) -> user::Model {
-    let now = Utc::now();
-    user::ActiveModel {
-        username: Set(username.to_string()),
-        email: Set(format!("{username}@example.com")),
-        password_hash: Set(aster_forge_crypto::hash_password(
-            "password123",
-            &common::test_password_hash_policy(8),
-        )
-        .expect("test user password should hash")),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let account = common::create_test_account(
+        state,
+        username,
+        &format!("{username}@example.com"),
+        "password123",
+    )
     .await
-    .expect("active user should be inserted")
+    .expect("active user should be created");
+    aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        account.id,
+    )
+    .await
+    .expect("created test user should load")
 }
 
 async fn webdav_audit_action_count(
     state: &aster_drive::runtime::PrimaryAppState,
     action: AuditAction,
 ) -> u64 {
-    aster_drive::services::ops::audit::flush(state)
+    common::forge_audit_entries_for_action(state, action.as_str())
         .await
-        .unwrap();
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(state.writer_db())
-        .await
-        .expect("audit log query should succeed")
+        .len() as u64
 }
 
 #[actix_web::test]
@@ -202,7 +181,7 @@ async fn test_legacy_webdav_password_rehashes_and_stale_cas_cannot_overwrite_it(
     assert!(
         upgraded
             .password_hash
-            .starts_with("$argon2id$v=19$m=16,t=1,p=1$")
+            .starts_with("$argon2id$v=19$m=65536,t=3,p=4$")
     );
 
     assert!(
@@ -440,7 +419,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
     let owner_id = me_body["data"]["id"].as_i64().unwrap();
     let team_id = seed_team_for_webdav_account_test(&team_state, owner_id).await;
 
-    let member = seed_active_user_for_webdav_account_test(&team_state, "team-webdav-member").await;
+    let member = seed_active_user_for_webdav_account_test(&team_state, "webdav-member").await;
     add_team_member_for_webdav_account_test(
         &team_state,
         team_id,
@@ -448,7 +427,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
         TeamMemberRole::Member,
     )
     .await;
-    let (member_token, _) = login_user!(app, "team-webdav-member", "password123");
+    let (member_token, _) = login_user!(app, "webdav-member", "password123");
 
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/teams/{team_id}/webdav-accounts"))
@@ -580,7 +559,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
 async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
     let state = common::setup().await;
     let now = Utc::now();
-    let owner = seed_active_user_for_webdav_account_test(&state, "team-webdav-cleanup-owner").await;
+    let owner = seed_active_user_for_webdav_account_test(&state, "webdav-cleanup").await;
     let team_id = seed_team_for_webdav_account_test(&state, owner.id).await;
 
     webdav_account::ActiveModel {
@@ -728,8 +707,11 @@ async fn test_webdav_settings_uses_matching_public_site_url_from_host() {
 #[actix_web::test]
 async fn test_webdav_settings_falls_back_to_relative_endpoint_without_public_site_url() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
+    // `register_and_login!` bootstraps the public site URL from Origin; this test needs
+    // the unconfigured fallback.
+    common::clear_test_public_site_url(&state);
 
     let req = test::TestRequest::get()
         .uri("/api/v1/webdav-accounts/settings")
@@ -854,7 +836,7 @@ async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender, "password123");
+    confirm_latest_contact_verification!(app, db, mail_sender, "password123");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
@@ -1023,9 +1005,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         .to_request();
     assert_eq!(test::call_service(&app, create_req).await.status(), 201);
 
-    let foreign =
-        seed_active_user_for_webdav_account_test(&account_state, "webdav-test-foreign").await;
-    let (foreign_token, _) = login_user!(app, "webdav-test-foreign", "password123");
+    let foreign = seed_active_user_for_webdav_account_test(&account_state, "webdav-foreign").await;
+    let (foreign_token, _) = login_user!(app, "webdav-foreign", "password123");
 
     let mut failure_bodies = Vec::new();
     for (username, password) in [
@@ -1081,7 +1062,7 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
     );
 
     let team_id = seed_team_for_webdav_account_test(&account_state, owner_id).await;
-    let admin = seed_active_user_for_webdav_account_test(&account_state, "webdav-test-admin").await;
+    let admin = seed_active_user_for_webdav_account_test(&account_state, "webdav-admin").await;
     add_team_member_for_webdav_account_test(
         &account_state,
         team_id,
@@ -1096,7 +1077,7 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         TeamMemberRole::Member,
     )
     .await;
-    let (admin_token, _) = login_user!(app, "webdav-test-admin", "password123");
+    let (admin_token, _) = login_user!(app, "webdav-admin", "password123");
 
     let team_password = webdav_test_password("TEAM_BOUNDARY");
     webdav_account::ActiveModel {
@@ -1479,8 +1460,8 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     let team_id = seed_team_for_webdav_account_test(&account_state, owner_id).await;
 
     let _foreign =
-        seed_active_user_for_webdav_account_test(&account_state, "mode-boundary-foreign").await;
-    let (foreign_token, _) = login_user!(app, "mode-boundary-foreign", "password123");
+        seed_active_user_for_webdav_account_test(&account_state, "mode-bd-foreign").await;
+    let (foreign_token, _) = login_user!(app, "mode-bd-foreign", "password123");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/webdav-accounts")

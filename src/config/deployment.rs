@@ -241,6 +241,13 @@ mod tests {
         assert!(
             error
                 .to_string()
+                .contains("invalid deployment configuration")
+        );
+        let source = std::error::Error::source(&error)
+            .expect("deployment section error should be the source");
+        assert!(
+            source
+                .to_string()
                 .contains("invalid deployment profile 'cluster'")
         );
     }

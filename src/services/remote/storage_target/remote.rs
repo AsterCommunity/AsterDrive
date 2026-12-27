@@ -109,7 +109,8 @@ pub async fn update_remote<S: RemoteProtocolRuntimeState>(
                 &connection.connector_config.connector_id,
             )?;
         let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
-        system_initialization_repo::acquire_storage_topology_lock(state.system_config(), &txn).await?;
+        system_initialization_repo::acquire_storage_topology_lock(state.system_config(), &txn)
+            .await?;
         let policy_ids = referencing_policy_ids(state, &txn, remote_node_id, target_key).await?;
         let existing = remote_node::remote_storage_client_for_node(state, &node)?
             .list_storage_targets()

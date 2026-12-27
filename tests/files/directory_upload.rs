@@ -655,9 +655,7 @@ async fn test_zero_size_and_quota_rejected_init_do_not_create_relative_directori
         .await
         .unwrap()
         .unwrap();
-    let mut active: aster_drive_model::entities::user::ActiveModel = user.into();
-    active.storage_quota = Set(1);
-    active.update(&db).await.unwrap();
+    common::set_test_user_quota(&db, user.id, 1).await;
     let quota_req = test::TestRequest::post()
         .uri("/api/v1/files/upload/init")
         .insert_header(("Cookie", common::access_cookie_header(&token)))

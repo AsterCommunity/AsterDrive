@@ -22,11 +22,14 @@ async fn team_folder_icon_rejects_nonmembers_and_removed_members_without_mutatio
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (owner_token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .unwrap()
-            .unwrap();
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let outside_id = admin_create_user!(
         app,
         owner_token,
@@ -135,11 +138,14 @@ async fn team_root_writes_reject_nonmembers_and_removed_members_before_side_effe
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (owner_token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .unwrap()
-            .unwrap();
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let other_id = admin_create_user!(
         app,
         owner_token,

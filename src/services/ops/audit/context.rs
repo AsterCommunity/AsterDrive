@@ -153,7 +153,11 @@ mod tests {
     #[test]
     fn peer_ip_is_bounded_like_any_other_audit_value() {
         let long = "1".repeat(MAX_AUDIT_IP_ADDRESS_LEN + 8);
-        let trusted = with_trusted(&[long.as_str()]);
+        assert!(
+            aster_forge_utils::net::TrustedProxies::parse(&[long.as_str()]).is_err(),
+            "a non-address trusted entry is refused at parse, before it can reach audit rows"
+        );
+        let trusted = with_trusted(&["10.0.0.0/8"]);
         let req = actix_test::TestRequest::default()
             .app_data(trusted)
             .peer_addr("127.0.0.1:40000".parse().unwrap())
@@ -165,6 +169,11 @@ mod tests {
             info.ip_address.as_deref(),
             Some("127.0.0.1"),
             "IPs come from typed addresses, so unparseable trusted entries cannot plant values"
+        );
+        assert!(
+            info.ip_address
+                .as_deref()
+                .is_some_and(|ip| ip.len() <= MAX_AUDIT_IP_ADDRESS_LEN)
         );
     }
 

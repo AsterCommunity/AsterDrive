@@ -220,6 +220,10 @@ pub fn oauth2_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
         .expect("email required redirect should include pending sign-in id")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture seeds an OAuth2 external auth provider row with the current wall clock"
+)]
 pub fn external_auth_provider_model(
     key: &str,
     base_url: &str,

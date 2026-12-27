@@ -146,59 +146,33 @@ mod tests {
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     use aster_drive_model::entities::{
-        storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target, user,
+        storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target,
     };
-    use aster_drive_model::types::{
-        ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy, UserStatus,
-    };
+    use aster_drive_model::types::{ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy};
 
-    async fn setup_db() -> sea_orm::DatabaseConnection {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            &aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("setup state test database should connect");
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        db
+    async fn setup_state() -> crate::runtime::PrimaryAppState {
+        crate::runtime::test_support::primary_state().await
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn insert_user(
-        db: &sea_orm::DatabaseConnection,
+        state: &crate::runtime::PrimaryAppState,
         username: &str,
         role: UserRole,
         policy_group_id: Option<i64>,
     ) {
-        let now = Utc::now();
-        user::ActiveModel {
-            username: Set(username.to_string()),
-            email: Set(format!("{username}@example.com")),
-            password_hash: Set("test-password-hash".to_string()),
-            role: Set(role),
-            status: Set(UserStatus::Active),
-            must_change_password: Set(false),
-            session_version: Set(1),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(policy_group_id),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(db)
+        let user = crate::runtime::test_support::create_test_account(
+            state,
+            username,
+            &format!("{username}@example.com"),
+        )
         .await
-        .expect("setup state test user should insert");
+        .expect("setup state test user should be created");
+        crate::runtime::test_support::update_test_account_profile(state, user.id, |profile| {
+            profile.role = Set(role);
+            profile.policy_group_id = Set(policy_group_id);
+        })
+        .await
+        .expect("setup state test user profile should update");
     }
 
     #[expect(
@@ -289,12 +263,13 @@ mod tests {
 
     #[tokio::test]
     async fn fresh_database_needs_admin() {
-        let db = setup_db().await;
+        let app = setup_state().await;
+        let db = app.writer_db();
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::NeedsAdmin);
-        assert!(!inspect(&db).await.unwrap().has_users);
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::NeedsAdmin);
+        assert!(!inspect(db).await.unwrap().has_users);
         assert_eq!(
-            require_needs_storage(&db)
+            require_needs_storage(db)
                 .await
                 .unwrap_err()
                 .api_error_code(),
@@ -304,63 +279,69 @@ mod tests {
 
     #[tokio::test]
     async fn users_without_an_admin_do_not_reopen_public_setup() {
-        let db = setup_db().await;
-        insert_user(&db, "ordinary", UserRole::User, None).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        insert_user(&app, "ordinary", UserRole::User, None).await;
 
-        let error = state(&db).await.unwrap_err();
+        let error = state(db).await.unwrap_err();
         assert!(error.to_string().contains("no administrator"));
     }
 
     #[tokio::test]
     async fn administrator_without_default_storage_needs_storage() {
-        let db = setup_db().await;
-        insert_user(&db, "admin", UserRole::Admin, None).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        insert_user(&app, "admin", UserRole::Admin, None).await;
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::NeedsStorage);
-        require_needs_storage(&db).await.unwrap();
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::NeedsStorage);
+        require_needs_storage(db).await.unwrap();
     }
 
     #[tokio::test]
     async fn incomplete_default_group_keeps_storage_setup_open() {
-        let db = setup_db().await;
-        let policy_id = insert_default_policy(&db).await;
-        let disabled_group_id = insert_default_group(&db, policy_id, false, true).await;
-        insert_user(&db, "admin", UserRole::Admin, Some(disabled_group_id)).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        let policy_id = insert_default_policy(db).await;
+        let disabled_group_id = insert_default_group(db, policy_id, false, true).await;
+        insert_user(&app, "admin", UserRole::Admin, Some(disabled_group_id)).await;
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::NeedsStorage);
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::NeedsStorage);
     }
 
     #[tokio::test]
     async fn empty_default_group_keeps_storage_setup_open() {
-        let db = setup_db().await;
-        let policy_id = insert_default_policy(&db).await;
-        let group_id = insert_default_group(&db, policy_id, true, false).await;
-        insert_user(&db, "admin", UserRole::Admin, Some(group_id)).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        let policy_id = insert_default_policy(db).await;
+        let group_id = insert_default_group(db, policy_id, true, false).await;
+        insert_user(&app, "admin", UserRole::Admin, Some(group_id)).await;
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::NeedsStorage);
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::NeedsStorage);
     }
 
     #[tokio::test]
     async fn unassigned_administrator_keeps_storage_setup_open() {
-        let db = setup_db().await;
-        let policy_id = insert_default_policy(&db).await;
-        insert_default_group(&db, policy_id, true, true).await;
-        insert_user(&db, "admin", UserRole::Admin, None).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        let policy_id = insert_default_policy(db).await;
+        insert_default_group(db, policy_id, true, true).await;
+        insert_user(&app, "admin", UserRole::Admin, None).await;
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::NeedsStorage);
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::NeedsStorage);
     }
 
     #[tokio::test]
     async fn complete_default_storage_and_admin_assignment_are_ready() {
-        let db = setup_db().await;
-        let policy_id = insert_default_policy(&db).await;
-        let group_id = insert_default_group(&db, policy_id, true, true).await;
-        insert_user(&db, "admin", UserRole::Admin, Some(group_id)).await;
+        let app = setup_state().await;
+        let db = app.writer_db();
+        let policy_id = insert_default_policy(db).await;
+        let group_id = insert_default_group(db, policy_id, true, true).await;
+        insert_user(&app, "admin", UserRole::Admin, Some(group_id)).await;
 
-        assert_eq!(state(&db).await.unwrap(), SystemSetupState::Ready);
-        require_ready(&db).await.unwrap();
+        assert_eq!(state(db).await.unwrap(), SystemSetupState::Ready);
+        require_ready(db).await.unwrap();
         assert_eq!(
-            require_needs_storage(&db)
+            require_needs_storage(db)
                 .await
                 .unwrap_err()
                 .api_error_code(),
