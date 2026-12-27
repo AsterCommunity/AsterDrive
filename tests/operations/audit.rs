@@ -1371,12 +1371,13 @@ async fn test_audit_log_recorded_on_admin_force_delete_user() {
     let delete_entry = assert_action_present(&items, "admin_force_delete_user");
     assert_eq!(delete_entry["entity_type"], "user");
     assert_eq!(delete_entry["entity_name"], "forcedeleteuser");
-    let details = delete_entry["details"]
-        .as_str()
-        .expect("force delete audit details should be serialized JSON");
-    assert!(details.contains("\"file_count\":0"));
-    assert!(details.contains("\"folder_count\":0"));
-    assert!(details.contains("\"share_count\":0"));
+    let details: Value = serde_json::from_str(
+        delete_entry["details"]
+            .as_str()
+            .expect("force delete audit details should be serialized JSON"),
+    )
+    .unwrap();
+    assert_eq!(details["event"], "admin_deleted");
 }
 
 #[actix_web::test]

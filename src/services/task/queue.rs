@@ -69,6 +69,7 @@ pub(crate) fn task_consumers_with_metrics(
         .lane(LANE_OFFLINE_DOWNLOAD)
         .lane(LANE_STORAGE_MIGRATION)
         .lane(LANE_FALLBACK)
+        .lane(TaskLaneName::MAINTENANCE)
         .handler(ArchiveCompressHandler::new(state.clone()))
         .handler(ArchiveExtractHandler::new(state.clone()))
         .handler(ArchivePreviewHandler::new(state.clone()))
@@ -82,6 +83,7 @@ pub(crate) fn task_consumers_with_metrics(
         .handler(StoragePolicyForcedPurgeHandler::new(state.clone()))
         .handler(BlobMaintenanceHandler::new(state.clone()))
         .handler(OfflineDownloadHandler::new(state.clone()))
+        .handler(state.account_kernel().flows().account_purge())
         .metrics(metrics)
 }
 

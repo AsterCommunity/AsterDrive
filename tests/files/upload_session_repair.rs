@@ -264,6 +264,7 @@ async fn repaired_sessions_replay_their_file_and_keep_their_objects() {
     aster_drive::services::user::account::force_delete(&state, member.id)
         .await
         .unwrap();
+    common::drain_tasks(&state).await;
     assert_eq!(session_status(&state, &live_id).await, None);
 
     assert!(blob_object_exists(&state, expired_file).await);

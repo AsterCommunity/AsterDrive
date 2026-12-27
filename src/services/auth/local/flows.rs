@@ -654,9 +654,9 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
             aster_forge_auth::accounts::lifecycle::PasswordChangeDue::Waived,
         ),
     ];
-    with_transaction(
+    let refused = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<()> {
+        async |auth| -> Result<bool> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
@@ -672,8 +672,9 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
                 .map_err(map_flow_error)?;
             match administered.outcome() {
                 aster_forge_auth::flows::AdminOutcome::Done
-                | aster_forge_auth::flows::AdminOutcome::NothingToDo => Ok(()),
-                other => Err(AsterError::internal_error(format!(
+                | aster_forge_auth::flows::AdminOutcome::NothingToDo => Ok(false),
+                aster_forge_auth::flows::AdminOutcome::Refused => Ok(true),
+                other => Err(AsterError::validation_error(format!(
                     "password reset refused: {}",
                     other.as_str()
                 ))),
@@ -681,6 +682,11 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
         },
     )
     .await?;
+    if refused {
+        return Err(AsterError::validation_error(
+            "password reset is refused for this account",
+        ));
+    }
     load_info(state, user_id).await
 }
 
@@ -707,7 +713,7 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
     };
     let account_id = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<AccountId> {
+        async |auth| -> Result<Option<AccountId>> {
             let new = NewAccount {
                 username: &username,
                 email: &email,
@@ -725,20 +731,19 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
                     let account = created.account().clone();
                     let txn = created.auth().transaction();
                     insert_profile(&txn, state, &account, UserRole::User, None).await?;
-                    Ok(account.id())
+                    Ok(Some(account.id()))
                 }
                 Created::UsernameTaken => Err(username_taken()),
                 Created::EmailTaken(_) => Err(email_taken()),
-                Created::Refused => Err(AsterError::auth_forbidden(
-                    "administrator may not create accounts",
-                )),
+                Created::Refused => Ok(None),
                 Created::SignInAgain => Err(AsterError::auth_token_invalid(
                     "administrator session ended",
                 )),
             }
         },
     )
-    .await?;
+    .await?
+    .ok_or_else(|| AsterError::auth_forbidden("administrator may not create accounts"))?;
     let info = load_info(state, account_id.get()).await?;
     if let Some(group_id) = info.policy_group_id {
         state

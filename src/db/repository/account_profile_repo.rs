@@ -6,7 +6,7 @@
 
 use aster_drive_model::entities::account_profile::{self, Entity as AccountProfile};
 use aster_drive_model::types::UserRole;
-use aster_forge_auth::accounts::AccountFilter;
+use aster_forge_auth::accounts::{AccountFilter, AccountStatus};
 use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::transaction::InTransaction;
 use chrono::{DateTime, Utc};
@@ -47,6 +47,22 @@ pub async fn lock_by_id<C: InTransaction>(
 ) -> Result<Option<account_profile::Model>> {
     Ok(AccountProfile::find_by_id(account_id)
         .filter(live_profile_condition())
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
+}
+
+/// Loads a profile row by account id without the live-account filter, under an
+/// exclusive row lock (`FOR UPDATE` on PostgreSQL/MySQL). Only the account
+/// purge uses it: the deleted account's profile row outlives the account
+/// deletion until the purge's last batch, so the live filter would hide it.
+pub async fn lock_for_purge<C: InTransaction>(
+    db: &C,
+    account_id: i64,
+) -> Result<Option<account_profile::Model>> {
+    Ok(AccountProfile::find_by_id(account_id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
@@ -114,6 +130,23 @@ pub async fn count_by_role<C: ConnectionTrait>(db: &C, role: UserRole) -> Result
     AccountProfile::find()
         .filter(account_profile::Column::Role.eq(role))
         .filter(live_profile_condition())
+        .count(db)
+        .await
+        .map_err(AsterError::from)
+}
+
+/// Counts live accounts holding the given role whose account is active.
+pub async fn count_active_by_role<C: ConnectionTrait>(db: &C, role: UserRole) -> Result<u64> {
+    AccountProfile::find()
+        .filter(account_profile::Column::Role.eq(role))
+        .filter(
+            AccountFilter {
+                status: Some(AccountStatus::Active),
+                standing: None,
+                search: None,
+            }
+            .restrict(account_profile::Column::Id),
+        )
         .count(db)
         .await
         .map_err(AsterError::from)
@@ -312,6 +345,45 @@ pub async fn update_storage_used<C: ConnectionTrait>(
             }
         }
         return Err(AsterError::record_not_found(format!("user #{account_id}")));
+    }
+    Ok(())
+}
+
+/// Decrements the recorded storage usage of an account's profile row during
+/// its deletion purge, even though the Forge account is already marked
+/// deleted. A vanished profile row is ignored: the purge is completing anyway.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE by the full profile primary key during the deleted account's purge; the deleted account is hidden from the live profile filter"
+)]
+pub async fn update_storage_used_for_purge<C: ConnectionTrait>(
+    db: &C,
+    account_id: i64,
+    delta: i64,
+) -> Result<()> {
+    if delta > 0 {
+        return Err(AsterError::internal_error(
+            "deleted account purge only releases storage usage",
+        ));
+    }
+    let decrement_by = delta.saturating_neg();
+    let expr = Expr::case(
+        Expr::col(account_profile::Column::StorageUsed).lt(decrement_by),
+        0,
+    )
+    .finally(Expr::col(account_profile::Column::StorageUsed).sub(decrement_by))
+    .into();
+    let result = AccountProfile::update_many()
+        .col_expr(account_profile::Column::StorageUsed, expr)
+        .filter(account_profile::Column::Id.eq(account_id))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    if result.rows_affected == 0 {
+        tracing::debug!(
+            account_id,
+            "deleted account profile row is already gone; skipping storage usage update"
+        );
     }
     Ok(())
 }

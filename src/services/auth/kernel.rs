@@ -10,7 +10,7 @@
 //! TODO(#970): Drive's legacy `mfa_factors` rows still await an explicit `TotpImport` migration
 //! into Forge's tables; this pin keeps those legacy tables unchanged.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use aster_forge_audit::AuditLogStore;
 use aster_forge_auth::accounts::AccountStore;
@@ -49,6 +49,7 @@ use aster_forge_validation::identity::username::UsernamePolicy;
 
 use crate::config::{MasterKeySetting, RateLimitConfig, RuntimeConfig};
 use crate::errors::{AsterError, Result};
+use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::hooks::DriveAccountHooks;
 
 mod schema;
@@ -93,6 +94,9 @@ pub struct AccountKernel {
     identities: ExternalIdentityStore,
     cookie_prefix: CookiePrefix,
     verifier: JwtVerifier,
+    /// The hooks' live runtime handles; replaceable by the product once its
+    /// full state is assembled (tests build the kernel before the state).
+    hooks_runtime: Arc<parking_lot::RwLock<Arc<AccountRuntimeHooks>>>,
 }
 
 /// The second-factor budget handle (Forge's type is public; aliased to keep imports local).
@@ -132,6 +136,8 @@ pub struct AccountKernelInputs<'a> {
     pub time_source: Arc<dyn TimeSource>,
     /// The process's one GCRA limiter, when already built by the caller; `None` builds one here.
     pub rate_limiter: Option<&'a GcraLimiter>,
+    /// Drive's runtime handles for the account hooks (administrator guard and purge effects).
+    pub hooks_runtime: AccountRuntimeHooks,
 }
 
 impl AccountKernel {
@@ -142,7 +148,7 @@ impl AccountKernel {
     ///
     /// A configuration error naming what refused to start: an invalid key, prefix, policy or
     /// schema gap, or a store's connect error.
-    pub async fn connect(inputs: AccountKernelInputs<'_>) -> Result<(Self, FlowWorker)> {
+    pub async fn connect(inputs: AccountKernelInputs<'_>) -> Result<(Arc<Self>, FlowWorker)> {
         let AccountKernelInputs {
             db,
             runtime_config,
@@ -155,6 +161,7 @@ impl AccountKernel {
             clock,
             time_source,
             rate_limiter,
+            hooks_runtime,
         } = inputs;
         let ready = verify_auth_schema(db, clock.clone()).await?;
         let master_key = config
@@ -254,11 +261,9 @@ impl AccountKernel {
         .map_err(|error| {
             AsterError::config_error(format!("the account flows refused to start: {error}"))
         })?;
-        let hooks = DriveAccountHooks::new(
-            Arc::clone(&runtime_config),
-            clock.clone(),
-            Arc::clone(&cache),
-        );
+        let kernel_slot: Arc<OnceLock<Weak<Self>>> = Arc::new(OnceLock::new());
+        let hooks_runtime = Arc::new(parking_lot::RwLock::new(Arc::new(hooks_runtime)));
+        let hooks = DriveAccountHooks::new(Arc::clone(&hooks_runtime), Arc::clone(&kernel_slot));
         let policy = flow_policy(&runtime_config)?;
         let (flows, worker) = AccountFlows::new(
             flow_stores,
@@ -275,24 +280,32 @@ impl AccountKernel {
         let cookie_prefix = CookiePrefix::new(COOKIE_PREFIX).map_err(|error| {
             AsterError::config_error(format!("the cookie prefix is invalid: {error}"))
         })?;
-        Ok((
-            Self {
-                accounts,
-                sessions,
-                credentials,
-                webdav_credentials,
-                mfa,
-                mfa_login_budget,
-                mfa_sensitive_budget,
-                flows,
-                external,
-                external_stores,
-                identities,
-                cookie_prefix,
-                verifier: token_verifier,
-            },
-            worker,
-        ))
+        let kernel = Arc::new(Self {
+            accounts,
+            sessions,
+            credentials,
+            webdav_credentials,
+            mfa,
+            mfa_login_budget,
+            mfa_sensitive_budget,
+            flows,
+            external,
+            external_stores,
+            identities,
+            cookie_prefix,
+            verifier: token_verifier,
+            hooks_runtime,
+        });
+        kernel_slot.set(Arc::downgrade(&kernel)).map_err(|_| {
+            AsterError::internal_error("account kernel weak self was already installed")
+        })?;
+        Ok((kernel, worker))
+    }
+
+    /// Replaces the hooks' runtime handles with ones captured from the
+    /// assembled primary state.
+    pub(crate) fn install_hooks_runtime(&self, runtime: AccountRuntimeHooks) {
+        *self.hooks_runtime.write() = Arc::new(runtime);
     }
 
     /// The account table.
