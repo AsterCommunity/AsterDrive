@@ -1719,10 +1719,6 @@ async fn quota_repair_recounts_after_a_concurrent_upload_commits() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn healthy_quota_repair_keeps_query_count_constant_with_more_owners() {
     use aster_drive::services::ops::integrity;
     use std::sync::{Arc, Mutex};

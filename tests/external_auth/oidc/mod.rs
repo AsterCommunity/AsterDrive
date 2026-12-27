@@ -181,6 +181,10 @@ pub fn external_auth_provider_model(
     oidc_external_auth_provider_model(key, issuer_url, enabled, "openid email profile")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture seeds an OIDC external auth provider row with the current wall clock"
+)]
 fn oidc_external_auth_provider_model(
     key: &str,
     issuer_url: &str,
