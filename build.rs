@@ -332,7 +332,6 @@ fn create_fallback_files(dist_path: &Path) -> io::Result<()> {
     <link rel="preload" as="image" href="%ASTERDRIVE_WORDMARK_DARK_URL%" media="(max-width: 1023px) and (prefers-color-scheme: light)" />
     <meta name="description" content="%ASTERDRIVE_DESCRIPTION%" />
     <meta http-equiv="Content-Security-Policy" content="%ASTERDRIVE_CSP%" />
-    <meta name="asterdrive-version" content="%ASTERDRIVE_VERSION%" />
     <title>%ASTERDRIVE_TITLE%</title>
     <style>
         body {
