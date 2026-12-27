@@ -1,5 +1,10 @@
 //! 数据库迁移：合并后的当前基线 schema。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend};
 

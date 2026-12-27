@@ -60,7 +60,7 @@ pub(super) async fn invalidate_folder_path_chain(state: &impl SharedRuntimeState
     let leaf = folder_path_cache_leaf(folder_id);
     state
         .cache()
-        .delete_in_group(&folder_path_cache_group(), &[&leaf])
+        .delete_one_in_group(&folder_path_cache_group(), &leaf)
         .await;
 }
 

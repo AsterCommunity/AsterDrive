@@ -1,5 +1,10 @@
 //! Replace mutable file history with an immutable canonical revision ledger.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use std::collections::HashSet;
 
 use sea_orm_migration::prelude::*;

@@ -104,7 +104,10 @@ pub(super) async fn lookup_resolved_node(
     group: &CacheGroup,
     leaf: &str,
 ) -> GroupLookup<CachedResolvedNode> {
-    state.cache().lookup::<CachedResolvedNode>(group, leaf).await
+    state
+        .cache()
+        .lookup::<CachedResolvedNode>(group, leaf)
+        .await
 }
 
 /// Stores `node` only while the lookup that produced `fill` is still current; a fill that
@@ -125,7 +128,10 @@ pub(super) async fn load_resolved_parent(
     group: &CacheGroup,
     leaf: &str,
 ) -> GroupLookup<CachedResolvedParent> {
-    state.cache().lookup::<CachedResolvedParent>(group, leaf).await
+    state
+        .cache()
+        .lookup::<CachedResolvedParent>(group, leaf)
+        .await
 }
 
 /// Stores the parent id only while the lookup that produced `fill` is still current.
@@ -149,7 +155,7 @@ pub(super) async fn delete_resolved_node(
     group: &CacheGroup,
     leaf: &str,
 ) {
-    state.cache().delete_in_group(group, &[leaf]).await;
+    state.cache().delete_one_in_group(group, leaf).await;
 }
 
 pub(super) async fn delete_resolved_parent(
@@ -157,7 +163,7 @@ pub(super) async fn delete_resolved_parent(
     group: &CacheGroup,
     leaf: &str,
 ) {
-    state.cache().delete_in_group(group, &[leaf]).await;
+    state.cache().delete_one_in_group(group, leaf).await;
 }
 
 #[cfg(test)]
@@ -258,8 +264,18 @@ mod tests {
         delete_resolved_node(&state, &path_group, "gone").await;
         delete_resolved_parent(&state, &parent_group, "gone").await;
 
-        assert!(lookup_resolved_node(&state, &path_group, "gone").await.value.is_none());
-        assert!(load_resolved_parent(&state, &parent_group, "gone").await.value.is_none());
+        assert!(
+            lookup_resolved_node(&state, &path_group, "gone")
+                .await
+                .value
+                .is_none()
+        );
+        assert!(
+            load_resolved_parent(&state, &parent_group, "gone")
+                .await
+                .value
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -285,10 +301,30 @@ mod tests {
             .invalidate_group(&path_cache_personal_group(7))
             .await;
 
-        assert!(lookup_resolved_node(&state, &alice, "x").await.value.is_none());
-        assert!(lookup_resolved_node(&state, &unscoped, "x").await.value.is_none());
-        assert!(lookup_resolved_node(&state, &bob, "x").await.value.is_some());
-        assert!(lookup_resolved_node(&state, &team, "x").await.value.is_some());
+        assert!(
+            lookup_resolved_node(&state, &alice, "x")
+                .await
+                .value
+                .is_none()
+        );
+        assert!(
+            lookup_resolved_node(&state, &unscoped, "x")
+                .await
+                .value
+                .is_none()
+        );
+        assert!(
+            lookup_resolved_node(&state, &bob, "x")
+                .await
+                .value
+                .is_some()
+        );
+        assert!(
+            lookup_resolved_node(&state, &team, "x")
+                .await
+                .value
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -307,10 +343,23 @@ mod tests {
             fill_resolved_node(&state, lookup.fill, &CachedResolvedNode::Root).await;
         }
 
-        state.cache().invalidate_group(&path_cache_root_group()).await;
+        state
+            .cache()
+            .invalidate_group(&path_cache_root_group())
+            .await;
 
-        assert!(lookup_resolved_node(&state, &personal, "x").await.value.is_none());
-        assert!(lookup_resolved_node(&state, &team, "x").await.value.is_none());
+        assert!(
+            lookup_resolved_node(&state, &personal, "x")
+                .await
+                .value
+                .is_none()
+        );
+        assert!(
+            lookup_resolved_node(&state, &team, "x")
+                .await
+                .value
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -340,7 +389,17 @@ mod tests {
             .invalidate_group(&path_cache_team_group(42))
             .await;
 
-        assert!(lookup_resolved_node(&state, &first, "x").await.value.is_none());
-        assert!(lookup_resolved_node(&state, &second, "x").await.value.is_some());
+        assert!(
+            lookup_resolved_node(&state, &first, "x")
+                .await
+                .value
+                .is_none()
+        );
+        assert!(
+            lookup_resolved_node(&state, &second, "x")
+                .await
+                .value
+                .is_some()
+        );
     }
 }

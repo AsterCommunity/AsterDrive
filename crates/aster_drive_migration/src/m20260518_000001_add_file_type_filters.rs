@@ -1,5 +1,10 @@
 //! 数据库迁移：为文件搜索增加后缀和分类派生字段。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use aster_forge_file_classification::{FileClassification, classify_file};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, TransactionTrait};

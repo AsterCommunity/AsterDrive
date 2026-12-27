@@ -22,6 +22,12 @@
 //! A repaired row whose object was already deleted stays repaired; the loss
 //! shows up in `doctor --deep` under `tracked_blob_objects`, which the release
 //! notes ask administrators to run.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]
