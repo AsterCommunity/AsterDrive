@@ -7,7 +7,8 @@
 //! 4 to 16 ASCII rule, address stored canonical, password hash/status/`must_change_password`/
 //! session version/timestamps copied, `email_verified_at` set as `Assumed` or an unverified
 //! account awaiting activation, and every session version moved on so every token issued before
-//! the upgrade ends. `pending_email` is cleared; an email change in progress is asked for again.
+//! the upgrade ends. `pending_email` is cleared; an email change in progress is asked for again,
+//! and its unique index is dropped first: only a confirmed address owns an address now.
 //!
 //! Before the reshape:
 //! 1. the username/email search objects on `users` go (SQLite FTS with its triggers, PostgreSQL
@@ -68,6 +69,7 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if manager.has_table(USERS).await? {
+            drop_pending_email_uniqueness(manager).await?;
             drop_username_search(manager).await?;
             fold_user_profiles(manager).await?;
         }
@@ -83,6 +85,16 @@ impl MigrationTrait for Migration {
                 .to_owned(),
         ))
     }
+}
+
+/// The unique index on the legacy pending address; pending changes reserve nothing now.
+async fn drop_pending_email_uniqueness(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    aster_forge_db_migration::drop_index_if_exists(
+        manager.get_connection(),
+        USERS,
+        "idx_users_pending_email",
+    )
+    .await
 }
 
 /// Step 1: the username/email search objects on `users`, each if present.

@@ -25,7 +25,6 @@ pub(super) const PRODUCT_TABLE_ORDER: &[&str] = &[
     "storage_policy_group_rule_targets",
     "follower_enrollment_sessions",
     "account_profiles",
-    "user_email_claims",
     "storage_policy_authorization_flows",
     "auth_once_states",
     "auth_session_extras",

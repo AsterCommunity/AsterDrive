@@ -26,19 +26,6 @@ impl UserRole {
     }
 }
 
-/// Which account column an email claim reserves its address for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
-#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
-#[serde(rename_all = "snake_case")]
-pub enum UserEmailClaimKind {
-    /// The account's current email (`users.email`).
-    #[sea_orm(string_value = "email")]
-    Email,
-    /// The target of the account's unconfirmed email change (`users.pending_email`).
-    #[sea_orm(string_value = "pending_email")]
-    PendingEmail,
-}
-
 /// 用户状态
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]

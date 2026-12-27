@@ -161,29 +161,33 @@ async fn reconcile_user_policy_groups(
 
 /// Re-reads one user's policy group assignment from the writer into the local
 /// policy snapshot; a deleted user or a cleared assignment removes the entry.
+/// A concurrent newer snapshot write or full reload invalidates this read, so
+/// the assignment is read again instead of overwriting newer state.
 pub(crate) async fn refresh_user_policy_group(
     state: &impl SharedRuntimeState,
     user_id: i64,
 ) -> Result<()> {
-    match crate::db::repository::user_repo::find_by_id(
-        state.writer_db(),
-        state.account_store(),
-        user_id,
-    )
-    .await
-    {
-        Ok(user) => match user.policy_group_id {
-            Some(group_id) => state
-                .policy_snapshot()
-                .set_user_policy_group(user_id, group_id),
-            None => state.policy_snapshot().remove_user_policy_group(user_id),
-        },
-        Err(crate::errors::AsterError::RecordNotFound(_)) => {
-            state.policy_snapshot().remove_user_policy_group(user_id);
+    loop {
+        let revision = state.policy_snapshot().user_policy_group_revision(user_id);
+        let assignment = match crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user_id,
+        )
+        .await
+        {
+            Ok(user) => user.policy_group_id,
+            Err(crate::errors::AsterError::RecordNotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        aster_forge_db::pause_point!("user_policy_group.refresh.before_publish");
+        if state
+            .policy_snapshot()
+            .replace_user_policy_group_if_current(user_id, revision, assignment)
+        {
+            return Ok(());
         }
-        Err(error) => return Err(error),
     }
-    Ok(())
 }
 
 /// Run notification reloads and periodic writer-backed snapshot reconciliation until shutdown.

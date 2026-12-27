@@ -663,7 +663,6 @@ Migration is not alphabetical dump order. `copy_table_order()` copies Forge-owne
 - `storage_policy_group_rule_targets`
 - `follower_enrollment_sessions`
 - `account_profiles`
-- `user_email_claims`
 - `storage_policy_authorization_flows`
 - `auth_once_states`
 - `auth_session_extras`

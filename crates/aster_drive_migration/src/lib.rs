@@ -114,6 +114,7 @@ mod m20261227_000004_session_extras;
 mod m20261227_000005_remote_request_nonces;
 mod m20261227_000006_import_totp_factors;
 mod m20261227_000007_drop_user_invitations;
+mod m20261228_000001_drop_user_email_claims;
 mod migration_context;
 mod totp_import;
 
@@ -328,6 +329,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000005_remote_request_nonces::Migration),
             Box::new(m20261227_000006_import_totp_factors::Migration),
             Box::new(m20261227_000007_drop_user_invitations::Migration),
+            Box::new(m20261228_000001_drop_user_email_claims::Migration),
         ]
     }
 }

@@ -63,6 +63,7 @@ const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
 const REMOTE_REQUEST_NONCES_MIGRATION: &str = "m20261227_000005_remote_request_nonces";
 const IMPORT_TOTP_MIGRATION: &str = "m20261227_000006_import_totp_factors";
 const DROP_USER_INVITATIONS_MIGRATION: &str = "m20261227_000007_drop_user_invitations";
+const DROP_USER_EMAIL_CLAIMS_MIGRATION: &str = "m20261228_000001_drop_user_email_claims";
 
 #[expect(
     clippy::disallowed_methods,
@@ -3592,6 +3593,7 @@ async fn forge_import_migrations_are_one_way_and_drop_legacy_tables() {
         "users",
         "user_profiles",
         "user_invitations",
+        "user_email_claims",
         "auth_sessions",
     ] {
         assert!(
@@ -4525,6 +4527,21 @@ impl MigratorTrait for MigratorBeforeDropUserInvitations {
     }
 }
 
+/// The product migrations before the legacy `user_email_claims` table is dropped.
+struct MigratorBeforeDropUserEmailClaims;
+
+impl MigratorTrait for MigratorBeforeDropUserEmailClaims {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let mut migrations = CurrentMigrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|migration| migration.name() == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+            .expect("drop user_email_claims migration should be registered");
+        migrations.truncate(position);
+        migrations
+    }
+}
+
 /// Seeds the legacy account/auth rows the 20261227 adoption migrations import, reshape or clear.
 async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
@@ -4927,24 +4944,9 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
         1,
         "internal request nonce row should stay"
     );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM user_email_claims WHERE email = 'stale@legacy.example'"
-        )
-        .await,
-        0,
-        "stale email claim should be rebuilt away"
-    );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM user_email_claims WHERE kind = 'email' \
-             AND email IN ('alice@legacy.example', 'bob@legacy.example')"
-        )
-        .await,
-        2,
-        "claims should be rebuilt from the imported accounts"
+    assert!(
+        !sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table should be gone"
     );
     let imported_identity = db
         .query_one_raw(Statement::from_string(
@@ -4972,6 +4974,89 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     );
 }
 
+/// The legacy `user_email_claims` table is dropped after the adoption migrations; the adoption
+/// no longer rebuilds claims, and the drop leaves an upgraded database current and idempotent.
+#[tokio::test]
+async fn drop_user_email_claims_migration_drops_table_after_adoption_and_is_idempotent() {
+    let names = aster_drive_migration::current_migration_names();
+    let claims_position = names
+        .iter()
+        .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+        .expect("drop user_email_claims migration should be registered");
+    assert_eq!(
+        claims_position + 1,
+        names.len(),
+        "the email-claims drop must follow every adoption migration"
+    );
+
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("SQLite migration fixture should connect");
+    aster_forge_db_migration::run_product_migrations::<PreAccountAdoptionMigrator>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("legacy Drive schema should apply");
+    seed_legacy_account_adoption_fixture(&db).await;
+
+    aster_forge_db_migration::run_product_migrations::<MigratorBeforeDropUserEmailClaims>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("adoption migrations before the email-claims drop should apply");
+    assert!(
+        sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table stays until its own drop migration"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_email_claims WHERE email = 'stale@legacy.example'"
+        )
+        .await,
+        1,
+        "the adoption must not rebuild email claims before the drop"
+    );
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("the email-claims drop should apply");
+    assert!(
+        !sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table should be gone"
+    );
+    let history = aster_drive_migration::inspect_migration_history(&db)
+        .await
+        .expect("migrated history should inspect");
+    assert_eq!(
+        history.track,
+        aster_drive_migration::MigrationTrack::Current
+    );
+    assert!(history.pending_current.is_empty());
+    assert_eq!(history.applied, names);
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("re-running on an upgraded database should be a no-op");
+    assert!(!sqlite_table_exists(&db, "user_email_claims").await);
+}
+
 /// The legacy `user_invitations` table is dropped after the adoption migrations and the drop
 /// leaves an upgraded database current and idempotent.
 #[tokio::test]
@@ -4981,18 +5066,21 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
         .iter()
         .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
         .expect("drop user_invitations migration should be registered");
-    assert_eq!(
-        drop_position + 1,
-        names.len(),
-        "the legacy invitation drop must follow every adoption migration"
-    );
-    let discard_position = names
+    let claims_position = names
         .iter()
-        .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
-        .expect("legacy auth state cleanup should be registered");
+        .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+        .expect("drop user_email_claims migration should be registered");
     assert!(
-        drop_position > discard_position,
-        "the drop must run after the pending-invitation cleanup"
+        drop_position
+            > names
+                .iter()
+                .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
+                .expect("legacy auth state cleanup should be registered"),
+        "the invitation drop must run after the pending-invitation cleanup"
+    );
+    assert!(
+        claims_position > drop_position,
+        "the email-claims drop must follow the invitation drop"
     );
 
     let db = Database::connect("sqlite::memory:")

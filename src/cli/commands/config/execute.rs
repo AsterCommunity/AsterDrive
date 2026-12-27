@@ -19,6 +19,7 @@ use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::system::{
     ConfigSensitivity, ConfigSource, SystemConfigEntry, SystemConfigStore, SystemConfigStoreConfig,
+    SystemConfigStoreError,
 };
 use aster_forge_db::schema::{ForgeStore, SchemaPreflight};
 use aster_forge_db::transaction::{self, TransactionEffects, TransactionOutcome};
@@ -130,7 +131,10 @@ async fn execute_config_command_with_runtime(
                 .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))?;
             if existing.source == ConfigSource::System {
                 return Err(
-                    AsterError::auth_forbidden("cannot delete system configuration").into(),
+                    AsterError::from(SystemConfigStoreError::SystemKeyDeletionForbidden {
+                        key: key.clone(),
+                    })
+                    .into(),
                 );
             }
             let preview = ConfigCommandReport::preview_delete(key.clone());

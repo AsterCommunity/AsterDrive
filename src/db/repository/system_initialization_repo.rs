@@ -15,8 +15,7 @@ async fn acquire_system_config_lock<C: InTransaction>(
     if ensure_missing {
         store
             .ensure_system_value_if_missing_in(db, AUTH_ALLOW_USER_REGISTRATION_KEY, "true")
-            .await
-            .map_err(config_repo::map_public_store_error)?;
+            .await?;
     }
     // The locking read takes a row lock on PostgreSQL/MySQL and a write lock on SQLite until the
     // surrounding transaction completes.

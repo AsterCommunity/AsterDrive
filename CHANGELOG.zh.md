@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **策略组快照刷新顺序** — 读取用户策略组分配的旧数据库结果可能晚于更新的刷新或已提交分配落地，导致快照停留在旧策略组直到下次刷新。快照现在为每个用户的分配版本化：先读后发布的刷新在遇到更新的写入或全量重载时会重试，而不是覆盖新状态。（#799）
+
+- **邮箱所有权只跟随已确认地址** — 待确认的邮箱变更不再预留目标地址。规范化后的已确认账号邮箱上的唯一索引是所有权唯一裁决者：失败的注册返回通用的 `400 auth.identifier_exists`，失败的邮箱变更确认返回 `choose_another` 且不修改邮箱。发起变更时，无论地址空闲还是属于其他账号响应都相同（后者向地址所有者发送通知而不是链接）；登录、密码重置与邮箱验证只按已确认地址解析。迁移 `m20261228_000001_drop_user_email_claims` 删除不再使用的 `user_email_claims` 表，账号迁移同时删除旧的待确认邮箱唯一索引。（#809）
+
 - **WebDAV：修正 RFC 偏差、文件夹移动、原地重命名与无条件 PUT** — WebDAV 现在运行在 Forge 协议引擎上（LOCK/UNLOCK、PUT、MKCOL、配额判断与递归 COPY/MOVE/DELETE 由 Forge 执行，Drive 只实现存储端口）。超出配额返回 `507` 并带 `DAV:quota-not-exceeded`，其他存储上限是普通 `507`；对受保护属性的 PROPPATCH 返回 `403` 并带 `DAV:cannot-modify-protected-property`，同批其他属性返回 `424`；集合改为发送弱 ETag（`W/"dir-…"`），不再用可能碰撞的强秒级标签；条件 PUT 绑定后端版本标识。COPY 到已有文件改为原地更新（RFC 3253 §1.7），不再删除再重建，保留文件 id 与版本历史。文件夹 MOVE 保留文件夹行，因此基于它的文件夹分享、上传会话和 WebDAV 账号 root 继续可用（#854）。只改变大小写或 Unicode 形式的 MOVE 为原地重命名（同 id，`Overwrite: F` 也接受），COPY/MOVE 到同一路径返回 `403` 且不删除源（#856）。锁拒绝在 `DAV:lock-token-submitted` 中给出真实锁根，COPY/MOVE 先做授权再评估前置条件（#853）。LOCK 刷新在事务内复查过期，过期锁返回 `412`（#950）。无条件 PUT 在最终事务内解析目标：上传期间被编辑、删除或新出现的文件按起始时刻处理，父目录消失则返回 `409`（#861）。
 
 - **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）

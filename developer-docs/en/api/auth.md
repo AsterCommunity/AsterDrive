@@ -332,7 +332,9 @@ The `oidc` driver uses discovery, PKCE, nonce, and ID Token validation. The `gen
 
 ## Email address ownership
 
-An email address belongs to one account at a time. Registration, admin creation and invitation acceptance write `users.email`; an email change request writes `users.pending_email`. Both claim the address in `user_email_claims` inside the same transaction, and its unique index decides concurrent writers. When a registration and another account's email change race for one address, exactly one succeeds and the other gets the generic `400 auth.identifier_exists`. A new change request releases the previous pending address. Confirmation re-checks that the account still holds the pending claim on the address; if not, it also returns `auth.identifier_exists`, without consuming the token or changing the email.
+An email address belongs to one account only once its ownership is confirmed. The unique index on the normalized confirmed account email is the single arbiter: registration, admin creation, invitation acceptance, external-auth provisioning and email-change confirmation all write the confirmed address, so a concurrent conflict leaves exactly one owner (a losing registration answers the generic `400 auth.identifier_exists`). Addresses compare in one normalized form, so case and surrounding-whitespace variants collide.
+
+A pending email change does not reserve its target. Starting a change returns the same answer whether the address is free or belongs to another account; a free address receives the verification link, while another account's address receives a notice at that address instead of a link. The pending address never resolves login, password reset or email-code sign-in. When a confirmation finds the target already confirmed elsewhere, the account's email stays unchanged and the response is `choose_another`.
 
 ## Profile, preferences, avatars, and events
 

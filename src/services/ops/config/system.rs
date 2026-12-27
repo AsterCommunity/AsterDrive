@@ -13,7 +13,7 @@ use crate::services::ops::audit::{self, AuditContext};
 use aster_forge_api::{CursorPage, IdCursor, PageLimit};
 use aster_forge_config::system::{
     ConfigSource, ConfigValue, ConfigValueType, ConfigVisibility, PresentedSystemConfig,
-    SystemConfigEntry, SystemConfigStore, SystemConfigStoreError, config_value_audit_string,
+    SystemConfigEntry, SystemConfigStore, config_value_audit_string,
 };
 use aster_forge_db::transaction;
 use aster_forge_external_auth::provider::default_registry;
@@ -104,8 +104,7 @@ pub async fn list_paginated(
     let page = state
         .system_config()
         .list_page(limit, cursor.as_ref())
-        .await
-        .map_err(map_store_error)?;
+        .await?;
     let items = page
         .items
         .into_iter()
@@ -126,8 +125,7 @@ pub async fn get_by_key(state: &impl SharedRuntimeState, key: &str) -> Result<Sy
     state
         .system_config()
         .find(key)
-        .await
-        .map_err(map_store_error)?
+        .await?
         .map(apply_system_config_definition)
         .map(Into::into)
         .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))
@@ -260,8 +258,7 @@ pub async fn set_with_audit_and_visibility(
     let prior_visibility = state
         .system_config()
         .find(key)
-        .await
-        .map_err(map_store_error)?
+        .await?
         .map(|config| config.visibility);
     let changed =
         upsert_config_and_apply_dependents(state, key, value, visibility, updated_by).await?;
@@ -385,8 +382,7 @@ async fn upsert_config_and_apply_dependents(
         {
             let _locked = store
                 .lock_key_in(txn, auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
-                .await
-                .map_err(map_store_error)?;
+                .await?;
         }
         ensure_at_least_one_login_method(store, txn, key, &normalized_value).await?;
         let saved = config_repo::upsert_value_in(
@@ -484,8 +480,7 @@ async fn login_method_value(
     }
     Ok(store
         .find_in(txn, method_key)
-        .await
-        .map_err(map_store_error)?
+        .await?
         .and_then(|model| auth_runtime::parse_bool_str(&model.value))
         .unwrap_or(default))
 }
@@ -547,10 +542,6 @@ fn mail_config_change_disables_email_code_mfa(
 
 fn apply_system_config_definition(config: SystemConfigEntry) -> SystemConfigEntry {
     shared_system_config::apply_definition(config)
-}
-
-fn map_store_error(error: SystemConfigStoreError) -> AsterError {
-    config_repo::map_public_store_error(error)
 }
 
 pub(super) fn invalidate_dependent_public_config_caches(key: &str) {

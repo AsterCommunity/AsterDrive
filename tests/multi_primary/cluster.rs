@@ -2969,7 +2969,7 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
     let takeover = wait_for_new_runtime_owner(
         &forge,
         &mut primary_b,
-        &initial_lease.owner.owner_id,
+        initial_lease.owner.owner_id.as_str(),
         Duration::from_secs(50),
     )
     .await;
@@ -3129,7 +3129,7 @@ async fn graceful_primary_shutdown_releases_lease_for_standby() {
     let takeover = wait_for_new_runtime_owner(
         &forge,
         &mut primary_b,
-        &initial_lease.owner.owner_id,
+        initial_lease.owner.owner_id.as_str(),
         Duration::from_secs(20),
     )
     .await;
