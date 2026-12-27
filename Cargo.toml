@@ -418,6 +418,8 @@ aster_forge_cache = { workspace = true, features = ["test-support"] }
 aster_forge_tasks = { workspace = true, features = ["test-support"] }
 # `testing::MemoryMailSender` in runtime and integration test state.
 aster_forge_mail = { workspace = true, features = ["test-support"] }
+# `RuntimeLeaseSnapshot` and `RuntimeLeaseDbStore::find` read stored runtime leases in tests.
+aster_forge_runtime = { workspace = true, features = ["test-support"] }
 # `ManualClock` for the deterministic tunnel owner and clock tests.
 aster_forge_utils = { workspace = true, features = ["test-support"] }
 # `test_support::CapturedLogs` for the task diagnostic and mail outbox log assertions.
