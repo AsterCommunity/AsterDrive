@@ -21,6 +21,7 @@ pub(crate) async fn delete_in_scope(
         async |txn, effects| {
             let file = delete_in_scope_on(
                 txn,
+                state.account_store(),
                 scope,
                 id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
@@ -53,6 +54,7 @@ pub(crate) async fn delete_in_scope(
 /// 父集合成员移除与目标内容修改是两个独立约束，都在同一个 writer transaction 内验证。
 pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     id: i64,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
@@ -81,6 +83,7 @@ pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransac
     file_repo::soft_delete(db, id).await?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         db,
+        accounts,
         scope.actor_user_id(),
         source,
     )

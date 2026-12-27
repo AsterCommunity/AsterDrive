@@ -53,7 +53,7 @@ pub async fn update_profile(
     user_id: i64,
     display_name: Option<String>,
 ) -> Result<UserProfileInfo> {
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     let existing = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
     let gravatar_base_url = resolve_gravatar_base_url(state);
 
@@ -121,7 +121,7 @@ pub async fn update_wopi_user_info(
     user_id: i64,
     wopi_user_info: String,
 ) -> Result<()> {
-    user_repo::find_by_id(state.writer_db(), user_id).await?;
+    user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     let existing = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
     let now = Utc::now();
 

@@ -18,6 +18,7 @@ pub(crate) enum NewFileNameMode {
 
 pub(crate) struct CreateFileFromBlobParams<'a, 'db, C: ConnectionTrait> {
     pub creation: &'a AuthorizedFileCreation<'db, C>,
+    pub accounts: &'a aster_forge_auth::accounts::AccountStore,
     pub activity_source: crate::services::workspace::activity::ActivitySource,
     pub creation_action: aster_drive_model::types::AuditAction,
     pub filename: &'a str,
@@ -33,6 +34,7 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
 ) -> Result<file::Model> {
     let CreateFileFromBlobParams {
         creation,
+        accounts,
         activity_source,
         creation_action,
         filename,
@@ -50,7 +52,7 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
     let normalized_filename = aster_forge_validation::filename::normalize_validate_name(filename)?;
     let created_by_username = match actor_username {
         Some(username) => username.to_string(),
-        None => load_scope_actor_username(db, scope).await?,
+        None => load_scope_actor_username(db, accounts, scope).await?,
     };
 
     let (mut final_name, team_id) = match scope {

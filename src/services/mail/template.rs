@@ -794,6 +794,11 @@ fn deserialize_payload<T: DeserializeOwned>(
 }
 
 fn verification_link(runtime_config: &RuntimeConfig, token: &str) -> String {
+    // New rows store Forge's complete link URL (its page plus the token fragment); legacy rows
+    // store the bare token and keep the old confirmation route.
+    if token.starts_with("http://") || token.starts_with("https://") {
+        return token.to_string();
+    }
     site_url::public_app_url_or_path(
         runtime_config,
         &format!(
@@ -804,6 +809,9 @@ fn verification_link(runtime_config: &RuntimeConfig, token: &str) -> String {
 }
 
 fn password_reset_link(runtime_config: &RuntimeConfig, token: &str) -> String {
+    if token.starts_with("http://") || token.starts_with("https://") {
+        return token.to_string();
+    }
     site_url::public_app_url_or_path(
         runtime_config,
         &format!("/reset-password?token={}", urlencoding::encode(token)),

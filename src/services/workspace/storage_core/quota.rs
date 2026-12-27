@@ -20,7 +20,7 @@ pub(crate) async fn lock_storage_usage_for_resource_scope<C: InTransaction>(
 ) -> Result<()> {
     match scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            user_repo::lock_by_id(db, user_id).await?;
+            user_repo::lock_profile_by_id(db, user_id).await?;
         }
         WorkspaceResourceScope::Team { team_id } => {
             team_repo::lock_by_id(db, team_id).await?;

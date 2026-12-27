@@ -472,7 +472,7 @@ async fn create_empty_transactional(
                 policy.id,
             )?;
             let blob = transaction_prepared.persist_blob_on(txn).await?;
-            let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::SubmittedLockCredentials::none()).await?;
+            let file = transaction_prepared.create_file_on(txn, state.account_store(), &blob, &crate::services::files::lock::SubmittedLockCredentials::none()).await?;
             if let Some(claim) = idempotency_claim {
                 file_create_idempotency_repo::complete(txn, claim, file.id).await?;
             }
@@ -719,6 +719,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     let mut updated = active.update(txn).await.map_err(AsterError::from)?;
                     let activity = crate::services::workspace::activity::ActivityContext::actor(
                         txn,
+                        state.account_store(),
                         scope.actor_user_id(),
                         activity_source,
                     )
@@ -736,7 +737,9 @@ pub(crate) async fn store_preuploaded_nondedup(
                         Some(username) => username,
                         None => {
                             crate::services::workspace::storage::load_scope_actor_username(
-                                txn, scope,
+                                txn,
+                                state.account_store(),
+                                scope,
                             )
                             .await?
                         }
@@ -771,6 +774,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                         .await?;
                     let created = create_file_from_blob(CreateFileFromBlobParams {
                         creation: &creation,
+                        accounts: state.account_store(),
                         activity_source,
                         creation_action: aster_drive_model::types::AuditAction::FileUpload,
                         filename: &filename,

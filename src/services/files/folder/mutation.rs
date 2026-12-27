@@ -212,7 +212,7 @@ pub(crate) async fn create_in_scope(
     }
 
     let name = aster_forge_validation::filename::normalize_validate_name(name)?;
-    let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
+    let created_by_username = load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
     if let Some(parent_id) = parent_id {
         let parent = folder_repo::find_by_id(state.writer_db(), parent_id).await?;
         ensure_folder_model_in_scope(&parent, scope)?;
@@ -343,6 +343,7 @@ pub(crate) async fn delete_in_scope(
             delete_tree_on(
                 txn,
                 effects,
+                state.account_store(),
                 scope,
                 folder_id,
                 traversal_limits,
@@ -426,6 +427,7 @@ pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::In
 
 pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     locked: LockedFolderTreeDeletion,
     now: chrono::DateTime<Utc>,
     source: crate::services::workspace::activity::ActivitySource,
@@ -434,6 +436,7 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
     let folder_count = locked.folder_ids.len();
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         db,
+        accounts,
         locked.actor_user_id,
         source,
     )
@@ -471,6 +474,7 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
 pub(crate) async fn delete_tree_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     folder_id: i64,
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
@@ -489,7 +493,7 @@ where
         access_constraints,
     )
     .await?;
-    let deletion = apply_locked_tree_deletion_on(txn, locked, Utc::now(), source).await?;
+    let deletion = apply_locked_tree_deletion_on(txn, accounts, locked, Utc::now(), source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderTrashed,
         scope,
@@ -613,7 +617,18 @@ pub(crate) async fn update_in_scope(
         db,
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            update_in_scope_on(txn, effects, scope, id, name, parent_id, policy_id, source).await
+            update_in_scope_on(
+                txn,
+                effects,
+                state.account_store(),
+                scope,
+                id,
+                name,
+                parent_id,
+                policy_id,
+                source,
+            )
+            .await
         },
     )
     .await?;
@@ -638,6 +653,7 @@ pub(crate) async fn update_in_scope(
 pub(crate) async fn update_in_scope_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     id: i64,
     name: Option<String>,
@@ -650,7 +666,7 @@ where
 {
     let renames_or_moves = name.is_some() || parent_id.is_present();
     let (updated, previous_parent_id) =
-        update_folder_row_on(txn, scope, id, name, parent_id, policy_id, source).await?;
+        update_folder_row_on(txn, accounts, scope, id, name, parent_id, policy_id, source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderUpdated,
         scope,
@@ -668,6 +684,7 @@ where
 
 async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     id: i64,
     name: Option<String>,
@@ -779,6 +796,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
         .map_err(|err| folder_repo::map_name_db_err(err, &final_name))?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         txn,
+        accounts,
         scope.actor_user_id(),
         source,
     )
@@ -841,6 +859,7 @@ pub(crate) async fn set_icon_in_scope(
                 let _ = audit_context; // Request metadata stays in the security audit boundary.
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
                 )

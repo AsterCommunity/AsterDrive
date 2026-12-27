@@ -5,19 +5,20 @@ use actix_web::{
     dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready},
     web,
 };
+use aster_forge_auth::browser::BrowserAuth;
+use aster_forge_middleware::browser::BrowserHeaders;
 use futures::future::{LocalBoxFuture, Ready, ok};
 use std::rc::Rc;
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::request_auth::{access_cookie_token, bearer_token};
-use crate::config::site_url;
 use crate::errors::{AsterError, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
-use crate::services::auth::local;
-use crate::api::middleware::csrf::{self, RequestSourceMode};
+use crate::services::auth::local::{self, AuthCredential};
 
-/// JWT 认证中间件
-/// 优先从 cookie 取 token，fallback 到 Authorization: Bearer header
+/// Forge browser-session authentication middleware: resolves the live session through
+/// `BrowserSessions::authenticate` (cookie first, then `Authorization: Bearer`, with Forge's
+/// source and CSRF checks on cookie requests) and injects the route-facing claims, snapshot and
+/// transport kind.
 pub struct JwtAuth;
 
 impl<S, B> Transform<S, ServiceRequest> for JwtAuth
@@ -38,8 +39,7 @@ where
     }
 }
 
-/// The [`JwtAuth`] transform's actual service; validates the extracted token
-/// per request and injects the resulting claims and auth snapshot.
+/// The [`JwtAuth`] transform's actual service.
 pub struct JwtAuthMiddleware<S> {
     service: Rc<S>,
 }
@@ -72,41 +72,36 @@ where
             let state = req
                 .app_data::<web::Data<PrimaryAppState>>()
                 .ok_or_else(|| AsterError::internal_error("PrimaryAppState not found"))?;
-
-            // 1. Cookie 优先
-            // 2. Authorization: Bearer fallback
-            let cookie_token = access_cookie_token(req.request());
-            if cookie_token.is_some() && csrf::is_unsafe_method(req.method()) {
-                csrf::ensure_service_request_source_allowed(
-                    &req,
-                    &site_url::public_site_urls(state.get_ref().runtime_config()),
-                    RequestSourceMode::OptionalWhenPresent,
+            let headers = BrowserHeaders::from_actix(req.request())
+                .map_err(|_| AsterError::internal_error("the request has no resolved origin"))?;
+            let browser = state.account_kernel().browser(state.runtime_config());
+            let (live, credential) = match browser
+                .authenticate(&headers.request())
+                .await
+                .map_err(AsterError::from)?
+            {
+                BrowserAuth::Cookie(live) => (live, AuthCredential::Cookie),
+                BrowserAuth::Bearer(live) => (live, AuthCredential::Bearer),
+                BrowserAuth::Anonymous => {
+                    return Err(AsterError::auth_token_missing("missing token").into());
+                }
+                BrowserAuth::Refused(refusal) => {
+                    return Err(local::refusal_error(refusal).into());
+                }
+            };
+            let (claims, snapshot) = local::authenticate_live(state.get_ref(), &live).await?;
+            if claims.password_change && !password_change_session_allowed(&req) {
+                return Err(auth_forbidden_with_code(
+                    ApiErrorCode::AuthPasswordChangeRequired,
+                    "password change required",
                 )
-                .map_err(AsterError::from)?;
-                csrf::ensure_service_double_submit_token(&req).map_err(AsterError::from)?;
+                .into());
             }
-
-            let token = cookie_token.or_else(|| bearer_token(req.request()));
-
-            match token {
-                None => Err(AsterError::auth_token_missing("missing token").into()),
-                Some(t) => match local::authenticate_access_token(state.get_ref(), &t).await {
-                    Ok((claims, snapshot)) => {
-                        if claims.password_change && !password_change_session_allowed(&req) {
-                            return Err(auth_forbidden_with_code(
-                                ApiErrorCode::AuthPasswordChangeRequired,
-                                "password change required",
-                            )
-                            .into());
-                        }
-                        tracing::Span::current().record("user_id", claims.user_id);
-                        req.extensions_mut().insert(claims);
-                        req.extensions_mut().insert(snapshot);
-                        svc.call(req).await
-                    }
-                    Err(err) => Err(err.into()),
-                },
-            }
+            tracing::Span::current().record("user_id", claims.user_id);
+            req.extensions_mut().insert(claims);
+            req.extensions_mut().insert(snapshot);
+            req.extensions_mut().insert(credential);
+            svc.call(req).await
         })
     }
 }

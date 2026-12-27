@@ -25,20 +25,24 @@ const DB_DEPS_CONSUMING: &[&str] = &[
     TASK_CONSUMERS_COMPONENT,
     TASK_SCHEDULER_COMPONENT,
     aster_forge_mail::MAIL_OUTBOX_COMPONENT,
+    super::components::ACCOUNT_FLOWS_COMPONENT,
     aster_forge_audit::AUDIT_COMPONENT,
 ];
 const DB_DEPS_API: &[&str] = &[
     aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    super::components::ACCOUNT_FLOWS_COMPONENT,
     aster_forge_audit::AUDIT_COMPONENT,
 ];
 const DB_DEPS_FOLLOWER: &[&str] = &[
     aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    super::components::ACCOUNT_FLOWS_COMPONENT,
     aster_forge_audit::AUDIT_COMPONENT,
 ];
 
 /// Assembles and runs the primary Forge runtime.
 pub async fn run_primary(
     state: crate::runtime::PrimaryAppState,
+    flow_worker: crate::services::auth::kernel::FlowWorker,
     role: ServeRole,
 ) -> io::Result<()> {
     let host = state.config.server.host.clone();
@@ -129,6 +133,7 @@ pub async fn run_primary(
     } else {
         runtime
     };
+    let runtime = runtime.component(super::components::flow_worker_component(flow_worker));
     let db_dependencies = if role.consumes_tasks() {
         DB_DEPS_CONSUMING
     } else {
@@ -156,7 +161,10 @@ pub async fn run_primary(
 pub async fn run_follower(
     prepared: crate::runtime::startup::PreparedFollowerRuntime,
 ) -> io::Result<()> {
-    let state = prepared.state;
+    let crate::runtime::startup::PreparedFollowerRuntime {
+        state,
+        flow_worker,
+    } = prepared;
     let host = state.config.server.host.clone();
     let port = state.config.server.port;
     let workers = http_worker_count(state.config.server.workers, true);
@@ -183,6 +191,7 @@ pub async fn run_follower(
                 move |stop| super::tasks::spawn_follower_background_tasks(follower_state, stop),
             ),
         )
+        .component(super::components::flow_worker_component(flow_worker))
         .component(aster_forge_audit::AuditComponent::new(
             audit_state.audit_writer.clone(),
             &[],

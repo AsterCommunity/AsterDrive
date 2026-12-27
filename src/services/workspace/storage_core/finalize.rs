@@ -21,6 +21,7 @@ use crate::services::workspace::scope::{
 
 pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransaction>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     session: &upload_session::Model,
     blob: &file_blob::Model,
     now: chrono::DateTime<Utc>,
@@ -48,6 +49,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransa
         .await?;
     let created = create_file_from_blob(CreateFileFromBlobParams {
         creation: &creation,
+        accounts,
         activity_source: crate::services::workspace::activity::ActivitySource::Rest,
         creation_action: aster_drive_model::types::AuditAction::FileUpload,
         filename: &session.filename,
@@ -154,6 +156,7 @@ async fn finalize_upload_session_file_impl(
                         .await?;
                 let created = finalize_upload_session_blob_with_actor_username(
                     txn,
+                    state.account_store(),
                     session,
                     &blob.model,
                     now,

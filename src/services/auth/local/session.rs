@@ -1,200 +1,703 @@
-//! 认证服务子模块：`session`。
+//! Browser sessions on Forge's `Sessions`/`BrowserSessions`: authentication, refresh, sign-out,
+//! the device list and revocations. Drive's per-session extras (client address, user agent, last
+//! activity) live in `auth_session_extras`, keyed by Forge's `sid` with `ON DELETE CASCADE`.
 
-use aster_forge_db::transaction;
+use std::num::NonZeroU32;
+
+use actix_web::HttpRequest;
+use aster_forge_auth::AuthConnection;
+use aster_forge_auth::browser::{BrowserAuth, BrowserRefresh, SignOut};
+use aster_forge_auth::cookies::CookieIntent;
+use aster_forge_auth::accounts::AccountLock;
+use aster_forge_auth::sessions::{
+    IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation, SessionCredential, SessionLock,
+    SessionProof,
+};
+use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
+use aster_forge_auth::{AccountId, SessionId};
+use aster_forge_db::clock::WaitBound;
+use aster_forge_db::transaction::with_transaction;
+use sea_orm::IntoActiveModel;
+use aster_forge_middleware::browser::BrowserHeaders;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
+use super::context::{browser, refusal_error};
+use super::{AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account, user_audit_info_from_account};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{auth_session_repo, user_repo};
-use crate::errors::{AsterError, MapAsterErr, Result, auth_forbidden_with_code};
+use crate::db::repository::{account_profile_repo, admin_content_access_repo, auth_session_extra_repo};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
+use crate::services::auth::kernel::token_lifetimes;
+use crate::services::ops::audit::{self, AuditContext};
+use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
-use super::{AuthSessionInfo, AuthSnapshot, UserAuditInfo, user_audit_info};
+/// Which kind of session delivery a freshly issued session takes.
+pub enum SessionDelivery {
+    /// Browser cookies, from the request's checked source.
+    Browser(aster_forge_auth::browser::SourceChecked),
+    /// Tokens in the response body for a Bearer client.
+    Bearer,
+}
 
-/// Loads current account authorization from the writer. Use this for security decisions,
-/// including JWT generations, WOPI session validity and administrator permissions. Unlike the
-/// retired authorization cache, this read cannot authorize from an old cache fill or from the
-/// reader, which may lag behind the latest commit by contract.
-///
-/// # Errors
-/// Returns the product missing-account or database error without substituting cached state.
-pub async fn get_current_auth_snapshot(
-    state: &impl SharedRuntimeState,
+/// A completed sign-in or refresh whose session was issued by Forge.
+#[derive(Debug)]
+pub struct PanelSession {
+    cookies: Vec<CookieIntent>,
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: u64,
+    account_id: i64,
+    username: String,
+    restriction: Restriction,
+    session_id: String,
+}
+
+impl PanelSession {
+    /// Wraps an issued session into the delivery the request asked for.
+    pub(crate) fn issue<S: SharedRuntimeState>(
+        state: &S,
+        delivery: SessionDelivery,
+        issued: IssuedSession,
+        lifetimes: TokenLifetimes,
+    ) -> Result<Self> {
+        let session_id = issued.session().as_str().to_owned();
+        let account_id = issued.account().get();
+        let username = issued.username().to_owned();
+        let restriction = issued.restriction();
+        match delivery {
+            SessionDelivery::Browser(checked) => {
+                let answered = browser(state).issue(checked, issued)?;
+                Ok(Self {
+                    cookies: answered.cookies,
+                    access_token: None,
+                    refresh_token: None,
+                    expires_in: lifetimes.access.as_secs(),
+                    account_id: answered.answer.account().get(),
+                    username: answered.answer.username().to_owned(),
+                    restriction: answered.answer.restriction(),
+                    session_id: answered.answer.session().as_str().to_owned(),
+                })
+            }
+            SessionDelivery::Bearer => {
+                let tokens = issued.into_tokens();
+                Ok(Self {
+                    cookies: Vec::new(),
+                    access_token: Some(tokens.access_token),
+                    refresh_token: Some(tokens.refresh_token),
+                    expires_in: lifetimes.access.as_secs(),
+                    account_id,
+                    username,
+                    restriction,
+                    session_id,
+                })
+            }
+        }
+    }
+
+    /// A rotated browser session's answer (cookies from `BrowserSessions::refresh`).
+    pub(crate) fn rotated(
+        session: aster_forge_auth::browser::BrowserSession,
+        cookies: Vec<CookieIntent>,
+        lifetimes: TokenLifetimes,
+        extra_cookies: Vec<CookieIntent>,
+    ) -> Self {
+        let mut all = cookies;
+        all.extend(extra_cookies);
+        Self {
+            cookies: all,
+            access_token: None,
+            refresh_token: None,
+            expires_in: lifetimes.access.as_secs(),
+            account_id: session.account().get(),
+            username: session.username().to_owned(),
+            restriction: session.restriction(),
+            session_id: session.session().as_str().to_owned(),
+        }
+    }
+
+    /// Appends clearing cookies (a consumed pending sign-in, say) to the session's answer.
+    pub(crate) fn push_cookies(&mut self, extra: Vec<CookieIntent>) {
+        self.cookies.extend(extra);
+    }
+
+    /// The cookies to set on the response.
+    #[must_use]
+    pub fn cookies(&self) -> &[CookieIntent] {
+        &self.cookies
+    }
+
+    /// The access token for a Bearer client, if any.
+    #[must_use]
+    pub fn access_token(&self) -> Option<&str> {
+        self.access_token.as_deref()
+    }
+
+    /// The refresh token for a Bearer client, if any.
+    #[must_use]
+    pub fn refresh_token(&self) -> Option<&str> {
+        self.refresh_token.as_deref()
+    }
+
+    /// Access token lifetime in seconds.
+    #[must_use]
+    pub const fn expires_in(&self) -> u64 {
+        self.expires_in
+    }
+
+    /// Account id of the session.
+    #[must_use]
+    pub const fn account_id(&self) -> i64 {
+        self.account_id
+    }
+
+    /// Account username at issuance.
+    #[must_use]
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    /// Session restriction.
+    #[must_use]
+    pub const fn restriction(&self) -> Restriction {
+        self.restriction
+    }
+
+    /// The issued session id.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// Whether the client must change its password before further use.
+    #[must_use]
+    pub const fn password_change_required(&self) -> bool {
+        matches!(self.restriction, Restriction::MustChangePassword)
+    }
+
+    /// Whether the session must finish the access review before further use.
+    #[must_use]
+    pub const fn access_review_required(&self) -> bool {
+        matches!(self.restriction, Restriction::ReviewAccess)
+    }
+}
+
+/// What a browser refresh did.
+pub enum PanelRefresh {
+    /// The session's new pair in the answer's cookies.
+    Rotated(PanelSession),
+    /// Refused: clear the cookies and answer 401.
+    Refused {
+        /// Cookies that clear the browser's session.
+        cleared: Vec<CookieIntent>,
+        /// Why Forge refused; mapped to the response error by the route.
+        reason: RefreshRefusal,
+    },
+}
+
+/// What a browser sign-out did.
+pub struct PanelSignOut {
+    /// Whether a live session was revoked.
+    pub revoked: bool,
+    /// Cookies that clear the browser's session.
+    pub cookies: Vec<CookieIntent>,
+}
+
+fn map_account_store_error(error: aster_forge_auth::accounts::AccountStoreError) -> AsterError {
+    AsterError::from(error)
+}
+
+/// Loads the account and product profile for `account` into Drive's full info projection.
+pub async fn auth_user_info<S: SharedRuntimeState>(
+    state: &S,
+    account: &aster_forge_auth::accounts::Account,
+) -> Result<super::AuthUserInfo> {
+    let profile = account_profile_repo::find_by_id(state.writer_db(), account.id().get()).await?;
+    Ok(auth_user_info_for_account(account, profile.as_ref()))
+}
+
+fn snapshot_of(
+    account: &aster_forge_auth::accounts::Account,
+    profile: Option<&aster_drive_model::entities::account_profile::Model>,
+) -> AuthSnapshot {
+    AuthSnapshot {
+        status: match account.status() {
+            aster_forge_auth::accounts::AccountStatus::Active => UserStatus::Active,
+            aster_forge_auth::accounts::AccountStatus::Disabled => UserStatus::Disabled,
+        },
+        role: profile.map_or(UserRole::User, |profile| profile.role),
+        session_version: i64::try_from(account.session_version().value()).unwrap_or(i64::MAX),
+        must_change_password: account.must_change_password(),
+    }
+}
+
+/// Reads the current authorization projection from the writer for security decisions.
+pub async fn get_current_auth_snapshot<S: SharedRuntimeState>(
+    state: &S,
     user_id: i64,
 ) -> Result<AuthSnapshot> {
-    let fields = user_repo::find_authorization_fields(state.writer_db(), user_id).await?;
-    Ok(AuthSnapshot {
-        status: fields.status,
-        role: fields.role,
-        session_version: fields.session_version,
-        must_change_password: fields.must_change_password,
+    let account = state
+        .account_kernel()
+        .accounts()
+        .find_in(state.writer_db(), AccountId::new(user_id))
+        .await
+        .map_err(map_account_store_error)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))?;
+    let profile = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
+    Ok(snapshot_of(&account, profile.as_ref()))
+}
+
+fn claims_from_live(
+    live: &LiveRequest,
+    now: i64,
+    exp: i64,
+    iat: i64,
+    jti: Option<String>,
+) -> Claims {
+    let account = live.account();
+    Claims {
+        sid: live.session().as_str().to_owned(),
+        sub: account.public_id().to_string(),
+        user_id: account.id().get(),
+        session_version: i64::try_from(account.session_version().value()).unwrap_or(i64::MAX),
+        password_change: live.restriction() != Restriction::None,
+        jti,
+        token_type: TokenType::Access,
+        exp: usize::try_from(exp.max(now)).unwrap_or(usize::MAX),
+        iat: usize::try_from(iat.max(0)).unwrap_or(0),
+    }
+}
+
+async fn snapshot_for_live<S: SharedRuntimeState>(
+    state: &S,
+    live: &LiveRequest,
+) -> Result<AuthSnapshot> {
+    let account = live.account();
+    let profile = account_profile_repo::find_by_id(state.writer_db(), account.id().get()).await?;
+    Ok(snapshot_of(account, profile.as_ref()))
+}
+
+/// Builds Drive's route-facing claims and snapshot from Forge's live session for the middleware.
+pub async fn authenticate_live<S: SharedRuntimeState>(
+    state: &S,
+    live: &LiveRequest,
+) -> Result<(Claims, AuthSnapshot)> {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::NoLock)
+        .map_err(|error| AsterError::internal_error(error.to_string()))?
+        .timestamp();
+    let policy = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
+        state.runtime_config(),
+    );
+    let exp = now.saturating_add(i64::try_from(policy.access_token_ttl_secs).unwrap_or(i64::MAX));
+    let claims = claims_from_live(live, now, exp, now, None);
+    let snapshot = snapshot_for_live(state, live).await?;
+    Ok((claims, snapshot))
+}
+
+/// Authenticates an access token directly against Forge's session store.
+pub async fn authenticate_access_token<S: SharedRuntimeState>(
+    state: &S,
+    token: &str,
+) -> Result<(Claims, AuthSnapshot)> {
+    let kernel = state.account_kernel();
+    let live = kernel
+        .sessions()
+        .live(token)
+        .await
+        .map_err(map_account_store_error)?
+        .ok_or_else(|| AsterError::auth_token_invalid("session unavailable"))?;
+    let token_claims = kernel
+        .access_token_claims(token)
+        .ok_or_else(|| AsterError::auth_token_invalid("invalid token"))?;
+    let claims = claims_from_live(
+        &live,
+        token_claims.iat,
+        token_claims.exp,
+        token_claims.iat,
+        token_claims.jti.as_ref().map(|jti| jti.as_str().to_owned()),
+    );
+    let snapshot = snapshot_for_live(state, &live).await?;
+    Ok((claims, snapshot))
+}
+
+/// Resolves the request's live session through Forge's browser transport.
+///
+/// # Errors
+///
+/// A refused cookie request's CSRF/source error, or `auth_token_invalid` without a live session.
+pub async fn current_live<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+) -> Result<LiveRequest> {
+    let headers = BrowserHeaders::from_actix(req)
+        .map_err(|_| AsterError::internal_error("the request has no resolved origin"))?;
+    match browser(state)
+        .authenticate(&headers.request())
+        .await
+        .map_err(map_account_store_error)?
+    {
+        BrowserAuth::Cookie(live) | BrowserAuth::Bearer(live) => Ok(live),
+        BrowserAuth::Anonymous => Err(AsterError::auth_token_invalid("no live session")),
+        BrowserAuth::Refused(refusal) => Err(refusal_error(refusal)),
+    }
+}
+
+/// Lists live browser sessions, newest first, enriched with Drive's extras.
+pub async fn list_auth_sessions<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+    current_session_id: Option<&str>,
+) -> Result<Vec<AuthSessionInfo>> {
+    let sessions = state
+        .account_kernel()
+        .sessions()
+        .list_in(state.writer_db(), AccountId::new(user_id))
+        .await
+        .map_err(map_account_store_error)?
+        .into_iter()
+        .filter(|session| session.credential == SessionCredential::Browser)
+        .collect::<Vec<_>>();
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|session| session.session.as_str().to_owned())
+        .collect();
+    let mut extras = auth_session_extra_repo::find_by_session_ids(state.writer_db(), &ids).await?;
+    Ok(sessions
+        .into_iter()
+        .map(|session| {
+            let id = session.session.as_str().to_owned();
+            let extra = extras.remove(&id);
+            AuthSessionInfo {
+                is_current: current_session_id.is_some_and(|current| current == id),
+                ip_address: extra.as_ref().and_then(|extra| extra.ip_address.clone()),
+                user_agent: extra.as_ref().and_then(|extra| extra.user_agent.clone()),
+                last_seen_at: extra
+                    .as_ref()
+                    .map_or(session.signed_in_at, |extra| extra.last_seen_at),
+                created_at: session.created_at,
+                expires_at: session.refresh_expires_at,
+                id,
+            }
+        })
+        .collect())
+}
+
+fn not_found_session(session_id: &str) -> AsterError {
+    AsterError::record_not_found(format!("auth session '{session_id}'"))
+}
+
+/// Revokes one session of `user_id` under the account's lock. Returns whether it was the
+/// caller's current session.
+pub async fn revoke_auth_session<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+    session_id: &str,
+    current_session_id: Option<&str>,
+) -> Result<bool> {
+    let target = SessionId::new(session_id).map_err(|_| not_found_session(session_id))?;
+    let kernel = state.account_kernel();
+    let revocation = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<Revocation> {
+            let AccountLock::Held(held) = kernel
+                .accounts()
+                .lock(auth, AccountId::new(user_id))
+                .await
+                .map_err(map_account_store_error)?
+            else {
+                return Err(not_found_session(session_id));
+            };
+            kernel
+                .sessions()
+                .revoke_in(&held, &target)
+                .await
+                .map_err(map_account_store_error)
+        },
+    )
+    .await?;
+    if revocation == Revocation::NotLive {
+        return Err(not_found_session(session_id));
+    }
+    Ok(current_session_id.is_some_and(|current| current == session_id))
+}
+
+/// Revokes every other browser session of the signed-in request, under its session proof.
+pub async fn revoke_other_sessions_for_request<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+) -> Result<u64> {
+    let live = current_live(state, req).await?;
+    let proof = SessionProof::new(&live).map_err(|_| {
+        auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordChangeRequired,
+            "a restricted session cannot revoke other sessions",
+        )
+    })?;
+    let kernel = state.account_kernel();
+    with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<u64> {
+            let SessionLock::Held(held) = kernel
+                .accounts()
+                .lock_session(auth, &proof, Recency::Any)
+                .await
+                .map_err(map_account_store_error)?
+            else {
+                return Err(AsterError::auth_token_invalid("the session ended"));
+            };
+            kernel
+                .sessions()
+                .revoke_others_in(&held)
+                .await
+                .map_err(map_account_store_error)
+        },
+    )
+    .await
+}
+
+/// Revokes one session of the signed-in request and reports whether it was the current one.
+pub async fn revoke_session_for_request<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+    session_id: &str,
+) -> Result<bool> {
+    let live = current_live(state, req).await?;
+    let proof = SessionProof::new(&live).map_err(|_| {
+        auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordChangeRequired,
+            "a restricted session cannot revoke sessions",
+        )
+    })?;
+    let target = SessionId::new(session_id).map_err(|_| not_found_session(session_id))?;
+    let kernel = state.account_kernel();
+    let revocation = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<Revocation> {
+            let SessionLock::Held(held) = kernel
+                .accounts()
+                .lock_session(auth, &proof, Recency::Any)
+                .await
+                .map_err(map_account_store_error)?
+            else {
+                return Err(AsterError::auth_token_invalid("the session ended"));
+            };
+            kernel
+                .sessions()
+                .revoke_in(held.held(), &target)
+                .await
+                .map_err(map_account_store_error)
+        },
+    )
+    .await?;
+    if revocation == Revocation::NotLive {
+        return Err(not_found_session(session_id));
+    }
+    Ok(session_id == live.session().as_str())
+}
+
+/// Revokes every other session of `user_id` given the current session id (service/test helper).
+pub async fn revoke_other_auth_sessions<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+    current_session_id: &str,
+) -> Result<u64> {
+    let kernel = state.account_kernel();
+    let target = AccountId::new(user_id);
+    let removed = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<u64> {
+            let AccountLock::Held(held) = kernel
+                .accounts()
+                .lock(auth, target)
+                .await
+                .map_err(map_account_store_error)?
+            else {
+                return Err(AsterError::auth_token_invalid("missing current session"));
+            };
+            // Revoke every live browser session except this one by revoking each live row other
+            // than the current id; `revoke_others_in` needs a HeldSession, which service-level
+            // callers without a request cannot make. The route path uses
+            // `revoke_other_sessions_for_request` and `revoke_others_in`.
+            let sessions = kernel
+                .sessions()
+                .list_in(&held.auth().transaction(), target)
+                .await
+                .map_err(map_account_store_error)?;
+            let mut removed = 0_u64;
+            for session in sessions {
+                if session.credential != SessionCredential::Browser
+                    || session.session.as_str() == current_session_id
+                {
+                    continue;
+                }
+                if kernel
+                    .sessions()
+                    .revoke_in(&held, &session.session)
+                    .await
+                    .map_err(map_account_store_error)?
+                    == Revocation::Revoked
+                {
+                    removed = removed.saturating_add(1);
+                }
+            }
+            Ok(removed)
+        },
+    )
+    .await?;
+    Ok(removed)
+}
+
+/// Deletes ended sessions and expired flows through Forge's cleanup; also cleans expired admin
+/// content-access grants.
+pub async fn cleanup_expired_auth_sessions<S: SharedRuntimeState>(state: &S) -> Result<u64> {
+    let limit = NonZeroU32::new(1000)
+        .ok_or_else(|| AsterError::internal_error("session cleanup limit must be positive"))?;
+    let sessions = state
+        .account_kernel()
+        .sessions()
+        .delete_expired(limit)
+        .await
+        .map_err(map_account_store_error)?;
+    let accesses = admin_content_access_repo::delete_expired(state.writer_db()).await?;
+    Ok(sessions.saturating_add(accesses))
+}
+
+/// Bumps the account's session version and ends every live session ("sign out everywhere").
+pub async fn revoke_user_sessions<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+) -> Result<UserAuditInfo> {
+    let kernel = state.account_kernel();
+    let account = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<aster_forge_auth::accounts::Account> {
+            let AccountLock::Held(mut held) = kernel
+                .accounts()
+                .lock(auth, AccountId::new(user_id))
+                .await
+                .map_err(map_account_store_error)?
+            else {
+                return Err(AsterError::record_not_found(format!("user #{user_id}")));
+            };
+            kernel
+                .accounts()
+                .bump_session_version(&mut held)
+                .await
+                .map_err(map_account_store_error)?;
+            Ok(held.account().clone())
+        },
+    )
+    .await?;
+    if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
+        profile.updated_at = Utc::now();
+        account_profile_repo::update(state.writer_db(), profile.into_active_model()).await?;
+    }
+    Ok(user_audit_info_from_account(&account))
+}
+
+/// Rotates the browser session of `req`'s refresh cookie through Forge's browser transport.
+pub async fn refresh_browser<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+) -> Result<PanelRefresh> {
+    let lifetimes = token_lifetimes(state.runtime_config())?;
+    let headers = BrowserHeaders::from_actix(req)
+        .map_err(|_| AsterError::internal_error("the request has no resolved origin"))?;
+    let answered = browser(state)
+        .refresh(&headers.request(), lifetimes)
+        .await
+        .map_err(map_account_store_error)?;
+    match answered.answer {
+        BrowserRefresh::Rotated(session) => {
+            let session_id = session.session().as_str().to_owned();
+            let client = super::context::RequestClient::of(req)?;
+            let now = state
+                .clock()
+                .now_unlocked(WaitBound::NoLock)
+                .map_err(|error| AsterError::internal_error(error.to_string()))?;
+            auth_session_extra_repo::upsert(
+                state.writer_db(),
+                &session_id,
+                Some(&client.ip_text()),
+                client.user_agent.as_deref(),
+                now,
+            )
+            .await?;
+            Ok(PanelRefresh::Rotated(PanelSession::rotated(
+                session,
+                answered.cookies,
+                lifetimes,
+                Vec::new(),
+            )))
+        }
+        BrowserRefresh::Refused(reason) => Ok(PanelRefresh::Refused {
+            cleared: answered.cookies,
+            reason,
+        }),
+        BrowserRefresh::Rejected(refusal) => Err(refusal_error(refusal)),
+    }
+}
+
+/// Signs the browser out through Forge, auditing a revoked live session.
+pub async fn sign_out_browser<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+) -> Result<PanelSignOut> {
+    let headers = BrowserHeaders::from_actix(req)
+        .map_err(|_| AsterError::internal_error("the request has no resolved origin"))?;
+    let answered = browser(state)
+        .sign_out(&headers.request())
+        .await
+        .map_err(map_account_store_error)?;
+    let revoked = match answered.answer {
+        SignOut::Revoked { account, username } => {
+            let ctx = AuditContext::from_request(req, &Claims {
+                sid: String::new(),
+                sub: String::new(),
+                user_id: account.get(),
+                session_version: 0,
+                password_change: false,
+                jti: None,
+                token_type: TokenType::Access,
+                exp: 0,
+                iat: 0,
+            });
+            audit::log(
+                state,
+                &ctx,
+                audit::AuditAction::UserLogout,
+                audit::AuditEntityType::AuthSession,
+                None,
+                Some(username.as_str()),
+                None,
+            )
+            .await;
+            true
+        }
+        SignOut::NothingLive => false,
+        SignOut::Rejected(refusal) => return Err(refusal_error(refusal)),
+    };
+    Ok(PanelSignOut {
+        revoked,
+        cookies: answered.cookies,
     })
 }
 
-/// Lists the account's active refresh sessions from the writer. The optional current JTI only
-/// marks the caller's session in the product response; it grants no authorization.
-///
-/// # Errors
-/// Returns the original repository error. The caller must already be authorized for this account.
-pub async fn list_auth_sessions(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
-    current_refresh_jti: Option<&str>,
-) -> Result<Vec<AuthSessionInfo>> {
-    auth_session_repo::list_active_for_user(state.writer_db(), user_id)
-        .await
-        .map(|sessions| {
-            sessions
-                .into_iter()
-                .map(|session| AuthSessionInfo {
-                    id: session.id,
-                    is_current: current_refresh_jti
-                        .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),
-                    ip_address: session.ip_address,
-                    user_agent: session.user_agent,
-                    created_at: session.created_at,
-                    last_seen_at: session.last_seen_at,
-                    expires_at: session.refresh_expires_at,
-                })
-                .collect()
-        })
-}
-
-/// Revokes a refresh session in a writer transaction and reports whether it was the caller's
-/// current session. Access and refresh are rejected immediately; account generation is unchanged.
-///
-/// # Errors
-/// Returns missing-session, database or commit errors; failed transactions do not revoke the row.
-pub async fn revoke_auth_session(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
+/// Writes a session extras row for a newly issued session inside its transaction.
+pub(crate) async fn record_session_extras<C: sea_orm::ConnectionTrait>(
+    db: &C,
     session_id: &str,
-    current_refresh_jti: Option<&str>,
-) -> Result<bool> {
-    let txn = transaction::begin_write(state.writer_db()).await?;
-    let result = async {
-        let session = auth_session_repo::find_by_id_for_user(&txn, user_id, session_id)
-            .await?
-            .ok_or_else(|| AsterError::record_not_found(format!("auth session '{session_id}'")))?;
-        auth_session_repo::revoke_by_id_for_user(&txn, user_id, session_id, Utc::now()).await?;
-        Ok::<bool, AsterError>(
-            current_refresh_jti
-                .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),
-        )
-    }
-    .await;
-
-    match result {
-        Ok(revoked_current) => {
-            transaction::commit(txn).await?;
-            Ok(revoked_current)
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            Err(error)
-        }
-    }
-}
-
-/// Revokes every other refresh session after checking that the presented current JTI belongs to
-/// this account and is not revoked. Selection and mutation share the writer transaction.
-///
-/// # Errors
-/// Returns invalid-current-session, ownership, database or transaction errors.
-pub async fn revoke_other_auth_sessions(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
-    current_refresh_jti: &str,
-) -> Result<u64> {
-    let txn = transaction::begin_write(state.writer_db()).await?;
-    let result = async {
-        let current_session = auth_session_repo::find_by_refresh_jti(&txn, current_refresh_jti)
-            .await?
-            .ok_or_else(|| AsterError::auth_token_invalid("missing current session"))?;
-        if current_session.user_id != user_id {
-            return Err(auth_forbidden_with_code(
-                ApiErrorCode::AuthSessionUserMismatch,
-                "current session does not belong to user",
-            ));
-        }
-        if current_session.revoked_at.is_some() {
-            return Err(AsterError::auth_token_invalid("missing current session"));
-        }
-        let removed = auth_session_repo::revoke_all_for_user_except_id(
-            &txn,
-            user_id,
-            &current_session.id,
-            Utc::now(),
-        )
-        .await?;
-        Ok::<u64, AsterError>(removed)
-    }
-    .await;
-
-    match result {
-        Ok(removed) => {
-            transaction::commit(txn).await?;
-            Ok(removed)
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            Err(error)
-        }
-    }
-}
-
-/// Deletes expired refresh rows. Cleanup does not change account generation or extend JWT expiry.
-///
-/// # Errors
-/// Returns the writer repository error; this operation makes no authorization decision.
-pub async fn cleanup_expired_auth_sessions(state: &impl SharedRuntimeState) -> Result<u64> {
-    let sessions = auth_session_repo::delete_expired(state.writer_db()).await?;
-    let accesses =
-        crate::db::repository::admin_content_access_repo::delete_expired(state.writer_db()).await?;
-    Ok(sessions + accesses)
-}
-
-/// Atomically advances the account generation and purges all refresh sessions, then commits the security change. Access authorization checks the writer generation and cannot be restored by
-/// a delayed cache fill.
-///
-/// # Errors
-/// Returns writer/commit errors or generation exhaustion; failed transactions leave sessions intact.
-pub async fn revoke_user_sessions(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
-) -> Result<UserAuditInfo> {
-    tracing::debug!(user_id, "revoking user sessions");
-    let txn = transaction::begin_write(state.writer_db()).await?;
-    let result = async {
-        let user = user_repo::find_by_id(&txn, user_id).await?;
-        // Atomic advancement shares the refresh/password/MFA invalidation boundary.
-        user_repo::bump_session_version(&txn, user_id).await?;
-        let mut active = user.into_active_model();
-        active.updated_at = Set(Utc::now());
-        let updated = active
-            .update(&txn)
-            .await
-            .map_aster_err(AsterError::database_operation)?;
-        auth_session_repo::delete_all_for_user(&txn, updated.id).await?;
-        Ok::<_, AsterError>(updated)
-    }
-    .await;
-
-    let updated = match result {
-        Ok(updated) => {
-            transaction::commit(txn).await?;
-            updated
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            return Err(error);
-        }
-    };
-
-    tracing::debug!(
-        user_id = updated.id,
-        session_version = updated.session_version,
-        "revoked user sessions"
-    );
-    Ok(user_audit_info(&updated))
+    client: &super::context::RequestClient,
+    last_seen_at: chrono::DateTime<Utc>,
+) -> Result<()> {
+    auth_session_extra_repo::upsert(
+        db,
+        session_id,
+        Some(&client.ip_text()),
+        client.user_agent.as_deref(),
+        last_seen_at,
+    )
+    .await?;
+    Ok(())
 }

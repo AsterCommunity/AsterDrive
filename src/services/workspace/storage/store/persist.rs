@@ -286,6 +286,7 @@ async fn publish_temp_store(
                 operation_context.checkpoint()?;
                 let result = super::write_record::write_file_record_from_temp(
                     access,
+                    state.account_store(),
                     WriteFileRecordFromTempParams {
                         activity_source: operation_context.activity_source(),
                         activity_action: operation_context.content_action(),

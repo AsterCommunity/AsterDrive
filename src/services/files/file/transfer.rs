@@ -190,7 +190,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         )
         .await?;
     storage::lock_storage_usage(&txn, scope).await?;
-    let created_by_username = load_scope_actor_username(&txn, scope).await?;
+    let created_by_username = load_scope_actor_username(&txn, state.account_store(), scope).await?;
 
     // 原子性地增加配额（CAS 语义：如果 quota > 0 且 used + total_size > quota，则失败）
     // 这避免了并发场景下的 TOCTOU 问题
@@ -253,6 +253,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         None => {
             crate::services::workspace::activity::ActivityContext::actor(
                 &txn,
+                state.account_store(),
                 scope.actor_user_id(),
                 crate::services::workspace::activity::ActivitySource::Rest,
             )
@@ -291,9 +292,16 @@ pub(crate) async fn duplicate_file_record_in_scope(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<file::Model> {
     let txn = transaction::begin_write(state.writer_db()).await?;
-    let new_file =
-        duplicate_file_record_in_scope_on(&txn, scope, src, dest_folder_id, dest_name, source)
-            .await?;
+    let new_file = duplicate_file_record_in_scope_on(
+        &txn,
+        state.account_store(),
+        scope,
+        src,
+        dest_folder_id,
+        dest_name,
+        source,
+    )
+    .await?;
     transaction::commit(txn).await?;
     Ok(new_file)
 }
@@ -302,6 +310,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     src: &file::Model,
     dest_folder_id: Option<i64>,
@@ -322,7 +331,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
         )
         .await?;
     let new_file = duplicate_file_record_without_initial_revision_in_scope_on(
-        &creation, src, dest_name, source,
+        &creation, accounts, src, dest_name, source,
     )
     .await?;
 
@@ -344,6 +353,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
     creation: &crate::services::workspace::scope::AuthorizedFileCreation<'_, C>,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     src: &file::Model,
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
@@ -358,7 +368,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let blob_size = blob.size;
 
     storage::lock_storage_usage(db, scope).await?;
-    let created_by_username = load_scope_actor_username(db, scope).await?;
+    let created_by_username = load_scope_actor_username(db, accounts, scope).await?;
     storage::check_quota(db, scope, blob_size).await?;
 
     file_repo::increment_blob_ref_count(db, blob.id).await?;
@@ -501,7 +511,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             .await?;
     }
     storage::lock_storage_usage(&txn, scope).await?;
-    let created_by_username = load_scope_actor_username(&txn, scope).await?;
+    let created_by_username = load_scope_actor_username(&txn, state.account_store(), scope).await?;
     storage::check_quota(&txn, scope, total_size).await?;
 
     let blob_counts = collect_blob_ref_count_increments(

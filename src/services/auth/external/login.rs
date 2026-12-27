@@ -8,18 +8,17 @@ use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, normalize as external_auth_normalize,
 };
 
-use crate::db::repository::{external_auth_provider_repo, user_repo};
+use crate::db::repository::{account_profile_repo, external_auth_provider_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
-use super::kernel::ExternalAuthKernel;
 use super::normalize::callback_redirect_uri;
 use super::providers::external_auth_provider_config;
+use crate::services::auth::kernel::map_external_flow_error;
 use super::{
     EXTERNAL_AUTH_URL_MAX_LEN, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
     ExternalAuthCallbackRoute, ExternalAuthRequestOrigin, ExternalAuthSignedIn,
-    map_external_flow_error,
 };
 
 /// Starts an external sign-in through `provider_kind`/`provider_key`: Forge creates the login
@@ -62,9 +61,9 @@ pub async fn start_login(
     )?;
     let runtime_provider = external_auth_provider_config(&provider)?;
     let driver = registry.driver_for_provider(&runtime_provider)?;
-    let kernel = ExternalAuthKernel::connect(state).await?;
-    let started = kernel
-        .flows()
+    let started = state
+        .account_kernel()
+        .external()
         .start_login(
             &runtime_provider,
             driver.as_ref(),
@@ -112,12 +111,12 @@ pub async fn finish_callback(
             "external auth callback missing code",
         )));
     };
-    let kernel = ExternalAuthKernel::connect(state).await?;
+    let kernel = state.account_kernel();
     let Answered {
         answer: callback,
         cookies: mut cleared,
     } = kernel
-        .flows()
+        .external()
         .begin_callback(state_value, cookies)
         .await
         .map_err(map_external_flow_error)?;
@@ -187,7 +186,7 @@ pub async fn finish_callback(
         }
     };
     let decided = match kernel
-        .flows()
+        .external()
         .finish_callback(callback, &profile, audit_info)
         .await
     {
@@ -202,8 +201,8 @@ pub async fn finish_callback(
             return_path,
             checked,
         } => {
-            let account_id = first_factor.account().get();
-            match user_repo::find_by_id(state.writer_db(), account_id).await {
+            let account_id = first_factor.account();
+            match load_user_model(state, account_id.get()).await {
                 Ok(user) => Ok(ExternalAuthCallbackOutcome::SignedIn(
                     ExternalAuthSignedIn {
                         user,
@@ -212,6 +211,7 @@ pub async fn finish_callback(
                         issuer: profile.identity_namespace.clone(),
                         subject: profile.subject.clone(),
                         created: how == SignedInHow::Created,
+                        first_factor,
                         checked,
                     },
                 )),
@@ -262,4 +262,28 @@ fn rejected(rejection: ExternalRejection) -> AsterError {
             AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
         }
     }
+}
+
+
+/// Loads a Forge account and its Drive profile as Drive's internal user projection.
+pub(super) async fn load_user_model(
+    state: &PrimaryAppState,
+    account_id: i64,
+) -> Result<aster_drive_model::entities::user::Model> {
+    let account = state
+        .account_kernel()
+        .accounts()
+        .find_in(
+            state.writer_db(),
+            aster_forge_auth::AccountId::new(account_id),
+        )
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{account_id}")))?;
+    let profile = account_profile_repo::find_by_id(state.writer_db(), account_id).await?;
+    Ok(crate::services::auth::local::auth_user_info_for_account(
+        &account,
+        profile.as_ref(),
+    )
+    .into_user_model())
 }

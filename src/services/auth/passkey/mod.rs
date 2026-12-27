@@ -20,7 +20,7 @@ use crate::errors::{
     AsterError, MapAsterErr, Result, auth_forbidden_with_code, validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::local::{self, LoginResult, is_email_verified};
+use crate::services::auth::local::{self, LoginResult, RequestClient, SessionDelivery, is_email_verified};
 use aster_drive_model::entities::{passkey, user};
 use aster_drive_model::types::StoredPasskeyCredential;
 use aster_forge_utils::{
@@ -86,6 +86,16 @@ pub struct PasskeyLoginResult {
     /// Passkey used for the assertion.
     pub passkey_id: i64,
     /// Display name of the passkey, for audit and confirmation UIs.
+    pub passkey_name: String,
+}
+
+/// Result of a passkey login through Forge's pending sign-in/session path.
+pub struct PasskeyLoginOutcome {
+    /// Signed-in session or pending second factor.
+    pub outcome: local::PasswordLoginOutcome,
+    /// Passkey used for the assertion.
+    pub passkey_id: i64,
+    /// Display name of the passkey.
     pub passkey_name: String,
 }
 
@@ -419,7 +429,7 @@ pub async fn start_registration(
     name: Option<&str>,
 ) -> Result<PasskeyRegisterStartResp> {
     let webauthn = build_webauthn(state)?;
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     if !user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
     }
@@ -485,7 +495,7 @@ pub async fn finish_registration(
             "passkey registration challenge does not belong to user",
         ));
     }
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     if !user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
     }
@@ -622,18 +632,16 @@ pub async fn start_login(
 }
 
 /// Consumes the passkey login flow, verifies its assertion and current account policy, then
-/// persists a browser session with the effective password-change restriction.
-///
-/// # Errors
-/// Returns the product WebAuthn/account rejection or database/session issuance error; a failed
-/// outcome must not be converted into authenticated cookies by the transport layer.
-pub async fn finish_login(
+/// hands the verified account to Forge's sign-in step (`FirstFactor::passkey`, same pending
+/// sign-in/session issue as password login). The request route supplies the session delivery.
+pub async fn finish_login_for_request(
     state: &impl SharedRuntimeState,
     flow_id: &str,
     credential: serde_json::Value,
-    ip_address: Option<&str>,
-    user_agent: Option<&str>,
-) -> Result<PasskeyLoginResult> {
+    delivery: SessionDelivery,
+    client: &RequestClient,
+    context: &crate::services::ops::audit::AuditRequestInfo,
+) -> Result<PasskeyLoginOutcome> {
     ensure_passkey_login_enabled(state)?;
     let webauthn = build_webauthn(state)?;
     let challenge = challenge::take_login_challenge(state, flow_id).await?;
@@ -657,8 +665,23 @@ pub async fn finish_login(
     .await?
     .ok_or_else(|| AsterError::auth_invalid_credentials("passkey not found"))?;
 
-    let user = user_repo::find_by_id(state.writer_db(), passkey.user_id).await?;
-    ensure_login_user(&user)?;
+    let account = state
+        .account_kernel()
+        .accounts()
+        .find_in(
+            state.writer_db(),
+            aster_forge_auth::AccountId::new(passkey.user_id),
+        )
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::auth_invalid_credentials("passkey not found"))?;
+    if account.status() != aster_forge_auth::accounts::AccountStatus::Active
+        || !account.standing().may_sign_in()
+    {
+        return Err(AsterError::auth_invalid_credentials(
+            "account may not sign in",
+        ));
+    }
     let mut stored = passkey_from_json(&passkey.credential)?;
     let result = webauthn
         .finish_discoverable_authentication_v2(&credential, challenge.state, &stored)
@@ -692,19 +715,80 @@ pub async fn finish_login(
         return Err(AsterError::auth_invalid_credentials("passkey not found"));
     }
 
-    let password_change_required = local::password_change_required_for_login(state, &user);
-    let (access, refresh) =
-        local::issue_tokens_for_user(state.writer_db(), state, &user, ip_address, user_agent)
-            .await?;
-    let login = LoginResult {
-        access_token: access,
-        refresh_token: refresh,
-        user_id: user.id,
-        password_change_required,
+    let factor = local::passkey_first_factor(&account, true);
+    let outcome = match local::complete_first_factor(state, &factor, delivery, client, context)
+        .await?
+    {
+        local::FactorCompletion::SignedIn(session) => {
+            local::PasswordLoginOutcome::SignedIn(session)
+        }
+        local::FactorCompletion::MfaRequired(pending) => {
+            local::PasswordLoginOutcome::MfaRequired(pending)
+        }
+        local::FactorCompletion::Refused => {
+            return Err(AsterError::auth_invalid_credentials(
+                "passkey sign-in refused",
+            ));
+        }
     };
-    Ok(PasskeyLoginResult {
-        login,
+    Ok(PasskeyLoginOutcome {
+        outcome,
         passkey_id: passkey.id,
         passkey_name: passkey.name,
     })
+}
+
+/// Legacy service helper: completes passkey login without an HTTP request and returns Bearer
+/// tokens in the old shape. HTTP routes use [`finish_login_for_request`].
+pub async fn finish_login(
+    state: &impl SharedRuntimeState,
+    flow_id: &str,
+    credential: serde_json::Value,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<PasskeyLoginResult> {
+    let client = RequestClient::synthetic(ip_address, user_agent);
+    let context = crate::services::ops::audit::AuditRequestInfo {
+        ip_address: ip_address.map(str::to_string),
+        user_agent: user_agent.map(str::to_string),
+    };
+    let outcome = finish_login_for_request(
+        state,
+        flow_id,
+        credential,
+        SessionDelivery::Bearer,
+        &client,
+        &context,
+    )
+    .await?;
+    match outcome.outcome {
+        local::PasswordLoginOutcome::SignedIn(session) => Ok(PasskeyLoginResult {
+            login: LoginResult {
+                access_token: session
+                    .access_token()
+                    .ok_or_else(|| AsterError::internal_error("bearer access token missing"))?
+                    .to_owned(),
+                refresh_token: session
+                    .refresh_token()
+                    .ok_or_else(|| AsterError::internal_error("bearer refresh token missing"))?
+                    .to_owned(),
+                user_id: session.account_id(),
+                password_change_required: session.password_change_required(),
+            },
+            passkey_id: outcome.passkey_id,
+            passkey_name: outcome.passkey_name,
+        }),
+        local::PasswordLoginOutcome::MfaRequired(_) => Err(
+            crate::errors::auth_mfa_failed_with_code(
+                ApiErrorCode::AuthMfaFactorRequired,
+                "a second factor is required; complete it with the pending sign-in cookie",
+            ),
+        ),
+        local::PasswordLoginOutcome::Backoff {
+            retry_after_seconds,
+        } => Err(AsterError::rate_limited(format!(
+            "too many attempts; retry in {} seconds",
+            retry_after_seconds.max(1)
+        ))),
+    }
 }

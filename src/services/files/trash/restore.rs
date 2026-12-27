@@ -85,6 +85,7 @@ async fn restore_file_in_scope(
                     .map_err(|e| file_repo::map_name_db_err(e, &file_name))?;
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
                 )
@@ -232,6 +233,7 @@ async fn restore_folder_in_scope(
                     .map_err(|err| folder_repo::map_name_db_err(err, &folder_name))?;
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
                 )

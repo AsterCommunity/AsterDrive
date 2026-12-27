@@ -6,13 +6,17 @@ use super::{
 };
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::site_url;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
-use crate::services::{auth::local::Claims, auth::passkey};
+use crate::services::{
+    auth::local::{
+        self, Claims, RequestClient, SessionDelivery, check_source, wants_bearer_tokens,
+    },
+    auth::passkey,
+};
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::middleware::csrf::{self, RequestSourceMode};
+use aster_forge_auth::browser::RequestSourceMode;
 use serde_json::json;
 
 /// Lists the passkeys registered by the current user.
@@ -211,11 +215,7 @@ pub async fn start_login(
     req: HttpRequest,
     body: web::Json<PasskeyLoginStartReq>,
 ) -> Result<HttpResponse> {
-    csrf::ensure_request_source_allowed(
-        &req,
-        &site_url::public_site_urls(state.get_ref().runtime_config()),
-        RequestSourceMode::Required,
-    )?;
+    check_source(state.get_ref(), &req, RequestSourceMode::Required)?;
     let resp = passkey::start_login(state.get_ref(), body.conditional.unwrap_or(false)).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(resp)))
 }
@@ -239,25 +239,32 @@ pub async fn finish_login(
     req: HttpRequest,
     body: web::Json<PasskeyLoginFinishReq>,
 ) -> Result<HttpResponse> {
-    csrf::ensure_request_source_allowed(
-        &req,
-        &site_url::public_site_urls(state.get_ref().runtime_config()),
-        RequestSourceMode::OptionalWhenPresent,
-    )?;
+    let checked = check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
     let audit_info = AuditRequestInfo::from_request(&req);
-    let result = passkey::finish_login(
+    let client = RequestClient::of(&req)?;
+    let result = passkey::finish_login_for_request(
         state.get_ref(),
         &body.flow_id,
         body.credential.clone(),
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
+        delivery,
+        &client,
+        &audit_info,
     )
     .await?;
-    let audit_ctx = audit_info.to_context(result.login.user_id);
+    let user_id = match &result.outcome {
+        local::PasswordLoginOutcome::SignedIn(session) => session.account_id(),
+        local::PasswordLoginOutcome::MfaRequired(pending) => pending.user_id,
+        local::PasswordLoginOutcome::Backoff { .. } => 0,
+    };
+    let audit_ctx = audit_info.to_context(user_id);
     let details = json!({
         "passkey_id": result.passkey_id,
         "name": &result.passkey_name,
-        "password_change_required": result.login.password_change_required,
     });
     audit::log_with_details(
         state.get_ref(),
@@ -270,12 +277,7 @@ pub async fn finish_login(
     )
     .await;
 
-    super::session::authenticated_login_response(
-        state.get_ref(),
-        &result.login.access_token,
-        &result.login.refresh_token,
-        result.login.password_change_required,
-    )
+    super::session::login_completion_response(state.get_ref(), &req, result.outcome)
 }
 
 fn passkey_info_audit_details(passkey: &passkey::PasskeyInfo) -> serde_json::Value {

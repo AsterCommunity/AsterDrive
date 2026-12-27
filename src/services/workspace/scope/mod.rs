@@ -191,10 +191,10 @@ async fn load_team_access_from_database<C: ConnectionTrait>(
 
 pub(crate) async fn load_scope_actor_username<C: ConnectionTrait>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
 ) -> Result<String> {
-    let user = user_repo::find_by_id(db, scope.actor_user_id()).await?;
-    Ok(user.username)
+    user_repo::find_username(db, accounts, scope.actor_user_id()).await
 }
 
 pub(crate) async fn load_scope_actor_username_cached(
@@ -207,7 +207,7 @@ pub(crate) async fn load_scope_actor_username_cached(
         return Ok(username);
     }
 
-    let username = load_scope_actor_username(state.reader_db(), scope).await?;
+    let username = load_scope_actor_username(state.reader_db(), state.account_store(), scope).await?;
     cache::store_actor_username(state, user_id, &username).await;
     tracing::debug!(user_id, "actor username cache miss");
     Ok(username)

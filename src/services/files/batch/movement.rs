@@ -339,6 +339,7 @@ pub(crate) async fn batch_move_in_scope(
                 }
                 let activity = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
                 )

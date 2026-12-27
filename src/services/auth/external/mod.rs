@@ -3,8 +3,6 @@
 //! 这组模块负责外部认证 provider 管理、登录回调、邮箱补验、账号绑定和清理任务。
 //! 对外仍通过 `crate::services::auth::external::*` 暴露，避免 route 层感知拆分。
 
-mod flow_tables;
-mod kernel;
 mod link_page;
 mod links;
 mod login;
@@ -25,12 +23,11 @@ use aster_forge_external_auth::provider::{
     ExternalAuthProtocol, ExternalAuthProviderKind, ExternalAuthProviderOptions,
 };
 
-pub use kernel::{DriveAccountFlows, DriveExternalFlows, DriveExternalHooks, ExternalAuthKernel};
 pub use link_page::{
     ExternalLinkAddress, ExternalLinkDescription, ExternalLinkStatus, complete_link, decline_link,
     describe_link,
 };
-pub use links::{cleanup_expired_flows, delete_link, list_links};
+pub use links::{cleanup_expired_flows, delete_link_for_request, list_links};
 pub use login::{finish_callback, start_login};
 pub use normalize::callback_redirect_uri;
 pub use providers::{
@@ -306,8 +303,10 @@ pub struct ExternalAuthSignedIn {
     pub subject: String,
     /// Whether this callback created the account.
     pub created: bool,
+    /// Forge's first factor for the sign-in step (password-equivalent external provider factor).
+    pub first_factor: aster_forge_auth::sign_in::FirstFactor,
     /// Forge's proof for issuing the session's cookies on this callback; dropped when a second
-    /// factor is due (TODO(#878): pass to `BrowserSessions::issue` once Drive sessions are Forge's).
+    /// factor is due.
     pub checked: aster_forge_auth::browser::SourceChecked,
 }
 
@@ -344,6 +343,8 @@ pub struct ExternalAuthSignedInWithoutProof {
     pub subject: String,
     /// Whether this confirmation created the account.
     pub created: bool,
+    /// Forge's first factor for the sign-in step.
+    pub first_factor: aster_forge_auth::sign_in::FirstFactor,
 }
 
 /// Full administrator-facing projection of one configured external auth provider.
@@ -686,29 +687,4 @@ pub enum ExternalAuthCallbackOutcome {
         /// Where the browser goes after.
         return_path: String,
     },
-}
-
-/// Maps a Forge external flow error into Drive's error type, preserving the product hook's own
-/// error and Forge's typed provider/store mapping.
-pub(super) fn map_external_flow_error(
-    error: aster_forge_auth::external::sign_in::ExternalFlowError<AsterError>,
-) -> AsterError {
-    use aster_forge_auth::external::sign_in::ExternalFlowError as E;
-    match error {
-        E::Hook(error) => error,
-        E::Driver(error) => AsterError::from(error),
-        E::Database(error) => AsterError::from(error),
-        E::Accounts(aster_forge_auth::accounts::AccountStoreError::Database(error))
-        | E::Store(aster_forge_auth::external::store::ExternalAuthStoreError::Database(error))
-        | E::Tokens(aster_forge_auth::verification::VerificationStoreError::Database(error))
-        | E::Cooldowns(aster_forge_auth::verification::CooldownStoreError::Database(error)) => {
-            AsterError::from(error)
-        }
-        E::Flow(aster_forge_auth::flows::FlowError::Hook(error)) => error,
-        E::Flow(aster_forge_auth::flows::FlowError::NoPublicOrigin) => validation_error_with_code(
-            ApiErrorCode::ExternalAuthCallbackRedirectUriRequired,
-            "cannot build external auth link; configure public_site_url",
-        ),
-        other => AsterError::database_operation(format!("external auth flow failed: {other}")),
-    }
 }

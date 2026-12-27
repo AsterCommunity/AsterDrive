@@ -50,7 +50,7 @@ pub async fn get_admin_member(
             .ok_or_else(|| {
                 AsterError::record_not_found(format!("team member user #{member_user_id}"))
             })?;
-    let user = user_repo::find_by_id(state.writer_db(), member_user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), member_user_id).await?;
     build_team_member_info(state, membership, user).await
 }
 
@@ -134,7 +134,7 @@ pub async fn update_admin_member_role(
             active.role = Set(role);
             active.updated_at = Set(Utc::now());
             let updated = team_member_repo::update(txn, active).await?;
-            let target_user = user_repo::find_by_id(txn, member_user_id).await?;
+            let target_user = user_repo::find_by_id(txn, state.account_store(), member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
             effects.invalidate_webdav_auth_for_team_member(
                 team_id,
@@ -222,7 +222,7 @@ pub async fn get_member(
             .ok_or_else(|| {
                 AsterError::record_not_found(format!("team member user #{member_user_id}"))
             })?;
-    let user = user_repo::find_by_id(state.writer_db(), member_user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), member_user_id).await?;
     build_team_member_info(state, membership, user).await
 }
 
@@ -348,7 +348,7 @@ pub async fn update_member_role(
             active.role = Set(role);
             active.updated_at = Set(Utc::now());
             let updated = team_member_repo::update(txn, active).await?;
-            let target_user = user_repo::find_by_id(txn, member_user_id).await?;
+            let target_user = user_repo::find_by_id(txn, state.account_store(), member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
             effects.invalidate_webdav_auth_for_team_member(
                 team_id,

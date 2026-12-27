@@ -444,6 +444,7 @@ async fn publish_chunked_upload(
 
                 let created = storage::finalize_upload_session_blob_with_actor_username(
                     txn,
+                    state.account_store(),
                     &session,
                     &blob,
                     now,

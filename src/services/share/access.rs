@@ -92,7 +92,7 @@ async fn resolve_share_owner_info(
     state: &impl SharedRuntimeState,
     share: &share::Model,
 ) -> Result<SharePublicOwnerInfo> {
-    let user = user_repo::find_by_id(state.reader_db(), share.user_id).await?;
+    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), share.user_id).await?;
     let profile = account_profile_repo::find_by_id(state.reader_db(), share.user_id).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
 

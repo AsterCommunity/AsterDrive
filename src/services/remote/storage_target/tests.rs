@@ -24,6 +24,7 @@ use aster_drive_storage::{
     PresignedUploadRequest, Result as StorageResult, StorageErrorKind, UploadedMultipartPart,
 };
 use aster_forge_auth::accounts::AccountStore;
+use crate::services::auth::kernel::AccountKernel;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
@@ -35,6 +36,7 @@ struct TestFollowerState {
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
     audit_store: aster_forge_audit::AuditLogStore,
     account_store: AccountStore,
+    account_kernel: AccountKernel,
     audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
     clock: aster_forge_db::clock::Clock,
     system_config: aster_forge_config::system::SystemConfigStore,
@@ -77,6 +79,10 @@ impl SharedRuntimeState for TestFollowerState {
 
     fn account_store(&self) -> &AccountStore {
         &self.account_store
+    }
+
+    fn account_kernel(&self) -> &AccountKernel {
+        &self.account_kernel
     }
 
     fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {
@@ -159,11 +165,31 @@ async fn setup_state() -> TestFollowerState {
     .expect("test memory cache should build");
 
     let forge = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
+    let (account_kernel, _flow_worker) =
+        crate::services::auth::kernel::AccountKernel::connect(
+            crate::services::auth::kernel::AccountKernelInputs {
+                db: &db,
+                runtime_config: runtime_config.clone(),
+                config: config.as_ref(),
+                cache: cache.clone(),
+                audit_store: &forge.audit_store,
+                mail_wakeup: aster_forge_tasks::TaskWakeup::default(),
+                tasks: forge.task_queue.clone(),
+                runtime_id: aster_forge_utils::id::RuntimeId::generate(),
+                clock: forge.clock.clone(),
+                time_source: Arc::new(aster_forge_utils::time::SystemClock),
+                rate_limiter: None,
+            },
+        )
+        .await
+        .expect("the test account kernel should connect");
     TestFollowerState {
         binding_health: Default::default(),
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
         account_store: forge.account_store.clone(),
+        account_kernel,
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         clock: forge.clock.clone(),
         system_config: forge.system_config.clone(),
@@ -171,7 +197,7 @@ async fn setup_state() -> TestFollowerState {
         driver_registry: Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
-        runtime_config: Arc::new(crate::config::RuntimeConfig::new()),
+        runtime_config,
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
         config,
         cache,

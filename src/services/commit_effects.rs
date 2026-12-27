@@ -38,6 +38,7 @@ use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{account_profile, upload_session};
 use aster_forge_auth::accounts::AccountStore;
+use crate::services::auth::kernel::AccountKernel;
 use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
 use futures::{StreamExt, stream};
 
@@ -79,6 +80,7 @@ struct EffectHandles<B = ()> {
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
     audit_store: aster_forge_audit::AuditLogStore,
     account_store: AccountStore,
+    account_kernel: AccountKernel,
     audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
     clock: aster_forge_db::clock::Clock,
     system_config: aster_forge_config::system::SystemConfigStore,
@@ -99,6 +101,7 @@ impl EffectHandles {
             audit_writer: Arc::clone(state.audit_writer()),
             audit_store: state.audit_store().clone(),
             account_store: state.account_store().clone(),
+            account_kernel: state.account_kernel().clone(),
             audit_health_checkpoint: state.audit_health_checkpoint().clone(),
             clock: state.clock().clone(),
             system_config: state.system_config().clone(),
@@ -122,6 +125,7 @@ impl EffectHandles {
             audit_writer: self.audit_writer,
             audit_store: self.audit_store,
             account_store: self.account_store,
+            account_kernel: self.account_kernel,
             audit_health_checkpoint: self.audit_health_checkpoint,
             clock: self.clock,
             system_config: self.system_config,
@@ -163,6 +167,10 @@ impl<B> SharedRuntimeState for EffectHandles<B> {
 
     fn account_store(&self) -> &AccountStore {
         &self.account_store
+    }
+
+    fn account_kernel(&self) -> &AccountKernel {
+        &self.account_kernel
     }
 
     fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {

@@ -2,14 +2,40 @@
 
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::site_url;
-use crate::errors::{AsterError, Result};
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result, auth_mfa_failed_with_code};
 use crate::runtime::PrimaryAppState;
-use crate::services::auth::local::Claims;
+use crate::services::auth::local::{
+    self, Claims, MfaVerifyOutcome, RequestClient, SessionDelivery, auth_credential, check_source,
+    cookie_headers, wants_bearer_tokens, with_cookies,
+};
 use crate::services::{auth::mfa, ops::audit};
-use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::middleware::csrf::{self, RequestSourceMode};
+use actix_web::{HttpRequest, HttpResponse, ResponseError as _, web};
+use aster_forge_auth::browser::RequestSourceMode;
 use mfa::{MfaChallengeVerifyRequest, MfaEmailCodeSendRequest};
+
+fn auth_rate_limited(retry_after_seconds: u64) -> AsterError {
+    let seconds = retry_after_seconds.max(1);
+    AsterError::rate_limited(format!("too many attempts; retry in {seconds} seconds"))
+        .with_retry_after(seconds)
+}
+
+fn attach_cleared(
+    state: &PrimaryAppState,
+    req: &HttpRequest,
+    cookie: aster_forge_auth::cookies::CookieIntent,
+    error: AsterError,
+) -> Result<HttpResponse> {
+    let mut response = error.error_response();
+    for (name, value) in cookie_headers(state, req, &[cookie])? {
+        let name = actix_web::http::header::HeaderName::from_lowercase(name.as_bytes())
+            .map_err(|_| AsterError::internal_error("invalid cookie header name"))?;
+        let value = actix_web::http::header::HeaderValue::from_str(&value)
+            .map_err(|_| AsterError::internal_error("invalid cookie header value"))?;
+        response.headers_mut().append(name, value);
+    }
+    Ok(response)
+}
 
 /// Verifies an MFA challenge code during login and, on success, sets the session
 /// tokens in HttpOnly cookies.
@@ -22,6 +48,7 @@ use mfa::{MfaChallengeVerifyRequest, MfaEmailCodeSendRequest};
     responses(
         (status = 200, description = "MFA challenge verified and tokens set in HttpOnly cookies", body = inline(ApiResponse<super::LoginResponse>)),
         (status = 401, description = "Invalid MFA flow or code"),
+        (status = 429, description = "Second-factor attempt budget exhausted"),
     ),
 )]
 pub async fn verify_challenge(
@@ -29,30 +56,62 @@ pub async fn verify_challenge(
     req: HttpRequest,
     body: web::Json<MfaChallengeVerifyRequest>,
 ) -> Result<HttpResponse> {
-    csrf::ensure_request_source_allowed(
-        &req,
-        &site_url::public_site_urls(state.get_ref().runtime_config()),
-        RequestSourceMode::OptionalWhenPresent,
-    )?;
+    let checked = check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
+    let method: aster_drive_model::types::MfaMethod = body.method.clone().into();
     let audit_info = audit::AuditRequestInfo::from_request(&req);
-    let proof = req
-        .cookie(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
-        .map(|c| c.value().to_string());
-    let result = mfa::verify_challenge(
+    match mfa::verify_pending_challenge(
         state.get_ref(),
-        &body.flow_token,
-        body.method.clone().into(),
-        &body.code,
+        &req,
+        method,
+        body.code.trim(),
+        delivery,
         &audit_info,
-        proof.as_deref(),
     )
-    .await?;
-    super::session::authenticated_login_response(
-        state.get_ref(),
-        &result.access_token,
-        &result.refresh_token,
-        result.password_change_required,
-    )
+    .await?
+    {
+        MfaVerifyOutcome::SignedIn(session) => {
+            let audit_ctx = audit_info.to_context(session.account_id());
+            audit::log_with_details(
+                state.get_ref(),
+                &audit_ctx,
+                audit::AuditAction::UserLogin,
+                audit::AuditEntityType::AuthSession,
+                None,
+                Some(session.username()),
+                || {
+                    audit::details(audit::UserLoginAuditDetails {
+                        mfa_required: true,
+                        password_change_required: Some(session.password_change_required()),
+                        available_methods: None,
+                    })
+                },
+            )
+            .await;
+            super::session::authenticated_login_response(state.get_ref(), &req, &session)
+        }
+        MfaVerifyOutcome::Rejected => Err(auth_mfa_failed_with_code(
+            ApiErrorCode::AuthMfaCodeInvalid,
+            "invalid MFA code",
+        )),
+        MfaVerifyOutcome::Limited {
+            retry_after_seconds,
+        } => Err(auth_rate_limited(retry_after_seconds)),
+        MfaVerifyOutcome::SignInAgain { clear } => attach_cleared(
+            state.get_ref(),
+            &req,
+            clear,
+            auth_mfa_failed_with_code(ApiErrorCode::AuthMfaFlowInvalid, "MFA challenge is invalid"),
+        ),
+        MfaVerifyOutcome::Missing => Err(auth_mfa_failed_with_code(
+            ApiErrorCode::AuthMfaFlowInvalid,
+            "MFA challenge is invalid",
+        )),
+    }
 }
 
 /// Sends (or resends, subject to a cooldown) the MFA email verification code for an
@@ -72,26 +131,42 @@ pub async fn verify_challenge(
 pub async fn send_email_code(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
-    body: web::Json<MfaEmailCodeSendRequest>,
+    _body: web::Json<MfaEmailCodeSendRequest>,
 ) -> Result<HttpResponse> {
-    csrf::ensure_request_source_allowed(
-        &req,
-        &site_url::public_site_urls(state.get_ref().runtime_config()),
-        RequestSourceMode::OptionalWhenPresent,
-    )?;
+    check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
     let audit_info = audit::AuditRequestInfo::from_request(&req);
-    let proof = req
-        .cookie(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
-        .map(|c| c.value().to_string());
-    Ok(HttpResponse::Ok().json(crate::api::response::success(
-        mfa::send_email_code(
-            state.get_ref(),
-            &body.flow_token,
-            &audit_info,
-            proof.as_deref(),
-        )
-        .await?,
-    )))
+    match mfa::send_pending_email_code(state.get_ref(), &req, &audit_info).await? {
+        local::EmailCodeOutcome::Sent {
+            expires_in,
+            resend_after,
+        } => Ok(HttpResponse::Ok().json(crate::api::response::success(
+            mfa::MfaEmailCodeSendResponse {
+                expires_in,
+                resend_after,
+            },
+        ))),
+        local::EmailCodeOutcome::Limited {
+            retry_after_seconds,
+        } => Err(auth_rate_limited(retry_after_seconds)),
+        local::EmailCodeOutcome::NotOffered => Err(auth_mfa_failed_with_code(
+            ApiErrorCode::AuthMfaEmailCodeRequired,
+            "email code is not offered for this sign-in",
+        )),
+        local::EmailCodeOutcome::SignInAgain { clear } => {
+            let error = auth_mfa_failed_with_code(
+                ApiErrorCode::AuthMfaFlowInvalid,
+                "MFA challenge is invalid",
+            );
+            match clear {
+                Some(cookie) => attach_cleared(state.get_ref(), &req, cookie, error),
+                None => Err(error),
+            }
+        }
+        local::EmailCodeOutcome::Missing => Err(auth_mfa_failed_with_code(
+            ApiErrorCode::AuthMfaFlowInvalid,
+            "MFA challenge is invalid",
+        )),
+    }
 }
 
 /// Returns the current user's MFA enrollment status and enrolled factors.
@@ -129,10 +204,12 @@ pub async fn status(
 )]
 pub async fn start_totp_setup(
     state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
+    let ctx = audit::AuditContext::from_request(&req, &claims);
     Ok(HttpResponse::Ok().json(crate::api::response::success(
-        mfa::start_totp_setup(state.get_ref(), claims.user_id).await?,
+        mfa::start_totp_setup_for_request(state.get_ref(), &req, &ctx).await?,
     )))
 }
 
@@ -158,7 +235,7 @@ pub async fn finish_totp_setup(
 ) -> Result<HttpResponse> {
     let ctx = audit::AuditContext::from_request(&req, &claims);
     Ok(HttpResponse::Ok().json(crate::api::response::success(
-        mfa::verify_totp_setup(state.get_ref(), claims.user_id, body.into_inner(), &ctx).await?,
+        mfa::verify_totp_setup_for_request(state.get_ref(), &req, body.into_inner(), &ctx).await?,
     )))
 }
 
@@ -186,9 +263,9 @@ pub async fn delete_factor(
 ) -> Result<HttpResponse> {
     let factor_id = *path;
     let ctx = audit::AuditContext::from_request(&req, &claims);
-    if !mfa::delete_factor(
+    if !mfa::delete_factor_for_request(
         state.get_ref(),
-        claims.user_id,
+        &req,
         factor_id,
         body.into_inner(),
         &ctx,
@@ -224,7 +301,12 @@ pub async fn regenerate_recovery_codes(
 ) -> Result<HttpResponse> {
     let ctx = audit::AuditContext::from_request(&req, &claims);
     Ok(HttpResponse::Ok().json(crate::api::response::success(
-        mfa::regenerate_recovery_codes(state.get_ref(), claims.user_id, body.into_inner(), &ctx)
-            .await?,
+        mfa::regenerate_recovery_codes_for_request(
+            state.get_ref(),
+            &req,
+            body.into_inner(),
+            &ctx,
+        )
+        .await?,
     )))
 }

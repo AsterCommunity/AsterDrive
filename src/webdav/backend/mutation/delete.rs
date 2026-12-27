@@ -128,6 +128,7 @@ impl AsterDavFs {
                     (ResolvedNode::File(file), None) => {
                         file_ops::delete_in_scope_on(
                             txn,
+                            self.state.account_store(),
                             self.scope,
                             file.id,
                             &lock_credentials.submitted(),
@@ -142,6 +143,7 @@ impl AsterDavFs {
                     (ResolvedNode::Folder(_), Some(locked)) => Deleted::Folder(
                         folder::apply_locked_tree_deletion_on(
                             txn,
+                            self.state.account_store(),
                             locked,
                             chrono::Utc::now(),
                             crate::services::workspace::activity::ActivitySource::Webdav,

@@ -8,11 +8,125 @@ mod rate_limit;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use aster_forge_auth::AccountId;
+use aster_forge_auth::accounts::AccountStatus;
+use aster_forge_auth::credentials::{
+    Admission, CredentialAccount, CredentialAttempt, CredentialIdentifier, CredentialOutcome,
+    ExactIdentifier, IdentifierParser, LoginStore, PasswordHash,
+};
+use aster_forge_utils::reverse_dns::ReverseDns;
+
 use crate::db::repository::webdav_account_repo;
 use crate::errors::{AsterError, MapAsterErr};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
 use crate::services::workspace::storage::WorkspaceStorageScope;
+
+/// The exact-identifier namespace of WebDAV account names.
+const WEBDAV_ACCOUNTS_NAMESPACE: ReverseDns = ReverseDns::new("com.astercosm.drive.webdav");
+
+/// WebDAV Basic auth user-ids: 1–64 bytes of visible ASCII (`0x21..=0x7e`, no space) without
+/// `:`, matched exactly as RFC 7617 requires.
+#[derive(Debug, Clone, Copy)]
+pub struct WebdavAccounts;
+
+impl IdentifierParser for WebdavAccounts {
+    type Identifier = ExactIdentifier;
+
+    fn parse_identifier(&self, submitted: &str) -> Option<ExactIdentifier> {
+        let visible = submitted
+            .bytes()
+            .all(|byte| (0x21..=0x7e).contains(&byte) && byte != b':');
+        if !(1..=64).contains(&submitted.len()) || !visible {
+            return None;
+        }
+        ExactIdentifier::new(WEBDAV_ACCOUNTS_NAMESPACE, submitted).ok()
+    }
+}
+
+/// A WebDAV account row as credential admission sees it.
+pub struct WebdavLoginAccount {
+    model: aster_drive_model::entities::webdav_account::Model,
+}
+
+impl CredentialAccount for WebdavLoginAccount {
+    fn login_key(&self) -> &str {
+        &self.model.username
+    }
+
+    fn password_hash(&self) -> Option<&str> {
+        Some(&self.model.password_hash)
+    }
+}
+
+/// Why a verified WebDAV password is refused admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebdavRefusal {
+    /// The WebDAV account is disabled.
+    Disabled,
+    /// The owning account is gone or disabled.
+    OwnerDisabled,
+    /// The workspace grant no longer allows metadata access for this credential.
+    Workspace,
+}
+
+/// Admission checks and fenced hash replacement for Drive's WebDAV accounts.
+pub struct WebdavLogins<'a, S: SharedRuntimeState> {
+    state: &'a S,
+}
+
+impl<S: SharedRuntimeState + Sync> LoginStore<WebdavLoginAccount> for WebdavLogins<'_, S> {
+    type Refusal = WebdavRefusal;
+    type Error = AsterError;
+
+    async fn refusal(
+        &self,
+        account: &WebdavLoginAccount,
+    ) -> Result<Option<WebdavRefusal>, AsterError> {
+        if !account.model.is_active {
+            return Ok(Some(WebdavRefusal::Disabled));
+        }
+        let owner = self
+            .state
+            .account_kernel()
+            .accounts()
+            .find_in(self.state.writer_db(), AccountId::new(account.model.user_id))
+            .await
+            .map_err(AsterError::from)?;
+        if !owner.is_some_and(|owner| owner.status() == AccountStatus::Active) {
+            return Ok(Some(WebdavRefusal::OwnerDisabled));
+        }
+        if authorize_account(self.state, &account.model).await.is_err() {
+            return Ok(Some(WebdavRefusal::Workspace));
+        }
+        Ok(None)
+    }
+
+    async fn replace_hash(
+        &self,
+        account: &WebdavLoginAccount,
+        new: &PasswordHash,
+    ) -> Result<(), AsterError> {
+        let updated = webdav_account_repo::update_password_hash_if_current(
+            self.state.writer_db(),
+            account.model.id,
+            &account.model.password_hash,
+            new.as_str(),
+        )
+        .await?;
+        if updated {
+            tracing::info!(
+                webdav_account_id = account.model.id,
+                "upgraded WebDAV password hash policy"
+            );
+        } else {
+            tracing::debug!(
+                webdav_account_id = account.model.id,
+                "skipped WebDAV password hash upgrade after concurrent credential change"
+            );
+        }
+        Ok(())
+    }
+}
 
 /// WebDAV 认证结果
 #[derive(Debug)]
@@ -56,6 +170,15 @@ async fn authorize_account(
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
     }
+    let owner = state
+        .account_kernel()
+        .accounts()
+        .find_in(state.writer_db(), AccountId::new(account.user_id))
+        .await
+        .map_err(AsterError::from)?;
+    if !owner.is_some_and(|owner| owner.status() == AccountStatus::Active) {
+        return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
+    }
     let scope = match account.team_id {
         Some(team_id) => WorkspaceStorageScope::Team {
             team_id,
@@ -94,6 +217,17 @@ pub(crate) async fn invalidate_webdav_auth_for_username(
     cache::invalidate_for_username(state, username).await;
 }
 
+/// Invalidates one username's cached WebDAV verifications through the process cache, for
+/// callers inside an account transaction that only hold the cache handle.
+pub(crate) async fn invalidate_webdav_auth_for_username_cache(
+    process_cache: &std::sync::Arc<dyn aster_forge_cache::CacheBackend>,
+    username: &str,
+) {
+    process_cache
+        .invalidate_group(&cache::auth_cache_username_group(username))
+        .await;
+}
+
 pub(crate) async fn invalidate_webdav_auth_for_user(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -129,13 +263,63 @@ pub(crate) async fn invalidate_webdav_auth_for_team_member(
     Ok(())
 }
 
+/// Checks `password` for an existing WebDAV account through Forge's verifier and Drive's
+/// admission (fenced hash replacement included), for service-level credential tests.
+pub(crate) async fn admit_password_for_account<S: SharedRuntimeState + Sync>(
+    state: &S,
+    account: &aster_drive_model::entities::webdav_account::Model,
+    password: &str,
+) -> Result<bool, AsterError> {
+    let client = crate::services::auth::local::RequestClient::synthetic(Some("127.0.0.1"), None);
+    let verifier = state.account_kernel().webdav_credentials();
+    let outcome = verifier
+        .verify(
+            CredentialAttempt {
+                identifier: &account.username,
+                password,
+                source: client.address,
+            },
+            |identifier: &ExactIdentifier| {
+                let key = identifier.login_key().to_owned();
+                let account = account.clone();
+                async move {
+                    Ok::<Option<WebdavLoginAccount>, AsterError>(
+                        (account.username == key).then_some(WebdavLoginAccount { model: account }),
+                    )
+                }
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            aster_forge_auth::credentials::CredentialError::Lookup(error) => error,
+            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
+                AsterError::internal_error(format!("WebDAV password verification failed: {error}"))
+            }
+        })?;
+    let CredentialOutcome::Accepted(accepted) = outcome else {
+        return Ok(false);
+    };
+    match verifier
+        .admit(accepted, &WebdavLogins { state })
+        .await
+        .map_err(|error| match error {
+            aster_forge_auth::credentials::CredentialError::Lookup(error) => error,
+            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
+                AsterError::internal_error(format!("WebDAV credential admission failed: {error}"))
+            }
+        })? {
+        Admission::Admitted(_) => Ok(true),
+        Admission::Refused(_) => Ok(false),
+    }
+}
+
 /// 从 WebDAV 请求头提取并认证用户
 ///
 /// 支持：
 /// 1. `Authorization: Basic base64(username:password)` — 查 webdav_accounts 表
 pub(crate) async fn authenticate_webdav(
     request: &actix_web::HttpRequest,
-    state: &impl SharedRuntimeState,
+    state: &(impl SharedRuntimeState + Sync),
 ) -> Result<WebdavAuthResult, WebdavAuthError> {
     let auth_header = request
         .headers()
@@ -154,7 +338,7 @@ pub(crate) async fn authenticate_webdav(
 async fn authenticate_basic(
     encoded: &str,
     request: &actix_web::HttpRequest,
-    state: &impl SharedRuntimeState,
+    state: &(impl SharedRuntimeState + Sync),
 ) -> Result<WebdavAuthResult, WebdavAuthError> {
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(encoded)
@@ -204,62 +388,75 @@ async fn authenticate_basic(
         .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
 
-    // 查 WebDAV 专用账号。未知用户名先用 dummy hash 做同样的 Argon2 校验，再判断账号状态：
-    // 未知、禁用与密码错误的响应和退避计数一致，都做一次 Argon2 校验（耗时随存储哈希的参数，
-    // dummy 使用默认工作因子），不在校验前按账号状态提前返回。
-    let account = webdav_account_repo::find_by_username(state.writer_db(), username).await?;
-    let password_verification = state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(
-            password,
-            account.as_ref().map_or(DUMMY_PASSWORD_HASH, |account| {
-                account.password_hash.as_str()
-            }),
+    // Forge's verifier checks the password with its runtime dummy hash and exact identifier
+    // rules; admission holds every product check (disabled account/owner, workspace grant) before
+    // any hash and replaces an outdated hash only after admission (fenced on the old hash).
+    let source = protection.client_address(request).await;
+    let verifier = state.account_kernel().webdav_credentials();
+    let outcome = verifier
+        .verify(
+            CredentialAttempt {
+                identifier: username,
+                password,
+                source,
+            },
+            |identifier: &ExactIdentifier| {
+                let key = identifier.login_key().to_owned();
+                let db = state.writer_db().clone();
+                async move {
+                    let row = webdav_account_repo::find_by_username(&db, &key).await?;
+                    Ok::<Option<WebdavLoginAccount>, AsterError>(
+                        row.map(|model| WebdavLoginAccount { model }),
+                    )
+                }
+            },
         )
         .await
-        .map_err(AsterError::from)?;
-    let account = match account {
-        Some(account) if account.is_active && password_verification.is_valid() => account,
-        account => {
-            if let Some(account) = account.filter(|account| !account.is_active) {
-                tracing::info!(
-                    webdav_account_id = account.id,
-                    "webdav login rejected: webdav account is disabled"
-                );
+        .map_err(|error| match error {
+            aster_forge_auth::credentials::CredentialError::Lookup(error) => error,
+            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
+                AsterError::internal_error(format!("WebDAV password verification failed: {error}"))
             }
+        })?;
+    let accepted = match outcome {
+        CredentialOutcome::Accepted(accepted) => accepted,
+        CredentialOutcome::Rejected(rejection) => {
+            tracing::debug!(
+                reason = rejection.reason().as_str(),
+                "webdav login rejected by credential verification"
+            );
+            rate_limit::record_username_failure(state, protection.enabled(), username).await;
+            return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
+        }
+        CredentialOutcome::Backoff {
+            retry_after_seconds,
+        } => {
+            return Err(WebdavAuthError::RateLimited {
+                retry_after: retry_after_seconds.max(1),
+            });
+        }
+    };
+    let admitted = match verifier
+        .admit(accepted, &WebdavLogins { state })
+        .await
+        .map_err(|error| match error {
+            aster_forge_auth::credentials::CredentialError::Lookup(error) => error,
+            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
+                AsterError::internal_error(format!("WebDAV credential admission failed: {error}"))
+            }
+        })? {
+        Admission::Admitted(admitted) => admitted.into_account(),
+        Admission::Refused(refusal) => {
+            tracing::debug!(
+                ?refusal,
+                "webdav login refused by admission"
+            );
             rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
     };
-
-    let verified_hash = account.password_hash.clone();
-    if password_verification.needs_rehash() {
-        crate::services::webdav::account::upgrade_password_hash_if_needed(state, &account, password)
-            .await
-    }
-
-    // Rehash 或并发改密都可能更新 verifier。只绑定重新加载后的值而不验证，会把
-    // 旧密码验证的成功结果错误升级成新密码的凭据。仅 verifier 改变时再验证一次。
-    let account = webdav_account_repo::find_by_id(state.writer_db(), account.id).await?;
-    match account.password_hash == verified_hash {
-        true => {}
-        false => match state
-            .runtime_config()
-            .password_hash_runtime()
-            .verify_password(password, &account.password_hash)
-            .await
-            .map_err(AsterError::from)?
-            .is_valid()
-        {
-            true => {}
-            false => {
-                return Err(
-                    AsterError::auth_invalid_credentials("invalid WebDAV credentials").into(),
-                );
-            }
-        },
-    }
+    // Reload after a possible fenced hash replacement to cache the current verifier fingerprint.
+    let account = webdav_account_repo::find_by_id(state.writer_db(), admitted.model.id).await?;
     let result = authorize_account(state, &account).await?;
     cache::store_auth(
         state,

@@ -544,7 +544,7 @@ async fn lock_target_namespace<C: InTransaction>(
     let (workspace_type, workspace_id) = workspace.persistence_key();
     match workspace_type {
         LockWorkspaceType::Personal => {
-            user_repo::find_by_id(db, workspace_id).await?;
+            user_repo::find_profile_by_id(db, workspace_id).await?;
         }
         LockWorkspaceType::Team => {
             team_repo::find_by_id(db, workspace_id).await?;
@@ -557,7 +557,7 @@ async fn lock_and_revalidate_target<C: InTransaction>(db: &C, target: LockTarget
     match target.root {
         LockRoot::WorkspaceRoot => match target.workspace {
             LockWorkspace::Personal { user_id } => {
-                user_repo::lock_by_id(db, user_id).await?;
+                user_repo::lock_profile_by_id(db, user_id).await?;
             }
             LockWorkspace::Team { team_id } => {
                 team_repo::lock_by_id(db, team_id).await?;

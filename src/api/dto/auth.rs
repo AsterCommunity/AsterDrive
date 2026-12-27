@@ -93,6 +93,12 @@ pub struct ContactVerificationConfirmQuery {
 pub struct AuthTokenResp {
     /// Access token lifetime in seconds.
     pub expires_in: u64,
+    /// Access token for a Bearer client (never set for browser cookie sessions).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_token: Option<String>,
+    /// Refresh token for a Bearer client (never set for browser cookie sessions).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
 }
 
 /// Login outcome for the password login endpoint, tagged by `status`.
@@ -104,12 +110,24 @@ pub enum LoginResponse {
     Authenticated {
         /// Access token lifetime in seconds.
         expires_in: u64,
+        /// Access token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        access_token: Option<String>,
+        /// Refresh token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refresh_token: Option<String>,
     },
     /// Credentials accepted, but the account must set a new password first;
     /// the issued session is restricted to the password-change flow.
     PasswordChangeRequired {
         /// Access token lifetime in seconds.
         expires_in: u64,
+        /// Access token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        access_token: Option<String>,
+        /// Refresh token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refresh_token: Option<String>,
     },
     /// First factor verified; a second-factor challenge must be completed.
     MfaRequired {

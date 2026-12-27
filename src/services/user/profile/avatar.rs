@@ -72,7 +72,7 @@ pub async fn upload_avatar(
     user_id: i64,
     payload: &mut Multipart,
 ) -> Result<AvatarUploadResult> {
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     let base_profile = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
     let avatar_root_dir = avatar::resolve_local_avatar_root_dir(state.runtime_config())?;
     let source_limit = operations::avatar_max_upload_size_bytes(state.runtime_config());
@@ -273,7 +273,9 @@ async fn publish_staged_avatar(
             let avatar_root_dir = transaction_avatar_root_dir.clone();
             let rendered_dir = transaction_rendered_dir.clone();
             Box::pin(async move {
-                let locked_user = user_repo::lock_by_id(txn, transaction_user_id).await?;
+                user_repo::lock_profile_by_id(txn, transaction_user_id).await?;
+                let locked_user =
+                    user_repo::find_by_id(txn, state.account_store(), transaction_user_id).await?;
                 let current_profile =
                     account_profile_repo::lock_by_id(txn, transaction_user_id).await?;
 
@@ -410,7 +412,8 @@ pub async fn set_avatar_source(
         .await;
     let gravatar_base_url = resolve_gravatar_base_url(state);
     let (user, saved, previous) = transaction::with_transaction(state.writer_db(), async |txn| {
-        let user = user_repo::lock_by_id(txn, user_id).await?;
+        user_repo::lock_profile_by_id(txn, user_id).await?;
+        let user = user_repo::find_by_id(txn, state.account_store(), user_id).await?;
         let existing = account_profile_repo::lock_by_id(txn, user_id).await?;
 
         if existing.is_none() && source == AvatarSource::None {
@@ -470,7 +473,7 @@ pub async fn get_avatar_bytes(
     size: u32,
 ) -> Result<Vec<u8>> {
     let size = validate_avatar_size(size)?;
-    user_repo::find_by_id(state.reader_db(), user_id).await?;
+    user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
     let profile = account_profile_repo::find_by_id(state.reader_db(), user_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found(format!("profile for user #{user_id}")))?;

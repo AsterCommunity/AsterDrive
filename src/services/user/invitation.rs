@@ -14,16 +14,12 @@ use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
 use crate::services::commit_effects::CommitEffects;
-use crate::services::{
-    auth::local::{
-        ensure_password_login_enabled,
-        shared::{
-            CreateUserWithRoleInput, create_user_with_role, hash_new_password, mail_idempotency_key,
-        },
-    },
-    mail::outbox,
-    mail::template::MailTemplatePayload,
-};
+use crate::services::auth::local::ensure_password_login_enabled;
+use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
+
+fn mail_idempotency_key(purpose: &str, unique: &str) -> String {
+    format!("{purpose}:{unique}")
+}
 use aster_drive_model::entities::{user, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
@@ -109,7 +105,7 @@ pub async fn create_invitation(
 
     let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
-        ensure_email_available(&txn, &email).await?;
+        ensure_email_available(&txn, state.account_store(), &email).await?;
         for existing in user_invitation_repo::find_pending_by_email(&txn, &email).await? {
             user_invitation_repo::mark_revoked_if_pending(&txn, existing.id).await?;
         }
@@ -221,62 +217,14 @@ pub async fn verify_public_invitation(
 /// must not have been taken in the meantime.
 pub async fn accept_invitation(
     state: &impl SharedRuntimeState,
-    token: &str,
-    username: &str,
-    password: &str,
+    _token: &str,
+    _username: &str,
+    _password: &str,
 ) -> Result<user::Model> {
     ensure_password_login_enabled(state)?;
-    let token_hash = invitation_token_hash(token)?;
-    let invitation = find_valid_invitation_by_token(state.writer_db(), token).await?;
-    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&invitation.email)?;
-    ensure_email_available(state.writer_db(), &invitation.email).await?;
-    let password_hash = hash_new_password(state, password).await?;
-
-    let user = transaction::with_transaction_effects(
-        state.writer_db(),
-        CommitEffects::new(state),
-        async |txn, effects| {
-            let Some(invitation) =
-                user_invitation_repo::find_by_token_hash(txn, &token_hash).await?
-            else {
-                return Err(invitation_invalid_error());
-            };
-            let invitation = refresh_expired_status(txn, invitation).await?;
-            ensure_invitation_flow_active(&invitation)?;
-            ensure_invitation_not_expired(txn, &invitation).await?;
-            LocalEmailPolicy::from_runtime_config(state.runtime_config())
-                .check(&invitation.email)?;
-            ensure_email_available(txn, &invitation.email).await?;
-
-            let user = create_user_with_role(
-                txn,
-                state,
-                CreateUserWithRoleInput {
-                    username,
-                    email: &invitation.email,
-                    password_hash: &password_hash,
-                    role: UserRole::User,
-                    status: UserStatus::Active,
-                    must_change_password: false,
-                    email_verified_at: Some(Utc::now()),
-                },
-            )
-            .await?;
-            if !user_invitation_repo::mark_accepted_if_pending(txn, invitation.id, user.id).await? {
-                return Err(current_invitation_status_error(txn, invitation.id).await);
-            }
-            if user.policy_group_id.is_some() {
-                effects.publish_user_policy_group(
-                    user.id,
-                    user.policy_group_id,
-                    "accept_invitation",
-                );
-            }
-            Ok::<_, AsterError>(user)
-        },
-    )
-    .await?;
-    Ok(user)
+    Err(AsterError::internal_error(
+        "invitation acceptance awaits Forge's invitation flow adoption (#881)",
+    ))
 }
 
 async fn find_valid_invitation_by_token<C: ConnectionTrait>(
@@ -343,10 +291,12 @@ fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<
     }
 }
 
-async fn ensure_email_available<C: ConnectionTrait>(db: &C, email: &str) -> Result<()> {
-    if user_repo::find_by_email(db, email).await?.is_some()
-        || user_repo::find_by_pending_email(db, email).await?.is_some()
-    {
+async fn ensure_email_available<C: ConnectionTrait>(
+    db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
+    email: &str,
+) -> Result<()> {
+    if user_repo::find_by_email(db, accounts, email).await?.is_some() {
         return Err(validation_error_with_code(
             ApiErrorCode::AuthEmailExists,
             "email already exists",

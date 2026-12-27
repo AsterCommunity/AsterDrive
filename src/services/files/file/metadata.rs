@@ -207,6 +207,7 @@ pub(crate) async fn update_in_scope(
                     .map_err(|err| file_repo::map_name_db_err(err, &final_name))?;
                 let activity = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     source,
                 )

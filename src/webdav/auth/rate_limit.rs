@@ -56,20 +56,22 @@ impl WebdavAuthProtection {
         }
     }
 
-    async fn client_ip(&self, request: &HttpRequest) -> IpAddr {
+    pub(super) async fn client_address(&self, request: &HttpRequest) -> aster_forge_utils::net::ClientAddress {
         let peer = request
             .peer_addr()
             .map(|address| address.ip())
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        self.trusted_proxies
-            .client_address(
-                peer,
-                request
-                    .headers()
-                    .get_all("x-forwarded-for")
-                    .map(|value| value.to_str().ok()),
-            )
-            .ip()
+        self.trusted_proxies.client_address(
+            peer,
+            request
+                .headers()
+                .get_all("x-forwarded-for")
+                .map(|value| value.to_str().ok()),
+        )
+    }
+
+    async fn client_ip(&self, request: &HttpRequest) -> IpAddr {
+        self.client_address(request).await.ip()
     }
 
     pub(super) async fn check_ip(

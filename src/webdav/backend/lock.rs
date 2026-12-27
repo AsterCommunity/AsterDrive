@@ -421,7 +421,7 @@ impl DbLockSystem {
     ) -> Result<(), LockAcquireTransactionError> {
         let owner_id = self.scope.actor_user_id();
         let max_active_locks = self.max_active_locks_per_owner();
-        user_repo::lock_by_id(db, owner_id).await.map_err(|error| {
+        user_repo::lock_profile_by_id(db, owner_id).await.map_err(|error| {
             tracing::warn!(
                 owner_id,
                 error = %error,
@@ -599,7 +599,7 @@ impl DavLockSystem for DbLockSystem {
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, &blob, &submitted.submitted())
+                                .create_file_on(txn, self.state.account_store(), &blob, &submitted.submitted())
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -1089,7 +1089,7 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
             folder_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::PersonalRoot => {
-            user_repo::lock_by_id(db, entity_id).await?;
+            user_repo::lock_profile_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::TeamRoot => {
             team_repo::lock_by_id(db, entity_id).await?;

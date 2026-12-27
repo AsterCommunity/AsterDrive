@@ -7,7 +7,7 @@
 use super::{WorkspaceResourceScope, ensure_file_resource_scope, ensure_folder_resource_scope};
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{
-    admin_content_access_repo, auth_session_repo, config_repo, team_repo, user_repo,
+    admin_content_access_repo, config_repo, team_repo, user_repo,
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
@@ -257,25 +257,20 @@ pub(crate) async fn authorize_admin_actor(
         true => {}
         false => return Err(admin_denied(ApiErrorCode::AdminContentDisabled)),
     }
-    let actor = user_repo::find_by_id(state.writer_db(), claims.user_id).await?;
+    let snapshot = crate::services::auth::local::get_current_auth_snapshot(state, claims.user_id)
+        .await
+        .map_err(|_| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
     let permits = match operation {
-        AdminContentOperation::Inspect | AdminContentOperation::Download => actor.role.is_admin(),
+        AdminContentOperation::Inspect | AdminContentOperation::Download => snapshot.role.is_admin(),
     };
-    match permits
-        && actor.status.is_active()
-        && actor.session_version == claims.session_version
+    if permits
+        && snapshot.status.is_active()
+        && snapshot.session_version == claims.session_version
         && !claims.password_change
     {
-        true => {}
-        false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
-    }
-    let session =
-        auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, &claims.sid)
-            .await?
-            .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-    match session.revoked_at.is_none() && session.refresh_expires_at > chrono::Utc::now() {
-        true => Ok(()),
-        false => Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
+        Ok(())
+    } else {
+        Err(admin_denied(ApiErrorCode::AdminContentContextInvalid))
     }
 }
 
@@ -346,7 +341,7 @@ pub(crate) async fn authorize_resource_lifecycle_on<C: ConnectionTrait>(
 ) -> Result<()> {
     match scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            match user_repo::find_by_id(db, user_id).await?.status.is_active() {
+            match user_repo::is_active(db, user_id).await? {
                 true => Ok(()),
                 false => Err(admin_denied(ApiErrorCode::AdminContentTargetUnavailable)),
             }

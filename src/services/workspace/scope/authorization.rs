@@ -12,7 +12,7 @@ use crate::db::repository::{
     folder_repo, team_member_repo, team_repo, user_repo, webdav_account_repo,
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
-use aster_drive_model::entities::{file, folder, team_member, user, webdav_account, wopi_session};
+use aster_drive_model::entities::{file, folder, team_member, webdav_account, wopi_session};
 
 /// Stable product actions. The RBAC permission catalog can map these actions without teaching
 /// protocol adapters how roles or workspace membership are represented.
@@ -393,8 +393,10 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
     match administrative {
         false => Ok(()),
         true => {
-            let actor = user_repo::find_by_id(db, actor_user_id).await?;
-            match actor.status.is_active() && actor.role.is_admin() {
+            let is_admin = user_repo::active_role(db, actor_user_id)
+                .await?
+                .is_some_and(|role| role.is_admin());
+            match is_admin {
                 true => Ok(()),
                 false => Err(auth_forbidden_with_code(
                     ApiErrorCode::AuthAdminRequired,
@@ -454,8 +456,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
             ensure_team_member(membership)?;
         }
     }
-    let actor = user_repo::find_by_id(db, scope.actor_user_id()).await?;
-    ensure_actor_active(&actor)?;
+    ensure_actor_active(db, scope.actor_user_id()).await?;
     if let Some(binding) = constraints.webdav_credential.as_ref() {
         let account = webdav_account_repo::find_for_authorization(db, binding.account_id).await?;
         ensure_webdav_account(account, scope, constraints, binding, false)?;
@@ -466,7 +467,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
             binding.session_id,
         )
         .await?;
-        ensure_wopi_session(session, &actor, scope, binding)?;
+        ensure_wopi_session(session, scope, binding)?;
         ensure_wopi_relative_origin_on(db, scope, binding).await?;
     }
     Ok(AuthorizedWorkspaceAccess {
@@ -576,8 +577,8 @@ pub(crate) async fn authorize_workspace_mutation_on<'db, C: InTransaction>(
         }
         _ => {}
     }
-    let actor = user_repo::lock_by_id(db, scope.actor_user_id()).await?;
-    ensure_actor_active(&actor)?;
+    user_repo::lock_profile_by_id(db, scope.actor_user_id()).await?;
+    ensure_actor_active(db, scope.actor_user_id()).await?;
     if let Some(binding) = constraints.webdav_credential.as_ref() {
         let account = webdav_account_repo::lock_for_authorization(db, binding.account_id).await?;
         ensure_webdav_account(account, scope, constraints, binding, true)?;
@@ -588,7 +589,7 @@ pub(crate) async fn authorize_workspace_mutation_on<'db, C: InTransaction>(
             binding.session_id,
         )
         .await?;
-        ensure_wopi_session(session, &actor, scope, binding)?;
+        ensure_wopi_session(session, scope, binding)?;
         ensure_wopi_relative_origin_on(db, scope, binding).await?;
     }
     Ok(AuthorizedWorkspaceAccess {
@@ -622,8 +623,8 @@ fn ensure_team_member(membership: Option<team_member::Model>) -> Result<()> {
     }
 }
 
-fn ensure_actor_active(actor: &user::Model) -> Result<()> {
-    match actor.status.is_active() {
+async fn ensure_actor_active<C: ConnectionTrait>(db: &C, actor_user_id: i64) -> Result<()> {
+    match user_repo::is_active(db, actor_user_id).await? {
         true => Ok(()),
         false => Err(auth_forbidden_with_code(
             ApiErrorCode::AuthAccountDisabled,
@@ -666,15 +667,15 @@ fn ensure_webdav_account(
 
 fn ensure_wopi_session(
     session: Option<wopi_session::Model>,
-    actor: &user::Model,
     scope: WorkspaceStorageScope,
     binding: &WopiSessionBinding,
 ) -> Result<()> {
     let session = session.ok_or_else(|| scope_denied("WOPI session revoked"))?;
-    match session.actor_user_id == actor.id
+    // `resolve_access_token` already checked the account's current session version against the
+    // WOPI payload; here the session row must still belong to the actor and binding.
+    match session.actor_user_id == scope.actor_user_id()
         && session.team_id == scope.team_id()
         && session.file_id == binding.file_id
-        && session.session_version == actor.session_version
         && session.session_version == binding.session_version
         && session.expires_at > chrono::Utc::now()
     {
