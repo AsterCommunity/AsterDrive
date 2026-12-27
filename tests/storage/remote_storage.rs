@@ -62,7 +62,9 @@ use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
 use futures::TryStreamExt;
 use futures::future::join_all;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
+};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -4336,6 +4338,22 @@ async fn test_internal_storage_rejects_replayed_hmac_nonce() {
 
     let first = test::call_service(&follower_app, signed_request()).await;
     assert_eq!(first.status(), actix_web::http::StatusCode::OK);
+    assert_eq!(
+        aster_drive_model::entities::remote_request_nonce::Entity::find()
+            .count(provider_state.writer_db())
+            .await
+            .unwrap(),
+        1,
+        "the signed request reserves its nonce in dedicated storage"
+    );
+    assert_eq!(
+        aster_drive_model::entities::auth_once_state::Entity::find()
+            .count(provider_state.writer_db())
+            .await
+            .unwrap(),
+        0,
+        "remote requests must not write passkey ceremony state"
+    );
 
     let replay = test::call_service(&follower_app, signed_request()).await;
     assert_eq!(replay.status(), actix_web::http::StatusCode::UNAUTHORIZED);
