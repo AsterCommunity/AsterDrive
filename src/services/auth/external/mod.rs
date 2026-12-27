@@ -1,6 +1,7 @@
 //! 外部认证服务聚合入口。
 //!
-//! 这组模块负责外部认证 provider 管理、登录回调、邮箱补验、账号绑定和清理任务。
+//! 这组模块负责外部认证 provider 管理、登录回调、邮箱补验和账号绑定；过期流程的清理由 Forge
+//! 外部登录域的 upkeep 负责。
 //! 对外仍通过 `crate::services::auth::external::*` 暴露，避免 route 层感知拆分。
 
 mod link_page;
@@ -27,7 +28,7 @@ pub use link_page::{
     ExternalLinkAddress, ExternalLinkDescription, ExternalLinkStatus, complete_link, decline_link,
     describe_link,
 };
-pub use links::{cleanup_expired_flows, delete_link_for_request, list_links};
+pub use links::{delete_link_for_request, list_links};
 pub use login::{finish_callback, start_login};
 pub use normalize::callback_redirect_uri;
 pub use providers::{

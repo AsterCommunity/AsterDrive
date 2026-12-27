@@ -308,6 +308,30 @@ mod tests {
     use aster_forge_runtime::RuntimeComponentRegistry;
 
     #[tokio::test]
+    async fn mail_outbox_component_drains_after_the_background_task_groups() {
+        let state = web::Data::new(crate::runtime::test_support::primary_state().await);
+        let component = state
+            .mail_outbox()
+            .component(state.config.worker.consumer_config(), MAIL_OUTBOX_AFTER);
+        let mut registry = RuntimeComponentRegistry::new();
+        registry.register_bundle(component);
+        let descriptor = registry
+            .descriptor(aster_forge_mail::MAIL_OUTBOX_COMPONENT)
+            .expect("the mail outbox component should be registered");
+        assert_eq!(
+            descriptor.kind,
+            aster_forge_runtime::RuntimeComponentKind::Mail
+        );
+        assert_eq!(
+            descriptor.dependencies,
+            MAIL_OUTBOX_AFTER
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
     async fn audit_and_database_components_have_explicit_shutdown_order() {
         let state = crate::runtime::test_support::primary_state()
             .await

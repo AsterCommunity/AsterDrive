@@ -1869,7 +1869,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     aster_drive::db::repository::config_repo::upsert_with_actor(
         &forge.system_config,
         aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY,
-        "1",
+        "60",
         None,
     )
     .await
@@ -2107,7 +2107,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     // Primary A may have owned the scheduler lease when it was terminated above.
     // Allow standby takeover plus the cleanup task's configured jitter before
     // treating missing expiry cleanup as a failure.
-    let expiry_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let expiry_deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     loop {
         let (status, _) = upload_progress(
             &client,
@@ -3016,7 +3016,7 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and two real AsterDrive primary processes"]
-async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primaries() {
+async fn mail_outbox_consumer_has_one_delivery_across_primaries() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;

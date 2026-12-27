@@ -590,14 +590,11 @@ pub async fn list_links(
 pub async fn delete_link(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
-    claims: web::ReqData<Claims>,
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
     let id = path.into_inner();
     let audit_info = AuditRequestInfo::from_request(&req);
-    if !external::delete_link_for_request(state.get_ref(), &req, claims.user_id, id, &audit_info)
-        .await?
-    {
+    if !external::delete_link_for_request(state.get_ref(), &req, id, &audit_info).await? {
         return Err(AsterError::record_not_found(format!(
             "external auth identity link #{id}"
         )));
