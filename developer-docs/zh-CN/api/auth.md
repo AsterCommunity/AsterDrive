@@ -65,6 +65,7 @@
   这条接口当前不需要请求体。
 - `POST /auth/setup`：创建首个管理员的唯一入口，仅在系统还没有任何用户时可用
 - `POST /auth/register`：必须在 `setup_state = "ready"` 后使用，并且只会创建普通用户；同时要求 `auth_allow_user_registration = true`，新用户默认配额来自 `default_storage_quota`
+- 开启邮箱激活时，`POST /auth/register` 无论地址可用还是已属于其他账号都返回 `201` 和 `{ "email_verified": false, "requires_activation": true }`：可用地址收到激活邮件，已占用地址的主人收到注册邮箱已被占用通知，且不会为已占用地址创建账号。关闭激活时返回新建用户的资料，已占用的用户名或地址以 `auth.identifier_exists` 拒绝。
 - `POST /auth/register/resend`：对“尚未完成激活”的账号重发确认邮件，请求体如下：
 
 ```json

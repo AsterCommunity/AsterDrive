@@ -155,6 +155,7 @@
 	"audit_action_user_register": "用户注册",
 	"audit_action_user_resend_email_change": "重发邮箱变更邮件",
 	"audit_action_user_resend_registration": "重发注册确认邮件",
+	"audit_action_user_address_taken_noticed": "发送邮箱占用通知",
 	"audit_action_follower_binding_sync": "从节点同步主节点绑定",
 	"audit_action_follower_object_read": "从节点读取对象",
 	"audit_action_follower_object_write": "从节点写入对象",

@@ -999,7 +999,8 @@ fn detail_message(
         | AuditAction::UserRequestPasswordReset
         | AuditAction::UserRegister
         | AuditAction::UserResendEmailChange
-        | AuditAction::UserResendRegistration => None,
+        | AuditAction::UserResendRegistration
+        | AuditAction::UserAddressTakenNoticed => None,
     }
 }
 

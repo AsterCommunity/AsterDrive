@@ -11,7 +11,7 @@ use aster_forge_auth::credentials::{NewPasswordError, PasswordRejected};
 use aster_forge_auth::flows::{
     Activation, AfterRegistration, EmailChangeCancel, EmailChangeConfirmation, EmailChangeRequest,
     NewRegistration, NewStanding, PasswordChange, PasswordChangeRequest, PasswordReset,
-    Registration as ForgeRegistration, RequestRefused,
+    Registration as ForgeRegistration, RegistrationMail, RequestRefused,
 };
 use aster_forge_auth::sessions::{Actor, AdminLock, PasswordChangeProof, Recency};
 use aster_forge_auth::sign_in::FirstFactor;
@@ -265,9 +265,20 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
     Ok(info)
 }
 
+/// What a self-service registration did.
+#[derive(Debug)]
+pub enum RegisterOutcome {
+    /// An account was created: verified when activation is off, or awaiting activation when its
+    /// activation mail is queued.
+    Created(AuthUserInfo),
+    /// Activation is on and a live account already has the address: no account was created, the
+    /// owner's taken-address notice was queued, and the answer matches an awaiting-activation
+    /// registration.
+    AddressTaken,
+}
+
 /// Self-service registration on Forge's flows. With activation on, the response does not tell a
-/// taken address from a free one and queues the activation mail (or the taken-address notice if
-/// admitted).
+/// taken address from a free one and queues the activation mail (or the taken-address notice).
 pub async fn register_with_origin<S: SharedRuntimeState>(
     state: &S,
     username: &str,
@@ -275,7 +286,7 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
     password: &str,
     origin: &RequestOrigin,
     context: &AuditRequestInfo,
-) -> Result<AuthUserInfo> {
+) -> Result<RegisterOutcome> {
     crate::services::system_setup::require_ready(state.writer_db()).await?;
     let auth_policy =
         crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
@@ -309,7 +320,7 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
             account_id: AccountId,
             then: AfterRegistration,
         },
-        Taken,
+        Taken(RegistrationMail),
         EmailTaken,
         UsernameTaken,
     }
@@ -350,17 +361,14 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
                         then,
                     })
                 }
-                ForgeRegistration::AddressTaken(mail) => {
-                    let _ = mail;
-                    Ok(Reg::Taken)
-                }
+                ForgeRegistration::AddressTaken(mail) => Ok(Reg::Taken(mail)),
                 ForgeRegistration::EmailTaken => Ok(Reg::EmailTaken),
                 ForgeRegistration::UsernameTaken => Ok(Reg::UsernameTaken),
             }
         },
     )
     .await?;
-    let account_id = match outcome {
+    match outcome {
         Reg::Created { account_id, then } => {
             match then {
                 AfterRegistration::Activation(mail) => {
@@ -373,24 +381,28 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
                 }
                 AfterRegistration::SignIn(_) => {}
             }
-            account_id
+            let info = load_info(state, account_id.get()).await?;
+            if let Some(group_id) = info.policy_group_id {
+                state
+                    .policy_snapshot()
+                    .set_user_policy_group(info.id, group_id);
+            }
+            Ok(RegisterOutcome::Created(info))
         }
-        Reg::Taken | Reg::EmailTaken if auth_policy.register_activation_enabled => {
-            // Registration with activation enabled answers alike for a taken address; the
-            // activation mail/notice delivery is best-effort. Return an arbitrary existing info
-            // is not safe; report the conflict without naming the address here.
-            return Err(identifier_taken());
+        Reg::Taken(mail) => {
+            // Best-effort like the activation mail: a refusal says nothing went out, not that
+            // the registration failed, and the response stays "check your mail".
+            if let Err(error) = kernel
+                .flows()
+                .queue_registration_mail(mail, context.clone())
+            {
+                tracing::warn!(%error, "taken-address notice was not queued");
+            }
+            Ok(RegisterOutcome::AddressTaken)
         }
-        Reg::Taken | Reg::EmailTaken => return Err(email_taken()),
-        Reg::UsernameTaken => return Err(username_taken()),
-    };
-    let info = load_info(state, account_id.get()).await?;
-    if let Some(group_id) = info.policy_group_id {
-        state
-            .policy_snapshot()
-            .set_user_policy_group(info.id, group_id);
+        Reg::EmailTaken => Err(email_taken()),
+        Reg::UsernameTaken => Err(username_taken()),
     }
-    Ok(info)
 }
 
 /// Queues an activation mail for the account named by `identifier`.

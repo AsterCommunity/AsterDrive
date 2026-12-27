@@ -28,13 +28,13 @@ pub use context::{
 };
 pub(crate) use flows::insert_profile;
 pub use flows::{
-    ActivationFailure, cancel_email_change_for_request, change_password_for_request,
-    confirm_activation_factor, confirm_email_change_for_request, confirm_password_reset_factor,
-    create_user_by_admin, current_password_change_proof, new_password_error,
-    password_rejected_error, register_with_origin, request_email_change_for_request,
-    request_password_reset as request_password_reset_for, resend_activation,
-    resend_email_change_for_request, set_password_with_context, setup_with_origin,
-    sign_in_factor_for_request,
+    ActivationFailure, RegisterOutcome, cancel_email_change_for_request,
+    change_password_for_request, confirm_activation_factor, confirm_email_change_for_request,
+    confirm_password_reset_factor, create_user_by_admin, current_password_change_proof,
+    new_password_error, password_rejected_error, register_with_origin,
+    request_email_change_for_request, request_password_reset as request_password_reset_for,
+    resend_activation, resend_email_change_for_request, set_password_with_context,
+    setup_with_origin, sign_in_factor_for_request,
 };
 pub(crate) use password::ensure_password_login_enabled;
 pub use password::{change_password, login, set_password};
@@ -365,7 +365,7 @@ pub async fn register(
     username: &str,
     email: &str,
     password: &str,
-) -> Result<AuthUserInfo> {
+) -> Result<RegisterOutcome> {
     let origin = synthetic_request_origin(state.runtime_config());
     let info = AuditRequestInfo {
         ip_address: None,

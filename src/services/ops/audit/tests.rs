@@ -291,6 +291,10 @@ fn audit_action_strings_match_existing_contract() {
             AuditAction::UserResendRegistration,
             "user_resend_registration",
         ),
+        (
+            AuditAction::UserAddressTakenNoticed,
+            "user_address_taken_noticed",
+        ),
         (AuditAction::FollowerBindingSync, "follower_binding_sync"),
         (AuditAction::FollowerObjectRead, "follower_object_read"),
         (AuditAction::FollowerObjectWrite, "follower_object_write"),

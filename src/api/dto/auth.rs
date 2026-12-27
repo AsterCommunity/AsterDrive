@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::errors::{AsterError, Result};
-use crate::services::user::account::{MeResponseField, MeResponseFields};
+use crate::services::user::account::{MeResponseField, MeResponseFields, UserInfo};
 
 /// Registration request for new users.
 #[derive(Deserialize)]
@@ -17,6 +17,35 @@ pub struct RegisterReq {
     pub email: String,
     /// Account password in plaintext; stored server-side only as a hash.
     pub password: String,
+}
+
+/// Response body of a successful registration.
+///
+/// With activation on, an address that already belongs to another account answers exactly
+/// like a free one awaiting activation: both return the pending shape with no account details.
+#[derive(Serialize)]
+#[serde(untagged)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a wire response that is either the created user or the small pending shape; boxing would only add an allocation while serializing"
+)]
+pub enum RegisterResp {
+    /// The account was created and can sign in (activation disabled).
+    Account(UserInfo),
+    /// The account awaits activation, or the address belongs to another account whose owner
+    /// received a notice.
+    Pending(PendingRegistrationResp),
+}
+
+/// Registration response for an account awaiting activation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+pub struct PendingRegistrationResp {
+    /// Whether the current email address has been verified: always `false` here.
+    pub email_verified: bool,
+    /// Whether the account must activate through its emailed link before signing in.
+    pub requires_activation: bool,
 }
 
 /// Accept a user invitation by choosing account credentials.
