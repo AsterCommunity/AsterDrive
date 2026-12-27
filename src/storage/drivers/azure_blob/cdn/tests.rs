@@ -5,7 +5,6 @@ use aster_drive_storage::{
     DirectDownloadOptions, DirectDownloadStorageDriver, PresignedUploadStorageDriver,
 };
 use base64::Engine as _;
-use hmac::{Hmac, KeyInit, Mac};
 
 use super::*;
 use crate::storage::drivers::azure_blob::{AzureBlobDriver, AzureBlobStaticCredentials};
@@ -112,11 +111,11 @@ async fn front_door_signs_encoded_paths_and_cache_headers_with_account_identity(
         let fixture_value = base64::engine::general_purpose::STANDARD
             .decode("c2VjcmV0")
             .unwrap();
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&fixture_value).unwrap();
-        mac.update(string_to_sign.as_bytes());
+        let mac = aster_forge_crypto::HmacSha256Key::new(&fixture_value).unwrap();
         assert_eq!(
             query["sig"],
-            base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
+            base64::engine::general_purpose::STANDARD
+                .encode(&mac.mac(&[string_to_sign.as_bytes()])[..])
         );
     }
 }

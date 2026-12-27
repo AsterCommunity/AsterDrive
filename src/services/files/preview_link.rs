@@ -19,7 +19,7 @@ use crate::services::{
     workspace::storage::{self, WorkspaceStorageScope},
 };
 use aster_drive_model::entities::{file, share};
-use aster_forge_crypto::{HmacAlgorithm, hmac_sign, hmac_verify};
+use aster_forge_crypto::HmacSha256Key;
 
 const PREVIEW_LINK_TTL_SECS: i64 = 5 * 60;
 
@@ -393,10 +393,15 @@ fn shared_payload_message(
     ))
 }
 
+fn preview_link_key(secret: &str) -> Result<HmacSha256Key> {
+    HmacSha256Key::new(secret.as_bytes())
+        .ok_or_else(|| AsterError::config_error("auth.direct_link_secret must not be empty"))
+}
+
 fn sign_file_payload(file: &file::Model, payload_segment: &str, secret: &str) -> Result<String> {
     let message = file_payload_message(file, payload_segment)?;
-    let tag = hmac_sign(HmacAlgorithm::Sha256, secret.as_bytes(), message.as_bytes())?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
+    let tag = preview_link_key(secret)?.mac(&[message.as_bytes()]);
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&tag[..]))
 }
 
 fn sign_shared_payload(
@@ -406,8 +411,8 @@ fn sign_shared_payload(
     secret: &str,
 ) -> Result<String> {
     let message = shared_payload_message(share, file, payload_segment)?;
-    let tag = hmac_sign(HmacAlgorithm::Sha256, secret.as_bytes(), message.as_bytes())?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
+    let tag = preview_link_key(secret)?.mac(&[message.as_bytes()]);
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&tag[..]))
 }
 
 fn verify_file_payload(
@@ -420,13 +425,9 @@ fn verify_file_payload(
         .decode(signature)
         .map_aster_err_with(|| AsterError::share_not_found("invalid preview link token"))?;
     let message = file_payload_message(file, payload_segment)?;
-    Ok(hmac_verify(
-        HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-        &decoded,
-    )
-    .is_ok())
+    Ok(preview_link_key(secret)?
+        .verify(&[message.as_bytes()], &decoded)
+        .is_ok())
 }
 
 fn verify_shared_payload(
@@ -440,13 +441,9 @@ fn verify_shared_payload(
         .decode(signature)
         .map_aster_err_with(|| AsterError::share_not_found("invalid preview link token"))?;
     let message = shared_payload_message(share, file, payload_segment)?;
-    Ok(hmac_verify(
-        HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-        &decoded,
-    )
-    .is_ok())
+    Ok(preview_link_key(secret)?
+        .verify(&[message.as_bytes()], &decoded)
+        .is_ok())
 }
 
 #[cfg(test)]
@@ -567,6 +564,17 @@ mod tests {
         );
         assert!(
             verify_shared_payload(&share, &file, "payload", &shared_signature, "secret").unwrap()
+        );
+
+        let long_secret =
+            "long-secret-key-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let file_long = sign_file_payload(&file, "payload", long_secret).unwrap();
+        assert_eq!(file_long, "2a8BYltpyoQj__Howgnw7YH_GwuHI2OMQW9pSM1bh80");
+        assert!(verify_file_payload(&file, "payload", &file_long, long_secret).unwrap());
+        let shared_long = sign_shared_payload(&share, &file, "payload", long_secret).unwrap();
+        assert_eq!(shared_long, "cD_gHhZ8l-DKtLkqS_fA9q-U5yLASw57yD7puRPD4es");
+        assert!(
+            verify_shared_payload(&share, &file, "payload", &shared_long, long_secret).unwrap()
         );
     }
 

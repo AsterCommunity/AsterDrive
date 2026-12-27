@@ -23,19 +23,20 @@ use crate::services::storage_policy::credential::{
     OauthCredentialPersistence, StorageCredentialOauthAuditDetails,
     write_storage_credential_oauth_audit,
 };
+use aster_forge_crypto::SecretSealer;
 
 const REDACTED_SECRET: &str = "***REDACTED***";
 
 pub(crate) struct MicrosoftGraphCredentialTokenProvider {
     persistence: OauthCredentialPersistence,
-    encryption_key: String,
+    sealer: SecretSealer,
     policy_id: i64,
     cache: Mutex<MicrosoftGraphConnectorCredentialCache>,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
 }
 
 pub(crate) struct MicrosoftGraphCleanupTokenProvider {
-    encryption_key: String,
+    sealer: SecretSealer,
     policy_id: i64,
     cloud: MicrosoftGraphCloud,
     tenant: String,
@@ -149,14 +150,14 @@ impl MicrosoftGraphTokenRefresher for DefaultMicrosoftGraphTokenRefresher {
 
 pub(crate) fn build_microsoft_graph_credential_token_provider(
     persistence: OauthCredentialPersistence,
-    encryption_key: String,
+    sealer: SecretSealer,
     policy: &storage_policy::Model,
     credential: &storage_policy_connector_credential::Model,
     payload: super::OneDriveCredentialV1,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     build_microsoft_graph_credential_token_provider_with_refresher(
         persistence,
-        encryption_key,
+        sealer,
         policy,
         credential,
         payload,
@@ -165,12 +166,12 @@ pub(crate) fn build_microsoft_graph_credential_token_provider(
 }
 
 pub(crate) fn build_microsoft_graph_cleanup_token_provider(
-    encryption_key: String,
+    sealer: SecretSealer,
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     build_microsoft_graph_cleanup_token_provider_with_refresher(
-        encryption_key,
+        sealer,
         policy,
         snapshot,
         Arc::new(DefaultMicrosoftGraphTokenRefresher),
@@ -178,13 +179,13 @@ pub(crate) fn build_microsoft_graph_cleanup_token_provider(
 }
 
 pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
-    encryption_key: String,
+    sealer: SecretSealer,
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     let access_token = decrypt_oauth_token(
-        &encryption_key,
+        &sealer,
         policy.id,
         "access",
         &snapshot.access_token_ciphertext,
@@ -201,9 +202,7 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
     let client_secret = snapshot
         .client_secret_ciphertext
         .and_then(|value| normalized_option(Some(value)))
-        .map(|ciphertext| {
-            decrypt_application_client_secret(&encryption_key, policy.id, &ciphertext)
-        })
+        .map(|ciphertext| decrypt_application_client_secret(&sealer, policy.id, &ciphertext))
         .transpose()?
         .ok_or_else(|| {
             storage_driver_error(
@@ -212,7 +211,7 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
             )
         })?;
     Ok(Arc::new(MicrosoftGraphCleanupTokenProvider {
-        encryption_key,
+        sealer,
         policy_id: policy.id,
         cloud: snapshot.cloud,
         tenant: snapshot
@@ -231,13 +230,13 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
 }
 
 fn decrypt_oauth_token(
-    encryption_key: &str,
+    sealer: &SecretSealer,
     policy_id: i64,
     token_name: &str,
     ciphertext: &str,
 ) -> Result<String> {
     crypto::decrypt_token(
-        encryption_key,
+        sealer,
         crypto::token_aad(
             policy_id,
             StorageCredentialProvider::MicrosoftGraph.as_str(),
@@ -250,7 +249,7 @@ fn decrypt_oauth_token(
 
 pub(super) fn build_microsoft_graph_credential_token_provider_with_refresher(
     persistence: OauthCredentialPersistence,
-    encryption_key: String,
+    sealer: SecretSealer,
     policy: &storage_policy::Model,
     credential: &storage_policy_connector_credential::Model,
     payload: super::OneDriveCredentialV1,
@@ -293,7 +292,7 @@ pub(super) fn build_microsoft_graph_credential_token_provider_with_refresher(
     }
     Ok(Arc::new(MicrosoftGraphCredentialTokenProvider {
         persistence,
-        encryption_key,
+        sealer,
         policy_id: credential.policy_id,
         cache: Mutex::new(MicrosoftGraphConnectorCredentialCache {
             credential: payload,
@@ -529,7 +528,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
             ));
         };
         let refresh_token = decrypt_oauth_token(
-            &self.encryption_key,
+            &self.sealer,
             self.policy_id,
             "refresh",
             refresh_token_ciphertext,
@@ -570,7 +569,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
             .filter(|refresh_token| !refresh_token.is_empty())
         {
             cache.refresh_token_ciphertext = Some(crypto::encrypt_token(
-                &self.encryption_key,
+                &self.sealer,
                 crypto::token_aad(
                     self.policy_id,
                     StorageCredentialProvider::MicrosoftGraph.as_str(),
@@ -600,7 +599,7 @@ impl MicrosoftGraphCredentialTokenProvider {
             AsterError::internal_error(format!("serialize OneDrive connector credential: {error}"))
         })?;
         let ciphertext = crypto::encrypt_connector_credential(
-            &self.encryption_key,
+            &self.sealer,
             self.policy_id,
             super::OneDriveConnector::ID,
             1,
@@ -635,7 +634,7 @@ impl MicrosoftGraphCredentialTokenProvider {
         }
         let payload: super::OneDriveCredentialV1 =
             crate::storage::connectors::decode_typed_connector_credential(
-                &self.encryption_key,
+                &self.sealer,
                 &credential,
                 &aster_drive_storage::ConnectorId::new(super::OneDriveConnector::ID),
                 1,

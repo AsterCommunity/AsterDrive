@@ -19,6 +19,19 @@ use super::remote::{RemoteConnector, RemoteConnectorConfigV1};
 use super::s3::{S3Connector, S3ConnectorConfigV1};
 use super::{StorageConnector, StorageConnectorCredentialInput, StoragePolicyConnectionInput};
 
+/// Storage-credential sealer for tests that exercise envelope encryption directly.
+pub(crate) fn credential_sealer(key: &str) -> aster_forge_crypto::SecretSealer {
+    aster_forge_crypto::SecretSealer::new(
+        crate::config::MasterKeySetting::StorageCredential.secret_context(),
+        master_key(key),
+    )
+}
+
+/// Master key for test configurations that override an envelope key.
+pub(crate) fn master_key(key: &str) -> aster_forge_crypto::MasterKey {
+    aster_forge_crypto::MasterKey::new(key.to_owned()).expect("fixture master key")
+}
+
 /// Build the current database shape used by connector tests.
 pub(crate) async fn migrate_current_storage_test_schema(database: &DatabaseConnection) {
     aster_drive_migration::Migrator::up(database, None)

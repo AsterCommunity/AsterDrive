@@ -83,8 +83,8 @@ pub struct LoadedConfig {
     pub notes: StartupNotes,
 }
 
-// aster-allow(message-classification): config::ConfigError::Message carries the unknown field only
-// as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
+// aster-allow(message-classification): config::ConfigError::Message carries the unknown field and
+// fixed master-key rule only as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn map_static_config_error(error: config::ConfigError) -> AsterError {
     if let config::ConfigError::FileParse { uri, cause } = &error {
         let position = cause
@@ -97,11 +97,28 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
             uri.as_deref().unwrap_or("<inline>"),
         ));
     }
-    // Unknown-field diagnostics contain only a schema key. Keep a bounded,
-    // conventional key name without echoing arbitrary parser text or values.
+    // Unknown-field and master-key diagnostics contain only a schema key and a fixed rule,
+    // never the configured value. Keep a bounded, conventional key name without echo.
     let mut cause = &error;
-    while let config::ConfigError::At { error, .. } = cause {
+    let mut key = None;
+    while let config::ConfigError::At {
+        error,
+        key: segment,
+        ..
+    } = cause
+    {
+        if let Some(segment) = segment.as_deref() {
+            key = Some(segment);
+        }
         cause = error;
+    }
+    if let config::ConfigError::Message(message) = cause
+        && let Some(problem) = master_key_problem(message)
+    {
+        let key = key.unwrap_or("master key");
+        return AsterError::config_error(format!(
+            "invalid static configuration: {key} {problem} (values redacted)"
+        ));
     }
     if let config::ConfigError::Message(message) = cause
         && let Some((field, _)) = message
@@ -128,6 +145,26 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
         AsterError::config_error(
             "invalid static configuration; check field types and required values (values redacted)",
         )
+    }
+}
+
+/// The fixed rule a [`MasterKey`](aster_forge_crypto::MasterKey) problem message names, or
+/// `None` for any other parser text. The returned text never includes the rejected value.
+// aster-allow(message-classification): serde carries the fixed MasterKeyProblem rule only as text
+fn master_key_problem(message: &str) -> Option<&'static str> {
+    let detail = message.strip_prefix("invalid master key: ")?;
+    if detail.starts_with("shorter than 32 bytes") {
+        Some("must be at least 32 printable ASCII bytes")
+    } else if detail.starts_with("longer than 1024 bytes") {
+        Some("must be at most 1024 printable ASCII bytes")
+    } else if detail.starts_with("starts or ends with whitespace") {
+        Some("must not start or end with whitespace")
+    } else if detail.starts_with("contains a character outside printable ASCII") {
+        Some("must contain only printable ASCII characters")
+    } else if detail.starts_with("fewer than 8 distinct characters") {
+        Some("must contain at least 8 distinct characters")
+    } else {
+        None
     }
 }
 
@@ -564,6 +601,34 @@ mod tests {
         assert!(generated.contains("mfa_secret_key"));
         assert!(generated.contains("storage_credential_secret_key"));
         assert!(generated.contains("[[logging.outputs]]"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_master_key_refuses_startup_and_names_the_key_without_echoing_it() {
+        let dir = make_temp_dir("invalid-master-key");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let invalid = "short-mfa-key";
+        let valid = aster_forge_crypto::MasterKey::generate();
+        std::fs::write(
+            &path,
+            format!(
+                "[auth]\nmfa_secret_key = \"{invalid}\"\nstorage_credential_secret_key = \"{}\"\nwebdav_auth_cache_secret = \"cache\"\n",
+                valid.expose_secret()
+            ),
+        )
+        .unwrap();
+        let error = load_from(&dir, &path, None, false)
+            .expect_err("an invalid master key must refuse startup");
+        let message = format!("{error}");
+        assert!(
+            message.contains("auth.mfa_secret_key") || message.contains("mfa_secret_key"),
+            "{message}"
+        );
+        assert!(message.contains("at least 32"), "{message}");
+        assert!(!message.contains(invalid), "{message}");
+        assert!(!message.contains(valid.expose_secret()), "{message}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

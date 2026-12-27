@@ -6,7 +6,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use aster_forge_cache::{CacheConfig, RedisEvictionPolicy};
 use aster_forge_config::system::ConfigSyncConfig;
 use aster_forge_config::{ConfigCoreError, ValidatableConfig};
-use aster_forge_crypto::MasterKey;
+use aster_forge_crypto::{MasterKey, SecretContext, SecretSealer};
 use aster_forge_logging::LoggingConfig;
 use aster_forge_metrics::ObservabilityConfig;
 use aster_forge_utils::net::TrustedProxies;
@@ -232,6 +232,15 @@ impl MasterKeySetting {
             Self::StorageCredential => "auth.storage_credential_secret_key",
         }
     }
+
+    /// The Forge envelope context bound to this setting's master key. A persistence contract:
+    /// changing it makes existing envelopes unreadable.
+    pub const fn secret_context(self) -> SecretContext {
+        match self {
+            Self::Master => SecretContext::new("asterdrive:mfa-secret:v1"),
+            Self::StorageCredential => SecretContext::new("asterdrive:storage-credential-token:v1"),
+        }
+    }
 }
 
 /// Static auth secrets (`[auth]`).
@@ -239,51 +248,125 @@ impl MasterKeySetting {
 /// Generated values are backfilled into the config file on first start and
 /// must never leave the process: they do not appear in logs, errors, or debug
 /// output.
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(from = "AuthConfigFields", into = "AuthConfigFields")]
 pub struct AuthConfig {
     /// HS256 signing key for session JWTs; at least 32 bytes.
-    #[serde(default = "AuthConfig::default_jwt_secret")]
     pub jwt_secret: String,
     /// Signing key for public share cookies.
-    #[serde(default = "AuthConfig::default_share_cookie_secret")]
     pub share_cookie_secret: String,
     /// Signing key for signed direct-download links.
-    #[serde(default = "AuthConfig::default_direct_link_secret")]
     pub direct_link_secret: String,
-    /// Key protecting MFA secret material; read through [`AuthConfig::envelope_key`] and
-    /// validated as a Forge master key.
-    mfa_secret_key: String,
-    /// Key encrypting storage driver credentials at rest; read through [`AuthConfig::envelope_key`]
-    /// and validated as a Forge master key.
-    storage_credential_secret_key: String,
+    /// Key protecting MFA secret material; validated by Forge's [`MasterKey`] when the
+    /// configuration is loaded.
+    mfa_secret_key: MasterKey,
+    /// Key encrypting storage driver credentials at rest; validated by Forge's [`MasterKey`] when
+    /// the configuration is loaded.
+    storage_credential_secret_key: MasterKey,
     /// Cache-authentication secret for WebDAV sessions.
     pub webdav_auth_cache_secret: String,
     /// Upper bound on concurrent Argon2 verifications.
-    #[serde(default = "AuthConfig::default_password_hash_max_concurrency")]
     pub password_hash_max_concurrency: usize,
     /// 首次初始化 system_config 时，是否把 auth_cookie_secure 设为 false；默认允许 HTTP 首启。
-    #[serde(default = "AuthConfig::default_bootstrap_insecure_cookies")]
     pub bootstrap_insecure_cookies: bool,
     /// The MFA master key earlier releases used, kept only while legacy MFA envelopes are resealed
     /// by the startup step.
     // TODO(v1.0.0): remove the legacy MFA envelope migration and this key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_mfa_secret_key: Option<String>,
+    /// The MFA envelope sealer, built once from `mfa_secret_key`.
+    mfa_sealer: SecretSealer,
+    /// The storage-credential envelope sealer, built once from `storage_credential_secret_key`.
+    storage_credential_sealer: SecretSealer,
+}
+
+/// Serialized form of [`AuthConfig`]: keys are validated as Forge [`MasterKey`]s, derived sealers
+/// are rebuilt once on load, and the TOML field names stay unchanged.
+#[derive(Serialize, Deserialize)]
+struct AuthConfigFields {
+    #[serde(default = "AuthConfig::default_jwt_secret")]
+    jwt_secret: String,
+    #[serde(default = "AuthConfig::default_share_cookie_secret")]
+    share_cookie_secret: String,
+    #[serde(default = "AuthConfig::default_direct_link_secret")]
+    direct_link_secret: String,
+    mfa_secret_key: MasterKey,
+    storage_credential_secret_key: MasterKey,
+    webdav_auth_cache_secret: String,
+    #[serde(default = "AuthConfig::default_password_hash_max_concurrency")]
+    password_hash_max_concurrency: usize,
+    #[serde(default = "AuthConfig::default_bootstrap_insecure_cookies")]
+    bootstrap_insecure_cookies: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_mfa_secret_key: Option<String>,
+}
+
+impl From<AuthConfigFields> for AuthConfig {
+    fn from(fields: AuthConfigFields) -> Self {
+        let AuthConfigFields {
+            jwt_secret,
+            share_cookie_secret,
+            direct_link_secret,
+            mfa_secret_key,
+            storage_credential_secret_key,
+            webdav_auth_cache_secret,
+            password_hash_max_concurrency,
+            bootstrap_insecure_cookies,
+            legacy_mfa_secret_key,
+        } = fields;
+        let mfa_sealer = SecretSealer::new(
+            MasterKeySetting::Master.secret_context(),
+            mfa_secret_key.clone(),
+        );
+        let storage_credential_sealer = SecretSealer::new(
+            MasterKeySetting::StorageCredential.secret_context(),
+            storage_credential_secret_key.clone(),
+        );
+        Self {
+            jwt_secret,
+            share_cookie_secret,
+            direct_link_secret,
+            mfa_secret_key,
+            storage_credential_secret_key,
+            webdav_auth_cache_secret,
+            password_hash_max_concurrency,
+            bootstrap_insecure_cookies,
+            legacy_mfa_secret_key,
+            mfa_sealer,
+            storage_credential_sealer,
+        }
+    }
+}
+
+impl From<AuthConfig> for AuthConfigFields {
+    fn from(auth: AuthConfig) -> Self {
+        Self {
+            jwt_secret: auth.jwt_secret,
+            share_cookie_secret: auth.share_cookie_secret,
+            direct_link_secret: auth.direct_link_secret,
+            mfa_secret_key: auth.mfa_secret_key,
+            storage_credential_secret_key: auth.storage_credential_secret_key,
+            webdav_auth_cache_secret: auth.webdav_auth_cache_secret,
+            password_hash_max_concurrency: auth.password_hash_max_concurrency,
+            bootstrap_insecure_cookies: auth.bootstrap_insecure_cookies,
+            legacy_mfa_secret_key: auth.legacy_mfa_secret_key,
+        }
+    }
 }
 
 impl Default for AuthConfig {
     fn default() -> Self {
-        Self {
+        AuthConfigFields {
             jwt_secret: Self::default_jwt_secret(),
             share_cookie_secret: Self::default_share_cookie_secret(),
             direct_link_secret: Self::default_direct_link_secret(),
-            mfa_secret_key: Self::default_mfa_secret_key(),
-            storage_credential_secret_key: Self::default_storage_credential_secret_key(),
+            mfa_secret_key: MasterKey::generate(),
+            storage_credential_secret_key: MasterKey::generate(),
             webdav_auth_cache_secret: Self::default_webdav_auth_cache_secret(),
             password_hash_max_concurrency: Self::default_password_hash_max_concurrency(),
             bootstrap_insecure_cookies: Self::default_bootstrap_insecure_cookies(),
             legacy_mfa_secret_key: None,
         }
+        .into()
     }
 }
 
@@ -301,33 +384,36 @@ impl AuthConfig {
     }
 
     /// The configured envelope key for `setting`: the one read path of the two configured master
-    /// keys. Sealing and opening envelopes only read the key through here.
-    pub fn envelope_key(&self, setting: MasterKeySetting) -> &str {
+    /// keys.
+    pub fn envelope_master_key(&self, setting: MasterKeySetting) -> &MasterKey {
         match setting {
             MasterKeySetting::Master => &self.mfa_secret_key,
             MasterKeySetting::StorageCredential => &self.storage_credential_secret_key,
         }
     }
 
-    /// The configured envelope key for `setting` as a validated Forge [`MasterKey`].
-    ///
-    /// # Errors
-    /// Returns the configuration error naming the key when it is not a valid master key.
-    pub fn envelope_master_key(
-        &self,
-        setting: MasterKeySetting,
-    ) -> aster_forge_config::Result<MasterKey> {
-        MasterKey::new(self.envelope_key(setting).to_owned())
-            .map_err(|problem| ConfigCoreError::rejected_value(setting.config_key(), problem))
+    /// The envelope sealer for `setting`, built once when the configuration is loaded.
+    pub fn envelope_sealer(&self, setting: MasterKeySetting) -> &SecretSealer {
+        match setting {
+            MasterKeySetting::Master => &self.mfa_sealer,
+            MasterKeySetting::StorageCredential => &self.storage_credential_sealer,
+        }
     }
 
     /// Replaces one envelope key in a test configuration. Release builds take the keys only from
     /// configuration, so the fields stay private outside tests.
     #[cfg(any(test, debug_assertions))]
-    pub fn set_envelope_key(&mut self, setting: MasterKeySetting, key: impl Into<String>) {
+    pub fn set_envelope_key(&mut self, setting: MasterKeySetting, key: MasterKey) {
         match setting {
-            MasterKeySetting::Master => self.mfa_secret_key = key.into(),
-            MasterKeySetting::StorageCredential => self.storage_credential_secret_key = key.into(),
+            MasterKeySetting::Master => {
+                self.mfa_sealer = SecretSealer::new(setting.secret_context(), key.clone());
+                self.mfa_secret_key = key;
+            }
+            MasterKeySetting::StorageCredential => {
+                self.storage_credential_sealer =
+                    SecretSealer::new(setting.secret_context(), key.clone());
+                self.storage_credential_secret_key = key;
+            }
         }
     }
 
@@ -351,11 +437,11 @@ impl AuthConfig {
     }
 
     pub(crate) fn default_mfa_secret_key() -> String {
-        Self::random_hex_secret()
+        MasterKey::generate().expose_secret().to_owned()
     }
 
     pub(crate) fn default_storage_credential_secret_key() -> String {
-        Self::random_hex_secret()
+        MasterKey::generate().expose_secret().to_owned()
     }
 
     pub(crate) fn default_webdav_auth_cache_secret() -> String {
@@ -380,10 +466,7 @@ impl ValidatableConfig for ServerConfig {
 impl ValidatableConfig for AuthConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
         self.validate()
-            .map_err(|error| ConfigCoreError::rejected_value("auth.jwt_secret", error))?;
-        self.envelope_master_key(MasterKeySetting::Master)?;
-        self.envelope_master_key(MasterKeySetting::StorageCredential)?;
-        Ok(())
+            .map_err(|error| ConfigCoreError::rejected_value("auth.jwt_secret", error))
     }
 }
 
@@ -731,26 +814,81 @@ mod tests {
     }
 
     #[test]
-    fn envelope_keys_are_read_through_one_accessor_and_validated() {
+    fn envelope_keys_deserialize_as_validated_master_keys_and_build_sealers() {
         use super::{AuthConfig, MasterKeySetting};
-        let mut auth = AuthConfig::default();
-        auth.set_envelope_key(MasterKeySetting::Master, "short");
-        assert_eq!(auth.envelope_key(MasterKeySetting::Master), "short");
-        assert!(
-            aster_forge_config::ValidatableConfig::validate(&auth)
-                .expect_err("a short MFA master key must be refused")
-                .to_string()
-                .contains("auth.mfa_secret_key")
+        use aster_forge_crypto::MasterKey;
+        let valid = MasterKey::generate();
+        let valid_key = valid.expose_secret();
+        let source = format!(
+            "mfa_secret_key = \"{valid_key}\"\nstorage_credential_secret_key = \"{valid_key}\"\nwebdav_auth_cache_secret = \"cache-secret\"\n"
+        );
+        let auth: AuthConfig =
+            toml::from_str(&source).expect("valid master keys should deserialize");
+        assert_eq!(
+            auth.envelope_master_key(MasterKeySetting::Master)
+                .expose_secret(),
+            valid_key
+        );
+        assert_eq!(
+            auth.envelope_master_key(MasterKeySetting::StorageCredential)
+                .expose_secret(),
+            valid_key
+        );
+        assert_eq!(
+            auth.envelope_sealer(MasterKeySetting::Master).context(),
+            MasterKeySetting::Master.secret_context()
+        );
+        assert_eq!(
+            auth.envelope_sealer(MasterKeySetting::StorageCredential)
+                .context(),
+            MasterKeySetting::StorageCredential.secret_context()
+        );
+        assert!(std::ptr::eq(
+            auth.envelope_sealer(MasterKeySetting::Master),
+            auth.envelope_sealer(MasterKeySetting::Master),
+        ));
+        assert!(std::ptr::eq(
+            auth.envelope_sealer(MasterKeySetting::StorageCredential),
+            auth.envelope_sealer(MasterKeySetting::StorageCredential),
+        ));
+
+        let serialized = toml::to_string(&auth).expect("auth config should serialize");
+        assert!(serialized.contains(valid_key));
+        let round_trip: AuthConfig =
+            toml::from_str(&serialized).expect("serialized auth config should deserialize");
+        assert_eq!(
+            round_trip
+                .envelope_sealer(MasterKeySetting::Master)
+                .context(),
+            MasterKeySetting::Master.secret_context()
         );
 
-        let mut auth = AuthConfig::default();
-        auth.set_envelope_key(MasterKeySetting::StorageCredential, " short-with-space");
-        assert!(
-            aster_forge_config::ValidatableConfig::validate(&auth)
-                .expect_err("a padded storage credential key must be refused")
-                .to_string()
-                .contains("auth.storage_credential_secret_key")
-        );
+        let repeated = "a".repeat(64);
+        for (field, invalid_key) in [
+            ("mfa_secret_key", "short"),
+            ("storage_credential_secret_key", " padded-storage-key "),
+            ("storage_credential_secret_key", repeated.as_str()),
+        ] {
+            let other = if field == "mfa_secret_key" {
+                "storage_credential_secret_key"
+            } else {
+                "mfa_secret_key"
+            };
+            let source = format!(
+                "{field} = \"{invalid_key}\"\n{other} = \"{valid_key}\"\nwebdav_auth_cache_secret = \"cache-secret\"\n"
+            );
+            let error = toml::from_str::<AuthConfig>(&source)
+                .expect_err("an invalid master key must refuse configuration");
+            let message = error.to_string();
+            assert!(
+                message.contains(field),
+                "error should name the rejected field: {message}"
+            );
+            assert!(
+                message.contains("invalid master key"),
+                "error should explain the master key rule: {message}"
+            );
+        }
 
         aster_forge_config::ValidatableConfig::validate(&AuthConfig::default())
             .expect("generated keys satisfy the master-key rule");

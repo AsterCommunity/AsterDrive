@@ -294,7 +294,7 @@ async fn initialize_database_state_with(
     let legacy_mfa_report = crate::services::auth::mfa::legacy::migrate_legacy_mfa_envelopes(
         database,
         cfg.auth
-            .envelope_key(crate::config::MasterKeySetting::Master),
+            .envelope_sealer(crate::config::MasterKeySetting::Master),
         cfg.auth.legacy_mfa_secret_key.as_deref(),
     )
     .await?;

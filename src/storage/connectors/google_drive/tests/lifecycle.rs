@@ -143,7 +143,7 @@ async fn missing_authorization_cannot_start_a_flow_or_change_failure_state() {
     value.authorization = None;
     crate::storage::connectors::persist_connector_credential_payload(
         &context.db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         context.policy.id,
         &ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -214,7 +214,7 @@ async fn cleanup_factory_requires_a_bound_valid_snapshot_and_survives_row_deleti
             1,
             &GoogleDriveCleanupSnapshot {
                 credential_ciphertext: crypto::encrypt_connector_credential(
-                    KEY,
+                    &test_support::credential_sealer(KEY),
                     policy_id,
                     GoogleDriveConnector::ID,
                     1,

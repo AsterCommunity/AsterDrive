@@ -33,6 +33,8 @@ mod tests;
 
 use std::sync::Arc;
 
+use aster_forge_crypto::SecretSealer;
+
 use crate::errors::{AsterError, Result};
 use crate::runtime::{RemoteProtocolRuntimeState, StorageConnectorRuntimeState};
 use aster_drive_model::entities::storage_policy;
@@ -272,7 +274,7 @@ pub(crate) fn ensure_storage_credential_validation_supported(
 pub(crate) async fn persist_credential(
     registry: &StorageConnectorRegistry,
     db: &sea_orm::DatabaseTransaction,
-    encryption_key: &str,
+    sealer: &SecretSealer,
     policy_id: i64,
     connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
     credential: StorageConnectorCredentialInput,
@@ -290,7 +292,7 @@ pub(crate) async fn persist_credential(
                 .await?
             {
                 let saved = decode_connector_credential(
-                    encryption_key,
+                    sealer,
                     &saved,
                     &descriptor.connector_id,
                     credential_schema_version(&descriptor)?,
@@ -311,13 +313,13 @@ pub(crate) async fn persist_credential(
     connector.validate_credential_input(&credential)?;
     connector.validate_connection_credential(connector_config, &credential)?;
     connector
-        .persist_credential(db, encryption_key, policy_id, connector_config, credential)
+        .persist_credential(db, sealer, policy_id, connector_config, credential)
         .await
 }
 
 pub(crate) async fn persist_static_credential(
     db: &sea_orm::DatabaseTransaction,
-    encryption_key: &str,
+    sealer: &SecretSealer,
     policy_id: i64,
     connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
     credential_schema_version: u32,
@@ -325,7 +327,7 @@ pub(crate) async fn persist_static_credential(
 ) -> Result<()> {
     persist_connector_credential_payload(
         db,
-        encryption_key,
+        sealer,
         policy_id,
         &connector_config.connector_id,
         credential_schema_version,
@@ -339,7 +341,7 @@ pub(crate) async fn persist_connector_credential_payload<
     T: serde::Serialize + ?Sized,
 >(
     db: &C,
-    encryption_key: &str,
+    sealer: &SecretSealer,
     policy_id: i64,
     connector_id: &aster_drive_storage::ConnectorId,
     schema_version: u32,
@@ -352,7 +354,7 @@ pub(crate) async fn persist_connector_credential_payload<
     })?;
     let ciphertext =
         crate::services::storage_policy::credential::crypto::encrypt_connector_credential(
-            encryption_key,
+            sealer,
             policy_id,
             connector_id.as_str(),
             schema_version,
@@ -376,7 +378,7 @@ pub(crate) async fn persist_connector_credential_payload<
 
 pub(crate) async fn persist_connector_credential_value<C: sea_orm::ConnectionTrait>(
     db: &C,
-    encryption_key: &str,
+    sealer: &SecretSealer,
     record: &aster_drive_model::entities::storage_policy_connector_credential::Model,
     payload: serde_json::Value,
 ) -> Result<aster_drive_model::entities::storage_policy_connector_credential::Model> {
@@ -392,7 +394,7 @@ pub(crate) async fn persist_connector_credential_value<C: sea_orm::ConnectionTra
     })?;
     let ciphertext =
         crate::services::storage_policy::credential::crypto::encrypt_connector_credential(
-            encryption_key,
+            sealer,
             record.policy_id,
             &record.connector_id,
             schema_version,
@@ -434,7 +436,7 @@ pub(crate) async fn persist_connector_credential_value<C: sea_orm::ConnectionTra
 /// authoritative row read below; no provider payload is interpreted here.
 pub(crate) async fn persist_authorization_callback(
     db: &sea_orm::DatabaseTransaction,
-    encryption_key: &str,
+    sealer: &SecretSealer,
     policy: &aster_drive_model::entities::storage_policy::Model,
     descriptor: &aster_drive_storage::StorageConnectorDescriptor,
     credential_payload: serde_json::Value,
@@ -468,16 +470,16 @@ pub(crate) async fn persist_authorization_callback(
             "storage credential changed during authorization; restart authorization",
         )
     })?;
-    persist_connector_credential_value(db, encryption_key, &current, credential_payload).await
+    persist_connector_credential_value(db, sealer, &current, credential_payload).await
 }
 
 pub(crate) fn decode_typed_connector_credential<T: serde::de::DeserializeOwned>(
-    encryption_key: &str,
+    sealer: &SecretSealer,
     record: &aster_drive_model::entities::storage_policy_connector_credential::Model,
     connector_id: &aster_drive_storage::ConnectorId,
     schema_version: u32,
 ) -> Result<T> {
-    let values = decode_connector_credential(encryption_key, record, connector_id, schema_version)?;
+    let values = decode_connector_credential(sealer, record, connector_id, schema_version)?;
     serde_json::from_value(values).map_err(|error| {
         crate::errors::AsterError::database_operation(format!(
             "stored connector credential payload does not match schema: {error}"
@@ -486,7 +488,7 @@ pub(crate) fn decode_typed_connector_credential<T: serde::de::DeserializeOwned>(
 }
 
 pub(crate) fn decode_connector_credential(
-    encryption_key: &str,
+    sealer: &SecretSealer,
     record: &aster_drive_model::entities::storage_policy_connector_credential::Model,
     connector_id: &aster_drive_storage::ConnectorId,
     schema_version: u32,
@@ -508,7 +510,7 @@ pub(crate) fn decode_connector_credential(
     }
     let plaintext =
         crate::services::storage_policy::credential::crypto::decrypt_connector_credential(
-            encryption_key,
+            sealer,
             record.policy_id,
             connector_id.as_str(),
             schema_version,

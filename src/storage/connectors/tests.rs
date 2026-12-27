@@ -888,7 +888,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
     };
     super::persist_connector_credential_payload(
         &db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         policy.id,
         &ConnectorId::new(super::s3::S3Connector::ID),
         1,
@@ -900,7 +900,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
     let mut config = crate::config::Config::default();
     config.auth.set_envelope_key(
         crate::config::MasterKeySetting::StorageCredential,
-        KEY.to_string(),
+        test_support::master_key(KEY),
     );
     let runtime_config = crate::config::RuntimeConfig::default();
     let driver_registry =

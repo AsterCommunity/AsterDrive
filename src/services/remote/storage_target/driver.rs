@@ -271,7 +271,7 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
                 state
                     .config()
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 target.id,
                 &saved.connector_id,
                 saved_schema_version,

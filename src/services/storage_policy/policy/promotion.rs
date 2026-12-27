@@ -121,7 +121,7 @@ pub(super) async fn execute_connector_promotion(
                     state
                         .config()
                         .auth
-                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                        .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                     source_credential,
                     &source_connector_id,
                     source_schema_version,
@@ -230,7 +230,7 @@ async fn commit_connector_promotion(
                 state
                     .config()
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 policy_id,
                 commit.target_connector_id.as_str(),
                 target_schema_version,

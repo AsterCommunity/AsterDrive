@@ -27,7 +27,7 @@ impl Fixture {
             .unwrap();
         OneDriveConnector::upsert_application_config(
             &db,
-            KEY,
+            &test_sealer(),
             policy.id,
             &connector,
             OneDriveAuthorizationApplicationV1 {
@@ -41,7 +41,7 @@ impl Fixture {
         let mut config = crate::config::Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            KEY.to_string(),
+            crate::storage::connectors::test_support::master_key(KEY),
         );
         Self {
             db,
@@ -95,7 +95,7 @@ impl Fixture {
         let config = OneDriveConnector::decode_config(&self.policy).unwrap();
         OneDriveConnector::upsert_application_config(
             &self.db,
-            KEY,
+            &test_sealer(),
             self.policy.id,
             &config,
             OneDriveAuthorizationApplicationV1 {
@@ -118,7 +118,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
             .unwrap()
             .unwrap();
     let old: OneDriveCredentialV1 = crate::storage::connectors::decode_typed_connector_credential(
-        KEY,
+        &test_sealer(),
         &saved,
         &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
         1,
@@ -133,7 +133,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
         .unwrap();
     assert!(
         OneDriveConnector
-            .reconcile_saved_credential(&txn, KEY, &changed)
+            .reconcile_saved_credential(&txn, &test_sealer(), &changed)
             .await
             .unwrap()
     );
@@ -145,7 +145,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
             .unwrap();
     let current: OneDriveCredentialV1 =
         crate::storage::connectors::decode_typed_connector_credential(
-            KEY,
+            &test_sealer(),
             &saved,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
@@ -163,7 +163,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
         .unwrap();
     assert!(
         !OneDriveConnector
-            .reconcile_saved_credential(&txn, KEY, &changed)
+            .reconcile_saved_credential(&txn, &test_sealer(), &changed)
             .await
             .unwrap()
     );
@@ -297,7 +297,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
         .unwrap();
         let payload: OneDriveCredentialV1 =
             crate::storage::connectors::decode_typed_connector_credential(
-                KEY,
+                &test_sealer(),
                 &old,
                 &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
                 1,
@@ -319,7 +319,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
         assert!(
             crate::storage::connectors::persist_authorization_callback(
                 &txn,
-                KEY,
+                &test_sealer(),
                 &fixture.policy,
                 &OneDriveConnector.descriptor(),
                 serde_json::to_value(payload).unwrap(),
@@ -342,7 +342,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
             assert_eq!(row.revision, 2);
             let payload: OneDriveCredentialV1 =
                 crate::storage::connectors::decode_typed_connector_credential(
-                    KEY,
+                    &test_sealer(),
                     &row,
                     &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
                     1,
@@ -365,7 +365,7 @@ async fn current_revision_callback_participates_in_the_callers_transaction() {
             .unwrap();
     let payload: OneDriveCredentialV1 =
         crate::storage::connectors::decode_typed_connector_credential(
-            KEY,
+            &test_sealer(),
             &old,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
@@ -376,7 +376,7 @@ async fn current_revision_callback_participates_in_the_callers_transaction() {
         .unwrap();
     crate::storage::connectors::persist_authorization_callback(
         &txn,
-        KEY,
+        &test_sealer(),
         &fixture.policy,
         &OneDriveConnector.descriptor(),
         serde_json::to_value(payload).unwrap(),

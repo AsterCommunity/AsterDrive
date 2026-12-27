@@ -9,13 +9,9 @@ use aws_smithy_runtime_api::client::orchestrator::HttpRequest;
 use aws_smithy_runtime_api::client::runtime_components::{GetIdentityResolver, RuntimeComponents};
 use aws_smithy_types::config_bag::ConfigBag;
 use base64::Engine;
-use hmac::{Hmac, KeyInit, Mac};
-use sha1::Sha1;
 use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
 use url::Url;
-
-type HmacSha1 = Hmac<Sha1>;
 
 // Native signing and request normalization are pinned against Huawei's official
 // Go OBS SDK v3.26.6 at fd2b44881f0cd9bd41ffff2fabeb94c783ccc321:
@@ -348,9 +344,12 @@ fn canonical_obs_headers(request: &HttpRequest) -> String {
 }
 
 fn obs_signature(secret_key: &str, string_to_sign: &str) -> std::result::Result<String, BoxError> {
-    let mut mac = HmacSha1::new_from_slice(secret_key.as_bytes())?;
-    mac.update(string_to_sign.as_bytes());
-    Ok(base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes()))
+    let tag = aster_forge_crypto::hmac_sign(
+        aster_forge_crypto::HmacAlgorithm::Sha1,
+        secret_key.as_bytes(),
+        string_to_sign.as_bytes(),
+    )?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(tag.as_bytes()))
 }
 
 fn format_obs_date(time: std::time::SystemTime) -> String {
