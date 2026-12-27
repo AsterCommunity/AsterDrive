@@ -1,5 +1,6 @@
 //! Real multi-primary acceptance tests backed by PostgreSQL and Redis.
 
+use aster_forge_db::ExecuteSql as _;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -547,10 +548,6 @@ impl SharedServices {
         let _ = tokio::fs::remove_dir_all(&self.upload_temp_dir).await;
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn create_database_fault_role(&self) -> DatabaseFaultRole {
         let name = format!("asterdrive_fault_{}", uuid::Uuid::new_v4().simple());
         let database_name = self.database.name();
@@ -558,10 +555,13 @@ impl SharedServices {
             .await
             .expect("connect to PostgreSQL admin database for fault role");
         admin
-            .execute_unprepared(&format!(
-                "CREATE ROLE {name} LOGIN PASSWORD '{DATABASE_FAULT_ROLE_PASSWORD}'; \
+            .execute_unprepared_sql(
+                &format!(
+                    "CREATE ROLE {name} LOGIN PASSWORD '{DATABASE_FAULT_ROLE_PASSWORD}'; \
                  GRANT CONNECT ON DATABASE {database_name} TO {name};"
-            ))
+                ),
+                None,
+            )
             .await
             .expect("create isolated PostgreSQL fault role");
         admin
@@ -571,12 +571,15 @@ impl SharedServices {
 
         let database = self.connect_database().await;
         database
-            .execute_unprepared(&format!(
-                "GRANT USAGE, CREATE ON SCHEMA public TO {name}; \
+            .execute_unprepared_sql(
+                &format!(
+                    "GRANT USAGE, CREATE ON SCHEMA public TO {name}; \
                  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {name}; \
                  GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {name}; \
                  GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {name};"
-            ))
+                ),
+                None,
+            )
             .await
             .expect("grant database access to isolated PostgreSQL fault role");
         database
@@ -596,22 +599,18 @@ impl SharedServices {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn set_database_fault_role_login(&self, role: &DatabaseFaultRole, enabled: bool) {
         let admin = Database::connect(self.postgres.admin_url())
             .await
             .expect("connect to PostgreSQL admin database for fault injection");
         let login = if enabled { "LOGIN" } else { "NOLOGIN" };
         admin
-            .execute_unprepared(&format!("ALTER ROLE {} {login}", role.name))
+            .execute_sql(&format!("ALTER ROLE {} {login}", role.name))
             .await
             .expect("update PostgreSQL fault role login state");
         if !enabled {
             admin
-                .execute_unprepared(&format!(
+                .execute_sql(&format!(
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
                      WHERE usename = '{}' AND pid <> pg_backend_pid()",
                     role.name
@@ -625,16 +624,12 @@ impl SharedServices {
             .expect("close PostgreSQL fault injection connection");
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn drop_database_fault_role(&self, role: &DatabaseFaultRole) {
         let admin = Database::connect(self.postgres.admin_url())
             .await
             .expect("connect to PostgreSQL admin database to drop fault role");
         admin
-            .execute_unprepared(&format!("DROP ROLE IF EXISTS {}", role.name))
+            .execute_sql(&format!("DROP ROLE IF EXISTS {}", role.name))
             .await
             .expect("drop isolated PostgreSQL fault role");
         admin
@@ -3466,10 +3461,6 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker, PostgreSQL coordination and real role processes"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
@@ -3498,10 +3489,10 @@ async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
     let mut options = sea_orm::ConnectOptions::new(services.database_url.clone());
     options.max_connections(1).min_connections(1);
     let gate = Database::connect(options).await.unwrap();
-    gate.execute_unprepared("SELECT pg_advisory_lock(63401)")
+    gate.execute_sql("SELECT pg_advisory_lock(63401)")
         .await
         .unwrap();
-    db.execute_unprepared("CREATE FUNCTION role_completion_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'succeeded' AND OLD.kind = 'trash_purge_all' THEN PERFORM pg_advisory_xact_lock(63401); END IF; RETURN NEW; END $$; CREATE TRIGGER role_completion_gate BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION role_completion_gate();").await.unwrap();
+    db.execute_unprepared_sql("CREATE FUNCTION role_completion_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'succeeded' AND OLD.kind = 'trash_purge_all' THEN PERFORM pg_advisory_xact_lock(63401); END IF; RETURN NEW; END $$; CREATE TRIGGER role_completion_gate BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION role_completion_gate();", None).await.unwrap();
     let mut a = ServerProcess::spawn_role("concurrency-worker-a", &services, "worker");
     let mut b = ServerProcess::spawn_role("concurrency-worker-b", &services, "worker");
     wait_for_health(&client, &mut a).await;
@@ -3532,7 +3523,7 @@ async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
     .expect(
         "both workers must hold a task concurrently even though only one holds the scheduler lease",
     );
-    gate.execute_unprepared("SELECT pg_advisory_unlock(63401)")
+    gate.execute_sql("SELECT pg_advisory_unlock(63401)")
         .await
         .unwrap();
     for id in ids {
@@ -3551,10 +3542,6 @@ async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker, shared PostgreSQL/Redis/S3 and real role processes; waits for lease expiry"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
     use aster_drive_model::entities::{
         file, file_blob, storage_policy, task_resource_publication, user,
@@ -3697,10 +3684,10 @@ async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
     let mut opts = sea_orm::ConnectOptions::new(services.database_url.clone());
     opts.min_connections(1).max_connections(1);
     let gate = Database::connect(opts).await.unwrap();
-    gate.execute_unprepared("SELECT pg_advisory_lock(63402)")
+    gate.execute_sql("SELECT pg_advisory_lock(63402)")
         .await
         .unwrap();
-    db.execute_unprepared("CREATE FUNCTION archive_terminal_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'succeeded' AND OLD.kind = 'archive_compress' THEN PERFORM pg_advisory_xact_lock(63402); END IF; RETURN NEW; END $$; CREATE TRIGGER archive_terminal_gate BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION archive_terminal_gate();").await.unwrap();
+    db.execute_unprepared_sql("CREATE FUNCTION archive_terminal_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'succeeded' AND OLD.kind = 'archive_compress' THEN PERFORM pg_advisory_xact_lock(63402); END IF; RETURN NEW; END $$; CREATE TRIGGER archive_terminal_gate BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION archive_terminal_gate();", None).await.unwrap();
     // Lease takeover deliberately outlives the HTTP factory's control deadline.
     // read_sse_until owns the bounded event wait; retain the stream across the takeover.
     let sse_client = aster_forge_http::HttpClient::builder()
@@ -3748,11 +3735,11 @@ async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
     // its backend is blocked. End that dead client's session before opening the
     // gate, so this case specifically exercises output-committed/terminal-lost.
     first.terminate();
-    db.execute_unprepared("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND locktype='advisory' AND objid=63402 AND NOT granted").await.unwrap();
+    db.execute_sql("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND locktype='advisory' AND objid=63402 AND NOT granted").await.unwrap();
     let mut replacement =
         ServerProcess::spawn_role("archive-worker-replacement", &services, "worker");
     wait_for_health(&client, &mut replacement).await;
-    gate.execute_unprepared("SELECT pg_advisory_unlock(63402)")
+    gate.execute_sql("SELECT pg_advisory_unlock(63402)")
         .await
         .unwrap();
     let completed = wait_for_background_task(
@@ -3832,10 +3819,6 @@ async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and real API/worker processes; verifies live cancel and SIGKILL takeover"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill() {
     use aster_drive_model::entities::{folder, folder_tree_operation_member};
     let _guard = e2e_lock().lock().await;
@@ -3855,7 +3838,7 @@ async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill(
     let mut opts = sea_orm::ConnectOptions::new(services.database_url.clone());
     opts.min_connections(1).max_connections(1);
     let gate = Database::connect(opts).await.unwrap();
-    db.execute_unprepared("CREATE FUNCTION cancel_staging_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(63403); RETURN NEW; END $$; CREATE TRIGGER cancel_staging_gate BEFORE INSERT ON folder_tree_operation_members FOR EACH ROW EXECUTE FUNCTION cancel_staging_gate();").await.unwrap();
+    db.execute_unprepared_sql("CREATE FUNCTION cancel_staging_gate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(63403); RETURN NEW; END $$; CREATE TRIGGER cancel_staging_gate BEFORE INSERT ON folder_tree_operation_members FOR EACH ROW EXECUTE FUNCTION cancel_staging_gate();", None).await.unwrap();
     for kill in [false, true] {
         let response = client
             .post(format!("{}/api/v1/folders", api_a.base_url()))
@@ -3871,7 +3854,7 @@ async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill(
             .as_i64()
             .expect("root folder must be created");
         // Root + 10,000 children exceeds the synchronous mutation budget.
-        db.execute_unprepared(&format!("INSERT INTO folders (name,parent_id,team_id,owner_user_id,created_by_user_id,created_by_username,created_at,updated_at,icon_kind) SELECT 'child-'||n, {root_id}, NULL, owner_user_id,created_by_user_id,created_by_username,created_at,updated_at,'default' FROM folders CROSS JOIN generate_series(1,10000) n WHERE id={root_id}")).await.unwrap();
+        db.execute_sql(&format!("INSERT INTO folders (name,parent_id,team_id,owner_user_id,created_by_user_id,created_by_username,created_at,updated_at,icon_kind) SELECT 'child-'||n, {root_id}, NULL, owner_user_id,created_by_user_id,created_by_username,created_at,updated_at,'default' FROM folders CROSS JOIN generate_series(1,10000) n WHERE id={root_id}")).await.unwrap();
         let response = client
             .delete(format!("{}/api/v1/folders/{root_id}", api_a.base_url()))
             .bearer_auth(&token)
@@ -3881,7 +3864,7 @@ async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill(
         assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
         let queued: Value = response.json().await.unwrap();
         let task_id = queued["data"]["id"].as_i64().unwrap();
-        gate.execute_unprepared("SELECT pg_advisory_lock(63403)")
+        gate.execute_sql("SELECT pg_advisory_lock(63403)")
             .await
             .unwrap();
         let mut worker = ServerProcess::spawn_role("cancel-worker", &services, "worker");
@@ -3918,7 +3901,7 @@ async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill(
         if kill {
             worker.terminate();
         }
-        gate.execute_unprepared("SELECT pg_advisory_unlock(63403)")
+        gate.execute_sql("SELECT pg_advisory_unlock(63403)")
             .await
             .unwrap();
         if kill {
@@ -3982,10 +3965,6 @@ async fn split_running_cancellation_is_acknowledged_and_survives_worker_sigkill(
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and real roles; measures a fixed six-task fixture at local concurrency one"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn split_worker_scaling_measures_throughput_and_queue_wait() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
@@ -4009,7 +3988,7 @@ async fn split_worker_scaling_measures_throughput_and_queue_wait() {
     .unwrap();
     // A fixed one-second database gate gives each otherwise empty task identical
     // work. This measures queue scheduling, not archive/storage performance.
-    db.execute_unprepared("CREATE FUNCTION scaling_work_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='succeeded' AND OLD.kind='trash_purge_all' THEN PERFORM pg_sleep(1); END IF; RETURN NEW; END $$; CREATE TRIGGER scaling_work_fixture BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION scaling_work_fixture();").await.unwrap();
+    db.execute_unprepared_sql("CREATE FUNCTION scaling_work_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='succeeded' AND OLD.kind='trash_purge_all' THEN PERFORM pg_sleep(1); END IF; RETURN NEW; END $$; CREATE TRIGGER scaling_work_fixture BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION scaling_work_fixture();", None).await.unwrap();
     let mut first = ServerProcess::spawn_role("scaling-worker-a", &services, "worker");
     wait_for_health(&client, &mut first).await;
     let mut measurements = Vec::new();

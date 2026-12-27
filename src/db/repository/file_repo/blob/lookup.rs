@@ -1,4 +1,4 @@
-use aster_forge_db::lock::{Locked, LockingSelect, touch_one_for_update};
+use aster_forge_db::lock::{Locked, touch_one_for_update};
 use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
@@ -578,7 +578,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
     validate_blob_backing(FileBlobBacking::Stored, Some(storage_path), size, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
         if let Some(existing) =
-            find_adoptable_blob(db, hash, policy_id, FileBlobBacking::Stored, attempt).await?
+            find_adoptable_blob(db, hash, policy_id, FileBlobBacking::Stored).await?
         {
             let blob_id = existing.id;
             existing.ref_count.checked_add(1).ok_or_else(|| {
@@ -598,7 +598,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
                     if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
                         break;
                     }
-                    wait_to_retry_blob_publication(db, attempt).await;
+                    wait_to_retry_blob_publication(attempt).await;
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -640,9 +640,9 @@ pub async fn find_or_create_blob<C: InTransaction>(
             }
         };
 
-        // Reload by the inserted key, never by the dedup key: a MySQL
-        // REPEATABLE READ snapshot can still show a generation that cleanup
-        // claimed meanwhile as adoptable.
+        // Reload by the inserted key, never by the dedup key: a claimed
+        // generation can share the dedup key while this transaction holds the
+        // new row it inserted.
         if let Some(blob_id) = inserted {
             return Ok(FindOrCreateBlobResult {
                 model: find_blob_by_id(db, blob_id).await?,
@@ -653,7 +653,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
         if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
             break;
         }
-        wait_to_retry_blob_publication(db, attempt).await;
+        wait_to_retry_blob_publication(attempt).await;
     }
 
     Err(AsterError::internal_error(format!(
@@ -677,7 +677,7 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
     validate_blob_backing(FileBlobBacking::VirtualEmpty, None, 0, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
         if let Some(existing) =
-            find_adoptable_blob(db, hash, policy_id, FileBlobBacking::VirtualEmpty, attempt).await?
+            find_adoptable_blob(db, hash, policy_id, FileBlobBacking::VirtualEmpty).await?
         {
             existing.ref_count.checked_add(1).ok_or_else(|| {
                 AsterError::internal_error(format!(
@@ -695,7 +695,7 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
                 Err(error)
                     if error.code() == "E006" && attempt + 1 < FIND_OR_CREATE_BLOB_MAX_ATTEMPTS =>
                 {
-                    wait_to_retry_blob_publication(db, attempt).await;
+                    wait_to_retry_blob_publication(attempt).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -734,7 +734,7 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
             if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
                 break;
             }
-            wait_to_retry_blob_publication(db, attempt).await;
+            wait_to_retry_blob_publication(attempt).await;
         }
     }
     Err(AsterError::internal_error(format!(
@@ -747,33 +747,21 @@ async fn find_adoptable_blob<C: InTransaction>(
     hash: &str,
     policy_id: i64,
     backing: FileBlobBacking,
-    attempt: usize,
 ) -> Result<Option<file_blob::Model>> {
-    let query = FileBlob::find()
+    FileBlob::find()
         .filter(file_blob::Column::Hash.eq(hash))
         .filter(file_blob::Column::PolicyId.eq(policy_id))
         .filter(file_blob::Column::Backing.eq(backing))
-        .filter(file_blob::Column::Adoptable.eq(true));
-    // The initial MySQL lookup must not gap-lock a missing key before insertion.
-    // After a conflict, a locking read sees the winner outside the transaction's
-    // repeatable-read snapshot. Sleeping and repeating a plain SELECT cannot.
-    if attempt > 0 && db.get_database_backend() == DbBackend::MySql {
-        return Ok(query
-            .one_for_update(db)
-            .await
-            .map_err(AsterError::from)?
-            .into_option()
-            .map(Locked::into_row));
-    }
-    query.one(db).await.map_err(AsterError::from)
+        .filter(file_blob::Column::Adoptable.eq(true))
+        .one(db)
+        .await
+        .map_err(AsterError::from)
 }
 
-async fn wait_to_retry_blob_publication<C: ConnectionTrait>(db: &C, attempt: usize) {
-    // In MySQL the first locking read, rather than elapsed time, refreshes
-    // what the transaction sees after a conflict.
-    if attempt != 0 || db.get_database_backend() != DbBackend::MySql {
-        tokio::time::sleep(find_or_create_blob_retry_delay(attempt)).await;
-    }
+async fn wait_to_retry_blob_publication(attempt: usize) {
+    // Write transactions run at READ COMMITTED, so the next lookup sees a
+    // winner committed while this attempt ran; back off to bound contention.
+    tokio::time::sleep(find_or_create_blob_retry_delay(attempt)).await;
 }
 
 pub(super) fn find_or_create_blob_retry_delay(attempt: usize) -> std::time::Duration {

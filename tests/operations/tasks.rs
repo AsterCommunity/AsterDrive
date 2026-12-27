@@ -1,6 +1,7 @@
 //! Background task integration tests
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::{App, test, web};
 use async_trait::async_trait;
@@ -5363,11 +5364,11 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_archive_publication_survives_terminal_failure_without_duplicate_quota_or_files() {
     use aster_drive_model::entities::{file, task_resource_publication};
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -5392,7 +5393,7 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         ),
         _ => panic!("unsupported test database backend"),
     };
-    db.execute_unprepared(&sql).await.unwrap();
+    db.execute_unprepared_sql(&sql, None).await.unwrap();
     let _ = task::dispatch_due(&state).await;
     assert_eq!(
         task_resource_publication::Entity::find()
@@ -5429,7 +5430,7 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         DbBackend::Sqlite | DbBackend::MySql => "DROP TRIGGER fail_task_terminal",
         _ => panic!("unsupported test database backend"),
     };
-    db.execute_unprepared(drop_sql).await.unwrap();
+    db.execute_unprepared_sql(drop_sql, None).await.unwrap();
     // Recovery must not reread an input that can disappear after the output committed.
     let mut source = file::Entity::find_by_id(source_id)
         .one(db)
@@ -5854,13 +5855,9 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_publications() {
     use aster_drive_model::entities::{file, folder, task_resource_publication};
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -5908,7 +5905,7 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
     };
     state
         .writer_db()
-        .execute_unprepared(&trigger)
+        .execute_unprepared_sql(&trigger, None)
         .await
         .unwrap();
     let mut events = state.storage_change_bus.subscribe();
@@ -5963,7 +5960,7 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
     };
     state
         .writer_db()
-        .execute_unprepared(drop_sql)
+        .execute_unprepared_sql(drop_sql, None)
         .await
         .unwrap();
     common::set_test_user_quota(state.writer_db(), scope_owner, source_size + 11).await;

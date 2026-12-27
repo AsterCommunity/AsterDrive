@@ -5,6 +5,7 @@
 )]
 
 use aster_drive::runtime::PrimaryAppState;
+use aster_forge_db::ExecuteSql as _;
 use aster_forge_test::{
     fixture::{SuiteFixtureLock, SuiteFixtureState},
     mysql::MysqlTestContainer,
@@ -602,16 +603,10 @@ fn init_test_process_state() {
     INIT.get_or_init(|| {});
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 pub async fn set_foreign_key_checks(
     db: &sea_orm::DatabaseConnection,
     enabled: bool,
 ) -> Result<(), sea_orm::DbErr> {
-    use sea_orm::ConnectionTrait;
-
     let sql = match (db.get_database_backend(), enabled) {
         (sea_orm::DbBackend::Sqlite, true) => "PRAGMA foreign_keys=ON;",
         (sea_orm::DbBackend::Sqlite, false) => "PRAGMA foreign_keys=OFF;",
@@ -622,16 +617,12 @@ pub async fn set_foreign_key_checks(
         _ => return Ok(()),
     };
 
-    db.execute_unprepared(sql).await.map(|_| ())
+    db.execute_sql(sql).await.map(|_| ())
 }
 
 /// Installs a row trigger that runs `body` for each row matching `when` (`NEW`/`OLD` refer to
 /// the row). Tests use it to land a row between a service's pre-check and its write, the way a
 /// concurrent writer would. MySQL rejects a trigger body that writes the table that fired it.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 pub async fn install_row_trigger(
     db: &sea_orm::DatabaseConnection,
     name: &str,
@@ -640,8 +631,6 @@ pub async fn install_row_trigger(
     when: &str,
     body: &str,
 ) {
-    use sea_orm::ConnectionTrait;
-
     let sql = match db.get_database_backend() {
         sea_orm::DbBackend::Sqlite => format!(
             "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW WHEN {when} BEGIN {body}; END"
@@ -657,7 +646,7 @@ pub async fn install_row_trigger(
         ),
         backend => panic!("unsupported test database backend: {backend:?}"),
     };
-    db.execute_unprepared(&sql).await.unwrap();
+    db.execute_unprepared_sql(&sql, None).await.unwrap();
 }
 
 /// Whether [`install_row_trigger`] bodies may write the table that fired them (not on MySQL).
@@ -722,13 +711,7 @@ fn test_container_suite() -> &'static TestContainerSuite {
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
-    use sea_orm::ConnectionTrait;
-
     let admin_cfg = aster_drive::config::DatabaseConfig {
         url: admin_database_url.into(),
         pool_size: 1,
@@ -742,13 +725,13 @@ async fn configure_mysql_test_user(admin_database_url: &str, username: &str, pas
     let username = quote_mysql_string(username);
     let password = quote_mysql_string(password);
     admin_db
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "CREATE USER IF NOT EXISTS {username}@'%' IDENTIFIED BY {password}"
         ))
         .await
         .expect("mysql test user should exist");
     admin_db
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "ALTER USER {username}@'%' IDENTIFIED BY {password}"
         ))
         .await
@@ -756,7 +739,7 @@ async fn configure_mysql_test_user(admin_database_url: &str, username: &str, pas
 
     let grant_sql = format!("GRANT ALL PRIVILEGES ON *.* TO {username}@'%'");
     admin_db
-        .execute_unprepared(&grant_sql)
+        .execute_sql(&grant_sql)
         .await
         .expect("mysql test user grant should succeed");
     admin_db
@@ -984,10 +967,6 @@ fn quote_mysql_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn provision_isolated_test_database_url_with_template(
     admin_database_url: &str,
     database_url: &str,
@@ -1027,8 +1006,6 @@ async fn provision_isolated_test_database_url_with_template(
             postgres_test_session_url(database.url())
         }
         sea_orm::DbBackend::MySql => {
-            use sea_orm::ConnectionTrait;
-
             let container = MYSQL_TEST_CONTAINER
                 .get_or_init(start_mysql_test_container)
                 .await;
@@ -1048,7 +1025,7 @@ async fn provision_isolated_test_database_url_with_template(
             .await
             .expect("MySQL test admin connection should succeed");
             admin_db
-                .execute_unprepared(&format!(
+                .execute_sql(&format!(
                     "CREATE DATABASE {}",
                     quote_database_identifier(backend, &isolated_name)
                 ))
@@ -1744,10 +1721,6 @@ async fn ensure_mysql_schema_template_locked(
     template
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
     use sea_orm::ConnectionTrait;
 
@@ -1765,7 +1738,7 @@ async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
         .expect("mysql schema clone should disable foreign key checks");
 
     for ddl in &template.create_table_sql {
-        db.execute_unprepared(ddl)
+        db.execute_sql(ddl)
             .await
             .expect("mysql schema clone should create table");
     }
@@ -2990,10 +2963,6 @@ pub async fn admin_download_init(
 /// rows matching `condition` (written against the old row as `OLD`) fail, on
 /// every supported backend. Tests use it to inject a database error at one
 /// precise statement.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 pub async fn install_failing_trigger(
     db: &sea_orm::DatabaseConnection,
     name: &str,
@@ -3001,8 +2970,6 @@ pub async fn install_failing_trigger(
     table: &str,
     condition: &str,
 ) {
-    use sea_orm::ConnectionTrait;
-
     let returned = if event == "DELETE" { "OLD" } else { "NEW" };
     let statements: Vec<String> = match db.get_database_backend() {
         sea_orm::DbBackend::Sqlite => vec![format!(
@@ -3028,20 +2995,14 @@ pub async fn install_failing_trigger(
         backend => panic!("unsupported test backend {backend:?}"),
     };
     for statement in statements {
-        db.execute_unprepared(&statement)
+        db.execute_unprepared_sql(&statement, None)
             .await
             .expect("failure trigger should install");
     }
 }
 
 /// Drops a trigger installed by [`install_failing_trigger`].
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, table: &str) {
-    use sea_orm::ConnectionTrait;
-
     let statements = match db.get_database_backend() {
         sea_orm::DbBackend::Postgres => vec![
             format!("DROP TRIGGER {name} ON {table}"),
@@ -3050,7 +3011,7 @@ pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, 
         _ => vec![format!("DROP TRIGGER {name}")],
     };
     for statement in statements {
-        db.execute_unprepared(&statement)
+        db.execute_unprepared_sql(&statement, None)
             .await
             .expect("failure trigger should drop");
     }

@@ -160,6 +160,7 @@ mod tests {
     use aster_drive_model::entities::user;
     use aster_drive_model::types::{MfaPersistentFactorMethod, UserRole, UserStatus};
     use aster_forge_crypto::{SecretSealer, encrypt_secret};
+    use aster_forge_db::ExecuteSql as _;
     use chrono::{DateTime, Utc};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 
@@ -184,10 +185,6 @@ mod tests {
         .unwrap()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "test fixture creates the legacy tables directly to exercise the reseal path; production migrations use sea-query builders"
-    )]
     async fn setup_db() -> DatabaseConnection {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         // Only the three tables the migration reads; the product migrations are exercised by
@@ -234,7 +231,7 @@ mod tests {
                 created_at DATETIME NOT NULL
             )",
         ] {
-            db.execute_unprepared(ddl).await.unwrap();
+            db.execute_sql(ddl).await.unwrap();
         }
         db
     }

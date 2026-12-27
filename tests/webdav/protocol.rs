@@ -1,6 +1,7 @@
 //! 集成测试：`webdav`。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::test;
 use actix_web::{App, HttpServer, web};
@@ -16,8 +17,8 @@ use aster_forge_webdav::observe::DavEventOutcome;
 use aster_forge_xml::{BorrowedDocument, ElementRef};
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    PaginatorTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
+    QueryFilter, Set,
 };
 use std::num::{NonZeroU32, NonZeroU64};
 use tokio::task::JoinHandle;
@@ -86,10 +87,6 @@ impl ResourceLockFailureEvent {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn install_resource_lock_failure_trigger(
     db: &DatabaseConnection,
     name: &str,
@@ -104,7 +101,7 @@ async fn install_resource_lock_failure_trigger(
             let when = predicate
                 .map(|predicate| format!(" WHEN {predicate}"))
                 .unwrap_or_default();
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "CREATE TRIGGER {name} BEFORE {event} ON resource_locks{when} BEGIN \
                  SELECT RAISE(ABORT, '{message}'); END;"
             ))
@@ -117,14 +114,14 @@ async fn install_resource_lock_failure_trigger(
                 || format!("RAISE EXCEPTION '{message}';"),
                 |predicate| format!("IF {predicate} THEN RAISE EXCEPTION '{message}'; END IF;"),
             );
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "CREATE FUNCTION {function_name}() RETURNS trigger AS $trigger$ BEGIN \
                  {failure} RETURN {}; END; $trigger$ LANGUAGE plpgsql",
                 postgres_return_row
             ))
             .await
             .expect("PostgreSQL resource lock failure function should install");
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "CREATE TRIGGER {name} BEFORE {event} ON resource_locks \
                  FOR EACH ROW EXECUTE FUNCTION {function_name}()"
             ))
@@ -141,9 +138,12 @@ async fn install_resource_lock_failure_trigger(
                     )
                 },
             );
-            db.execute_unprepared(&format!(
-                "CREATE TRIGGER {name} BEFORE {event} ON resource_locks FOR EACH ROW {body}"
-            ))
+            db.execute_unprepared_sql(
+                &format!(
+                    "CREATE TRIGGER {name} BEFORE {event} ON resource_locks FOR EACH ROW {body}"
+                ),
+                None,
+            )
             .await
             .expect("MySQL resource lock failure trigger should install");
         }
@@ -151,22 +151,18 @@ async fn install_resource_lock_failure_trigger(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn remove_resource_lock_failure_trigger(db: &DatabaseConnection, name: &str) {
     match db.get_database_backend() {
         DbBackend::Postgres => {
-            db.execute_unprepared(&format!("DROP TRIGGER {name} ON resource_locks"))
+            db.execute_sql(&format!("DROP TRIGGER {name} ON resource_locks"))
                 .await
                 .expect("PostgreSQL resource lock failure trigger should be removed");
-            db.execute_unprepared(&format!("DROP FUNCTION {name}_fn()"))
+            db.execute_sql(&format!("DROP FUNCTION {name}_fn()"))
                 .await
                 .expect("PostgreSQL resource lock failure function should be removed");
         }
         DbBackend::MySql | DbBackend::Sqlite => {
-            db.execute_unprepared(&format!("DROP TRIGGER {name}"))
+            db.execute_unprepared_sql(&format!("DROP TRIGGER {name}"), None)
                 .await
                 .expect("resource lock failure trigger should be removed");
         }

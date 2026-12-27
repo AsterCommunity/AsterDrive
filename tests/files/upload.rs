@@ -2,6 +2,7 @@
 
 use crate::common;
 use crate::common::task_support;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -1265,16 +1266,16 @@ async fn test_upload_session_try_create_reports_id_conflict() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_upload_session_try_create_preserves_non_id_unique_conflict() {
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
-    use sea_orm::{ConnectionTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     state
         .writer_db()
-        .execute_unprepared(
+        .execute_sql(
             "CREATE UNIQUE INDEX uq_upload_sessions_filename_test ON upload_sessions (filename)",
         )
         .await
@@ -7425,12 +7426,11 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_revocation() {
     use aster_drive::runtime::SharedRuntimeState;
     use aster_forge_utils::raii::TempDirGuard;
-    use sea_orm::ConnectionTrait;
 
     let temp_dir =
         std::env::temp_dir().join(format!("asterdrive-reader-routes-{}", uuid::Uuid::new_v4()));
@@ -7480,7 +7480,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    txn.execute_unprepared("UPDATE account_profiles SET updated_at = updated_at WHERE id = -1")
+    txn.execute_sql("UPDATE account_profiles SET updated_at = updated_at WHERE id = -1")
         .await
         .unwrap();
 

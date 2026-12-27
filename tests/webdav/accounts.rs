@@ -1,6 +1,7 @@
 //! WebDAV 账号管理测试
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};
@@ -1657,14 +1658,9 @@ async fn test_webdav_account_access_mode_read_only_protocol_enforcement() {
 /// pre-check does not know about) is reported as `webdav.username_exists`; other insert
 /// failures keep their database error.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_webdav_account_insert_conflict_maps_to_username_exists() {
     use aster_drive::api::api_error_code::ApiErrorCode;
     use aster_drive_model::types::WebdavAccessMode;
-    use sea_orm::ConnectionTrait;
 
     let state = common::setup().await;
     let owner = common::create_test_account(
@@ -1687,7 +1683,7 @@ async fn test_webdav_account_insert_conflict_maps_to_username_exists() {
         )
     };
     create("dav-first").await.unwrap();
-    db.execute_unprepared(
+    db.execute_sql(
         "CREATE UNIQUE INDEX test_webdav_accounts_unique_owner ON webdav_accounts (user_id)",
     )
     .await

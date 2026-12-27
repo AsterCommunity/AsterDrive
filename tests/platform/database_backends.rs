@@ -1,6 +1,7 @@
 //! PostgreSQL / MySQL 生产数据库 smoke tests（使用 testcontainers）
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::test;
 use sea_orm::{
@@ -817,10 +818,6 @@ async fn assert_background_task_display_name_accepts_expanded_len(
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn assert_folder_tree_staging_primary_key_and_task_cascade(
     state: &PrimaryAppState,
     db: &DatabaseConnection,
@@ -884,7 +881,7 @@ async fn assert_folder_tree_staging_primary_key_and_task_cascade(
 
     // Deleting the Forge task must cascade into the staged members (the foreign key points at
     // `aster_forge_tasks.id` after the background task import).
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "DELETE FROM aster_forge_tasks WHERE id = {task_id}"
     ))
     .await
@@ -1406,7 +1403,7 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
 /// Verify telemetry values survive the historical rename and rollback on the selected backend.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, backend: DbBackend) {
     let config = aster_drive::config::DatabaseConfig {
@@ -1446,7 +1443,7 @@ async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, ba
         "2026-08-20T02:03:04Z"
     };
     database
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "INSERT INTO managed_followers \
              (name, base_url, access_key, secret_key, is_enabled, last_capabilities, \
               last_error, last_checked_at, tunnel_last_error, tunnel_last_seen_at, created_at, updated_at) \
@@ -1559,9 +1556,8 @@ async fn test_mysql_smoke_search_and_admin_overview() {
 }
 
 #[actix_web::test]
-async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
+async fn test_mysql_blob_publication_adopts_winner_committed_after_transaction_started() {
     use aster_drive::db::repository::{file_repo, policy_repo};
-    use sea_orm::{IsolationLevel, TransactionTrait};
 
     let database_url = common::mysql_test_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;
@@ -1584,16 +1580,9 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
             FileBlobBacking::VirtualEmpty,
         ),
     ] {
-        // A writable REPEATABLE READ transaction is the subject under test; the Forge read
-        // snapshot is READ ONLY and cannot reproduce the losing writer.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reproduces a writable repeatable-read transaction that loses the race"
-        )]
-        let losing_txn = db
-            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-            .await
-            .unwrap();
+        // Write transactions run at READ COMMITTED: the first statement sees no blob, and after
+        // the competitor commits its transaction the later lookup sees and adopts the winner.
+        let losing_txn = aster_forge_db::transaction::begin_write(db).await.unwrap();
         assert_eq!(
             file_blob::Entity::find().count(&losing_txn).await.unwrap(),
             0
@@ -1651,17 +1640,12 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
     }
 }
 
-/// #795 review: a writer whose REPEATABLE READ snapshot still shows a
-/// generation as adoptable, after cleanup claimed it, must get back the
-/// generation it inserted, not the claimed one its snapshot can also see.
+/// #795 review under READ COMMITTED: cleanup claims a generation after the
+/// publishing transaction starts. The later lookup sees the claim and inserts
+/// a new generation instead of reviving the claimed one.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() {
     use aster_drive::db::repository::{file_repo, policy_repo};
-    use sea_orm::{IsolationLevel, TransactionTrait};
 
     let database_url = common::mysql_test_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;
@@ -1702,15 +1686,8 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
             .await
             .unwrap();
 
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reproduces a writable repeatable-read transaction whose snapshot predates a claim"
-        )]
-        let publishing_txn = db
-            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-            .await
-            .unwrap();
-        // Opens the snapshot while the old generation is still adoptable.
+        let publishing_txn = aster_forge_db::transaction::begin_write(db).await.unwrap();
+        // Starts while the old generation is still adoptable.
         assert_eq!(
             file_blob::Entity::find()
                 .count(&publishing_txn)
@@ -1718,9 +1695,10 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
                 .unwrap(),
             1
         );
-        // Cleanup claims the old generation and commits.
+        // Cleanup claims the old generation and commits; the next statement in the publishing
+        // transaction sees it under READ COMMITTED and inserts a new generation.
         competitor
-            .execute_unprepared(&format!(
+            .execute_sql(&format!(
                 "UPDATE file_blobs SET ref_count = -1, adoptable = NULL WHERE id = {}",
                 old_generation.id
             ))

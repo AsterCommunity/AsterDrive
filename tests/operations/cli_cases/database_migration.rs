@@ -1,5 +1,6 @@
 //! CLI database migration integration contracts.
 use super::*;
+use aster_forge_db::ExecuteSql as _;
 
 #[tokio::test]
 async fn database_migration_dry_run_does_not_create_or_change_target() {
@@ -105,7 +106,7 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_down() {
     let database_url =
@@ -132,7 +133,7 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
     .await
     .unwrap();
 
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO managed_followers \
          (name, base_url, access_key, secret_key, is_enabled, last_capabilities, \
           last_error, last_checked_at, tunnel_last_error, tunnel_last_seen_at, created_at, updated_at) \
@@ -1010,10 +1011,6 @@ async fn test_root_binary_database_migrate_human_output_supports_forced_color() 
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_legacy_tables() {
     let source = setup_database_url().await;
     let target = setup_database_url().await;
@@ -1041,7 +1038,7 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
         "storage_policy_credentials",
         "storage_connector_application_configs",
     ] {
-        db.execute_unprepared(&format!(
+        db.execute_sql(&format!(
             "CREATE TABLE {table} (id INTEGER PRIMARY KEY, secret TEXT)"
         ))
         .await
@@ -1060,7 +1057,7 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
                 .iter()
                 .any(|entry| entry["name"] == table)
         );
-        db.execute_unprepared(&format!(
+        db.execute_sql(&format!(
             "INSERT INTO {table} VALUES (1, 'legacy-secret-marker')"
         ))
         .await
@@ -1086,14 +1083,14 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
             .await,
             1
         );
-        db.execute_unprepared(&format!("DELETE FROM {table}"))
+        db.execute_sql(&format!("DELETE FROM {table}"))
             .await
             .unwrap();
     }
-    db.execute_unprepared("ALTER TABLE storage_policies ADD COLUMN access_key TEXT")
+    db.execute_sql("ALTER TABLE storage_policies ADD COLUMN access_key TEXT")
         .await
         .unwrap();
-    db.execute_unprepared("INSERT INTO storage_policies (name, connector_id, access_key, created_at, updated_at) VALUES ('legacy', 'asterdrive.storage.local', 'static-secret-marker', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").await.unwrap();
+    db.execute_sql("INSERT INTO storage_policies (name, connector_id, access_key, created_at, updated_at) VALUES ('legacy', 'asterdrive.storage.local', 'static-secret-marker', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)").await.unwrap();
     let static_credentials = run();
     assert!(!static_credentials.status.success());
     let error: Value = serde_json::from_slice(&static_credentials.stderr).unwrap();
@@ -1104,10 +1101,10 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
             .contains("unmigrated static storage credential")
     );
     assert!(!String::from_utf8_lossy(&static_credentials.stderr).contains("static-secret-marker"));
-    db.execute_unprepared("DELETE FROM storage_policies WHERE name = 'legacy'")
+    db.execute_sql("DELETE FROM storage_policies WHERE name = 'legacy'")
         .await
         .unwrap();
-    db.execute_unprepared("CREATE TABLE unknown_product_data (id INTEGER)")
+    db.execute_sql("CREATE TABLE unknown_product_data (id INTEGER)")
         .await
         .unwrap();
     let unknown = run();

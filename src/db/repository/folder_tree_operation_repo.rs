@@ -192,15 +192,12 @@ pub async fn staged_folders<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql as _;
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn staging_returns_only_new_batch_members_after_duplicates_and_retries() {
         let mut db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE folder_tree_operation_members (task_id BIGINT NOT NULL, resource_kind TEXT NOT NULL, resource_id BIGINT NOT NULL, PRIMARY KEY(task_id, resource_kind, resource_id))").await.unwrap();
+        db.execute_sql("CREATE TABLE folder_tree_operation_members (task_id BIGINT NOT NULL, resource_kind TEXT NOT NULL, resource_id BIGINT NOT NULL, PRIMARY KEY(task_id, resource_kind, resource_id))").await.unwrap();
         let queries = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed = queries.clone();
         db.set_metric_callback(move |info| {

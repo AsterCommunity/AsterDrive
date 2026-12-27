@@ -7,6 +7,7 @@ use aster_drive_model::{
     entities::{file, folder},
     types::BackgroundTaskStatus,
 };
+use aster_forge_db::ExecuteSql as _;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
@@ -568,10 +569,10 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_restores() {
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -615,7 +616,7 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
     };
     state
         .writer_db()
-        .execute_unprepared(&trigger)
+        .execute_unprepared_sql(&trigger, None)
         .await
         .unwrap();
     let stats = common::drain_task_to_terminal(&state, task_id).await;
@@ -663,12 +664,8 @@ async fn team_folder_restore_enqueue_race() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -694,7 +691,11 @@ async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
         }
         backend => panic!("unsupported test backend: {backend:?}"),
     };
-    state.writer_db().execute_unprepared(trigger).await.unwrap();
+    state
+        .writer_db()
+        .execute_unprepared_sql(trigger, None)
+        .await
+        .unwrap();
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
     let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
@@ -1090,11 +1091,7 @@ async fn team_trash_blocks_soft_and_permanent_deletion() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy shared row lock (`sea_orm::sea_query::SelectStatement::lock_shared`) predates the AsterForge LockingSelect adoption; migrate in the owning flow"
-)]
-async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
+async fn mysql_committed_purge_admission_is_visible_inside_open_write_transaction() {
     use aster_drive::db::repository::lock_namespace_repo;
     use aster_drive_model::types::LockWorkspaceType;
 
@@ -1111,7 +1108,9 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    // A protocol adapter can resolve its resource before reaching the shared delete service.
+    // The transaction starts before another connection enqueues the purge task; READ COMMITTED
+    // statements still see the committed row. A protocol adapter can resolve its resource
+    // before reaching the shared delete service.
     let queued_rows = Query::select()
         .column(Alias::new("id"))
         .from(Alias::new("aster_forge_tasks"))
@@ -1142,20 +1141,15 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
         ]))
         .and_where(Expr::col(Alias::new("subject")).eq(format!("user:{}", user.id)))
         .limit(1)
-        .lock_shared()
         .to_owned();
     assert!(txn.query_one(&active_purge).await.unwrap().is_some());
     txn.rollback().await.unwrap();
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
     use aster_drive_model::entities::{file_blob, file_revision, file_revision_history};
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = common::setup().await;
     let mut events = state.storage_change_bus.subscribe();
     let app = create_test_app!(state.clone());
@@ -1225,7 +1219,11 @@ async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
         }
         backend => panic!("unsupported test backend: {backend:?}"),
     };
-    state.writer_db().execute_unprepared(trigger).await.unwrap();
+    state
+        .writer_db()
+        .execute_unprepared_sql(trigger, None)
+        .await
+        .unwrap();
     let response = request!(
         app,
         token,
