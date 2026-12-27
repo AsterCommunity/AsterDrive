@@ -797,7 +797,6 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `background_task_dispatch_interval_secs`
 - `background_task_dispatch_idle_max_interval_secs`
 - `background_task_max_concurrency`
-- `background_task_max_attempts`
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`
 - `remote_node_health_test_interval_secs`

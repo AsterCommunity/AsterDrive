@@ -132,6 +132,10 @@ pub async fn create(
     Ok(info)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn persist<C: sea_orm::ConnectionTrait>(
     db: &C,
     claims: &Claims,
@@ -156,6 +160,10 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     Ok(AdminContentAccessInfo { id, expires_at })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the record binds the state, transaction, actor context, access scope, inspection, action, target and result in one audited entry"
+)]
 pub(super) async fn record<S: SharedRuntimeState>(
     state: &S,
     txn: &impl aster_forge_db::transaction::InTransaction,

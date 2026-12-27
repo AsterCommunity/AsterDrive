@@ -19,8 +19,6 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::db::repository::{file_repo, folder_repo, property_repo, team_repo, user_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
-    commit_effects::StorageCommitEffects,
-    events::storage_change,
     files::{file as file_ops, folder},
     ops::audit::{self, AuditContext},
     workspace::storage::WorkspaceStorageScope,
@@ -50,6 +48,10 @@ pub use metadata::AsterDavMeta;
 
 /// The resolved state of one WebDAV request target.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a resolved target carries the database row or revision it names; boxing a variant would allocate per resolved path"
+)]
 pub(crate) enum DriveDavTargetState {
     Root,
     Folder(aster_drive_model::entities::folder::Model),
@@ -84,26 +86,12 @@ impl DriveDavTarget {
     pub(crate) fn reserved(&self) -> bool {
         self.reserved
     }
-
-    pub(crate) fn file_model(&self) -> Option<&file_entity::Model> {
-        match &self.state {
-            DriveDavTargetState::File { file, .. } => Some(file),
-            DriveDavTargetState::DeltavRevision(revision) => Some(&revision.file),
-            _ => None,
-        }
-    }
 }
 
 impl DavTarget for DriveDavTarget {
     fn path(&self) -> &DavPath {
         &self.path
     }
-}
-
-pub(crate) struct AsterDavDownloadFile {
-    pub(crate) file: file_entity::Model,
-    pub(crate) blob: file_blob::Model,
-    pub(crate) meta: AsterDavMeta,
 }
 
 /// One selected representation: its metadata and its bytes belong to the same version.
@@ -188,10 +176,15 @@ impl<'a> DavMutationConditions<'a> {
 /// Why a WebDAV mutation step a product port runs was refused or failed.
 #[derive(Debug)]
 pub enum AsterDavMutationError {
+    /// The product filesystem refused or failed the mutation.
     FileSystem(DavBackendError),
+    /// The target or its root is locked by another WebDAV client.
     Locked(DavLockRefusal),
+    /// The mutation conflicts with the current resource state.
     Conflict,
+    /// A conditional header did not match the current resource state.
     PreconditionFailed,
+    /// The mutation reached an unsupported or backend-only failure.
     Backend,
 }
 
@@ -329,12 +322,6 @@ impl AsterDavFs {
         self
     }
 
-    pub(crate) fn access_constraints(
-        &self,
-    ) -> &crate::services::workspace::scope::WorkspaceAccessConstraints {
-        &self.access_constraints
-    }
-
     /// Runs the product authorization check for a workspace operation against
     /// this filesystem's access constraints.
     pub(crate) async fn authorize_workspace_operation(
@@ -366,18 +353,6 @@ impl AsterDavFs {
         self.scope
     }
 
-    pub(crate) fn root_folder_id(&self) -> Option<i64> {
-        self.root_folder_id
-    }
-
-    pub(crate) fn audit_context(&self) -> &AuditContext {
-        &self.audit_ctx
-    }
-
-    pub(crate) fn writer_authoritative(&self) -> bool {
-        self.writer_authoritative
-    }
-
     async fn resolve_ordinary_node(&self, path: &DavPath) -> Result<ResolvedNode, DavBackendError> {
         if self.writer_authoritative {
             path_resolver::resolve_path_cached_in_scope(
@@ -396,39 +371,6 @@ impl AsterDavFs {
             )
             .await
         }
-    }
-
-    pub(crate) async fn resolve_download_target(
-        &self,
-        path: &DavPath,
-    ) -> Result<Option<AsterDavDownloadFile>, DavBackendError> {
-        let node = path_resolver::resolve_path_cached_for_read_in_scope(
-            &self.state,
-            self.scope,
-            path,
-            self.root_folder_id,
-        )
-        .await?;
-
-        let authorized = match node {
-            ResolvedNode::Root | ResolvedNode::Folder(_) => {
-                return Ok(None);
-            }
-            ResolvedNode::File(file) => file,
-        };
-
-        let (file, blob, revision) =
-            file_ops::load_current_download_snapshot(&self.state, authorized.id)
-                .await
-                .map_err(to_backend_error)?;
-        crate::services::workspace::storage::ensure_active_file_scope(&file, self.scope)
-            .map_err(to_backend_error)?;
-        if file.folder_id != authorized.folder_id || file.name != authorized.name {
-            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
-        }
-        let meta = AsterDavMeta::from_file(&file, revision.etag);
-
-        Ok(Some(AsterDavDownloadFile { file, blob, meta }))
     }
 
     pub(crate) async fn open_download_stream_for_file(
@@ -752,6 +694,10 @@ impl AsterDavFs {
     }
 
     /// Applies PROPPATCH-style dead-property patches to one path in a writer transaction.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn patch_properties<'a>(
         &'a self,
         path: &'a DavPath,
@@ -1405,7 +1351,7 @@ impl AsterDavFs {
             },
         )
         .await
-        .map_err(|error| DavWriteError::Backend(error))
+        .map_err(DavWriteError::Backend)
     }
 }
 
@@ -1518,106 +1464,6 @@ async fn find_file_by_name_in_scope(
         }
     }
     .map_err(to_backend_error)
-}
-
-async fn find_folder_by_name_in_scope(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    parent_id: Option<i64>,
-    name: &str,
-) -> Result<Option<aster_drive_model::entities::folder::Model>, DavBackendError> {
-    match scope {
-        WorkspaceStorageScope::Personal { user_id } => {
-            folder_repo::find_by_name_in_parent(state.writer_db(), user_id, parent_id, name).await
-        }
-        WorkspaceStorageScope::Team { team_id, .. } => {
-            folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, parent_id, name)
-                .await
-        }
-    }
-    .map_err(to_backend_error)
-}
-
-async fn delete_existing_destination_for_overwrite(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    parent_id: Option<i64>,
-    name: &str,
-    audit_ctx: &AuditContext,
-    traversal_limits: Option<folder::FolderTreeTraversalLimits>,
-    access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
-) -> Result<(), DavBackendError> {
-    if let Some(existing) = find_file_by_name_in_scope(state, scope, parent_id, name).await? {
-        let details = if audit::should_record(state, audit::AuditAction::FileDelete) {
-            file_ops::audit_location_details_for_model(state, scope, &existing).await
-        } else {
-            None
-        };
-        aster_forge_db::transaction::with_transaction_effects(
-            state.writer_db(),
-            StorageCommitEffects::new(state),
-            async |txn, effects| {
-                file_ops::delete_in_scope_on(
-                    txn,
-                    scope,
-                    existing.id,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
-                    crate::services::workspace::activity::ActivitySource::Webdav,
-                )
-                .await?;
-                effects.publish_storage_change(storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FileTrashed,
-                    scope,
-                    vec![existing.id],
-                    vec![],
-                    vec![existing.folder_id],
-                ));
-                Ok::<_, crate::errors::AsterError>(())
-            },
-        )
-        .await
-        .map_err(to_backend_error)?;
-        audit::log_with_details(
-            state,
-            audit_ctx,
-            audit::AuditAction::FileDelete,
-            crate::services::ops::audit::AuditEntityType::File,
-            Some(existing.id),
-            Some(&existing.name),
-            || details,
-        )
-        .await;
-    }
-
-    if let Some(existing) = find_folder_by_name_in_scope(state, scope, parent_id, name).await? {
-        let details = if audit::should_record(state, audit::AuditAction::FolderDelete) {
-            folder::audit_location_details_for_model(state, scope, &existing).await
-        } else {
-            None
-        };
-        folder::delete_in_scope(
-            state,
-            scope,
-            existing.id,
-            traversal_limits,
-            crate::services::workspace::activity::ActivitySource::Webdav,
-            access_constraints,
-        )
-        .await
-        .map_err(to_backend_error)?;
-        audit::log_with_details(
-            state,
-            audit_ctx,
-            audit::AuditAction::FolderDelete,
-            crate::services::ops::audit::AuditEntityType::Folder,
-            Some(existing.id),
-            Some(&existing.name),
-            || details,
-        )
-        .await;
-    }
-
-    Ok(())
 }
 
 /// AsterError → WebDAV backend error 分类映射。

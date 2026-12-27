@@ -235,6 +235,10 @@ pub async fn create_for_team(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -494,6 +498,10 @@ pub async fn delete_for_team(
 }
 
 /// Apply an account edit using the writer's current permissions and folder scope.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn update(
     state: &impl SharedRuntimeState,
     id: i64,

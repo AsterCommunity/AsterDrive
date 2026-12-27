@@ -103,6 +103,10 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
 
 /// Verify remote node telemetry rename preserves values on sqlite up and down.
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_down() {
     let database_url =
         setup_empty_database_url("asterdrive-cli-remote-node-telemetry-rename-test").await;
@@ -236,6 +240,10 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_migration_backfills_storage_migration_result_renamed_opaque_count() {
     let database_url =
         setup_empty_database_url("asterdrive-cli-storage-migration-result-backfill-test").await;
@@ -1002,6 +1010,10 @@ async fn test_root_binary_database_migrate_human_output_supports_forced_color() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_legacy_tables() {
     let source = setup_database_url().await;
     let target = setup_database_url().await;

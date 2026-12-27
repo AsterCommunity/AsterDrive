@@ -127,6 +127,10 @@ pub(super) async fn create_unique_folder_in_scope(
     )))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn create_folder_exact_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -575,10 +579,6 @@ mod tests {
     }
 
     impl crate::services::task::execution::TaskExecution for RenewalTimeoutAfterFirstChunk {
-        fn task_id(&self) -> i64 {
-            42
-        }
-
         fn ensure_active(&self) -> Result<(), aster_forge_tasks::TaskStop> {
             if self
                 .checks
@@ -589,19 +589,6 @@ mod tests {
             } else {
                 Err(aster_forge_tasks::TaskStop::RenewalTimedOut)
             }
-        }
-
-        fn progress<'a>(
-            &'a self,
-            _progress: aster_forge_tasks::TaskProgress<'a>,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<(), aster_forge_tasks::TaskStop>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async { Ok(()) })
         }
     }
 

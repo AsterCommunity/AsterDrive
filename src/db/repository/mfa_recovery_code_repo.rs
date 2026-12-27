@@ -49,6 +49,10 @@ pub async fn count_unused_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> 
 /// One-shot redemption: marks a code used only when its id, owner and code
 /// hash all match and it is still unused, so a code can never be redeemed
 /// twice. Returns `true` when this call spent the code.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_used_if_current<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -70,6 +74,10 @@ pub async fn mark_used_if_current<C: ConnectionTrait>(
 
 /// Removes every recovery code of a user (used and unused), returning the
 /// number of deleted rows; called when codes are regenerated or MFA is reset.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = MfaRecoveryCode::delete_many()
         .filter(mfa_recovery_code::Column::UserId.eq(user_id))

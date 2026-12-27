@@ -20,6 +20,10 @@ pub async fn count_blobs_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -
 }
 
 /// 批量硬删除 blob 记录
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_blobs<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -48,6 +52,10 @@ pub async fn delete_blob<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// leaves the `(hash, policy_id, backing)` deduplication key, and
 /// `cleanup_pending_since` is stamped with the current time when still unset.
 /// Returns true when this call performed the claim.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -76,6 +84,10 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
 }
 
 /// Retire only the immutable physical generation whose deletion was claimed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_claimed_blob_generation<C: ConnectionTrait>(
     db: &C,
     blob: &file_blob::Model,
@@ -96,6 +108,10 @@ pub async fn delete_claimed_blob_generation<C: ConnectionTrait>(
 }
 
 /// Renew a retry on the same claimed generation without reopening it for adoption.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
     db: &C,
     blob: &file_blob::Model,
@@ -121,6 +137,10 @@ pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
 }
 
 /// 将 blob 的 ref_count 设置为指定值（用于 reconcile 修正偏差）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_blob_ref_count<C: ConnectionTrait>(
     db: &C,
     id: i64,

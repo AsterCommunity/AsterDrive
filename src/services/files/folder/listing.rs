@@ -70,10 +70,12 @@ pub(crate) async fn build_folder_contents(
     let file_count = usize_to_u64(files.len(), "folder listing file count")?;
     let folder_count = usize_to_u64(folders.len(), "folder listing folder count")?;
     let next_folder_cursor = if folder_count == params.folder_limit && params.folder_limit > 0 {
-        folders.last().map(|folder| aster_forge_api::StringIdCursor {
-            value: crate::api::pagination::folder_cursor_value(folder, params.sort_by),
-            id: folder.id,
-        })
+        folders
+            .last()
+            .map(|folder| aster_forge_api::StringIdCursor {
+                value: crate::api::pagination::folder_cursor_value(folder, params.sort_by),
+                id: folder.id,
+            })
     } else {
         None
     };

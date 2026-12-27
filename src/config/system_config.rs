@@ -30,6 +30,10 @@ mod tests {
     };
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn model(key: &str, value: &str, source: ConfigSource) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -200,9 +204,12 @@ mod tests {
 
     #[test]
     fn normalize_system_value_uses_lookup_for_cross_field_validation() {
-        let lookup = SyncConfigSnapshot::<crate::config::definitions::Product>::from_configs(
-            vec![model("cors_allow_credentials", "true", ConfigSource::System)],
-        );
+        let lookup =
+            SyncConfigSnapshot::<crate::config::definitions::Product>::from_configs(vec![model(
+                "cors_allow_credentials",
+                "true",
+                ConfigSource::System,
+            )]);
         let err = CONFIG_REGISTRY
             .normalize_value(&lookup, "cors_allowed_origins", r#"["*"]"#)
             .unwrap_err();

@@ -117,6 +117,10 @@ pub async fn blob_storage_path_exists_for_policy<C: ConnectionTrait>(
 
 /// Records the generated thumbnail's path, processor, and version on the blob row and
 /// refreshes `updated_at`. Returns false when the blob no longer exists.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -147,6 +151,10 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
 
 /// Clears all three thumbnail fields on the blob row (cache invalidation) and refreshes
 /// `updated_at`. Returns false when the blob no longer exists.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -221,6 +229,10 @@ pub async fn sum_blob_bytes_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64
 /// the target connector and dropping the now-invalid thumbnail metadata. Returning
 /// false means another migration worker already moved the row and this attempt is
 /// skipped; the caller must then clean up the object it staged.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
     db: &C,
     blob_id: i64,
@@ -263,6 +275,10 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
 /// Re-parents a policy's metadata-only empty blob (`VirtualEmpty` backing, no connector
 /// object) to the target policy, only while the row still belongs to
 /// `source_policy_id`. Returning false means another migration already moved it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn move_virtual_empty_blob_policy_if_current<C: ConnectionTrait>(
     db: &C,
     blob_id: i64,

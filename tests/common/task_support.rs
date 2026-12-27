@@ -106,6 +106,10 @@ pub(crate) async fn find(state: &PrimaryAppState, id: i64) -> Option<TaskView> {
 
 /// Overwrites a task row's lifecycle columns to `status` in the shape Forge decodes for that
 /// status: terminal rows need `finished_at`, held rows a lease, failed rows a retry class.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn set_status(state: &PrimaryAppState, id: i64, status: BackgroundTaskStatus) {
     let now = Utc::now();
     let mut update = Query::update();
@@ -150,6 +154,10 @@ pub(crate) async fn set_status(state: &PrimaryAppState, id: i64, status: Backgro
 }
 
 /// Moves a task's creation time back so a handler's startup grace has already elapsed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn backdate_created_at(
     state: &PrimaryAppState,
     id: i64,

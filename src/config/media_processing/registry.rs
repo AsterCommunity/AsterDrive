@@ -9,6 +9,7 @@ use crate::config::{RuntimeConfig, operations};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::types::{MediaMetadataKind, MediaProcessorKind};
 
+use super::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 use super::types::{
     BUILTIN_AUDIO_METADATA_EXTENSIONS, BUILTIN_AUDIO_THUMBNAIL_EXTENSIONS,
     BUILTIN_IMAGE_METADATA_EXTENSIONS, BUILTIN_IMAGES_SUPPORTED_EXTENSIONS, DEFAULT_FFMPEG_COMMAND,
@@ -23,7 +24,6 @@ use super::types::{
     PublicMediaDataKindsSupport, PublicMediaDataSupport, PublicMediaDataSupportMatch,
     PublicThumbnailSupport,
 };
-use super::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 
 const MEDIA_PROCESSOR_PRIORITY: [MediaProcessorKind; 5] = [
     MediaProcessorKind::VipsCli,

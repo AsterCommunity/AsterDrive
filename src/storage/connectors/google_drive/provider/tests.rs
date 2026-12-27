@@ -37,6 +37,10 @@ async fn store(db: &sea_orm::DatabaseConnection, id: i64, payload: &GoogleDriveC
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn save(db: &sea_orm::DatabaseConnection, id: i64) -> GoogleDriveCredentialV1 {
     let mut payload = super::super::tests::payload();
     payload.authorization.as_mut().unwrap().expires_at =
@@ -605,6 +609,10 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn token_expiry_handles_overflow_and_uses_the_provider_duration() {
     for seconds in [i64::MIN, -1, 0, i64::MAX] {
         let token = TokenResponse {

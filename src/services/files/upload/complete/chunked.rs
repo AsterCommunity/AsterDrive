@@ -375,6 +375,10 @@ async fn stage_chunked_temp_file(
     VerifiedUploadedBlob::preuploaded_non_dedup(preuploaded)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn publish_chunked_upload(
     state: &PrimaryAppState,
     session: &upload_session::Model,

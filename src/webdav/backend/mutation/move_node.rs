@@ -22,6 +22,10 @@ use super::super::{
 impl AsterDavFs {
     /// Moves one resource, destination overwrite state, rooted locks, and derived lock flags in
     /// one writer commit.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn move_with_locks(
         &self,
         source: &DavPath,

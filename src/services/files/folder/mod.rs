@@ -35,10 +35,10 @@ pub use hierarchy::{build_folder_paths, build_folder_paths_cached, get_ancestors
 pub use icon::{FolderBuiltinIcon, FolderIcon};
 pub use listing::{FolderListParams, list, list_shared};
 pub use models::{
-    FileListItem, FolderAncestorItem, FolderContents, FolderListItem,
-    build_file_list_items, build_file_list_items_with_tags,
-    build_file_list_items_with_tags_and_lock_states, build_folder_list_items,
-    build_folder_list_items_with_tags, build_folder_list_items_with_tags_and_lock_states,
+    FileListItem, FolderAncestorItem, FolderContents, FolderListItem, build_file_list_items,
+    build_file_list_items_with_tags, build_file_list_items_with_tags_and_lock_states,
+    build_folder_list_items, build_folder_list_items_with_tags,
+    build_folder_list_items_with_tags_and_lock_states,
 };
 pub use mutation::{create, delete, move_folder, set_lock, update};
 pub use tree::{
@@ -55,10 +55,7 @@ pub(crate) use cache::{
 };
 #[cfg(test)]
 pub(crate) use copy::copy_folder_tree_in_scope;
-pub(crate) use copy::{
-    copy_folder_between_scopes, copy_folder_in_scope,
-    copy_folder_tree_in_scope_with_user_properties,
-};
+pub(crate) use copy::{copy_folder_between_scopes, copy_folder_in_scope};
 pub(crate) use hierarchy::get_ancestors_in_scope;
 pub(crate) use listing::{FolderListingResult, build_folder_contents, list_in_scope};
 pub(crate) use mutation::{

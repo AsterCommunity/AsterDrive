@@ -372,7 +372,6 @@ The single source of truth is `src/config/definitions.rs`. Common keys include:
 - `background_task_archive_max_concurrency`
 - `background_task_thumbnail_max_concurrency`
 - `background_task_storage_migration_max_concurrency`
-- `background_task_max_attempts`
 - `share_stream_session_ttl_secs`
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`

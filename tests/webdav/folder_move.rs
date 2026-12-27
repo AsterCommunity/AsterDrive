@@ -167,10 +167,11 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
 
     let total_chunks = init.total_chunks.expect("chunked upload has chunks");
     let chunk_size =
-        i64::try_from(init.chunk_size.expect("chunk size")).expect("chunk size fits") as usize;
+        usize::try_from(init.chunk_size.expect("chunk size")).expect("chunk size fits in usize");
     for chunk_number in 0..total_chunks {
-        let start = (chunk_number as usize) * chunk_size;
-        let end = ((chunk_number as usize + 1) * chunk_size).min(content.len());
+        let chunk_index = usize::try_from(chunk_number).expect("chunk number fits in usize");
+        let start = chunk_index * chunk_size;
+        let end = ((chunk_index + 1) * chunk_size).min(content.len());
         upload::upload_chunk(
             &state,
             &upload_id,

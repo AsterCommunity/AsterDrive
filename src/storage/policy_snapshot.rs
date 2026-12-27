@@ -624,6 +624,10 @@ mod tests {
         db
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -653,6 +657,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_remote_node(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -679,6 +687,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_remote_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -712,6 +724,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_group(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -779,6 +795,10 @@ mod tests {
         group
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_user(
         db: &sea_orm::DatabaseConnection,
         username: &str,
@@ -806,6 +826,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_test_rule(
         db: &sea_orm::DatabaseConnection,
         group_id: i64,
@@ -854,6 +878,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn reload_compiles_rule_targets_and_resolves_without_legacy_items() {
         let db = setup_db().await;
         let policy = create_policy(&db, "Placement Policy", "/tmp/placement-policy", true).await;
@@ -932,6 +960,10 @@ mod tests {
     /// Freeze a real database read, apply a local binding update, then attempt
     /// publication from another thread. Old reads must never win the write lock.
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn stale_reload_preserves_team_and_user_assignment_mutations() {
         use aster_drive_model::entities::team;
         use sea_orm::IntoActiveModel;
@@ -1133,6 +1165,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_uses_size_rules() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-small", true).await;
@@ -1187,6 +1223,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_errors_when_no_rule_matches() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-gap-small", true).await;
@@ -1232,6 +1272,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_skips_disabled_remote_nodes() {
         let db = setup_db().await;
         let disabled_remote_node = create_remote_node(&db, "disabled-node", false).await;

@@ -43,6 +43,10 @@ pub async fn record_used_step<C: ConnectionTrait>(
 }
 
 /// 清理早于 `min_time_step` 的记录，避免表随验证无限增长。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_steps_before<C: ConnectionTrait>(
     db: &C,
     factor_id: i64,
@@ -59,6 +63,10 @@ pub async fn delete_steps_before<C: ConnectionTrait>(
 
 /// Removes every consumed time-step record of one factor; called when the
 /// factor itself is deleted.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_factor<C: ConnectionTrait>(db: &C, factor_id: i64) -> Result<()> {
     MfaTotpUsedStep::delete_many()
         .filter(mfa_totp_used_step::Column::FactorId.eq(factor_id))
@@ -70,6 +78,10 @@ pub async fn delete_all_for_factor<C: ConnectionTrait>(db: &C, factor_id: i64) -
 
 /// Removes the consumed time-step records of several factors in one statement;
 /// an empty id list short-circuits to no-op.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_factors<C: ConnectionTrait>(
     db: &C,
     factor_ids: Vec<i64>,

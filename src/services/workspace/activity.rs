@@ -339,6 +339,10 @@ fn activity_model(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn file_created<C: ConnectionTrait>(
     db: &C,
     f: &file::Model,
@@ -360,6 +364,10 @@ pub(crate) async fn file_created<C: ConnectionTrait>(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn folder_created<C: ConnectionTrait>(
     db: &C,
     f: &folder::Model,
@@ -380,6 +388,10 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn file_changed<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,
@@ -448,6 +460,10 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn folder_changed<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,
@@ -557,6 +573,10 @@ fn merge_details(mut base: serde_json::Value, extra: serde_json::Value) -> serde
 }
 
 /// Retention is separate from optional audit settings; zero retains all activity by default.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(state: &impl crate::runtime::SharedRuntimeState) -> Result<u64> {
     let days = state
         .runtime_config()
@@ -739,6 +759,10 @@ fn location_details(
 }
 
 /// Copy facts share one operation ID; cross-workspace readers see only their side.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn file_copied<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,
@@ -779,6 +803,10 @@ fn file_copy_records(
     ));
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn folder_copied<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,

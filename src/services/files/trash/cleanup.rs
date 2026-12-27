@@ -13,6 +13,10 @@ use aster_drive_model::entities::{file, folder};
 use super::common::{load_retention_days, purge_folder_tree_in_resource_scope};
 
 /// 自动清理过期回收站条目（后台任务调用）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let retention_days = load_retention_days(state);
     let cutoff = Utc::now() - Duration::days(retention_days);

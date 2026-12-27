@@ -67,6 +67,10 @@ pub async fn find_latest_unconsumed_for_flow<C: ConnectionTrait>(
 
 /// Marks one code consumed at `now`. Returns `false` when the code is absent
 /// or already consumed, so concurrent verifications cannot double-spend it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -84,6 +88,10 @@ pub async fn consume<C: ConnectionTrait>(
 
 /// Consumes every unconsumed, unexpired code of the user, returning how many
 /// were invalidated; used when a fresh code supersedes the old ones.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume_active_for_user<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -101,6 +109,10 @@ pub async fn consume_active_for_user<C: ConnectionTrait>(
 }
 
 /// Removes every code row of a user, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = MfaEmailCode::delete_many()
         .filter(mfa_email_code::Column::UserId.eq(user_id))
@@ -111,6 +123,10 @@ pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Re
 }
 
 /// Removes codes that expired before `now`, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>) -> Result<u64> {
     let result = MfaEmailCode::delete_many()
         .filter(mfa_email_code::Column::ExpiresAt.lt(now))

@@ -180,6 +180,10 @@ pub(crate) fn upload_session_status_label(status: UploadSessionStatus) -> &'stat
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn transition_upload_session_to_assembling<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,

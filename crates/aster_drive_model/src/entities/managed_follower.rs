@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_managed_follower_credentials() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             name: "follower".to_string(),

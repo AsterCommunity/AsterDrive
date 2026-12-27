@@ -83,6 +83,10 @@ pub(crate) async fn build_authorized_file_info(
     Ok(info)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn update_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,

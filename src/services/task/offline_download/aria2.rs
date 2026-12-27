@@ -161,9 +161,13 @@ impl Aria2OfflineDownloadEngine {
 }
 
 impl Aria2OfflineDownloadEngine {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn poll_until_complete(
         &self,
-        state: &PrimaryAppState,
+        _state: &PrimaryAppState,
         context: &TaskContext,
         request: &OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],

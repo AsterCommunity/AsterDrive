@@ -26,6 +26,10 @@ pub async fn find_by_target<C: ConnectionTrait>(
 /// or on conflict replaces connector id, schema version and ciphertext while
 /// incrementing the revision atomically. Returns the reloaded row; errors if
 /// it cannot be reloaded afterwards.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     target_id: i64,
@@ -68,6 +72,10 @@ pub async fn upsert<C: ConnectionTrait>(
 }
 
 /// Removes the target's credential, if any; succeeds even when absent.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_target<C: ConnectionTrait>(db: &C, target_id: i64) -> Result<()> {
     RemoteStorageTargetCredential::delete_many()
         .filter(remote_storage_target_credential::Column::TargetId.eq(target_id))

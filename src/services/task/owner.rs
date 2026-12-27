@@ -6,10 +6,7 @@
 use std::collections::HashMap;
 
 use aster_drive_model::entities::background_task_owner;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    sea_query::OnConflict,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::OnConflict};
 
 use crate::errors::{AsterError, Result};
 use crate::services::workspace::storage::WorkspaceStorageScope;
@@ -43,23 +40,6 @@ impl TaskOwner {
         self.creator_user_id
             .map(|user_id| format!("user:{user_id}"))
     }
-}
-
-/// Writes the owner row of a newly queued task in the caller's transaction.
-pub(crate) async fn insert_on(
-    db: &impl ConnectionTrait,
-    task_id: i64,
-    owner: TaskOwner,
-) -> Result<()> {
-    background_task_owner::ActiveModel {
-        task_id: Set(task_id),
-        creator_user_id: Set(owner.creator_user_id),
-        team_id: Set(owner.team_id),
-        share_id: Set(owner.share_id),
-    }
-    .insert(db)
-    .await?;
-    Ok(())
 }
 
 /// Writes the owner row of `task_id` unless one already exists; used after

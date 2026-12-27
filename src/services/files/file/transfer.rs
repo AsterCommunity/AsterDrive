@@ -157,6 +157,10 @@ pub(crate) enum CopiedFilePropertyMode {
     CopyUserProperties,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -340,6 +344,10 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
 ///
 /// WebDAV uses this inside one transaction to copy dead properties first; the caller must then
 /// create the initial revision so its property snapshot observes those copied values.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
@@ -460,6 +468,10 @@ pub(crate) async fn batch_duplicate_file_records_in_scope(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,

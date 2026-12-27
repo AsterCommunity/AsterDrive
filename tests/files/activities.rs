@@ -144,6 +144,10 @@ async fn activity_is_mandatory_when_optional_audit_is_disabled() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
@@ -291,6 +295,10 @@ async fn activity_pages_validate_bounds_and_do_not_cross_personal_workspaces() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn historical_unknown_attribution_and_retention_do_not_fabricate_an_author() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -590,6 +598,10 @@ async fn activity_export_is_authorized_formula_safe_and_snapshot_bounded() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn tags_are_atomic_idempotent_metadata_changes() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -648,6 +660,10 @@ async fn tags_are_atomic_idempotent_metadata_changes() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn display_names_match_details_listing_search_and_fall_back_when_cleared() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -730,6 +746,10 @@ async fn display_names_match_details_listing_search_and_fall_back_when_cleared()
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn properties_record_only_real_changes_and_activity_failure_rolls_back() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -900,6 +920,10 @@ async fn cross_workspace_copy_correlates_both_sides_without_leaking_foreign_reso
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn retention_config_is_independent_bounded_and_keeps_current_attribution() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1062,6 +1086,10 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_copy_activity() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn overview_counts_one_deletion_operation_for_a_batch_tree() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

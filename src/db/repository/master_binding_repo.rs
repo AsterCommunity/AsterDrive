@@ -102,6 +102,10 @@ pub async fn update<C: ConnectionTrait>(
 /// Advances a binding's `applied_revision` to the desired revision only when
 /// the row still desires exactly that revision and has not applied it yet, so
 /// stale acknowledgements cannot move the counter past `desired_revision`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_applied_revision<C: ConnectionTrait>(
     db: &C,
     id: i64,

@@ -55,6 +55,10 @@ pub async fn get_admin_member(
 }
 
 /// Adds a user to a team without membership checks; the caller supplies the target role directly.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn add_admin_member(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -104,6 +108,10 @@ pub async fn add_admin_member(
 }
 
 /// Changes a member's role while guarding the last-owner and last-manager invariants.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update_admin_member_role(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -227,6 +235,10 @@ pub async fn get_member(
 }
 
 /// Adds a member from within the team; managers may add members and admins, only owners may mint owners.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn add_member(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -295,6 +307,10 @@ pub async fn add_member(
 
 /// Changes a member's role; owner roles can only be granted or revoked by an owner,
 /// and the last-owner and last-manager invariants are enforced.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update_member_role(
     state: &impl SharedRuntimeState,
     team_id: i64,

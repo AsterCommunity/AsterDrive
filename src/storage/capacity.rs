@@ -529,6 +529,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn capacity(
         status: StorageCapacityStatus,
         available_bytes: Option<i64>,
@@ -543,6 +547,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn policy(id: i64) -> storage_policy::Model {
         let now = chrono::Utc::now();
         storage_policy::Model {
@@ -1020,6 +1028,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn metric_projection_ignores_unsupported_failed_and_expired_observations() {
         let coordinator = coordinator(4);
         let first = coordinator.state_for(&policy(1));

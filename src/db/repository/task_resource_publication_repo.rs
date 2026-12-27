@@ -40,6 +40,7 @@ impl TaskResourcePublication {
     }
 
     /// A publication not bound to a running task context: a directory root one.
+    #[cfg(test)]
     pub fn for_task(task_id: i64, entry: &str) -> Self {
         Self {
             task_id,
@@ -47,10 +48,6 @@ impl TaskResourcePublication {
             key: aster_forge_crypto::sha256_hex(entry.as_bytes()),
             metadata: None,
         }
-    }
-
-    pub fn task_id(&self) -> i64 {
-        self.task_id
     }
 
     /// Locks the task's row with Forge's fence check. A stale producer must roll its product

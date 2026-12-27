@@ -1,9 +1,9 @@
 //! 服务模块：`preview_link`。
 
 use actix_web::http::header::HeaderValue;
+use aster_forge_utils::url::RequestOrigin;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
-use aster_forge_utils::url::RequestOrigin;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -174,6 +174,10 @@ pub(crate) async fn download_file(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn build_payload(subject: PreviewSubject) -> PreviewTokenPayload {
     PreviewTokenPayload {
         subject,
@@ -266,6 +270,10 @@ fn encode_payload(payload: &PreviewTokenPayload) -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn resolve_token(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -444,7 +452,7 @@ fn verify_shared_payload(
 #[cfg(test)]
 mod tests {
     use super::{
-        PreviewSubject, RequestOrigin, build_payload, decode_payload, encode_payload, preview_path,
+        PreviewSubject, build_payload, decode_payload, encode_payload, preview_path,
         sign_file_payload, sign_shared_payload, split_token, verify_file_payload,
         verify_shared_payload,
     };
@@ -457,6 +465,10 @@ mod tests {
     use base64::Engine;
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -487,6 +499,10 @@ mod tests {
         )
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn test_file() -> file::Model {
         aster_drive_model::entities::file::Model {
             id: 1,
@@ -511,6 +527,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn test_share() -> share::Model {
         share::Model {
             id: 3,
@@ -627,6 +647,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn decode_payload_accepts_legacy_payload_with_usage_limit_fields() {
         let legacy_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
             serde_json::json!({

@@ -65,6 +65,10 @@ pub(super) async fn cleanup_expired_entity_namespaces(
 }
 
 /// Remove expired locks in short namespace-serialized transactions.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
     let now = Utc::now();
     let namespace_ids = lock_repo::find_expired_before(state.writer_db(), now)

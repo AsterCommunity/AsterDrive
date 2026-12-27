@@ -162,6 +162,10 @@ impl StreamUploadDriver for MockDirectS3Driver {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn build_s3_direct_test_state() -> (
     PrimaryAppState,
     user::Model,

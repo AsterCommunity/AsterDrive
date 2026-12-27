@@ -43,6 +43,10 @@ fn find_or_create_blob_retry_delay_grows_exponentially_and_caps() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn postgres_find_or_create_blob_insert_sql_uses_valid_on_conflict() {
     let now = Utc::now();
     let sql = aster_drive_model::entities::file_blob::Entity::insert(file_blob::ActiveModel {
@@ -147,6 +151,10 @@ fn find_active_blob_by_hash_sql_excludes_cleanup_claimed_rows() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 fn increment_blob_ref_count_sql_uses_cas_against_cleanup_claim() {
     let sql = aster_drive_model::entities::file_blob::Entity::update_many()
         .col_expr(
@@ -184,6 +192,10 @@ fn normalize_blob_ref_count_deltas_rejects_negative_values() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 fn postgres_batch_increment_blob_ref_counts_sql_uses_single_case_update() {
     let deltas = vec![(2, 3), (4, 1)];
     let ids: Vec<i64> = deltas.iter().map(|(id, _)| *id).collect();
@@ -205,6 +217,10 @@ fn postgres_batch_increment_blob_ref_counts_sql_uses_single_case_update() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 fn postgres_batch_decrement_blob_ref_counts_sql_uses_floor_case_update() {
     let deltas = vec![(2, 3), (4, 1)];
     let ids: Vec<i64> = deltas.iter().map(|(id, _)| *id).collect();
@@ -224,6 +240,10 @@ fn postgres_batch_decrement_blob_ref_counts_sql_uses_floor_case_update() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 fn postgres_move_blob_policy_if_current_sql_uses_policy_cas() {
     let sql = aster_drive_model::entities::file_blob::Entity::update_many()
         .col_expr(

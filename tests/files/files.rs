@@ -1585,6 +1585,10 @@ async fn test_folder_detail_storage_used_is_recursive_and_excludes_trashed_files
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_folder_detail_storage_used_handles_paginated_file_batches() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

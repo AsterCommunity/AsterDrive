@@ -1494,6 +1494,10 @@ async fn test_policy_connector_promotion_rejects_active_upload_sessions() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_empty_blobs() {
     use aster_drive::db::repository::{file_repo, policy_repo};
 
@@ -2086,6 +2090,10 @@ struct PolicyUploadSessionSpec<'a> {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_policy_upload_session(
     state: &aster_drive::runtime::PrimaryAppState,
     spec: PolicyUploadSessionSpec<'_>,
@@ -2274,6 +2282,10 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     use aster_drive::db::repository::user_repo;
     use aster_drive::services::storage_policy::policy;
@@ -4632,6 +4644,10 @@ async fn test_cannot_unset_only_default_policy() {
 // ── 用户绑定策略组的运行时校验 ─────────────────────────────
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_resolve_policy_fails_without_user_policy_group() {
     use aster_drive::db::repository::user_repo;
     use sea_orm::{ActiveModelTrait, Set};
@@ -4665,6 +4681,10 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     use aster_drive::db::repository::{policy_group_repo, user_repo};
     use aster_drive::services::storage_policy::policy;
@@ -4742,6 +4762,10 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     use aster_drive::db::repository::{policy_repo, user_repo};
     use aster_drive::services::storage_policy::policy;

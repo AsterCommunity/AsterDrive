@@ -445,6 +445,10 @@ async fn test_concurrent_team_init_uploads_share_new_nested_parent_path() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_parent() {
     let state = common::setup_with_pool_size(2).await;
     let owner = common::create_test_account(

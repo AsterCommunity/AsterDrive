@@ -198,6 +198,10 @@ pub async fn update<C: ConnectionTrait>(
 }
 
 /// Replaces a WebDAV password hash only when it has not changed since verification.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_password_hash_if_current<C: ConnectionTrait>(
     db: &C,
     account_id: i64,
@@ -224,6 +228,10 @@ pub async fn delete(db: &DatabaseConnection, id: i64) -> Result<()> {
 }
 
 /// 批量删除用户的所有 WebDAV 账号
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let res = WebdavAccount::delete_many()
         .filter(webdav_account::Column::UserId.eq(user_id))
@@ -234,6 +242,10 @@ pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Res
 }
 
 /// 批量删除团队的所有 WebDAV 账号，返回删除行数。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_team<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64> {
     let res = WebdavAccount::delete_many()
         .filter(webdav_account::Column::TeamId.eq(team_id))

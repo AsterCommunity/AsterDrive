@@ -19,6 +19,10 @@ fn declared_body_sha256(headers: &actix_web::http::header::HeaderMap) -> Result<
         .to_owned())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     state: &S,
     method: &actix_web::http::Method,
@@ -59,10 +63,9 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     }
 
     let nonce_state_key = format!("remote_node_nonce:{access_key}:{nonce}");
-    if !crate::db::repository::auth_once_state_repo::reserve(
+    if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
-        "",
         chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
     )
     .await?

@@ -554,6 +554,10 @@ mod tests {
         )
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn build_resource_handle_state<D>(
         driver: D,
         policy: Option<storage_policy::Model>,
@@ -1284,6 +1288,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn browser_renderable_image_detection_handles_extensions_and_mime_edges() {
         let mut image = file::Model {
             id: 1,
@@ -1385,6 +1393,10 @@ mod tests {
     }
 
     #[actix_web::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn original_handle_uses_presigned_url_without_credentials_or_conditional_headers() {
         let (state, file, blob) = build_resource_handle_state(
             PresignedTestDriver,

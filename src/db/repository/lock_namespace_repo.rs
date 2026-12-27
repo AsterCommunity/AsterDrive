@@ -15,6 +15,10 @@ use aster_drive_model::types::LockWorkspaceType;
 /// Creates the workspace's lock namespace row when missing (insert-on-conflict
 /// is a no-op), then loads it under an exclusive row lock for the caller's
 /// transaction. Errors if the row vanishes in between.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn ensure_and_lock<C: InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
@@ -98,6 +102,10 @@ pub async fn lock_by_id<C: InTransaction>(
 /// Bumps the namespace's generation counter (overflow is an internal error)
 /// and refreshes `updated_at`; a changed generation invalidates cached lock
 /// holders that read the old value.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn increment_generation<C: ConnectionTrait>(
     db: &C,
     namespace: resource_lock_namespace::Model,
@@ -114,6 +122,10 @@ pub async fn increment_generation<C: ConnectionTrait>(
 
 /// Removes a workspace's namespace row, returning the number of deleted rows
 /// (0 when the workspace had none).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_workspace<C: ConnectionTrait>(
     db: &C,
     workspace_type: LockWorkspaceType,
@@ -136,6 +148,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn ensure_namespace_insert_uses_valid_mysql_conflict_syntax() {
         let now = Utc::now();
         let sql = resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {

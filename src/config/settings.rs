@@ -10,8 +10,8 @@ use aster_forge_config::ConfigValueProblem;
 use aster_forge_config::system::{ConfigKey, SettingValue};
 use aster_forge_utils::setting::{Bounds, CountBounds};
 
-use crate::config::definitions::Product;
 use crate::config::RuntimeConfig;
+use crate::config::definitions::Product;
 
 /// A value of one of AsterDrive's runtime setting types was refused: the setting and the rule
 /// it broke. Its `Display` never quotes the stored value.
@@ -96,7 +96,6 @@ pub enum SettingValueProblem {
     },
 }
 
-
 /// Reads `key` from `runtime_config`'s cache, falling back to the key's declared default when
 /// the stored value does not parse. Startup and reloads validate every stored setting
 /// separately, so this is the last-resort runtime path for callers that cannot return an error.
@@ -153,18 +152,6 @@ impl Bounds for ClusterConcurrency {
 }
 
 impl CountBounds for ClusterConcurrency {}
-
-/// Background task attempts before permanent failure: a positive 32-bit count.
-#[derive(Debug)]
-pub enum AttemptsBounds {}
-
-impl Bounds for AttemptsBounds {
-    const MIN: u64 = 1;
-    const MAX: u64 = i32::MAX as u64;
-    const NAME: &'static str = "background task attempts";
-}
-
-impl CountBounds for AttemptsBounds {}
 
 /// Shared-file stream session lifetime: 5 minutes to 24 hours.
 #[derive(Debug)]

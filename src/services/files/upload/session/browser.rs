@@ -269,6 +269,10 @@ pub(crate) fn stored_step(
         })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn advance_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
