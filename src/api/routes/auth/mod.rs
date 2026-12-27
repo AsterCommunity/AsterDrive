@@ -1,20 +1,17 @@
 //! 认证 API 路由聚合入口。
 
 pub use crate::api::dto::auth::{
-    AcceptUserInvitationReq, ActionMessageResp, AuthTokenResp, ChangePasswordReq, CheckResp,
-    ContactVerificationConfirmQuery, LoginReq, LoginResponse, MeQuery, PasskeyLoginFinishReq,
-    PasskeyLoginStartReq, PasskeyRegisterFinishReq, PasskeyRegisterStartReq,
-    PasswordResetConfirmReq, PasswordResetRequestReq, PatchPasskeyReq, RegisterReq,
-    RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq, UpdateAvatarSourceReq,
-    UpdateProfileReq,
+    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, AuthTokenResp,
+    ChangePasswordReq, CheckResp, ConfirmEmailChangeReq, EmailChangeConfirmed, LoginReq,
+    LoginResponse, MeQuery, PasskeyLoginFinishReq, PasskeyLoginStartReq, PasskeyRegisterFinishReq,
+    PasskeyRegisterStartReq, PasswordResetConfirmReq, PasswordResetRequestReq, PatchPasskeyReq,
+    RegisterReq, RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq,
+    UpdateAvatarSourceReq, UpdateProfileReq,
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::config::site_url;
-use crate::runtime::PrimaryAppState;
-use crate::services::{auth::local, events::storage_change};
-use actix_web::http::header;
-use actix_web::{HttpRequest, HttpResponse, web};
+use crate::services::events::storage_change;
+use actix_web::web;
 use bytes::Bytes;
 use rand::RngExt;
 
@@ -40,11 +37,11 @@ pub use self::passkeys::{
     start_login as start_passkey_login, start_registration as start_passkey_registration,
 };
 pub use self::profile::{
-    get_self_avatar, patch_preferences, patch_profile, put_avatar_source, request_email_change,
-    resend_email_change, upload_avatar,
+    confirm_email_change, get_self_avatar, patch_preferences, patch_profile, put_avatar_source,
+    request_email_change, resend_email_change, upload_avatar,
 };
 pub use self::public::{
-    accept_user_invitation, check, confirm_contact_verification, confirm_password_reset, register,
+    accept_user_invitation, activate_account, check, confirm_password_reset, register,
     request_password_reset, resend_register_activation, setup, verify_user_invitation,
 };
 pub use self::session::{
@@ -83,7 +80,8 @@ pub fn routes(
             web::scope("/register")
                 .wrap(limiters.auth())
                 .route("", web::post().to(register))
-                .route("/resend", web::post().to(resend_register_activation)),
+                .route("/resend", web::post().to(resend_register_activation))
+                .route("/activate", web::post().to(activate_account)),
         )
         .service(
             web::scope("/invitations")
@@ -95,11 +93,6 @@ pub fn routes(
             web::resource("/setup")
                 .wrap(limiters.auth())
                 .route(web::post().to(setup)),
-        )
-        .service(
-            web::resource("/contact-verification/confirm")
-                .wrap(limiters.auth())
-                .route(web::get().to(confirm_contact_verification)),
         )
         .service(
             web::scope("/password/reset")
@@ -240,7 +233,8 @@ pub fn routes(
                 .wrap(JwtAuth)
                 .wrap(limiters.api())
                 .route("", web::post().to(request_email_change))
-                .route("/resend", web::post().to(resend_email_change)),
+                .route("/resend", web::post().to(resend_email_change))
+                .route("/confirm", web::post().to(confirm_email_change)),
         )
         .service(
             web::resource("/preferences")
@@ -273,65 +267,6 @@ async fn apply_auth_mail_response_floor(started_at: tokio::time::Instant) {
     if elapsed < target {
         tokio::time::sleep(target - elapsed).await;
     }
-}
-
-#[derive(Clone, Copy)]
-#[expect(
-    dead_code,
-    reason = "frontend handles the expired/register-activated contact verification redirects while #880 restores their issuing routes"
-)]
-enum ContactVerificationRedirectStatus {
-    EmailChanged,
-    Expired,
-    Invalid,
-    Missing,
-    RegisterActivated,
-}
-
-impl ContactVerificationRedirectStatus {
-    fn as_query_value(self) -> &'static str {
-        match self {
-            Self::EmailChanged => "email-changed",
-            Self::Expired => "expired",
-            Self::Invalid => "invalid",
-            Self::Missing => "missing",
-            Self::RegisterActivated => "register-activated",
-        }
-    }
-}
-
-async fn request_has_active_access_session(state: &PrimaryAppState, req: &HttpRequest) -> bool {
-    local::current_live(state, req).await.is_ok()
-}
-
-fn contact_verification_redirect_url(
-    state: &PrimaryAppState,
-    path: &str,
-    status: ContactVerificationRedirectStatus,
-    email: Option<&str>,
-) -> String {
-    let mut redirect_path = format!("{path}?contact_verification={}", status.as_query_value());
-
-    if let Some(email) = email {
-        redirect_path.push_str("&email=");
-        redirect_path.push_str(&urlencoding::encode(email));
-    }
-
-    site_url::public_app_url_or_path(state.runtime_config(), &redirect_path)
-}
-
-fn contact_verification_redirect_response(
-    state: &PrimaryAppState,
-    path: &str,
-    status: ContactVerificationRedirectStatus,
-    email: Option<&str>,
-) -> HttpResponse {
-    HttpResponse::Found()
-        .append_header((
-            header::LOCATION,
-            contact_verification_redirect_url(state, path, status, email),
-        ))
-        .finish()
 }
 
 fn storage_event_frame(event: &storage_change::StorageChangeEvent) -> Option<Bytes> {

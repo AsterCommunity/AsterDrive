@@ -1524,20 +1524,37 @@ where
     if let Some(token) =
         extract_verification_token_from_mail_sender_or_outbox(db, mail_sender).await
     {
-        let request = actix_web::test::TestRequest::get()
-            .uri(&format!(
-                "/api/v1/auth/contact-verification/confirm?token={}",
-                urlencoding::encode(&token)
-            ))
-            .to_request();
-        let response = actix_web::test::call_service(app, request).await;
-        assert_eq!(
-            response.status(),
-            302,
-            "contact verification should return 302"
-        );
+        activate_registered_account(app, &token, password).await;
     }
     user_id
+}
+
+/// Activates a freshly registered account with its mailed activation link and password.
+pub async fn activate_registered_account<S, B, E>(app: &S, link_or_token: &str, password: &str)
+where
+    S: actix_web::dev::Service<
+            actix_http::Request,
+            Response = actix_web::dev::ServiceResponse<B>,
+            Error = E,
+        >,
+    B: actix_web::body::MessageBody,
+    B::Error: std::fmt::Debug,
+    E: std::fmt::Debug,
+{
+    let token = aster_drive::services::auth::local::normalize_link_token(link_or_token);
+    let request = actix_web::test::TestRequest::post()
+        .uri("/api/v1/auth/register/activate")
+        .set_json(serde_json::json!({
+            "token": token,
+            "password": password,
+        }))
+        .to_request();
+    let response = actix_web::test::call_service(app, request).await;
+    assert_eq!(
+        response.status(),
+        200,
+        "activation should sign the account in"
+    );
 }
 
 fn should_use_mysql_schema_template(database_url: &str) -> bool {
@@ -2200,6 +2217,15 @@ pub async fn latest_mail_token(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
+/// Configures a public site origin for flows that mail a link (activation, password reset,
+/// email change). Tests that exercise the missing-origin refusal configure nothing.
+pub fn configure_test_public_site_url(state: &PrimaryAppState) {
+    state.runtime_config.apply(system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["http://localhost:8080"]"#,
+    ));
+}
+
 pub fn system_config_model(
     key: &str,
     value: &str,
@@ -2416,31 +2442,13 @@ macro_rules! login_user {
 }
 
 #[macro_export]
-/// Test helper: consume the latest contact-verification mail token and confirm it via the API.
+/// Test helper: activate the latest registered account with its mailed link and password.
 macro_rules! confirm_latest_contact_verification {
-    ($app:expr, $db:expr, $mail_sender:expr) => {{
-        use actix_web::test;
-
-        if let Some(token) =
+    ($app:expr, $db:expr, $mail_sender:expr, $password:expr) => {{
+        if let Some(link) =
             common::extract_verification_token_from_mail_sender_or_outbox(&$db, &$mail_sender).await
         {
-            let req = test::TestRequest::get()
-                .uri(&format!(
-                    "/api/v1/auth/contact-verification/confirm?token={}",
-                    urlencoding::encode(&token)
-                ))
-                .to_request();
-            let resp = test::call_service(&$app, req).await;
-            assert_eq!(resp.status(), 302, "contact verification should return 302");
-            let location = resp
-                .headers()
-                .get("Location")
-                .and_then(|value| value.to_str().ok())
-                .expect("contact verification redirect location missing")
-                .to_string();
-            Some(location)
-        } else {
-            None
+            common::activate_registered_account(&$app, &link, $password).await;
         }
     }};
 }
