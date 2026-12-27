@@ -2,6 +2,10 @@
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
+use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
+use aster_forge_webdav::methods::deltav::{
+    plan_versioning_method, versioning_precondition_response,
+};
 use aster_forge_webdav::methods::mutation::{
     DavMutationCommand, DavMutationExecutorLimits, DavMutationOperation, DavMutationPort,
     DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavMutationTargetRole,
@@ -171,6 +175,20 @@ fn forge_response(response: DavResponse) -> HttpResponse {
     aster_forge_webdav::transport::actix::into_response(response)
 }
 
+fn versioning_precondition_failure(
+    capability_snapshot: &DavCapabilitySnapshot,
+    method: DavMethod,
+) -> Option<HttpResponse> {
+    let error = plan_versioning_method(capability_snapshot, method).err()?;
+    match versioning_precondition_response(capability_snapshot, error) {
+        Ok(response) => Some(forge_response(response)),
+        Err(error) => {
+            tracing::warn!(error = ?error, "failed to compose WebDAV versioning precondition response");
+            Some(responses::empty(StatusCode::INTERNAL_SERVER_ERROR))
+        }
+    }
+}
+
 fn conditional_response(
     plan: &aster_forge_webdav::methods::conditional::DavConditionalPlan,
     method: &DavMethod,
@@ -219,6 +237,7 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     dav_fs: &AsterDavFs,
     lock_system: &L,
     prefix: &str,
+    capability_snapshot: &DavCapabilitySnapshot,
     principal: DavPrincipal,
 ) -> HttpResponse {
     let Some(depth) = request_head.depth else {
@@ -246,6 +265,10 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     let kind = resource_kind(&meta);
     if let Err(error) = validate_delete_target(kind, depth) {
         return forge_response(mutation_plan_error_response(error));
+    }
+    if let Some(response) = versioning_precondition_failure(capability_snapshot, DavMethod::Delete)
+    {
+        return response;
     }
     let credentials = match resolve_mutation_credentials(
         principal,
@@ -291,6 +314,9 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     if let Err(error) = enforce_parent_unlocked(lock_system, &parent, &credentials).await {
         return forge_response(write_error_response(prefix, &error));
     }
+    if let Err(error) = dav_fs.ensure_trash_purge_allows_mutation().await {
+        return forge_response(backend_error_response(&error));
+    }
     let submitted_tokens = dav_fs.submitted_lock_tokens();
     let port = AsterDavMutationPort {
         dav_fs,
@@ -329,7 +355,7 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "copy and move bind the request, resource, filesystem, lock system, prefix, system-file policy and principal"
+    reason = "copy and move bind the request, resource, filesystem, lock system, prefix, system-file policy, capability snapshot and principal"
 )]
 pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
@@ -339,6 +365,7 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     lock_system: &L,
     prefix: &str,
     system_file_policy: &system_file::SystemFileBlockPolicy,
+    capability_snapshot: &DavCapabilitySnapshot,
     principal: DavPrincipal,
 ) -> HttpResponse {
     let is_move = request_head.method == DavMethod::Move;
@@ -373,6 +400,11 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
         Ok(meta) => meta,
         Err(error) => return forge_response(backend_error_response(&error)),
     };
+    if let Some(response) =
+        versioning_precondition_failure(capability_snapshot, request_head.method)
+    {
+        return response;
+    }
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
     let credentials = match resolve_mutation_credentials(
@@ -476,11 +508,7 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
         && let Err(error) = enforce_unlocked(
             lock_system,
             resource.target(),
-            if source_kind == DavResourceKind::Collection {
-                DavTreeDepth::Infinity
-            } else {
-                DavTreeDepth::Zero
-            },
+            DavTreeDepth::Zero,
             &credentials,
         )
         .await

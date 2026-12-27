@@ -10,8 +10,7 @@ use actix_web::dev::Service;
 use actix_web::{App, HttpServer, web};
 use aster_drive::config::WebDavConfig;
 use aster_drive::runtime::PrimaryAppState;
-use aster_drive_model::entities::{user, webdav_account};
-use aster_drive_model::types::{UserRole, UserStatus};
+use aster_drive_model::entities::webdav_account;
 use base64::Engine;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
@@ -374,26 +373,15 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
             .expect("default policy group lookup should succeed")
             .expect("default policy group should exist");
     let user_suffix = uuid::Uuid::new_v4().simple().to_string();
-    let user = user::ActiveModel {
-        username: Set(format!("litmus-user-{user_suffix}")),
-        email: Set(format!("litmus-user-{user_suffix}@example.com")),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(Some(default_policy_group.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let username = format!("lt-{}", &user_suffix[..8]);
+    let user = common::create_test_account(
+        state,
+        &username,
+        &format!("{username}@example.com"),
+        "password123",
+    )
     .await
-    .expect("Litmus test user should be inserted");
+    .expect("Litmus test user should be created");
     state
         .policy_snapshot
         .set_user_policy_group(user.id, default_policy_group.id);

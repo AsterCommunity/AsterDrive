@@ -7,24 +7,17 @@ use super::accounts::{
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::webdav_account_repo;
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::types::{AuditAction, TeamMemberRole};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::Value;
 
 async fn latest_webdav_audit_details(
     state: &aster_drive::runtime::PrimaryAppState,
     action: AuditAction,
 ) -> Value {
-    aster_drive::services::ops::audit::flush(state)
+    let row = common::forge_audit_entries_for_action(state, action.as_str())
         .await
-        .unwrap();
-    let row = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
-        .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .next()
         .expect("expected at least one audit log row");
     serde_json::from_str(
         row.details
@@ -234,8 +227,7 @@ async fn test_webdav_account_patch_enforces_workspace_and_team_boundaries() {
     let owner_id = me_body["data"]["id"].as_i64().unwrap();
     let team_id = seed_team_for_webdav_account_test(&account_state, owner_id).await;
 
-    let member =
-        seed_active_user_for_webdav_account_test(&account_state, "scope-team-member").await;
+    let member = seed_active_user_for_webdav_account_test(&account_state, "scope-member").await;
     add_team_member_for_webdav_account_test(
         &account_state,
         team_id,
@@ -243,11 +235,10 @@ async fn test_webdav_account_patch_enforces_workspace_and_team_boundaries() {
         TeamMemberRole::Member,
     )
     .await;
-    let (member_token, _) = login_user!(app, "scope-team-member", "password123");
+    let (member_token, _) = login_user!(app, "scope-member", "password123");
 
-    let _foreign =
-        seed_active_user_for_webdav_account_test(&account_state, "scope-foreign-user").await;
-    let (foreign_token, _) = login_user!(app, "scope-foreign-user", "password123");
+    let _foreign = seed_active_user_for_webdav_account_test(&account_state, "scope-foreign").await;
+    let (foreign_token, _) = login_user!(app, "scope-foreign", "password123");
 
     // Create a personal folder, a trashed personal folder, and two team folders.
     let req = test::TestRequest::post()

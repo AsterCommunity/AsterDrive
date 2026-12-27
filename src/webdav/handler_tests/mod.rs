@@ -2480,6 +2480,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
+        &capability_snapshot(DavResourceState::File),
         test_principal(user.id),
     )
     .await;
@@ -2504,6 +2505,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         lock_system.as_ref(),
         "/webdav",
         &system_file_policy,
+        &capability_snapshot(DavResourceState::File),
         test_principal(user.id),
     )
     .await;
@@ -2528,6 +2530,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         lock_system.as_ref(),
         "/webdav",
         &system_file_policy,
+        &capability_snapshot(DavResourceState::File),
         test_principal(user.id),
     )
     .await;

@@ -364,13 +364,15 @@ async fn deltav_version_control_report_and_immutable_resource_workflow() {
         .get("Allow")
         .and_then(|value| value.to_str().ok())
         .expect("immutable OPTIONS should include Allow");
-    for method in ["GET", "HEAD", "PROPFIND", "REPORT", "COPY"] {
+    for method in [
+        "GET", "HEAD", "PUT", "DELETE", "MOVE", "PROPFIND", "REPORT", "COPY",
+    ] {
         assert!(
             allow.split(',').any(|candidate| candidate.trim() == method),
             "immutable Allow should contain {method}: {allow}"
         );
     }
-    for method in ["PUT", "PROPPATCH", "MOVE", "DELETE", "LOCK"] {
+    for method in ["PROPPATCH", "LOCK"] {
         assert!(
             !allow.split(',').any(|candidate| candidate.trim() == method),
             "immutable Allow should omit {method}: {allow}"
@@ -633,7 +635,6 @@ async fn deltav_proppatch_revisions_require_a_real_controlled_property_change() 
 async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
     use aster_drive::db::repository::{file_repo, property_repo, revision_repo, user_repo};
     use aster_drive_model::types::EntityType;
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
@@ -668,9 +669,7 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
         .to_request();
     assert_eq!(test::call_service(&app, req).await.status(), 200);
 
-    let mut quota_limited = user.clone().into_active_model();
-    quota_limited.storage_quota = Set(user.storage_used);
-    quota_limited.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), user.id, user.storage_used).await;
 
     let property_patch = "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:A=\"urn:test\"><D:set><D:prop><A:note>one</A:note></D:prop></D:set></D:propertyupdate>";
     let req = test::TestRequest::with_uri("/webdav/refcounted-property.txt")
@@ -722,12 +721,7 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
         7
     );
 
-    let mut quota_restored = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap()
-        .into_active_model();
-    quota_restored.storage_quota = Set(1024);
-    quota_restored.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), user.id, 1024).await;
 
     let req = test::TestRequest::with_uri("/webdav/refcounted-property.txt")
         .method(actix_web::http::Method::from_bytes(b"PROPPATCH").unwrap())

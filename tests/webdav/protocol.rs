@@ -7,8 +7,8 @@ use actix_web::{App, HttpServer, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier, WebDavConfig};
 use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, property_repo, user_repo};
 use aster_drive::runtime::PrimaryAppState;
-use aster_drive_model::entities::{audit_log, folder, user, webdav_account};
-use aster_drive_model::types::{AuditAction, EntityType, UserRole, UserStatus};
+use aster_drive_model::entities::{folder, webdav_account};
+use aster_drive_model::types::{AuditAction, EntityType};
 use aster_forge_config::system::{
     ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
 };
@@ -175,15 +175,11 @@ async fn remove_resource_lock_failure_trigger(db: &DatabaseConnection, name: &st
 }
 
 async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &str) -> u64 {
-    aster_drive::services::ops::audit::flush(state)
+    common::forge_audit_entries_for_action(state, AuditAction::FileDownload.as_str())
         .await
-        .unwrap();
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .filter(audit_log::Column::EntityName.eq(entity_name))
-        .count(state.writer_db())
-        .await
-        .expect("file download audit count should query successfully")
+        .into_iter()
+        .filter(|entry| entry.entity_name.as_deref() == Some(entity_name))
+        .count() as u64
 }
 
 #[expect(
@@ -411,26 +407,14 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
             .await
             .expect("default policy group lookup should succeed")
             .expect("default policy group should exist");
-    let user = user::ActiveModel {
-        username: Set("real-webdav-user".to_string()),
-        email: Set("real-webdav-user@example.com".to_string()),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(Some(default_policy_group.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let user = common::create_test_account(
+        state,
+        "real-webdav-user",
+        "real-webdav-user@example.com",
+        "password123",
+    )
     .await
-    .expect("real WebDAV test user should be inserted");
+    .expect("real WebDAV test user should be created");
     state
         .policy_snapshot
         .set_user_policy_group(user.id, default_policy_group.id);
@@ -473,26 +457,14 @@ async fn seed_real_team_webdav_accounts(
             .await
             .expect("default policy group lookup should succeed")
             .expect("default policy group should exist");
-    let user = user::ActiveModel {
-        username: Set("real-team-webdav-user".to_string()),
-        email: Set("real-team-webdav-user@example.com".to_string()),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(Some(default_policy_group.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let user = common::create_test_account(
+        state,
+        "real-team-dav",
+        "real-team-dav@example.com",
+        "password123",
+    )
     .await
-    .expect("real team WebDAV test user should be inserted");
+    .expect("real team WebDAV test user should be created");
     state
         .policy_snapshot
         .set_user_policy_group(user.id, default_policy_group.id);
@@ -1789,9 +1761,7 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
 
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let owner = user::Entity::find()
-        .filter(user::Column::Username.eq("testuser"))
-        .one(state.writer_db())
+    let owner = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .expect("test user query should succeed")
         .expect("test user should exist");
@@ -4890,16 +4860,12 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
         .to_request();
     assert_eq!(test::call_service(&app, req).await.status(), 201);
 
-    let owner = user::Entity::find()
-        .filter(user::Column::Username.eq("testuser"))
-        .one(state.writer_db())
+    let owner = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
     let owner_id = owner.id;
-    let mut owner_active: aster_drive_model::entities::user::ActiveModel = owner.into();
-    owner_active.storage_quota = Set(5);
-    owner_active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), owner_id, 5).await;
 
     let explicit_quota = r#"<D:propfind xmlns:D="DAV:"><D:prop><D:quota-used-bytes/><D:quota-available-bytes/></D:prop></D:propfind>"#;
     for uri in ["/webdav/", "/webdav/quota-collection/"] {
@@ -4999,15 +4965,7 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
     assert!(xml.contains("quota-used-bytes"));
     assert!(xml.contains("quota-available-bytes"));
 
-    let mut owner_active: aster_drive_model::entities::user::ActiveModel =
-        user::Entity::find_by_id(owner_id)
-            .one(state.writer_db())
-            .await
-            .unwrap()
-            .unwrap()
-            .into();
-    owner_active.storage_quota = Set(0);
-    owner_active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), owner_id, 0).await;
 
     let propname = r#"<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>"#;
     let req = test::TestRequest::with_uri("/webdav/quota-collection/")
@@ -6563,11 +6521,18 @@ async fn test_webdav_recursive_delete_keeps_namespace_when_child_lock_cleanup_fa
         ))
         .to_request();
     let resp = test::call_service(&app, req).await;
+    let status = resp.status();
+    let body = test::read_body(resp).await;
+    let xml = String::from_utf8_lossy(&body);
     assert_eq!(
-        resp.status(),
-        500,
-        "an atomic DELETE transaction failure must fail the whole request"
+        status, 207,
+        "a child DELETE transaction failure is reported in Multi-Status: {xml}"
     );
+    assert!(
+        xml.contains("/webdav/atomic-folder-delete/child.txt"),
+        "{xml}"
+    );
+    assert!(xml.contains("500"), "child failure should carry 500: {xml}");
     remove_resource_lock_failure_trigger(state.writer_db(), "webdav_child_lock_failure").await;
 
     let req = test::TestRequest::get()
@@ -7675,8 +7640,9 @@ async fn test_webdav_lock_token_header_does_not_submit_write_lock_token() {
 
 #[actix_web::test]
 async fn test_webdav_absolute_tagged_if_token_uses_request_origin_for_lock_submission() {
-    let app = setup_with_webdav!();
+    let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
+    common::clear_test_public_site_url(&state);
     let auth = create_webdav_basic_auth!(app, token);
 
     let req = test::TestRequest::put()
@@ -8518,8 +8484,9 @@ async fn test_webdav_read_methods_apply_if_header_preconditions() {
 
 #[actix_web::test]
 async fn test_webdav_absolute_tagged_if_uri_uses_request_origin() {
-    let app = setup_with_webdav!();
+    let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
+    common::clear_test_public_site_url(&state);
     let auth = create_webdav_basic_auth!(app, token);
 
     let req = test::TestRequest::put()
@@ -10106,7 +10073,14 @@ async fn test_webdav_active_content_isolation_preserves_bytes_and_protocol_seman
             "nosniff"
         );
         match mime {
-            "text/plain" => assert!(!response.headers().contains_key("Content-Security-Policy")),
+            "text/plain" => assert!(
+                response
+                    .headers()
+                    .get("Content-Security-Policy")
+                    .and_then(|value| value.to_str().ok())
+                    .is_none_or(|value| value == "frame-ancestors 'self'"),
+                "inert content must not receive a sandbox CSP"
+            ),
             _ => assert_eq!(
                 response.headers().get("Content-Security-Policy").unwrap(),
                 "sandbox"
@@ -10131,7 +10105,14 @@ async fn test_webdav_active_content_isolation_preserves_bytes_and_protocol_seman
             let response = test::call_service(&app, request.to_request()).await;
             assert_eq!(response.status(), status);
             match mime {
-                "text/plain" => {}
+                "text/plain" => assert!(
+                    response
+                        .headers()
+                        .get("Content-Security-Policy")
+                        .and_then(|value| value.to_str().ok())
+                        .is_none_or(|value| value == "frame-ancestors 'self'"),
+                    "inert content must not receive a sandbox CSP"
+                ),
                 _ => assert_eq!(
                     response.headers().get("Content-Security-Policy").unwrap(),
                     "sandbox"

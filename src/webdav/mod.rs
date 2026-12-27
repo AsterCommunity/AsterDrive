@@ -231,13 +231,15 @@ pub async fn webdav_handler(
     let principal = backend::dav_principal(auth_result.scope);
     let system_file_policy =
         system_file::SystemFileBlockPolicy::from_runtime_config(state.get_ref().runtime_config());
+    // Each protocol handler owns a large async state machine; boxing the called future keeps
+    // the dispatch future's frame small enough for debug/test stacks while polling one branch.
     let response = observation::scope(observation.clone(), async {
         match request_head.method {
             DavMethod::Options => aster_forge_webdav::transport::actix::into_response(
                 options_response(&capability_snapshot),
             ),
             DavMethod::Propfind => {
-                handlers::properties::handle_propfind(
+                Box::pin(handlers::properties::handle_propfind(
                     &request_head,
                     &resource,
                     &dav_fs,
@@ -246,11 +248,11 @@ pub async fn webdav_handler(
                     request_body.xml(),
                     &capability_snapshot,
                     handlers::properties::PROPFIND_MAXIMUM_DURATION,
-                )
+                ))
                 .await
             }
             DavMethod::Proppatch => {
-                handlers::properties::handle_proppatch(
+                Box::pin(handlers::properties::handle_proppatch(
                     &request_head,
                     &resource,
                     &dav_fs,
@@ -259,7 +261,7 @@ pub async fn webdav_handler(
                     request_body.xml(),
                     &capability_snapshot,
                     principal.clone(),
-                )
+                ))
                 .await
             }
             DavMethod::Get | DavMethod::Head => {
@@ -267,17 +269,17 @@ pub async fn webdav_handler(
                 if capability_snapshot.declaration().versioning.state
                     == aster_forge_webdav::discovery::capability::DavVersioningState::Version
                 {
-                    deltav::handle_version_get_head(
+                    Box::pin(deltav::handle_version_get_head(
                         &req,
                         &resource,
                         &dav_fs,
                         lock_system.as_ref(),
                         &webdav.prefix,
                         head_only,
-                    )
+                    ))
                     .await
                 } else {
-                    handlers::transfer::handle_get_head(
+                    Box::pin(handlers::transfer::handle_get_head(
                         &req,
                         &request_head,
                         &resource,
@@ -285,7 +287,7 @@ pub async fn webdav_handler(
                         lock_system.as_ref(),
                         &webdav.prefix,
                         head_only,
-                    )
+                    ))
                     .await
                 }
             }
@@ -294,7 +296,7 @@ pub async fn webdav_handler(
                 if let Err(error) = ensure_system_file_name_allowed(&system_file_policy, relative) {
                     return error.into_response();
                 }
-                handlers::transfer::handle_put(
+                Box::pin(handlers::transfer::handle_put(
                     &resource,
                     &dav_fs,
                     lock_system.as_ref(),
@@ -302,7 +304,7 @@ pub async fn webdav_handler(
                     &capability_snapshot,
                     &mut payload,
                     &webdav.prefix,
-                )
+                ))
                 .await
             }
             DavMethod::Mkcol => {
@@ -310,30 +312,31 @@ pub async fn webdav_handler(
                 if let Err(error) = ensure_system_file_name_allowed(&system_file_policy, relative) {
                     return error.into_response();
                 }
-                let response = aster_forge_webdav::methods::resource::mkcol(
+                let response = Box::pin(aster_forge_webdav::methods::resource::mkcol(
                     &dav_fs,
                     lock_system.as_ref(),
                     &resource,
                     principal,
                     &webdav.prefix,
-                )
+                ))
                 .await;
                 aster_forge_webdav::transport::actix::into_response(response)
             }
             DavMethod::Delete => {
-                handlers::resources::handle_delete(
+                Box::pin(handlers::resources::handle_delete(
                     &req,
                     &request_head,
                     &resource,
                     &dav_fs,
                     lock_system.as_ref(),
                     &webdav.prefix,
+                    &capability_snapshot,
                     principal.clone(),
-                )
+                ))
                 .await
             }
             DavMethod::Copy | DavMethod::Move => {
-                handlers::resources::handle_copy_move(
+                Box::pin(handlers::resources::handle_copy_move(
                     &req,
                     &request_head,
                     &resource,
@@ -341,12 +344,13 @@ pub async fn webdav_handler(
                     lock_system.as_ref(),
                     &webdav.prefix,
                     &system_file_policy,
+                    &capability_snapshot,
                     principal.clone(),
-                )
+                ))
                 .await
             }
             DavMethod::Lock => {
-                let response = aster_forge_webdav::methods::lock::lock(
+                let response = Box::pin(aster_forge_webdav::methods::lock::lock(
                     &dav_fs,
                     lock_system.as_ref(),
                     &resource,
@@ -354,23 +358,23 @@ pub async fn webdav_handler(
                     request_body.xml(),
                     Duration::from_secs(MAX_LOCK_DURATION_SECS),
                     &webdav.prefix,
-                )
+                ))
                 .await;
                 aster_forge_webdav::transport::actix::into_response(response)
             }
             DavMethod::Unlock => {
-                let response = aster_forge_webdav::methods::lock::unlock(
+                let response = Box::pin(aster_forge_webdav::methods::lock::unlock(
                     &dav_fs,
                     lock_system.as_ref(),
                     &resource,
                     principal,
                     &webdav.prefix,
-                )
+                ))
                 .await;
                 aster_forge_webdav::transport::actix::into_response(response)
             }
             DavMethod::VersionControl => {
-                deltav::handle_version_control(
+                Box::pin(deltav::handle_version_control(
                     &request_head,
                     &resource,
                     &dav_fs,
@@ -379,11 +383,11 @@ pub async fn webdav_handler(
                     request_body.xml(),
                     &capability_snapshot,
                     principal.clone(),
-                )
+                ))
                 .await
             }
             DavMethod::Report => {
-                deltav::handle_report(
+                Box::pin(deltav::handle_report(
                     &request_head,
                     &resource,
                     &dav_fs,
@@ -391,7 +395,7 @@ pub async fn webdav_handler(
                     &webdav.prefix,
                     request_body.xml(),
                     &capability_snapshot,
-                )
+                ))
                 .await
             }
             DavMethod::Patch
@@ -501,13 +505,13 @@ pub fn configure_with_rate_limit(
         network_trust.trusted_proxies.clone(),
     ));
 
-    cfg.app_data(webdav_state)
-        .app_data(auth_protection)
-        .service(
-            web::scope(&webdav_config.prefix)
-                .app_data(web::PayloadConfig::new(payload_limit))
-                .default_service(web::to(webdav_handler)),
-        );
+    cfg.service(
+        web::scope(&webdav_config.prefix)
+            .app_data(webdav_state)
+            .app_data(auth_protection)
+            .app_data(web::PayloadConfig::new(payload_limit))
+            .default_service(web::to(webdav_handler)),
+    );
 }
 
 #[cfg(test)]

@@ -89,7 +89,10 @@ impl<S: SharedRuntimeState + Sync> LoginStore<WebdavLoginAccount> for WebdavLogi
             .state
             .account_kernel()
             .accounts()
-            .find_in(self.state.writer_db(), AccountId::new(account.model.user_id))
+            .find_in(
+                self.state.writer_db(),
+                AccountId::new(account.model.user_id),
+            )
             .await
             .map_err(AsterError::from)?;
         if !owner.is_some_and(|owner| owner.status() == AccountStatus::Active) {
@@ -447,10 +450,7 @@ async fn authenticate_basic(
         })? {
         Admission::Admitted(admitted) => admitted.into_account(),
         Admission::Refused(refusal) => {
-            tracing::debug!(
-                ?refusal,
-                "webdav login refused by admission"
-            );
+            tracing::debug!(?refusal, "webdav login refused by admission");
             rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
@@ -800,9 +800,13 @@ mod tests {
         authenticate_webdav(&basic_request(&username, &password), &state)
             .await
             .unwrap();
-        let actor = crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
-            .await
-            .unwrap();
+        let actor = crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user_id,
+        )
+        .await
+        .unwrap();
         let mut active = actor.into_active_model();
         active.status = Set(UserStatus::Disabled);
         active.update(state.writer_db()).await.unwrap();

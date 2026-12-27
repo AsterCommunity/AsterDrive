@@ -217,6 +217,8 @@ async fn test_db_lock_system_deep_lock_supports_check_refresh_discover_and_delet
         &child_with_token,
     )
     .await
+    .is_none()
+    .then_some(())
     .expect("submitted deep-lock token should satisfy the child");
 
     let discovered = lock_system.discover(&child_target).await.unwrap();
@@ -419,6 +421,8 @@ async fn test_db_lock_system_checks_parent_and_member_lock_roots_separately() {
         &member_credentials,
     )
     .await
+    .is_none()
+    .then_some(())
     .expect("the member's own token satisfies the member root");
     let blocking = locks_conflict(
         &lock_system,
@@ -441,6 +445,8 @@ async fn test_db_lock_system_checks_parent_and_member_lock_roots_separately() {
     for target in [&parent_target, &member_target] {
         locks_conflict(&lock_system, target, DavTreeDepth::Zero, &submitted)
             .await
+            .is_none()
+            .then_some(())
             .expect("both tokens satisfy both roots");
     }
 }
@@ -579,6 +585,8 @@ async fn test_db_lock_system_uses_one_canonical_path_for_encoded_special_names()
     let with_token = credentials_with_tokens(user.id, [deep_lock.token.clone()]);
     locks_conflict(&lock_system, &file_target, DavTreeDepth::Zero, &with_token)
         .await
+        .is_none()
+        .then_some(())
         .expect("encoded-path token satisfies the deep lock");
     assert_eq!(lock_system.discover(&file_target).await.unwrap().len(), 1);
     lock_system
@@ -774,7 +782,7 @@ async fn test_db_lock_system_refresh_refuses_expired_lock() {
     let state = common::setup().await;
     let user = common::create_test_account(
         &state,
-        "dav-refresh-expired",
+        "dav-refresh-exp",
         "dav-refresh-expired@example.com",
         "pass1234",
     )
@@ -868,9 +876,7 @@ async fn test_db_lock_system_allows_shared_locks_and_keeps_locked_until_last_unl
     let file_path = DavPath::new("/shared.txt").unwrap();
     let target = resolve_target(&state, user.id, &file_path).await;
     let first_credentials = credentials_for(user.id);
-    let second_credentials = DavMutationCredentials::without_tokens(
-        aster_forge_webdav::ports::credential::DavPrincipal::Anonymous,
-    );
+    let second_credentials = credentials_for(user.id);
     let first = lock_system
         .lock(
             lock_acquire_request(
@@ -910,6 +916,8 @@ async fn test_db_lock_system_allows_shared_locks_and_keeps_locked_until_last_unl
     let first_with_token = credentials_with_tokens(user.id, [first.token.clone()]);
     locks_conflict(&lock_system, &target, DavTreeDepth::Zero, &first_with_token)
         .await
+        .is_none()
+        .then_some(())
         .expect("one valid shared-lock token should satisfy the resource lock root");
 
     let exclusive_credentials = credentials_for(user.id);
@@ -1194,6 +1202,8 @@ async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
         &second_credentials,
     )
     .await
+    .is_none()
+    .then_some(())
     .expect("a lock in another workspace must not conflict");
     assert!(
         second_system
