@@ -12,6 +12,11 @@
 //! Physical removal is implemented by m20260820_000001_remove_storage_policy_legacy,
 //! including retained columns, indexes, foreign keys and deprecated credential tables.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 

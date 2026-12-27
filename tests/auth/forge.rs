@@ -11,7 +11,7 @@ use aster_drive_model::entities::auth_session;
 use aster_drive_model::types::{AuditAction, TokenType, UserStatus};
 use aster_forge_api::{PageLimit, SortOrder};
 use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
-use aster_forge_cache::{CacheBackend, CacheExt};
+use aster_forge_cache::{CacheBackend, CacheExt, cache_backend_forward};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, Set,
@@ -28,17 +28,9 @@ struct UnavailableLegacyAuthCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for UnavailableLegacyAuthCache {
-    fn backend_name(&self) -> &'static str {
-        self.inner.backend_name()
-    }
-
-    fn scope(&self) -> aster_forge_cache::CacheScope {
-        self.inner.scope()
-    }
-
-    async fn health_check(&self) -> aster_forge_cache::Result<()> {
-        self.inner.health_check().await
-    }
+    // Every backend operation except the two legacy-namespace checks forwards to the inner cache,
+    // so the decorator is transparent to new authorization.
+    cache_backend_forward!(inner; except get_bytes, delete);
 
     async fn get_bytes(&self, key: &str) -> Option<Vec<u8>> {
         if key.starts_with("auth_snapshot:") {
@@ -49,78 +41,12 @@ impl CacheBackend for UnavailableLegacyAuthCache {
         }
     }
 
-    async fn take_bytes(&self, key: &str) -> Option<Vec<u8>> {
-        self.inner.take_bytes(key).await
-    }
-
-    async fn set_bytes(&self, key: &str, value: Vec<u8>, ttl_secs: Option<u64>) {
-        self.inner.set_bytes(key, value, ttl_secs).await;
-    }
-
-    async fn set_bytes_if_absent(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-        ttl_secs: Option<u64>,
-    ) -> aster_forge_cache::SetIfAbsent {
-        self.inner.set_bytes_if_absent(key, value, ttl_secs).await
-    }
-
-    async fn increment(&self, key: &str, delta: u64, ttl_secs: Option<u64>) -> Option<u64> {
-        self.inner.increment(key, delta, ttl_secs).await
-    }
-
-    async fn check_gcra_support(
-        &self,
-        eviction: aster_forge_cache::RedisEvictionPolicy,
-    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
-        self.inner.check_gcra_support(eviction).await
-    }
-
-    async fn gcra_acquire(
-        &self,
-        ready: &aster_forge_cache::GcraReady,
-        key: &str,
-        limit: aster_forge_cache::GcraLimit,
-        clock: &dyn aster_forge_utils::time::TimeSource,
-        fallback: aster_forge_cache::GcraFallback,
-    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
-        self.inner
-            .gcra_acquire(ready, key, limit, clock, fallback)
-            .await
-    }
-
     async fn delete(&self, key: &str) {
         if key.starts_with("auth_snapshot:") {
             self.accesses.fetch_add(1, Ordering::SeqCst);
         } else {
             self.inner.delete(key).await;
         }
-    }
-
-    async fn lookup_in_group(
-        &self,
-        group: &aster_forge_cache::CacheGroup,
-        leaf: &str,
-    ) -> aster_forge_cache::GroupLookup {
-        self.inner.lookup_in_group(group, leaf).await
-    }
-
-    async fn fill_in_group(
-        &self,
-        fill: aster_forge_cache::GroupFill,
-        value: Vec<u8>,
-        ttl_secs: Option<u64>,
-    ) -> aster_forge_cache::FillOutcome {
-        self.inner.fill_in_group(fill, value, ttl_secs).await
-    }
-
-    async fn delete_in_group(&self, group: &aster_forge_cache::CacheGroup, leaves: &[&str]) {
-        self.inner.delete_in_group(group, leaves).await;
-    }
-
-    async fn invalidate_group(&self, group: &aster_forge_cache::CacheGroup) {
-        self.inner.invalidate_group(group).await;
     }
 }
 

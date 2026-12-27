@@ -19,7 +19,6 @@ mod properties;
 mod search;
 mod services;
 mod tags;
-mod task_support;
 mod team_write_authorization;
 mod thumbnail;
 mod trash;

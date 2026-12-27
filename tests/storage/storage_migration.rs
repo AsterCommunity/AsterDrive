@@ -1,7 +1,7 @@
 //! Storage policy blob migration integration tests.
 
 use crate::common;
-use crate::task_support;
+use crate::common::task_support;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
@@ -1159,7 +1159,9 @@ async fn recovery_mode_probes_and_moves_content_without_deleting_source_policy()
             .is_ok()
     );
 
-    let stored_task = task_support::find(&state, task_id).await;
+    let stored_task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     let result: task::types::StoragePolicyMigrationTaskResult = stored_task
         .output::<task_support::StoragePolicyMigrationResult>()
         .expect("recovery result should decode")
@@ -1221,7 +1223,9 @@ async fn recovery_mode_moves_only_virtual_empty_without_resolving_source_driver(
         .expect("virtual-empty recovery task should drain");
     if stats.succeeded != 1 {
         let failed_task =
-            task_support::find(&state, create_response_body["data"]["id"].as_i64().unwrap()).await;
+            task_support::find(&state, create_response_body["data"]["id"].as_i64().unwrap())
+                .await
+                .expect("task should exist");
         panic!(
             "virtual-empty recovery failed: stats={stats:?}, error={:?}",
             failed_task.error().map(|(_, message)| message)
@@ -1299,7 +1303,9 @@ async fn recovery_mode_preserves_virtual_empty_and_readable_blobs_when_an_object
         .await
         .expect("partial recovery task should drain");
     if stats.succeeded != 1 {
-        let failed = task_support::find(&state, task_id).await;
+        let failed = task_support::find(&state, task_id)
+            .await
+            .expect("task should exist");
         panic!(
             "partial recovery did not succeed: stats={stats:?}, last_error={:?}",
             failed.error().map(|(_, message)| message)
@@ -1327,7 +1333,9 @@ async fn recovery_mode_preserves_virtual_empty_and_readable_blobs_when_an_object
         target.id,
         "virtual-empty blob must move even when a stored object is missing"
     );
-    let stored_task = task_support::find(&state, task_id).await;
+    let stored_task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     let result: task::types::StoragePolicyMigrationTaskResult = stored_task
         .output::<task_support::StoragePolicyMigrationResult>()
         .unwrap()
@@ -1821,7 +1829,9 @@ async fn test_storage_migration_moves_blob_to_empty_target_policy() {
         .expect("migration task should drain");
     assert_eq!(stats.succeeded, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Succeeded
@@ -2030,7 +2040,9 @@ async fn test_storage_migration_moves_opaque_local_blob_key_without_content_hash
     assert_eq!(target_object, b"opaque blob bytes");
 
     let task_id = body["data"]["id"].as_i64().expect("task id should exist");
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Succeeded
@@ -2097,7 +2109,9 @@ async fn test_storage_migration_local_to_rustfs_s3_e2e() {
     let target_bytes = read_s3_object(&rustfs.endpoint, &rustfs.bucket, &object_key).await;
     assert_eq!(target_bytes, bytes);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Succeeded
@@ -2153,7 +2167,9 @@ async fn test_storage_migration_local_to_rustfs_s3_resume_after_partial_failure_
         .expect("first rustfs resume attempt should drain");
     assert_eq!(stats.failed, 1);
 
-    let failed_task = task_support::find(&state, task_id).await;
+    let failed_task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&failed_task),
         BackgroundTaskStatus::Failed
@@ -2463,7 +2479,9 @@ async fn test_storage_migration_fails_when_content_hash_matches_but_size_differs
         .expect("migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2601,7 +2619,9 @@ async fn test_storage_migration_empty_source_succeeds_with_zero_counts() {
         .expect("empty migration task should drain");
     assert_eq!(stats.succeeded, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Succeeded
@@ -2656,7 +2676,9 @@ async fn test_storage_migration_cleans_target_object_when_verification_fails() {
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2719,7 +2741,9 @@ async fn test_storage_migration_cleans_target_object_when_stream_upload_returns_
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2766,7 +2790,9 @@ async fn test_storage_migration_stream_upload_error_without_target_object_stays_
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2806,7 +2832,9 @@ async fn test_storage_migration_stream_upload_cleanup_error_preserves_upload_err
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2868,7 +2896,9 @@ async fn test_storage_migration_stream_upload_error_does_not_delete_referenced_t
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -2935,7 +2965,9 @@ async fn test_storage_migration_large_blob_uses_multipart_upload() {
         Some(bytes.clone())
     );
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Succeeded
@@ -3008,7 +3040,9 @@ async fn test_storage_migration_multipart_part_failure_aborts_and_keeps_source_b
         .expect("multipart failing task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed
@@ -3086,7 +3120,9 @@ async fn test_storage_migration_multipart_verification_failure_cleans_object_and
     let stats = task::drain(&state)
         .await
         .expect("multipart verification failure task should drain");
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(stats.failed, 1, "DIAG {stats:?} {task:?}");
     assert_eq!(
         task_support::drive_status(&task),
@@ -3143,7 +3179,9 @@ async fn test_storage_migration_fails_when_policy_changes_after_task_creation() 
         .expect("changed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = task_support::find(&state, task_id).await;
+    let task = task_support::find(&state, task_id)
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&task),
         BackgroundTaskStatus::Failed

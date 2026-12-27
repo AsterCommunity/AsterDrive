@@ -212,6 +212,10 @@ impl Migrator {
     ///
     /// `steps` with a Some count applies that many product migrations directly for stepping
     /// tests; `None` runs the full Forge and product migration entry with the system clock.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "stepping tools and tests apply a bounded number of product migrations directly; full runs use run_product_migrations"
+    )]
     pub async fn up(database: &DatabaseConnection, steps: Option<u32>) -> Result<(), DbErr> {
         match steps {
             Some(step_count) => <Self as MigratorTrait>::up(database, Some(step_count)).await,

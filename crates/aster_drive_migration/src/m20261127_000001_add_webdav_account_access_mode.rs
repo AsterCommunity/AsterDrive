@@ -2,6 +2,12 @@
 //! restricted to read-only access independently of its owner's product
 //! permissions. Existing accounts default to `read_write`, preserving current
 //! behavior.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

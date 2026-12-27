@@ -683,6 +683,10 @@ impl From<AsterError> for StorageError {
 
 impl From<aster_forge_mail::MailConfigError> for AsterError {
     fn from(value: aster_forge_mail::MailConfigError) -> Self {
+        tracing::debug!(
+            mail_config_error = value.code(),
+            "mail configuration value refused"
+        );
         Self::validation_error(value.to_string())
     }
 }

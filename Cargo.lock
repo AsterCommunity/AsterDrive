@@ -928,7 +928,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_alloc"
 version = "0.1.0-alpha.2"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_logging",
  "tikv-jemalloc-ctl",
@@ -937,7 +937,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_api"
 version = "0.1.0-alpha.2"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "chrono",
  "serde",
@@ -948,7 +948,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_api_docs_macros"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -958,7 +958,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_audit"
 version = "0.1.0-alpha.6"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_api",
  "aster_forge_config",
@@ -984,7 +984,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_auth"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_api",
  "aster_forge_audit",
@@ -1019,7 +1019,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_cache"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_config",
  "aster_forge_logging",
@@ -1040,7 +1040,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_config"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_api",
  "aster_forge_config_macros",
@@ -1071,7 +1071,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_config_macros"
 version = "0.1.0-alpha.2"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1082,7 +1082,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_crypto"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1100,7 +1100,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_db"
 version = "0.1.0-alpha.6"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_api",
  "aster_forge_logging",
@@ -1120,7 +1120,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_db_migration"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_db",
  "aster_forge_logging",
@@ -1133,7 +1133,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_events"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_logging",
  "aster_forge_redis",
@@ -1149,7 +1149,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_external_auth"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_crypto",
  "aster_forge_http",
@@ -1173,7 +1173,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_file_classification"
 version = "0.1.0-alpha.3"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "sea-orm",
  "serde",
@@ -1184,7 +1184,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_http"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_tls",
  "http 1.6.0",
@@ -1196,7 +1196,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_logging"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -1212,7 +1212,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_mail"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_config",
  "aster_forge_crypto",
@@ -1240,7 +1240,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_metrics"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_alloc",
  "aster_forge_cache",
@@ -1272,7 +1272,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_middleware"
 version = "0.1.0-alpha.6"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "actix-web",
  "aster_forge_auth",
@@ -1292,7 +1292,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_observability"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "actix-web",
  "aster_forge_metrics",
@@ -1301,7 +1301,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_panic"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "rustix",
  "time",
@@ -1310,7 +1310,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_redis"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_tls",
  "aster_forge_utils",
@@ -1322,7 +1322,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_runtime"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_db",
  "aster_forge_db_migration",
@@ -1343,7 +1343,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_tasks"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_api",
  "aster_forge_config",
@@ -1370,7 +1370,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_test"
 version = "0.1.0-alpha.6"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_http",
  "aster_forge_utils",
@@ -1388,7 +1388,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_tls"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "rustls",
  "thiserror 2.0.21",
@@ -1397,7 +1397,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_utils"
 version = "0.1.0-alpha.5"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_logging",
  "chrono",
@@ -1419,7 +1419,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_validation"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "icu_normalizer",
  "icu_normalizer_data",
@@ -1432,7 +1432,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_webdav"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "actix-web",
  "aster_forge_crypto",
@@ -1451,7 +1451,7 @@ dependencies = [
 [[package]]
 name = "aster_forge_xml"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
+source = "git+https://github.com/AsterCommunity/AsterForge?rev=4a59fad148988412107aac8f0fc69a79a8b05747#4a59fad148988412107aac8f0fc69a79a8b05747"
 dependencies = [
  "aster_forge_utils",
  "quick-xml 0.42.0",

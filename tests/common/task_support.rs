@@ -26,6 +26,15 @@ json_task_kind!(ThumbnailGenerate, "thumbnail_generate");
 json_task_kind!(ArchivePreviewGenerate, "archive_preview_generate");
 json_task_kind!(MediaMetadataExtract, "media_metadata_extract");
 json_task_kind!(FolderTreeMutation, "folder_tree_mutation");
+json_task_kind!(StoragePolicyTempCleanup, "storage_policy_temp_cleanup");
+
+pub(crate) struct StoragePolicyMigrationResult;
+
+impl TaskKind for StoragePolicyMigrationResult {
+    const KIND: TaskKindName = TaskKindName::new("storage_policy_migration");
+    type Payload = Value;
+    type Output = aster_drive::services::task::types::StoragePolicyMigrationTaskResult;
+}
 
 /// Maps a Forge task status onto Drive's task wire status.
 pub(crate) fn drive_status(view: &TaskView) -> BackgroundTaskStatus {
@@ -86,7 +95,7 @@ pub(crate) async fn debug_snapshot(state: &PrimaryAppState) -> String {
     }
 }
 
-/// Loads one task by id.
+/// Loads one task by id; `None` when the row is missing.
 pub(crate) async fn find(state: &PrimaryAppState, id: i64) -> Option<TaskView> {
     state
         .task_queue()

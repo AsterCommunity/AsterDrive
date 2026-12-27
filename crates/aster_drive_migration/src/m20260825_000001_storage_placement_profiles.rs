@@ -5,6 +5,11 @@
 //! m20261105_000001_remove_expired_storage_compat migration. Keep this import
 //! and its historical rollback for reproducible migration history.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{
     ConnectionTrait, DbBackend, Statement, TransactionTrait, prelude::DateTimeUtc,
