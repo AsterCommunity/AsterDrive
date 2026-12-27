@@ -9737,18 +9737,6 @@ export interface components {
          * @enum {string}
          */
         ExternalLinkStatus: "linked" | "already_linked";
-        /** @description The mail step's confirmation when no session was issued by the response body. */
-        ExternalMailStepConfirmResponse: {
-            /** @description Where the app goes after a sign-in. */
-            return_path?: string | null;
-            /** @description How it ended. */
-            status: components["schemas"]["ExternalMailStepStatus"];
-        };
-        /**
-         * @description How the mail step's confirmation ended.
-         * @enum {string}
-         */
-        ExternalMailStepStatus: "sign_in_to_link" | "paste_in_starting_window";
         /** @description Extract an archive file. */
         ExtractArchiveRequest: {
             /**
@@ -23876,15 +23864,8 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Login completed, or the browser must sign in and link, or paste the link in the starting window */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid link or flow */
-            400: {
+            /** @description Email verified: signed in and redirected, sent to the link page, or returned to login */
+            302: {
                 headers: {
                     [name: string]: unknown;
                 };
