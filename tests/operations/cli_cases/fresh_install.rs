@@ -47,7 +47,7 @@ async fn wait_for_server(
         loop {
             process.assert_running();
             if client
-                .get(format!("{base}/health"))
+                .get(format!("{base}/health/ready"))
                 .send()
                 .await
                 .is_ok_and(|response| response.status().is_success())
@@ -128,16 +128,24 @@ async fn assert_primary_setup(client: &aster_forge_http::HttpClient, base: &str,
         .send()
         .await
         .unwrap();
-    assert!(response.status().is_success());
+    let status = response.status();
     let body: Value = response.json().await.unwrap();
+    assert!(
+        status.is_success(),
+        "auth check failed with {status}: {body}"
+    );
     assert_eq!(body["data"]["setup_state"], expected);
     let response = client
         .get(format!("{base}/health/ready"))
         .send()
         .await
         .unwrap();
-    assert!(response.status().is_success());
+    let status = response.status();
     let body: Value = response.json().await.unwrap();
+    assert!(
+        status.is_success(),
+        "health readiness failed with {status}: {body}"
+    );
     assert_eq!(body["data"]["status"], expected);
 }
 

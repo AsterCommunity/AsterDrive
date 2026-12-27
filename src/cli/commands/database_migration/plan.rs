@@ -160,7 +160,11 @@ fn validate_source_tables(
     let known: BTreeSet<&str> = copy_order
         .iter()
         .copied()
-        .chain([MIGRATION_TABLE, CHECKPOINT_TABLE])
+        .chain([
+            MIGRATION_TABLE,
+            aster_forge_db_migration::FORGE_MIGRATION_TABLE,
+            CHECKPOINT_TABLE,
+        ])
         .chain(LEGACY_STORAGE_TABLES.iter().copied())
         .collect();
     let unexpected: Vec<String> = existing_tables

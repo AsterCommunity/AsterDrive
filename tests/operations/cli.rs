@@ -16,7 +16,7 @@ use aster_drive::db::repository::{
 };
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use aster_drive_model::entities::{
-    admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
+    admin_content_access, contact_verification_token, follower_enrollment_session,
     managed_follower, master_binding, passkey, storage_policy, user_invitation,
 };
 use aster_drive_model::types::{
