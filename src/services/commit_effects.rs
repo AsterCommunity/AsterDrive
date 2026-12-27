@@ -36,9 +36,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::services::auth::kernel::AccountKernel;
 use aster_drive_model::entities::{account_profile, upload_session};
 use aster_forge_auth::accounts::AccountStore;
-use crate::services::auth::kernel::AccountKernel;
 use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
 use futures::{StreamExt, stream};
 
@@ -640,7 +640,7 @@ where
 /// Cloning an empty collector is how retried transactions get a fresh one per
 /// attempt without borrowing the caller's state.
 #[derive(Clone)]
-pub(crate) struct StorageCommitEffects {
+pub struct StorageCommitEffects {
     shared: CommitEffects,
     storage_change_bus: StorageChangeBus,
     storage_changes: Vec<StorageChangeEvent>,

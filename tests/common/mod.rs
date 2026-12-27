@@ -1911,6 +1911,23 @@ async fn setup_with_database_url_and_pool_size(
         aster_drive_migration::PRODUCT_NAMESPACE,
         aster_forge_utils::id::RuntimeId::generate(),
     );
+    let hooks_runtime = aster_drive::services::auth::account_runtime::AccountRuntimeHooks {
+        writer: db.clone(),
+        driver_registry: std::sync::Arc::clone(&driver_registry),
+        runtime_config: runtime_config.clone(),
+        config: config.clone(),
+        audit_writer: forge.audit_writer.clone(),
+        audit_store: forge.audit_store.clone(),
+        account_store: forge.account_store.clone(),
+        audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+        clock: forge.clock.clone(),
+        system_config: forge.system_config.clone(),
+        policy_snapshot: std::sync::Arc::clone(&policy_snapshot),
+        cache: cache.clone(),
+        config_sync: config_sync.clone(),
+        metrics: aster_drive_metrics::NoopMetrics::arc(),
+        storage_change_bus: storage_change_bus.clone(),
+    };
     let (account_kernel, flow_worker) =
         aster_drive::services::auth::kernel::AccountKernel::connect(
             aster_drive::services::auth::kernel::AccountKernelInputs {
@@ -1925,6 +1942,7 @@ async fn setup_with_database_url_and_pool_size(
                 clock: forge.clock.clone(),
                 time_source: std::sync::Arc::new(aster_forge_utils::time::SystemClock),
                 rate_limiter: None,
+                hooks_runtime,
             },
         )
         .await
@@ -1957,6 +1975,29 @@ async fn setup_with_database_url_and_pool_size(
         remote_protocol,
     };
     (state, mailbox)
+}
+
+/// Runs every due task on the product's real consumers, including Forge's
+/// account-purge lane, and returns what ran.
+pub async fn drain_tasks(state: &PrimaryAppState) -> aster_forge_tasks::DispatchStats {
+    aster_drive::services::task::drain(state)
+        .await
+        .expect("due tasks should drain")
+}
+
+/// Retries one failed task through the queue and wakes consumers.
+pub async fn retry_task(state: &PrimaryAppState, task_id: i64) -> aster_forge_tasks::RetryOutcome {
+    let outcome = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        state
+            .task_queue()
+            .retry_in(txn, task_id)
+            .await
+            .map_err(|error| aster_drive::errors::AsterError::database_operation(error.to_string()))
+    })
+    .await
+    .expect("task retry should commit");
+    state.task_queue().wake();
+    outcome
 }
 
 /// Drive the worker until one task reaches a terminal state, retaining all dispatch counters.

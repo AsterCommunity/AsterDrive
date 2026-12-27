@@ -64,3 +64,12 @@ pub async fn acquire_storage_topology_lock<C: InTransaction>(
 ) -> Result<()> {
     acquire_system_config_lock(store, db, "storage topology", true).await
 }
+
+/// Serializes administrative account mutations that may change the set of
+/// active administrators, using the same non-deletable system configuration row.
+pub async fn acquire_administrator_lock<C: InTransaction>(
+    store: &SystemConfigStore,
+    db: &C,
+) -> Result<()> {
+    acquire_system_config_lock(store, db, "administrator", true).await
+}

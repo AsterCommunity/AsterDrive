@@ -39,8 +39,8 @@ use aster_drive_model::types::{
 
 pub use context::{
     AuthCredential, RequestClient, auth_credential, check_source, cookie_headers,
-    json_with_cookies, normalize_link_token, refusal_error, request_origin, synthetic_request_origin,
-    wants_bearer_tokens, with_cookies,
+    json_with_cookies, normalize_link_token, refusal_error, request_origin,
+    synthetic_request_origin, wants_bearer_tokens, with_cookies,
 };
 pub use flows::{
     ActivationFailure, cancel_email_change_for_request, change_password_for_request,
@@ -54,11 +54,11 @@ pub use flows::{
 pub use password::{change_password, login, set_password};
 pub(crate) use password::{ensure_password_login_enabled, verify_user_password};
 pub use session::{
-    authenticate_access_token, authenticate_live, auth_user_info, cleanup_expired_auth_sessions,
-    current_live, get_current_auth_snapshot, list_auth_sessions, refresh_browser,
-    revoke_auth_session, revoke_other_auth_sessions, revoke_other_sessions_for_request,
-    revoke_session_for_request, revoke_user_sessions, sign_out_browser, PanelRefresh,
-    PanelSession, PanelSignOut, SessionDelivery,
+    PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
+    authenticate_access_token, authenticate_live, cleanup_expired_auth_sessions, current_live,
+    get_current_auth_snapshot, list_auth_sessions, refresh_browser, revoke_auth_session,
+    revoke_other_auth_sessions, revoke_other_sessions_for_request, revoke_session_for_request,
+    revoke_user_sessions, revoke_user_sessions_with_context, sign_out_browser,
 };
 pub use sign_in::{
     EmailCodeOutcome, FactorCompletion, MfaVerifyOutcome, PasswordLoginOutcome, PendingMfa,
@@ -474,7 +474,8 @@ pub async fn register_with_audit(
     request_info: &AuditRequestInfo,
 ) -> Result<AuthUserInfo> {
     let origin = synthetic_request_origin(state.runtime_config());
-    let user = register_with_origin(state, username, email, password, &origin, request_info).await?;
+    let user =
+        register_with_origin(state, username, email, password, &origin, request_info).await?;
     let audit_ctx = request_info.to_context(user.id);
     audit::log(
         state,
@@ -518,8 +519,11 @@ pub async fn resend_register_activation(
     if let Err(error) = outcome {
         return Err(error);
     }
-    let parsed = LoginIdentifier::parse(identifier.trim(), &crate::services::auth::kernel::USERNAME_POLICY)
-        .ok();
+    let parsed = LoginIdentifier::parse(
+        identifier.trim(),
+        &crate::services::auth::kernel::USERNAME_POLICY,
+    )
+    .ok();
     let account = match parsed {
         Some(identifier) => state
             .account_kernel()
@@ -537,12 +541,12 @@ pub async fn resend_register_activation(
     if account.status() == aster_forge_auth::accounts::AccountStatus::Disabled {
         return Ok(RegisterActivationResendOutcome::AccountDisabled);
     }
-    if account.standing()
-        != aster_forge_auth::accounts::EmailStanding::AwaitingActivation
-    {
+    if account.standing() != aster_forge_auth::accounts::EmailStanding::AwaitingActivation {
         return Ok(RegisterActivationResendOutcome::AlreadyActive);
     }
-    Ok(RegisterActivationResendOutcome::Sent(user_audit_info_from_account(account)))
+    Ok(RegisterActivationResendOutcome::Sent(
+        user_audit_info_from_account(account),
+    ))
 }
 
 /// Re-sends a registration activation email plus audit.
@@ -618,7 +622,9 @@ pub async fn confirm_password_reset(
                 .find_in(state.writer_db(), account_id)
                 .await
                 .map_err(AsterError::from)?
-                .ok_or_else(|| AsterError::record_not_found(format!("user #{}", account_id.get())))?;
+                .ok_or_else(|| {
+                    AsterError::record_not_found(format!("user #{}", account_id.get()))
+                })?;
             let profile = crate::db::repository::account_profile_repo::find_by_id(
                 state.writer_db(),
                 account_id.get(),
@@ -649,7 +655,9 @@ pub async fn confirm_password_reset_with_audit(
                 .find_in(state.writer_db(), account_id)
                 .await
                 .map_err(AsterError::from)?
-                .ok_or_else(|| AsterError::record_not_found(format!("user #{}", account_id.get())))?;
+                .ok_or_else(|| {
+                    AsterError::record_not_found(format!("user #{}", account_id.get()))
+                })?;
             let profile = crate::db::repository::account_profile_repo::find_by_id(
                 state.writer_db(),
                 account_id.get(),
@@ -707,11 +715,8 @@ pub async fn request_email_change(
         .await
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))?;
-    let profile = crate::db::repository::account_profile_repo::find_by_id(
-        state.writer_db(),
-        user_id,
-    )
-    .await?;
+    let profile =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
     Ok(auth_user_info_for_account(&account, profile.as_ref()))
 }
 
@@ -807,27 +812,19 @@ pub async fn change_password_with_audit(
     Ok(user)
 }
 
-/// Administrator revoke-all-sessions plus audit.
+/// Administrator revoke-all-sessions; the Forge administration flow writes
+/// its `AdminRevokeUserSessions` audit entry in the same transaction.
 pub async fn revoke_user_sessions_with_audit(
     state: &impl SharedRuntimeState,
     user_id: i64,
     audit_ctx: &AuditContext,
 ) -> Result<UserAuditInfo> {
-    let user = revoke_user_sessions(state, user_id).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::AdminRevokeUserSessions,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
+    let info = audit_info_from_context(audit_ctx);
+    revoke_user_sessions_with_context(state, user_id, &info).await
 }
 
-/// Administrator password reset plus audit.
+/// Administrator password reset; the Forge administration flow writes its
+/// `AdminResetUserPassword` audit entry in the same transaction.
 pub async fn set_password_with_audit(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -835,18 +832,7 @@ pub async fn set_password_with_audit(
     audit_ctx: &AuditContext,
 ) -> Result<AuthUserInfo> {
     let info = audit_info_from_context(audit_ctx);
-    let user = set_password_with_context(state, user_id, new_password, &info).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::AdminResetUserPassword,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
+    set_password_with_context(state, user_id, new_password, &info).await
 }
 
 /// Cleans expired contact-verification tokens (Forge owns verification tokens; no-op cleanup).
@@ -885,14 +871,12 @@ mod policy_tests {
     }
 }
 
-
 /// Reports the system setup state used by the frontend auth screens.
 pub async fn check_auth_state(
     state: &impl SharedRuntimeState,
 ) -> Result<crate::services::system_setup::SystemSetupStatus> {
     crate::services::system_setup::inspect(state.writer_db()).await
 }
-
 
 /// Test-only compatibility helpers kept under the `test-support` feature for integration tests
 /// that inspect or mint Forge session tokens directly.
@@ -901,14 +885,10 @@ pub mod test_support {
     use super::{Claims, LoginResult};
     use crate::errors::{AsterError, Result};
     use crate::runtime::SharedRuntimeState;
-    use crate::services::auth::kernel::{
-        JWT_AUDIENCE, JWT_ISSUER, token_lifetimes,
-    };
+    use crate::services::auth::kernel::{JWT_AUDIENCE, JWT_ISSUER, token_lifetimes};
     use aster_drive_model::types::TokenType;
     use aster_forge_auth::AuthConnection;
-    use aster_forge_auth::tokens::{
-        AuthTokenType, JwtDomain, JwtKey, JwtLeeway, JwtVerifier,
-    };
+    use aster_forge_auth::tokens::{AuthTokenType, JwtDomain, JwtKey, JwtLeeway, JwtVerifier};
     use aster_forge_db::transaction::with_transaction;
     use std::sync::Arc;
 
@@ -925,11 +905,7 @@ pub mod test_support {
         ))
     }
 
-    fn claims_of(
-        token: &str,
-        secret: &str,
-        kind: AuthTokenType,
-    ) -> Result<Claims> {
+    fn claims_of(token: &str, secret: &str, kind: AuthTokenType) -> Result<Claims> {
         let claims = verifier(secret)?
             .verify(token, kind)
             .map_err(|_| AsterError::auth_token_invalid("invalid token"))?
@@ -962,16 +938,15 @@ pub mod test_support {
         user_id: i64,
     ) -> Result<(String, String)> {
         use aster_forge_auth::accounts::AccountLock;
-        use aster_forge_auth::sign_in::{FirstFactor, SecondFactorInput, SignInDecision, SignInLock};
         use aster_forge_auth::sign_in::PasskeyVerification;
+        use aster_forge_auth::sign_in::{
+            FirstFactor, SecondFactorInput, SignInDecision, SignInLock,
+        };
         let kernel = state.account_kernel();
         let lifetimes = token_lifetimes(state.runtime_config())?;
         let account = kernel
             .accounts()
-            .find_in(
-                state.writer_db(),
-                aster_forge_auth::AccountId::new(user_id),
-            )
+            .find_in(state.writer_db(), aster_forge_auth::AccountId::new(user_id))
             .await
             .map_err(AsterError::from)?
             .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))?;
@@ -1072,12 +1047,12 @@ pub mod test_support {
             }
             aster_forge_auth::sessions::Refresh::Refused(reason) => match reason {
                 aster_forge_auth::sessions::RefreshRefusal::Invalid
-                | aster_forge_auth::sessions::RefreshRefusal::Ended => {
-                    Err(AsterError::auth_token_invalid("refresh token is no longer valid"))
-                }
-                aster_forge_auth::sessions::RefreshRefusal::Reused => {
-                    Err(AsterError::auth_refresh_token_reuse_detected("refresh token reuse detected"))
-                }
+                | aster_forge_auth::sessions::RefreshRefusal::Ended => Err(
+                    AsterError::auth_token_invalid("refresh token is no longer valid"),
+                ),
+                aster_forge_auth::sessions::RefreshRefusal::Reused => Err(
+                    AsterError::auth_refresh_token_reuse_detected("refresh token reuse detected"),
+                ),
             },
         }
     }

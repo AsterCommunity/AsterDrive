@@ -33,12 +33,12 @@ pub(crate) use crate::services::workspace::storage_core::{
     ensure_policy_available_for_folder_binding, ensure_upload_parent_path_on,
     ensure_upload_parent_path_with_created, finalize_upload_session_blob_with_actor_username,
     finalize_upload_session_file, load_storage_limits, local_content_dedup_enabled,
-    lock_storage_usage, lock_storage_usage_for_resource_scope, parse_relative_upload_path,
-    record_storage_routing_decision, resolve_blob_policy_for_write,
+    lock_deleted_account_storage_usage, lock_storage_usage, lock_storage_usage_for_resource_scope,
+    parse_relative_upload_path, record_storage_routing_decision, resolve_blob_policy_for_write,
     resolve_blob_policy_for_write_with_exclusions, resolve_blob_write_size_limit,
     resolve_existing_upload_parent, resolve_verified_folder_policy_hint,
-    resolve_verified_folder_policy_hint_on, update_storage_used,
-    update_storage_used_for_resource_scope,
+    resolve_verified_folder_policy_hint_on, update_deleted_account_storage_used,
+    update_storage_used, update_storage_used_for_resource_scope,
 };
 
 use crate::services::storage_policy::policy::placement::UploadExecutionPreference;

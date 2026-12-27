@@ -6,29 +6,36 @@ use std::num::NonZeroU32;
 
 use actix_web::HttpRequest;
 use aster_forge_auth::AuthConnection;
+use aster_forge_auth::accounts::AccountLock;
+use aster_forge_auth::accounts::lifecycle::AdminChange;
 use aster_forge_auth::browser::{BrowserAuth, BrowserRefresh, SignOut};
 use aster_forge_auth::cookies::CookieIntent;
-use aster_forge_auth::accounts::AccountLock;
+use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::sessions::{
-    IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation, SessionCredential, SessionLock,
-    SessionProof,
+    Actor, AdminLock, IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation,
+    SessionCredential, SessionLock, SessionProof,
 };
 use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
 use aster_forge_auth::{AccountId, SessionId};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::with_transaction;
-use sea_orm::IntoActiveModel;
 use aster_forge_middleware::browser::BrowserHeaders;
 use chrono::Utc;
+use sea_orm::IntoActiveModel;
 
 use super::context::{browser, refusal_error};
-use super::{AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account, user_audit_info_from_account};
+use super::{
+    AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account,
+    user_audit_info_from_account,
+};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{account_profile_repo, admin_content_access_repo, auth_session_extra_repo};
+use crate::db::repository::{
+    account_profile_repo, admin_content_access_repo, auth_session_extra_repo,
+};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::token_lifetimes;
-use crate::services::ops::audit::{self, AuditContext};
+use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
 /// Which kind of session delivery a freshly issued session takes.
@@ -286,9 +293,8 @@ pub async fn authenticate_live<S: SharedRuntimeState>(
         .now_unlocked(WaitBound::NoLock)
         .map_err(|error| AsterError::internal_error(error.to_string()))?
         .timestamp();
-    let policy = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
+    let policy =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     let exp = now.saturating_add(i64::try_from(policy.access_token_ttl_secs).unwrap_or(i64::MAX));
     let claims = claims_from_live(live, now, exp, now, None);
     let snapshot = snapshot_for_live(state, live).await?;
@@ -568,27 +574,59 @@ pub async fn revoke_user_sessions<S: SharedRuntimeState>(
     state: &S,
     user_id: i64,
 ) -> Result<UserAuditInfo> {
+    revoke_user_sessions_with_context(
+        state,
+        user_id,
+        &AuditRequestInfo {
+            ip_address: None,
+            user_agent: None,
+        },
+    )
+    .await
+}
+
+/// Ends every live session of `user_id` through Forge's administration flow,
+/// writing its `AdminRevokeUserSessions` audit entry in the transaction.
+pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+    context: &AuditRequestInfo,
+) -> Result<UserAuditInfo> {
     let kernel = state.account_kernel();
-    let account = with_transaction(
+    let changes = [AdminChange::EndSessions];
+    let (refused, account) = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<aster_forge_auth::accounts::Account> {
-            let AccountLock::Held(mut held) = kernel
+        async |auth| -> Result<(bool, Option<aster_forge_auth::accounts::Account>)> {
+            let AdminLock::Held(held) = kernel
                 .accounts()
-                .lock(auth, AccountId::new(user_id))
+                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
                 .await
-                .map_err(map_account_store_error)?
+                .map_err(AsterError::from)?
             else {
                 return Err(AsterError::record_not_found(format!("user #{user_id}")));
             };
-            kernel
-                .accounts()
-                .bump_session_version(&mut held)
+            let account = held.target().clone();
+            let administered = kernel
+                .flows()
+                .administer_in(held, &changes, context)
                 .await
-                .map_err(map_account_store_error)?;
-            Ok(held.account().clone())
+                .map_err(crate::services::auth::kernel::map_flow_error)?;
+            match administered.outcome() {
+                AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, Some(account))),
+                AdminOutcome::Refused => Ok((true, None)),
+                other => Err(AsterError::validation_error(format!(
+                    "session revocation refused: {}",
+                    other.as_str()
+                ))),
+            }
         },
     )
     .await?;
+    if refused {
+        return Err(AsterError::validation_error("session revocation refused"));
+    }
+    let account =
+        account.ok_or_else(|| AsterError::internal_error("revoked account was not loaded"))?;
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
         profile.updated_at = Utc::now();
         account_profile_repo::update(state.writer_db(), profile.into_active_model()).await?;
@@ -652,17 +690,20 @@ pub async fn sign_out_browser<S: SharedRuntimeState>(
         .map_err(map_account_store_error)?;
     let revoked = match answered.answer {
         SignOut::Revoked { account, username } => {
-            let ctx = AuditContext::from_request(req, &Claims {
-                sid: String::new(),
-                sub: String::new(),
-                user_id: account.get(),
-                session_version: 0,
-                password_change: false,
-                jti: None,
-                token_type: TokenType::Access,
-                exp: 0,
-                iat: 0,
-            });
+            let ctx = AuditContext::from_request(
+                req,
+                &Claims {
+                    sid: String::new(),
+                    sub: String::new(),
+                    user_id: account.get(),
+                    session_version: 0,
+                    password_change: false,
+                    jti: None,
+                    token_type: TokenType::Access,
+                    exp: 0,
+                    iat: 0,
+                },
+            );
             audit::log(
                 state,
                 &ctx,

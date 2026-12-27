@@ -6,6 +6,7 @@ mod common;
 #[path = "../external_auth/mod.rs"]
 mod external_auth;
 
+mod account_purge;
 mod auth;
 mod contact_verification_races;
 mod final_authority;

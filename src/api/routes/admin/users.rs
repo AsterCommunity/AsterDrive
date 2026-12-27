@@ -4,6 +4,7 @@ use crate::api::dto::admin::{
     AdminUserListQuery, CreateUserInvitationReq, CreateUserReq, PatchUserReq, ResetUserPasswordReq,
 };
 use crate::api::dto::validate_request;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -17,7 +18,6 @@ use crate::services::{
     user::profile,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::StringIdCursorQuery;
 use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
@@ -365,8 +365,9 @@ pub async fn reset_user_mfa(
     Ok(HttpResponse::Ok().json(crate::api::response::empty_success()))
 }
 
-/// Permanently deletes a user and all associated data, and records the action in the
-/// audit log. Cannot target an admin user.
+/// Permanently deletes a user account, closes its access, and queues the purge of its
+/// content; records the deletion in the audit log. Refuses removing the last active
+/// administrator.
 #[aster_forge_api_docs_macros::path(
     delete,
     path = "/api/v1/admin/users/{id}",
@@ -374,8 +375,8 @@ pub async fn reset_user_mfa(
     operation_id = "force_delete_user",
     params(("id" = i64, Path, description = "User ID")),
     responses(
-        (status = 200, description = "User and all data permanently deleted"),
-        (status = 400, description = "Cannot delete admin user"),
+        (status = 200, description = "User deleted; content purge queued", body = inline(ApiResponse<crate::services::user::account::DeletedUserOutput>)),
+        (status = 400, description = "Cannot delete the last active administrator"),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Admin required"),
         (status = 404, description = "User not found"),
@@ -389,8 +390,8 @@ pub async fn force_delete_user(
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
     let ctx = audit::AuditContext::from_request(&req, &claims);
-    account::force_delete_with_audit(state.get_ref(), *path, &ctx).await?;
-    Ok(HttpResponse::Ok().json(crate::api::response::empty_success()))
+    let deleted = account::force_delete_with_audit(state.get_ref(), *path, &ctx).await?;
+    Ok(HttpResponse::Ok().json(crate::api::response::success(deleted)))
 }
 
 /// Returns a user's avatar image in WebP format at the requested size (512 or 1024).

@@ -228,6 +228,12 @@ fn register_scheduled_tasks(
         upkeep,
         &crate::config::operations::TASK_RETENTION_DAYS,
     ));
+    group.register(
+        state
+            .account_kernel()
+            .flows()
+            .upkeep(state.account_kernel().sessions(), upkeep),
+    );
 }
 
 /// How long a background group may take to stop: the consumers' drain and cancellation

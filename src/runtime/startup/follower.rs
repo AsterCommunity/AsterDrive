@@ -2,6 +2,7 @@ use super::common::prepare_common;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::Result;
 use crate::runtime::FollowerAppState;
+use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
 use aster_forge_utils::time::SystemClock;
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,26 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
     );
     runtime_config.reload(&common.stores.system_config).await?;
     let mail_wakeup = aster_forge_tasks::TaskWakeup::default();
+    let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
+    let hooks_runtime = AccountRuntimeHooks {
+        writer: common.database.clone(),
+        driver_registry: Arc::clone(&common.driver_registry),
+        runtime_config: runtime_config.clone(),
+        config: Arc::clone(&common.cfg),
+        audit_writer: common.stores.audit_writer.clone(),
+        audit_store: common.stores.audit_store.clone(),
+        account_store: common.stores.account_store.clone(),
+        audit_health_checkpoint: Arc::clone(&audit_health_checkpoint),
+        clock: common.stores.clock.clone(),
+        system_config: common.stores.system_config.clone(),
+        policy_snapshot: Arc::clone(&common.policy_snapshot),
+        cache: Arc::clone(&common.cache),
+        config_sync: common.config_sync.clone(),
+        metrics: common.metrics.clone(),
+        storage_change_bus: crate::services::events::storage_change::StorageChangeBus::new(
+            crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
+        ),
+    };
     let (account_kernel, flow_worker) = AccountKernel::connect(AccountKernelInputs {
         db: &common.database,
         runtime_config: runtime_config.clone(),
@@ -41,9 +62,9 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
         clock: common.stores.clock.clone(),
         time_source: Arc::new(SystemClock),
         rate_limiter: None,
+        hooks_runtime,
     })
     .await?;
-    let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
 
     tracing::debug!(
         mode = NodeRuntimeMode::Follower.as_str(),

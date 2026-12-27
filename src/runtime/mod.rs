@@ -12,11 +12,11 @@ pub mod tasks;
 pub(crate) mod test_logs;
 
 use crate::config::{Config, RuntimeConfig};
+use crate::services::auth::kernel::AccountKernel;
 use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_auth::accounts::AccountStore;
-use crate::services::auth::kernel::AccountKernel;
 use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
 use aster_forge_mail::MailSender;
@@ -41,7 +41,7 @@ pub struct PrimaryAppState {
     /// Forge-owned account store; account identity reads go through it.
     pub account_store: AccountStore,
     /// The process's shared account kernel (sessions, verifier, MFA, flows, external sign-in).
-    pub account_kernel: AccountKernel,
+    pub account_kernel: Arc<AccountKernel>,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -98,7 +98,7 @@ pub struct FollowerAppState {
     /// Forge-owned account store; account identity reads go through it.
     pub account_store: AccountStore,
     /// The process's shared account kernel (mirrors a primary's).
-    pub account_kernel: AccountKernel,
+    pub account_kernel: Arc<AccountKernel>,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -277,7 +277,15 @@ impl PrimaryAppState {
 
     /// The process's shared account kernel.
     pub fn account_kernel(&self) -> &AccountKernel {
-        &self.account_kernel
+        self.account_kernel.as_ref()
+    }
+
+    /// Replaces the account hooks' runtime handles with ones captured from
+    /// this assembled state.
+    pub(crate) fn bind_account_runtime(&self) {
+        self.account_kernel.install_hooks_runtime(
+            crate::services::auth::account_runtime::AccountRuntimeHooks::from_primary_state(self),
+        );
     }
 
     /// Forge-owned system configuration store.
@@ -413,7 +421,7 @@ impl SharedRuntimeState for PrimaryAppState {
     fn account_kernel(&self) -> &AccountKernel {
         self.account_kernel
             .refresh_flow_policy(&self.runtime_config);
-        &self.account_kernel
+        self.account_kernel.as_ref()
     }
 
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
@@ -519,7 +527,7 @@ impl SharedRuntimeState for FollowerAppState {
     fn account_kernel(&self) -> &AccountKernel {
         self.account_kernel
             .refresh_flow_policy(&self.runtime_config);
-        &self.account_kernel
+        self.account_kernel.as_ref()
     }
 
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
@@ -637,24 +645,45 @@ pub mod test_support {
             aster_drive_migration::PRODUCT_NAMESPACE,
             RuntimeId::generate(),
         );
-        let (account_kernel, flow_worker) =
-            crate::services::auth::kernel::AccountKernel::connect(
-                crate::services::auth::kernel::AccountKernelInputs {
-                    db: &db,
-                    runtime_config: runtime_config.clone(),
-                    config: config.as_ref(),
-                    cache: cache.clone(),
-                    audit_store: &forge.audit_store,
-                    mail_wakeup: mail_outbox.wakeup().clone(),
-                    tasks: forge.task_queue.clone(),
-                    runtime_id: config_sync.runtime_id().clone(),
-                    clock: forge.clock.clone(),
-                    time_source: Arc::new(aster_forge_utils::time::SystemClock),
-                    rate_limiter: None,
-                },
-            )
-            .await
-            .expect("the test account kernel should connect");
+        let driver_registry =
+            Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+        let policy_snapshot = Arc::new(PolicySnapshot::new());
+        let metrics = aster_drive_metrics::NoopMetrics::arc();
+        let hooks_runtime = crate::services::auth::account_runtime::AccountRuntimeHooks {
+            writer: db.clone(),
+            driver_registry: Arc::clone(&driver_registry),
+            runtime_config: runtime_config.clone(),
+            config: config.clone(),
+            audit_writer: forge.audit_writer.clone(),
+            audit_store: forge.audit_store.clone(),
+            account_store: forge.account_store.clone(),
+            audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+            clock: forge.clock.clone(),
+            system_config: forge.system_config.clone(),
+            policy_snapshot: Arc::clone(&policy_snapshot),
+            cache: cache.clone(),
+            config_sync: config_sync.clone(),
+            metrics: metrics.clone(),
+            storage_change_bus: storage_change_bus.clone(),
+        };
+        let (account_kernel, flow_worker) = crate::services::auth::kernel::AccountKernel::connect(
+            crate::services::auth::kernel::AccountKernelInputs {
+                db: &db,
+                runtime_config: runtime_config.clone(),
+                config: config.as_ref(),
+                cache: cache.clone(),
+                audit_store: &forge.audit_store,
+                mail_wakeup: mail_outbox.wakeup().clone(),
+                tasks: forge.task_queue.clone(),
+                runtime_id: config_sync.runtime_id().clone(),
+                clock: forge.clock.clone(),
+                time_source: Arc::new(aster_forge_utils::time::SystemClock),
+                rate_limiter: None,
+                hooks_runtime,
+            },
+        )
+        .await
+        .expect("the test account kernel should connect");
         tokio::spawn(flow_worker.run(std::future::pending::<()>()));
         let state = super::PrimaryAppState {
             db_handles: DbHandles::single(db),
@@ -670,15 +699,13 @@ pub mod test_support {
             mail_outbox_store: forge.mail_outbox_store.clone(),
             mail_outbox,
             task_queue: forge.task_queue.clone(),
-            driver_registry: Arc::new(
-                DriverRegistry::noop().expect("built-in storage connector registry"),
-            ),
+            driver_registry,
             runtime_config,
-            policy_snapshot: Arc::new(PolicySnapshot::new()),
+            policy_snapshot,
             config,
             cache,
             config_sync,
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
+            metrics,
             mail_sender,
             storage_change_bus,
             storage_event_streams: Default::default(),
@@ -717,6 +744,10 @@ pub mod test_support {
 
     impl TestForgeStores {
         /// Builds the shared account kernel over this test Forge store set.
+        ///
+        /// The hooks' runtime initially carries placeholder storage handles; a
+        /// fixture that exercises account administration or purge binds its
+        /// assembled [`super::PrimaryAppState`] with `bind_account_runtime`.
         pub async fn account_kernel(
             &self,
             db: &DatabaseConnection,
@@ -724,8 +755,34 @@ pub mod test_support {
             config: impl Into<Arc<Config>>,
             cache: Arc<dyn aster_forge_cache::CacheBackend>,
             mail_outbox: &crate::services::mail::outbox::MailOutbox,
-        ) -> AccountKernel {
+        ) -> Arc<AccountKernel> {
             let config = config.into();
+            let runtime_id = RuntimeId::generate();
+            let config_sync = aster_forge_config::system::ConfigSyncRuntime::disabled(
+                aster_drive_migration::PRODUCT_NAMESPACE,
+                runtime_id.clone(),
+            );
+            let hooks_runtime = crate::services::auth::account_runtime::AccountRuntimeHooks {
+                writer: db.clone(),
+                driver_registry: Arc::new(
+                    DriverRegistry::noop().expect("built-in storage connector registry"),
+                ),
+                runtime_config: runtime_config.clone(),
+                config: config.clone(),
+                audit_writer: self.audit_writer.clone(),
+                audit_store: self.audit_store.clone(),
+                account_store: self.account_store.clone(),
+                audit_health_checkpoint: self.audit_health_checkpoint.clone(),
+                clock: self.clock.clone(),
+                system_config: self.system_config.clone(),
+                policy_snapshot: Arc::new(PolicySnapshot::new()),
+                cache: cache.clone(),
+                config_sync,
+                metrics: aster_drive_metrics::NoopMetrics::arc(),
+                storage_change_bus: crate::services::events::storage_change::StorageChangeBus::new(
+                    crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
+                ),
+            };
             let (kernel, worker) = crate::services::auth::kernel::AccountKernel::connect(
                 crate::services::auth::kernel::AccountKernelInputs {
                     db,
@@ -735,10 +792,11 @@ pub mod test_support {
                     audit_store: &self.audit_store,
                     mail_wakeup: mail_outbox.wakeup().clone(),
                     tasks: self.task_queue.clone(),
-                    runtime_id: RuntimeId::generate(),
+                    runtime_id,
                     clock: self.clock.clone(),
                     time_source: Arc::new(aster_forge_utils::time::SystemClock),
                     rate_limiter: None,
+                    hooks_runtime,
                 },
             )
             .await

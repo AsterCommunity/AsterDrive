@@ -74,6 +74,31 @@ pub(crate) async fn list_kind(
         .collect()
 }
 
+/// Lists the newest tasks of the Forge task kind `kind`, newest first.
+pub(crate) async fn list_kind_name(
+    state: &PrimaryAppState,
+    kind: &'static str,
+    limit: u64,
+) -> Vec<TaskView> {
+    let filter = TaskFilter {
+        kind: Some(TaskKindName::new(kind)),
+        statuses: &[],
+        subject: None,
+    };
+    state
+        .task_queue()
+        .list(&filter, PageLimit::new(limit, 1000), None)
+        .await
+        .expect("task list should load")
+        .items
+        .into_iter()
+        .filter_map(|entry| match entry {
+            TaskEntry::Task(view) => Some(view),
+            TaskEntry::Undecodable(_) => None,
+        })
+        .collect()
+}
+
 /// Counts every task in the product namespace.
 pub(crate) async fn count_all(state: &PrimaryAppState) -> u64 {
     state

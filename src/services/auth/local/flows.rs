@@ -3,10 +3,10 @@
 //! administrator creation/password reset.
 
 use actix_web::HttpRequest;
+use aster_forge_auth::AccountId;
 use aster_forge_auth::AuthConnection;
 use aster_forge_auth::accounts::lifecycle::{AdminChange, OtherWaysIn};
-use aster_forge_auth::accounts::{Account, AccountLock, AccountStatus, Created, NewAccount};
-use aster_forge_auth::AccountId;
+use aster_forge_auth::accounts::{Account, AccountStatus, Created, NewAccount};
 use aster_forge_auth::credentials::{NewPasswordError, PasswordRejected};
 use aster_forge_auth::flows::{
     Activation, AfterRegistration, EmailChangeCancel, EmailChangeConfirmation, EmailChangeRequest,
@@ -19,9 +19,9 @@ use aster_forge_db::transaction::with_transaction;
 use aster_forge_validation::email::NormalizedEmail;
 use sea_orm::Set;
 
+use super::auth_user_info_for_account;
 use super::context::RequestClient;
 use super::session::{PanelSession, SessionDelivery};
-use super::auth_user_info_for_account;
 use super::sign_in::{FactorCompletion, PasswordLoginOutcome, complete_first_factor};
 use super::{AuthUserInfo, RegisterActivationResendOutcome};
 use crate::api::api_error_code::ApiErrorCode;
@@ -116,7 +116,9 @@ fn identifier_taken() -> AsterError {
     )
 }
 
-async fn insert_profile<C: sea_orm::ConnectionTrait + aster_forge_db::transaction::InTransaction>(
+async fn insert_profile<
+    C: sea_orm::ConnectionTrait + aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     account: &Account,
@@ -126,7 +128,10 @@ async fn insert_profile<C: sea_orm::ConnectionTrait + aster_forge_db::transactio
     let policy_group_id = crate::services::system_setup::configured_default_policy_group_id(db)
         .await
         .unwrap_or(None);
-    let storage_quota = state.runtime_config().get_i64("default_storage_quota").unwrap_or(0);
+    let storage_quota = state
+        .runtime_config()
+        .get_i64("default_storage_quota")
+        .unwrap_or(0);
     let now = account.created_at();
     account_profile_repo::create(
         db,
@@ -210,7 +215,12 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
                 standing: NewStanding::Assumed,
                 request: origin,
             };
-            match kernel.flows().register_in(auth, new).await.map_err(map_flow_error)? {
+            match kernel
+                .flows()
+                .register_in(auth, new)
+                .await
+                .map_err(map_flow_error)?
+            {
                 ForgeRegistration::Created { created, .. } => {
                     let account = created.account().clone();
                     insert_profile(&txn, state, &account, UserRole::Admin, None).await?;
@@ -225,9 +235,14 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
     .await?;
     let info = load_info(state, account_id.get()).await?;
     if let Some(group_id) = info.policy_group_id {
-        state.policy_snapshot().set_user_policy_group(info.id, group_id);
+        state
+            .policy_snapshot()
+            .set_user_policy_group(info.id, group_id);
     }
-    tracing::info!(user_id = info.id, "first user registered — granting admin role");
+    tracing::info!(
+        user_id = info.id,
+        "first user registered — granting admin role"
+    );
     Ok(info)
 }
 
@@ -249,9 +264,8 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<AuthUserInfo> {
     crate::services::system_setup::require_ready(state.writer_db()).await?;
-    let auth_policy = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
+    let auth_policy =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     if !auth_policy.allow_user_registration {
         return Err(auth_forbidden_with_code(
             ApiErrorCode::AuthRegistrationDisabled,
@@ -264,10 +278,9 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
             "password login is disabled by administrator policy",
         ));
     }
-    let email_policy =
-        crate::config::local_email_policy::LocalEmailPolicy::from_runtime_config(
-            state.runtime_config(),
-        );
+    let email_policy = crate::config::local_email_policy::LocalEmailPolicy::from_runtime_config(
+        state.runtime_config(),
+    );
     let email_parsed = parse_email(email)?;
     email_policy.check(email_parsed.as_str())?;
     let username_parsed = parse_username(username)?;
@@ -279,7 +292,10 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
         .map_err(|error| new_password_error(error, password))?;
     let kernel = state.account_kernel();
     enum Reg {
-        Created { account_id: AccountId, then: AfterRegistration },
+        Created {
+            account_id: AccountId,
+            then: AfterRegistration,
+        },
         Taken,
         EmailTaken,
         UsernameTaken,
@@ -307,7 +323,12 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
                 standing,
                 request: origin,
             };
-            match kernel.flows().register_in(auth, new).await.map_err(map_flow_error)? {
+            match kernel
+                .flows()
+                .register_in(auth, new)
+                .await
+                .map_err(map_flow_error)?
+            {
                 ForgeRegistration::Created { created, then } => {
                     let account = created.account().clone();
                     insert_profile(&txn, state, &account, role, None).await?;
@@ -330,7 +351,10 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
         Reg::Created { account_id, then } => {
             match then {
                 AfterRegistration::Activation(mail) => {
-                    if let Err(error) = kernel.flows().queue_registration_mail(mail, context.clone()) {
+                    if let Err(error) = kernel
+                        .flows()
+                        .queue_registration_mail(mail, context.clone())
+                    {
                         tracing::warn!(%error, "registration activation mail was not queued");
                     }
                 }
@@ -349,7 +373,9 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
     };
     let info = load_info(state, account_id.get()).await?;
     if let Some(group_id) = info.policy_group_id {
-        state.policy_snapshot().set_user_policy_group(info.id, group_id);
+        state
+            .policy_snapshot()
+            .set_user_policy_group(info.id, group_id);
     }
     Ok(info)
 }
@@ -433,9 +459,7 @@ pub async fn confirm_activation_factor<S: SharedRuntimeState>(
         Activation::Backoff { retry_after } => Ok(Err(ActivationFailure::Backoff(
             retry_after.as_secs().max(1),
         ))),
-        Activation::ActivatedSignInAnotherWay => {
-            Ok(Err(ActivationFailure::SignInAnotherWay))
-        }
+        Activation::ActivatedSignInAnotherWay => Ok(Err(ActivationFailure::SignInAnotherWay)),
     }
 }
 
@@ -566,9 +590,7 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
         .await
         .map_err(map_flow_error)?
     {
-        PasswordChange::Changed(issued) => {
-            PanelSession::issue(state, delivery, issued, lifetimes)
-        }
+        PasswordChange::Changed(issued) => PanelSession::issue(state, delivery, issued, lifetimes),
         PasswordChange::WrongPassword => Err(auth_invalid_credentials_with_code(
             ApiErrorCode::CredentialsFailed,
             "wrong password",
@@ -589,9 +611,9 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
         PasswordChange::SignInAgain => Err(AsterError::auth_token_invalid(
             "credentials changed while authorizing password change",
         )),
-        PasswordChange::CurrentPasswordRequired => Err(AsterError::validation_error(
-            "current password is required",
-        )),
+        PasswordChange::CurrentPasswordRequired => {
+            Err(AsterError::validation_error("current password is required"))
+        }
         PasswordChange::SecondFactorNeeded => Err(auth_mfa_failed_with_code(
             ApiErrorCode::AuthMfaFactorRequired,
             "a second-factor code is required",
@@ -620,19 +642,16 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
     let kernel = state.account_kernel();
     let changes = [
         AdminChange::TemporaryPassword(&hash, OtherWaysIn::Keep),
-        AdminChange::PasswordChange(aster_forge_auth::accounts::lifecycle::PasswordChangeDue::Waived),
+        AdminChange::PasswordChange(
+            aster_forge_auth::accounts::lifecycle::PasswordChangeDue::Waived,
+        ),
     ];
-    with_transaction(
+    let refused = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<()> {
+        async |auth| -> Result<bool> {
             let AdminLock::Held(held) = kernel
                 .accounts()
-                .lock_for_admin(
-                    auth,
-                    &Actor::Offline,
-                    AccountId::new(user_id),
-                    Recency::Any,
-                )
+                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
                 .await
                 .map_err(AsterError::from)?
             else {
@@ -645,8 +664,9 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
                 .map_err(map_flow_error)?;
             match administered.outcome() {
                 aster_forge_auth::flows::AdminOutcome::Done
-                | aster_forge_auth::flows::AdminOutcome::NothingToDo => Ok(()),
-                other => Err(AsterError::internal_error(format!(
+                | aster_forge_auth::flows::AdminOutcome::NothingToDo => Ok(false),
+                aster_forge_auth::flows::AdminOutcome::Refused => Ok(true),
+                other => Err(AsterError::validation_error(format!(
                     "password reset refused: {}",
                     other.as_str()
                 ))),
@@ -654,6 +674,11 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
         },
     )
     .await?;
+    if refused {
+        return Err(AsterError::validation_error(
+            "password reset is refused for this account",
+        ));
+    }
     load_info(state, user_id).await
 }
 
@@ -680,7 +705,7 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
     };
     let account_id = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<AccountId> {
+        async |auth| -> Result<Option<AccountId>> {
             let new = NewAccount {
                 username: &username,
                 email: &email,
@@ -690,13 +715,7 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
             };
             match kernel
                 .flows()
-                .create_account_in(
-                    auth,
-                    &Actor::Offline,
-                    new,
-                    Recency::Any,
-                    &context,
-                )
+                .create_account_in(auth, &Actor::Offline, new, Recency::Any, &context)
                 .await
                 .map_err(map_flow_error)?
             {
@@ -704,23 +723,24 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
                     let account = created.account().clone();
                     let txn = created.auth().transaction();
                     insert_profile(&txn, state, &account, UserRole::User, None).await?;
-                    Ok(account.id())
+                    Ok(Some(account.id()))
                 }
                 Created::UsernameTaken => Err(username_taken()),
                 Created::EmailTaken(_) => Err(email_taken()),
-                Created::Refused => Err(AsterError::auth_forbidden(
-                    "administrator may not create accounts",
-                )),
+                Created::Refused => Ok(None),
                 Created::SignInAgain => Err(AsterError::auth_token_invalid(
                     "administrator session ended",
                 )),
             }
         },
     )
-    .await?;
+    .await?
+    .ok_or_else(|| AsterError::auth_forbidden("administrator may not create accounts"))?;
     let info = load_info(state, account_id.get()).await?;
     if let Some(group_id) = info.policy_group_id {
-        state.policy_snapshot().set_user_policy_group(info.id, group_id);
+        state
+            .policy_snapshot()
+            .set_user_policy_group(info.id, group_id);
     }
     Ok(info)
 }
@@ -755,9 +775,8 @@ pub async fn sign_in_factor_for_request<S: SharedRuntimeState>(
     match complete_first_factor(state, factor, delivery, &client, context).await? {
         FactorCompletion::SignedIn(session) => Ok(PasswordLoginOutcome::SignedIn(session)),
         FactorCompletion::MfaRequired(pending) => Ok(PasswordLoginOutcome::MfaRequired(pending)),
-        FactorCompletion::Refused => Err(AsterError::auth_invalid_credentials(
-            "Invalid Credentials",
-        )),
+        FactorCompletion::Refused => {
+            Err(AsterError::auth_invalid_credentials("Invalid Credentials"))
+        }
     }
 }
-

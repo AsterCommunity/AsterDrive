@@ -15,6 +15,16 @@ use aster_forge_utils::numbers::{i64_to_i32, usize_to_u32};
 
 use crate::services::files::trash::coordination::PurgeGuard;
 
+/// Whether the workspace owner's storage usage belongs to a live account or
+/// to a Forge-deleted account whose profile row the account purge drains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PurgeUsageAccount {
+    /// A live account (or a team workspace).
+    Live,
+    /// A deleted personal account; only the account purge uses it.
+    Deleted,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct BatchPurgeSummary {
     pub purged: u32,
@@ -89,6 +99,7 @@ pub(crate) async fn purge_files_on<C>(
     effects: &mut StorageCommitEffects,
     scope: WorkspaceResourceScope,
     files: Vec<file::Model>,
+    usage_account: PurgeUsageAccount,
 ) -> Result<BatchPurgeSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -116,7 +127,19 @@ where
     }
     let file_ids: Vec<i64> = files.iter().map(|file| file.id).collect();
     let count = usize_to_u32(files.len(), "purged file count")?;
-    storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+    match (usage_account, scope) {
+        (PurgeUsageAccount::Live, scope) => {
+            storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+        }
+        (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Personal { user_id }) => {
+            storage::lock_deleted_account_storage_usage(txn, user_id).await?;
+        }
+        (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Team { .. }) => {
+            return Err(AsterError::internal_error(
+                "deleted-account purge only applies to a personal workspace",
+            ));
+        }
+    }
 
     let revision_refs = revision_repo::retire_histories(txn, &file_ids).await?;
 
@@ -163,14 +186,26 @@ where
         &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?,
         "file purge",
     );
+    effects.cleanup_blobs_after_commit(blob_ids);
 
-    storage::update_storage_used_for_resource_scope(txn, scope, -total_freed_bytes).await?;
+    match (usage_account, scope) {
+        (PurgeUsageAccount::Live, scope) => {
+            storage::update_storage_used_for_resource_scope(txn, scope, -total_freed_bytes).await?;
+        }
+        (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Personal { user_id }) => {
+            storage::update_deleted_account_storage_used(txn, user_id, -total_freed_bytes).await?;
+        }
+        (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Team { .. }) => {
+            return Err(AsterError::internal_error(
+                "deleted-account purge only applies to a personal workspace",
+            ));
+        }
+    }
 
     if deleted_shares > 0 {
         effects.shared().invalidate_share_targets(scope);
         effects.shared().invalidate_all_share_tokens();
     }
-    effects.cleanup_blobs_after_commit(blob_ids);
     Ok(BatchPurgeSummary {
         purged: count,
         file_ids,
@@ -194,7 +229,8 @@ async fn batch_purge_in_resource_scope_internal(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             guard.enforce_on(txn, scope).await?;
-            let summary = purge_files_on(txn, effects, scope, files).await?;
+            let summary =
+                purge_files_on(txn, effects, scope, files, PurgeUsageAccount::Live).await?;
             if emit_storage_event && summary.purged > 0 {
                 effects.publish_storage_change(
                     storage_change::StorageChangeEvent::new_for_resource_scope(
