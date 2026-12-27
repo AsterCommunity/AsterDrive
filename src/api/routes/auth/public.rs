@@ -1,7 +1,9 @@
 //! 认证 API 路由：`public`。
 
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use super::LoginResponse;
 use super::{
-    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp, LoginResponse,
+    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp,
     PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, ResendRegisterActivationReq,
     SetupReq, apply_auth_mail_response_floor,
 };
