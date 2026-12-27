@@ -7,7 +7,7 @@ use actix_web::test;
 use aster_drive::services::task;
 use aster_forge_logging::test_support::CapturedLogs;
 use aster_forge_tasks::{
-    NewTask, TaskFilter, TaskKind, TaskKindName, TaskStatus as ForgeTaskStatus,
+    NewTask, TaskFilter, TaskKind, TaskKindFilter, TaskKindName, TaskStatus as ForgeTaskStatus,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
@@ -186,7 +186,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
     let unreferenced = state
         .task_queue()
         .count(&TaskFilter {
-            kind: Some(TaskKindName::new("trash_purge_all")),
+            kind: TaskKindFilter::Only(TaskKindName::new("trash_purge_all")),
             statuses: &[ForgeTaskStatus::Failed],
             subject: None,
         })
