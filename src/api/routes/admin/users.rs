@@ -5,7 +5,6 @@ use crate::api::dto::admin::{
     AdminUserListQuery, CreateUserInvitationReq, CreateUserReq, PatchUserReq, ResetUserPasswordReq,
 };
 use crate::api::dto::validate_request;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -19,6 +18,7 @@ use crate::services::{
     user::profile,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_api::SortValueIdCursorQuery;
 use aster_forge_api::{CreatedAtCursorQuery, LimitQuery, parse_datetime_id_cursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, DateTimeIdCursor, StringIdCursor};
@@ -82,7 +82,7 @@ pub async fn create_user(
     path = "/api/v1/admin/users",
     tag = "admin",
     operation_id = "list_users",
-    params(LimitQuery, StringIdCursorQuery, AdminUserListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminUserListQuery),
     responses(
         (status = 200, description = "List users", body = inline(ApiResponse<CursorPage<crate::services::user::account::UserInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -93,7 +93,7 @@ pub async fn create_user(
 pub async fn list_users(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor_query: web::Query<StringIdCursorQuery>,
+    cursor_query: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminUserListQuery>,
 ) -> Result<HttpResponse> {
     let cursor = cursor_query.cursor("admin user")?;

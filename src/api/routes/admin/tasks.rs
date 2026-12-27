@@ -2,7 +2,6 @@
 
 use crate::api::dto::admin::{AdminTaskCleanupReq, AdminTaskListQuery};
 use crate::api::dto::validate_request;
-use crate::api::pagination::IdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::RemovedCountResponse;
@@ -12,6 +11,7 @@ use crate::services::{auth::local::Claims, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::CursorPage;
+use aster_forge_api::IdCursorQuery;
 use aster_forge_api::{IdCursor, LimitQuery};
 
 /// Lists all background tasks with pagination, filtering, and sorting.

@@ -20,10 +20,10 @@ pub(super) fn normalize_secret_update(
     value: NullablePatch<String>,
     existing: Option<String>,
 ) -> Option<String> {
-    match value {
-        NullablePatch::Absent => existing,
-        NullablePatch::Null => None,
-        NullablePatch::Value(secret) => {
+    match value.into_option() {
+        None => existing,
+        Some(None) => None,
+        Some(Some(secret)) => {
             let trimmed = secret.trim();
             if trimmed.is_empty() {
                 None

@@ -6,7 +6,6 @@ use crate::api::dto::webdav::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::api::pagination::IdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::site_url;
@@ -16,6 +15,7 @@ use crate::services::{
     auth::local::Claims, ops::audit, webdav::account, workspace::scope::WorkspaceStorageScope,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_api::IdCursorQuery;
 use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, IdCursor};

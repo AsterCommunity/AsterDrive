@@ -1,7 +1,6 @@
 //! 管理员 API 路由：`locks`。
 
 use crate::api::dto::admin::AdminLockListQuery;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::RemovedCountResponse;
@@ -10,6 +9,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, files::lock, ops::audit};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -19,7 +19,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     path = "/api/v1/admin/locks",
     tag = "admin",
     operation_id = "list_locks",
-    params(LimitQuery, StringIdCursorQuery, AdminLockListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminLockListQuery),
     responses(
         (status = 200, description = "All WebDAV locks", body = inline(ApiResponse<CursorPage<lock::ResourceLock, StringIdCursor>>)),
         (status = 403, description = "Admin required"),
@@ -29,7 +29,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 pub async fn list_locks(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminLockListQuery>,
 ) -> Result<HttpResponse> {
     let locks = lock::list_paginated(

@@ -3,84 +3,11 @@
 use crate::errors::Result;
 use aster_drive_model::entities::{file, folder};
 pub use aster_drive_model::types::SortBy;
-use aster_forge_api::{
-    SortOrder, parse_datetime_id_cursor, parse_id_cursor, parse_sort_order_name_id_cursor,
-    parse_string_id_cursor,
-};
+use aster_forge_api::{SortOrder, parse_datetime_id_cursor, parse_string_id_cursor};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
-
-/// Query for a `(sort value, id)` cursor on a sortable list.
-///
-/// `after_value` is the sort column's value of the previous page's last item,
-/// JSON-encoded so nullable columns and blank strings stay unambiguous;
-/// `after_id` is the stable tie-breaker row id.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[cfg_attr(
-    all(debug_assertions, feature = "openapi"),
-    derive(IntoParams, ToSchema)
-)]
-pub struct StringIdCursorQuery {
-    /// JSON-encoded sort value of the previous page's last item.
-    pub after_value: Option<String>,
-    /// Tie-breaker id of the previous page's last item.
-    pub after_id: Option<i64>,
-}
-
-impl StringIdCursorQuery {
-    /// Validates and returns the `(value, id)` cursor, or `None` on the first page.
-    pub fn cursor(&self, cursor: &'static str) -> Result<Option<(String, i64)>> {
-        parse_string_id_cursor(self.after_value.clone(), self.after_id, cursor).map_err(Into::into)
-    }
-}
-
-/// Query for an id-only cursor on a list ordered by row id.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[cfg_attr(
-    all(debug_assertions, feature = "openapi"),
-    derive(IntoParams, ToSchema)
-)]
-pub struct IdCursorQuery {
-    /// Id of the previous page's last item.
-    pub after_id: Option<i64>,
-}
-
-impl IdCursorQuery {
-    /// Validates and returns the id cursor, or `None` on the first page.
-    pub fn cursor(&self, cursor: &'static str) -> Result<Option<i64>> {
-        parse_id_cursor(self.after_id, cursor).map_err(Into::into)
-    }
-}
-
-/// Query for a `(sort_order, name, id)` cursor on manually ordered named lists.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[cfg_attr(
-    all(debug_assertions, feature = "openapi"),
-    derive(IntoParams, ToSchema)
-)]
-pub struct SortOrderNameIdCursorQuery {
-    /// Sort-order value of the previous page's last item.
-    pub after_sort_order: Option<i32>,
-    /// Name of the previous page's last item.
-    pub after_name: Option<String>,
-    /// Tie-breaker id of the previous page's last item.
-    pub after_id: Option<i64>,
-}
-
-impl SortOrderNameIdCursorQuery {
-    /// Validates and returns the `(sort_order, name, id)` cursor, or `None` on the first page.
-    pub fn cursor(&self, cursor: &'static str) -> Result<Option<(i32, String, i64)>> {
-        parse_sort_order_name_id_cursor(
-            self.after_sort_order,
-            self.after_name.clone(),
-            self.after_id,
-            cursor,
-        )
-        .map_err(Into::into)
-    }
-}
 
 /// 从文件 Model 提取对应排序字段的字符串值，用于 cursor。
 pub fn file_cursor_value(f: &file::Model, sort_by: SortBy) -> String {

@@ -41,6 +41,8 @@ pub struct AccountRuntimeHooks {
     pub audit_store: AuditLogStore,
     /// Forge account store.
     pub account_store: AccountStore,
+    /// Forge task queue, for workspace admission checks.
+    pub task_queue: aster_forge_tasks::TaskQueue,
     /// Audit writer health checkpoint.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Process clock.
@@ -71,6 +73,7 @@ impl AccountRuntimeHooks {
             audit_writer: Arc::clone(&state.audit_writer),
             audit_store: state.audit_store.clone(),
             account_store: state.account_store.clone(),
+            task_queue: state.task_queue.clone(),
             audit_health_checkpoint: Arc::clone(&state.audit_health_checkpoint),
             clock: state.clock.clone(),
             system_config: state.system_config.clone(),

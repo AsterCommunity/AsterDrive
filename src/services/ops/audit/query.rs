@@ -1,11 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
-
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_audit::{
     AuditLogCursor, AuditLogEntry as ForgeAuditLogEntry, AuditLogOrder, AuditLogQuery,
-    AuditLogSortKey, AuditLogSortValue,
+    AuditLogSortKey,
 };
 
 use crate::api::pagination::AdminAuditLogSortBy;
@@ -34,96 +32,28 @@ fn audit_log_order(sort_by: AdminAuditLogSortBy, sort_order: SortOrder) -> Audit
     }
 }
 
-fn admin_sort_by(key: AuditLogSortKey) -> AdminAuditLogSortBy {
-    match key {
-        AuditLogSortKey::Id => AdminAuditLogSortBy::Id,
-        AuditLogSortKey::CreatedAt => AdminAuditLogSortBy::CreatedAt,
-        AuditLogSortKey::UserId => AdminAuditLogSortBy::UserId,
-        AuditLogSortKey::Action => AdminAuditLogSortBy::Action,
-        AuditLogSortKey::EntityType => AdminAuditLogSortBy::EntityType,
-        AuditLogSortKey::EntityName => AdminAuditLogSortBy::EntityName,
-        AuditLogSortKey::IpAddress => AdminAuditLogSortBy::IpAddress,
-    }
-}
-
-/// The JSON payload stored in a `StringIdCursorQuery`'s `after_value`.
-///
-/// It carries the sort key and direction with the sort value, so a client that changes either
-/// while keeping a cursor is refused instead of reading a page from the wrong order.
-#[derive(Debug, Serialize, Deserialize)]
-struct AuditCursorPayload {
-    sort_by: AdminAuditLogSortBy,
-    direction: SortOrder,
-    value: serde_json::Value,
-}
-
-fn cursor_value_json(value: &AuditLogSortValue) -> Result<serde_json::Value> {
-    match value {
-        AuditLogSortValue::Id => Ok(serde_json::Value::Null),
-        AuditLogSortValue::CreatedAt(created_at) => serde_json::to_value(created_at),
-        AuditLogSortValue::UserId(user_id) => serde_json::to_value(user_id),
-        AuditLogSortValue::Action(action) => serde_json::to_value(action),
-        AuditLogSortValue::EntityType(entity_type) => serde_json::to_value(entity_type),
-        AuditLogSortValue::EntityName(name) => serde_json::to_value(name),
-        AuditLogSortValue::IpAddress(ip) => serde_json::to_value(ip),
-    }
-    .map_err(|_| AsterError::internal_error("encode audit log cursor value"))
-}
-
+/// Serializes Forge's cursor as the opaque `StringIdCursor.value` field. The JSON shape is
+/// defined by Forge's serde representation (`direction`, tagged `value`, `id`), so this module
+/// never re-implements the sort-value encoding.
 fn encode_cursor(cursor: &AuditLogCursor) -> Result<StringIdCursor> {
-    let payload = AuditCursorPayload {
-        sort_by: admin_sort_by(cursor.value.key()),
-        direction: cursor.direction,
-        value: cursor_value_json(&cursor.value)?,
-    };
-    let value = serde_json::to_string(&payload)
-        .map_err(|_| AsterError::internal_error("encode audit log cursor value"))?;
+    let value = serde_json::to_string(cursor)
+        .map_err(|_| AsterError::internal_error("encode audit log cursor"))?;
     Ok(StringIdCursor {
         value,
         id: cursor.id,
     })
 }
 
-fn decode_cursor(
-    cursor: (String, i64),
-    sort_by: AdminAuditLogSortBy,
-    sort_order: SortOrder,
-) -> Result<AuditLogCursor> {
+fn decode_cursor(cursor: (String, i64)) -> Result<AuditLogCursor> {
     let (value, id) = cursor;
-    let payload: AuditCursorPayload = serde_json::from_str(&value)
+    let decoded: AuditLogCursor = serde_json::from_str(&value)
         .map_err(|_| AsterError::validation_error("invalid audit log cursor value"))?;
-    if payload.sort_by != sort_by || payload.direction != sort_order {
+    if decoded.id != id {
         return Err(AsterError::validation_error(
-            "audit log cursor belongs to a different order than the query",
+            "invalid audit log cursor value",
         ));
     }
-    let invalid = || AsterError::validation_error("invalid audit log cursor value");
-    let sort_value = match sort_by {
-        AdminAuditLogSortBy::Id => AuditLogSortValue::Id,
-        AdminAuditLogSortBy::CreatedAt => AuditLogSortValue::CreatedAt(
-            serde_json::from_value(payload.value).map_err(|_| invalid())?,
-        ),
-        AdminAuditLogSortBy::UserId => {
-            AuditLogSortValue::UserId(serde_json::from_value(payload.value).map_err(|_| invalid())?)
-        }
-        AdminAuditLogSortBy::Action => {
-            AuditLogSortValue::Action(serde_json::from_value(payload.value).map_err(|_| invalid())?)
-        }
-        AdminAuditLogSortBy::EntityType => AuditLogSortValue::EntityType(
-            serde_json::from_value(payload.value).map_err(|_| invalid())?,
-        ),
-        AdminAuditLogSortBy::EntityName => AuditLogSortValue::EntityName(
-            serde_json::from_value::<Option<String>>(payload.value).map_err(|_| invalid())?,
-        ),
-        AdminAuditLogSortBy::IpAddress => AuditLogSortValue::IpAddress(
-            serde_json::from_value::<Option<String>>(payload.value).map_err(|_| invalid())?,
-        ),
-    };
-    Ok(AuditLogCursor {
-        direction: sort_order,
-        value: sort_value,
-        id,
-    })
+    Ok(decoded)
 }
 
 fn store_query_error(error: aster_forge_audit::AuditLogQueryError) -> AsterError {
@@ -156,9 +86,7 @@ async fn fetch_page(
 ) -> Result<RawPage> {
     super::flush(state).await?;
     let order = audit_log_order(sort_by, sort_order);
-    let cursor = cursor
-        .map(|cursor| decode_cursor(cursor, sort_by, sort_order))
-        .transpose()?;
+    let cursor = cursor.map(decode_cursor).transpose()?;
     let store_filter = filters.store_filter();
     let page = state
         .audit_store()
@@ -388,37 +316,20 @@ pub async fn query_team_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_audit::AuditLogSortValue;
     use chrono::{DateTime, Utc};
 
     #[test]
     fn cursor_round_trips_every_sort_key_and_direction() {
-        for (sort_by, value) in [
-            (
-                AdminAuditLogSortBy::CreatedAt,
-                AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
-            ),
-            (AdminAuditLogSortBy::UserId, AuditLogSortValue::UserId(42)),
-            (
-                AdminAuditLogSortBy::Action,
-                AuditLogSortValue::Action("file_download".to_string()),
-            ),
-            (
-                AdminAuditLogSortBy::EntityType,
-                AuditLogSortValue::EntityType("file".to_string()),
-            ),
-            (
-                AdminAuditLogSortBy::EntityName,
-                AuditLogSortValue::EntityName(Some("report.txt".to_string())),
-            ),
-            (
-                AdminAuditLogSortBy::EntityName,
-                AuditLogSortValue::EntityName(None),
-            ),
-            (
-                AdminAuditLogSortBy::IpAddress,
-                AuditLogSortValue::IpAddress(None),
-            ),
-            (AdminAuditLogSortBy::Id, AuditLogSortValue::Id),
+        for value in [
+            AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
+            AuditLogSortValue::UserId(42),
+            AuditLogSortValue::Action("file_download".to_string()),
+            AuditLogSortValue::EntityType("file".to_string()),
+            AuditLogSortValue::EntityName(Some("report.txt".to_string())),
+            AuditLogSortValue::EntityName(None),
+            AuditLogSortValue::IpAddress(None),
+            AuditLogSortValue::Id,
         ] {
             for direction in [SortOrder::Asc, SortOrder::Desc] {
                 let cursor = AuditLogCursor {
@@ -427,48 +338,68 @@ mod tests {
                     id: 7,
                 };
                 let encoded = encode_cursor(&cursor).expect("cursor should encode");
-                let decoded = decode_cursor((encoded.value, encoded.id), sort_by, direction)
-                    .expect("cursor should decode");
+                assert_eq!(encoded.id, 7);
+                let decoded =
+                    decode_cursor((encoded.value, encoded.id)).expect("cursor should decode");
                 assert_eq!(decoded, cursor);
             }
         }
     }
 
     #[test]
-    fn cursor_for_another_order_is_refused() {
+    fn cursor_uses_forge_tagged_wire_shape() {
         let cursor = AuditLogCursor {
             direction: SortOrder::Desc,
             value: AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
             id: 7,
         };
         let encoded = encode_cursor(&cursor).expect("cursor should encode");
-        assert!(
-            decode_cursor(
-                (encoded.value.clone(), encoded.id),
-                AdminAuditLogSortBy::CreatedAt,
-                SortOrder::Asc
-            )
-            .is_err()
-        );
-        assert!(
-            decode_cursor(
-                (encoded.value, encoded.id),
-                AdminAuditLogSortBy::Action,
-                SortOrder::Desc
-            )
-            .is_err()
-        );
+        let wire: serde_json::Value =
+            serde_json::from_str(&encoded.value).expect("cursor value should be JSON");
+        assert_eq!(wire["direction"], "desc");
+        assert_eq!(wire["value"]["key"], "created_at");
+        assert!(wire["value"].get("value").is_some());
+        assert_eq!(wire["id"], 7);
+
+        let id_cursor = AuditLogCursor {
+            direction: SortOrder::Asc,
+            value: AuditLogSortValue::Id,
+            id: 9,
+        };
+        let encoded = encode_cursor(&id_cursor).expect("id cursor should encode");
+        let wire: serde_json::Value =
+            serde_json::from_str(&encoded.value).expect("id cursor value should be JSON");
+        assert_eq!(wire["value"]["key"], "id");
+        assert!(wire["value"].get("value").is_none());
+    }
+
+    #[test]
+    fn cursor_with_a_mismatched_tie_breaker_id_is_refused() {
+        let cursor = AuditLogCursor {
+            direction: SortOrder::Desc,
+            value: AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
+            id: 7,
+        };
+        let encoded = encode_cursor(&cursor).expect("cursor should encode");
+        let error = decode_cursor((encoded.value, 8)).expect_err("mismatched id must be refused");
+        assert_eq!(error.api_error_code().as_str(), "bad_request");
+        assert_eq!(error.message(), "invalid audit log cursor value");
     }
 
     #[test]
     fn malformed_cursor_payload_is_refused() {
         assert!(
-            decode_cursor(
-                ("not-json".to_string(), 1),
-                AdminAuditLogSortBy::CreatedAt,
-                SortOrder::Desc
-            )
-            .is_err()
+            decode_cursor(("not-json".to_string(), 1)).is_err(),
+            "non-JSON cursor must be refused"
+        );
+        assert!(
+            decode_cursor((
+                r#"{"sort_by":"created_at","direction":"desc","value":"1970-01-01T00:00:00Z"}"#
+                    .to_string(),
+                1
+            ))
+            .is_err(),
+            "the previous Drive payload shape must be refused, not misread"
         );
     }
 }

@@ -55,10 +55,6 @@ pub(crate) use enqueue::{create_drive_task, task_scope};
 pub(crate) use queue::task_consumers_component;
 use types::{TaskEntry, TaskInfo};
 
-/// Drive's task namespace in Forge's queue (reverse-DNS product identifier).
-pub(crate) const NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
-    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
-
 /// The five product lanes; their limits are read from the runtime configuration.
 pub(super) const LANE_ARCHIVE: TaskLaneName = TaskLaneName::new("archive");
 pub(super) const LANE_THUMBNAIL: TaskLaneName = TaskLaneName::new("thumbnail");
@@ -177,13 +173,6 @@ pub(crate) async fn cleanup_tasks_for_admin(
     state: &impl TaskRuntimeState,
     filters: AdminTaskCleanupFilters,
 ) -> Result<u64> {
-    if let Some(status) = filters.status
-        && !status.is_terminal()
-    {
-        return Err(AsterError::validation_error(
-            "only completed task statuses can be cleaned up",
-        ));
-    }
     let statuses: Vec<TaskStatus> = filters
         .status
         .into_iter()
@@ -309,7 +298,12 @@ pub(crate) async fn retry_task_in_scope(
                     .await?;
             }
             BackgroundTaskKind::FolderTreeMutation => {
-                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
+                crate::services::files::trash::coordination::admit_mutation_on(
+                    txn,
+                    scope,
+                    state.task_queue(),
+                )
+                .await?;
             }
             _ => {}
         }

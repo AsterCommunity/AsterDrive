@@ -384,7 +384,12 @@ pub fn validate_email_code_mail_settings(
 ) -> aster_forge_config::Result<()> {
     let enabled = normalized_value
         .parse::<Switch>()
-        .map_err(|error| aster_forge_config::ConfigCoreError::rejected_value(key, error))?
+        .map_err(|_| {
+            aster_forge_config::ConfigCoreError::invalid_value_of(
+                key,
+                aster_forge_config::ConfigValueProblem::NotBoolean,
+            )
+        })?
         .get();
     if !enabled {
         return Ok(());
@@ -426,7 +431,7 @@ fn read_sibling<T: SettingValue>(
     key: &aster_forge_config::system::ConfigKey<T, Product>,
 ) -> aster_forge_config::Result<T> {
     key.read(lookup)
-        .map_err(|error| aster_forge_config::ConfigCoreError::rejected_value(key.key(), error))
+        .map_err(aster_forge_config::ConfigCoreError::from)
 }
 
 #[cfg(test)]
@@ -683,6 +688,66 @@ mod tests {
         assert_eq!(
             user_invitation_ttl_secs(&runtime_config),
             DEFAULT_AUTH_USER_INVITATION_TTL_SECS
+        );
+    }
+
+    #[test]
+    fn mail_setting_validator_keeps_keys_and_redacts_values() {
+        use super::validate_email_code_mail_settings;
+        use aster_forge_config::ConfigCoreError;
+        use aster_forge_config::ConfigValueProblem;
+        use aster_forge_config::system::SyncConfigSnapshot;
+
+        let empty = SyncConfigSnapshot::<super::Product>::from_configs(Vec::new());
+        let error =
+            validate_email_code_mail_settings(&empty, AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY, "maybe")
+                .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::InvalidValue {
+                    key,
+                    problem: ConfigValueProblem::NotBoolean,
+                } if key == AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY
+            ),
+            "{error:?}"
+        );
+        assert!(
+            validate_email_code_mail_settings(&empty, AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY, "false")
+                .is_ok()
+        );
+
+        let invalid_port = SyncConfigSnapshot::<super::Product>::from_configs(vec![config_model(
+            "mail_smtp_port",
+            "secret-port-value",
+        )]);
+        let error = validate_email_code_mail_settings(
+            &invalid_port,
+            AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
+            "true",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::InvalidTypedValue { key, .. } if key == "mail_smtp_port"
+            ),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains("secret-port-value"));
+        let source = std::error::Error::source(&error).expect("the parse error is the source");
+        assert!(!source.to_string().contains("secret-port-value"));
+
+        let error =
+            validate_email_code_mail_settings(&empty, AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY, "true")
+                .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::RejectedValue { key, .. }
+                    if key == AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY
+            ),
+            "{error:?}"
         );
     }
 }

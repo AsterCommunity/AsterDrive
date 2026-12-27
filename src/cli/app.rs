@@ -5,7 +5,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[cfg(feature = "operations-cli")]
-use super::commands::{config, database_migration, doctor, node};
+use super::commands::{audit, config, database_migration, doctor, node};
 use super::common::help;
 #[cfg(feature = "operations-cli")]
 use super::common::output;
@@ -60,6 +60,12 @@ pub(super) enum RootCommand {
         output_format: output::OutputFormat,
         #[command(subcommand)]
         action: config::args::ConfigCommand,
+    },
+    #[cfg(feature = "operations-cli")]
+    /// Reconcile audit recovery files with the audit log
+    Audit {
+        #[command(subcommand)]
+        action: audit::args::AuditCommand,
     },
     #[cfg(feature = "operations-cli")]
     /// Check instance health and configuration

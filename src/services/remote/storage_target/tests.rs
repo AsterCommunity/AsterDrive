@@ -183,6 +183,7 @@ async fn setup_state() -> TestFollowerState {
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
         account_store: forge.account_store.clone(),
+        task_queue: forge.task_queue.clone(),
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         clock: forge.clock.clone(),
         system_config: forge.system_config.clone(),

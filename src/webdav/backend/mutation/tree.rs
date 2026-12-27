@@ -365,6 +365,7 @@ impl AsterDavFs {
                                 file.id,
                                 &destination,
                                 &lock_credentials,
+                                self.state.task_queue(),
                             )
                             .await?;
                             Some(DeletedResource::File(file.clone()))
@@ -377,6 +378,7 @@ impl AsterDavFs {
                                 Some(MUTATION_FOLDER_TREE_LIMITS),
                                 &lock_credentials.submitted(),
                                 &self.access_constraints,
+                                self.state.task_queue(),
                             )
                             .await
                             .map_err(|error| {
@@ -524,6 +526,7 @@ async fn file_ops_delete<C: aster_forge_db::transaction::InTransaction>(
     file_id: i64,
     path: &DavPath,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
+    task_queue: &aster_forge_tasks::TaskQueue,
 ) -> Result<(), AsterDavMutationError> {
     crate::services::files::file::delete_in_scope_on(
         txn,
@@ -532,6 +535,7 @@ async fn file_ops_delete<C: aster_forge_db::transaction::InTransaction>(
         file_id,
         &lock_credentials.submitted(),
         crate::services::workspace::activity::ActivitySource::Webdav,
+        task_queue,
     )
     .await
     .map_err(|error| super::super::map_product_mutation_error_at(error, path))?;

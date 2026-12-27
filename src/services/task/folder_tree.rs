@@ -297,7 +297,8 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
     )
     .await?;
     let txn = transaction::begin_write(state.writer_db()).await?;
-    crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+    crate::services::files::trash::coordination::admit_mutation_on(&txn, scope, state.task_queue())
+        .await?;
     let root = folder_repo::find_by_id(&txn, folder_id).await?;
     ensure_root_scope(&root, scope)?;
     ensure_operation_state(&root, operation)?;
@@ -322,7 +323,7 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         enqueue_drive_task_in_txn(state, &txn, owner, create_request()).await?;
     let mut task = original;
     if !created {
-        let status = task.lifecycle().phase.status();
+        let status = task.status();
         if status == aster_forge_tasks::TaskStatus::Failed {
             #[cfg(test)]
             if let Some(barrier) = failed_task_barrier {
@@ -656,8 +657,12 @@ async fn finalize_operation(
                 context.fence_in(txn).await?;
                 let result: Result<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>)> =
                     async {
-                        crate::services::files::trash::coordination::admit_mutation_on(txn, scope)
-                            .await?;
+                        crate::services::files::trash::coordination::admit_mutation_on(
+                            txn,
+                            scope,
+                            state.task_queue(),
+                        )
+                        .await?;
                         let operation = match payload.operation {
                             FolderTreeMutationOperation::Delete => {
                                 crate::services::workspace::scope::WorkspaceOperation::Delete

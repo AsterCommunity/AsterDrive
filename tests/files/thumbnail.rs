@@ -245,6 +245,23 @@ async fn latest_thumbnail_task_for_processor(
 }
 
 #[actix_web::test]
+async fn test_thumbnail_task_creation_triggers_dispatch_wakeup() {
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (token, _) = register_and_login!(app);
+
+    let file_id = upload_file_bytes!(app, token, "wakeup.png", "image/png", tiny_png());
+    let mut wakeup = state.task_queue().wakeup().observe();
+
+    let resp = request_thumbnail!(app, token, file_id);
+    assert_eq!(resp.status(), 202);
+    assert!(
+        wakeup.take(),
+        "thumbnail task creation should wake the queue consumers"
+    );
+}
+
+#[actix_web::test]
 async fn test_thumbnail_returns_202_when_not_ready() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

@@ -1970,6 +1970,7 @@ async fn setup_with_database_url_and_pool_size(
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
         account_store: forge.account_store.clone(),
+        task_queue: forge.task_queue.clone(),
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         clock: forge.clock.clone(),
         system_config: forge.system_config.clone(),
@@ -2072,12 +2073,7 @@ pub async fn drain_task_to_terminal(
             .await
             .expect("drained task should remain observable")
             .expect("drained task row should exist");
-        if matches!(
-            task.lifecycle().phase.status(),
-            aster_forge_tasks::TaskStatus::Succeeded
-                | aster_forge_tasks::TaskStatus::Failed
-                | aster_forge_tasks::TaskStatus::Canceled
-        ) {
+        if task.is_terminal() {
             return total;
         }
         assert!(

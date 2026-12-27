@@ -8,7 +8,10 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::share::{self, Entity as Share};
 use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Expr,
@@ -252,51 +255,52 @@ fn admin_share_cursor_condition(
     Ok(match sort_by {
         AdminShareSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "share")?;
-            cursor::after_id(share::Column::Id, id, sort_order)
+            after_id(share::Column::Id, id, sort_order)
         }
-        AdminShareSortBy::Token => cursor::after_value(
+        AdminShareSortBy::Token => after_value(
             share::Column::Token,
             share::Column::Id,
             cursor::decode_cursor_value::<String>(value, "share")?,
             id,
             sort_order,
         ),
-        AdminShareSortBy::UserId => cursor::after_value(
+        AdminShareSortBy::UserId => after_value(
             share::Column::UserId,
             share::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "share")?,
             id,
             sort_order,
         ),
-        AdminShareSortBy::DownloadCount => cursor::after_value(
+        AdminShareSortBy::DownloadCount => after_value(
             share::Column::DownloadCount,
             share::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "share")?,
             id,
             sort_order,
         ),
-        AdminShareSortBy::MaxDownloads => cursor::after_value(
+        AdminShareSortBy::MaxDownloads => after_value(
             share::Column::MaxDownloads,
             share::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "share")?,
             id,
             sort_order,
         ),
-        AdminShareSortBy::ExpiresAt => cursor::after_optional_value(
+        AdminShareSortBy::ExpiresAt => after_optional_value(
             share::Column::ExpiresAt,
             share::Column::Id,
             cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(value, "share")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminShareSortBy::CreatedAt => cursor::after_value(
+        AdminShareSortBy::CreatedAt => after_value(
             share::Column::CreatedAt,
             share::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<Utc>>(value, "share")?,
             id,
             sort_order,
         ),
-        AdminShareSortBy::UpdatedAt => cursor::after_value(
+        AdminShareSortBy::UpdatedAt => after_value(
             share::Column::UpdatedAt,
             share::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<Utc>>(value, "share")?,
@@ -331,10 +335,11 @@ fn apply_admin_share_sort(
             sort_order,
             share::Column::Id,
         ),
-        AdminShareSortBy::ExpiresAt => cursor::order_by_optional_value(
+        AdminShareSortBy::ExpiresAt => order_by_column_with_nulls(
             query,
             share::Column::ExpiresAt,
             sort_order,
+            NullPlacement::Last,
             share::Column::Id,
         ),
         AdminShareSortBy::CreatedAt => order_by_column_with_id(
