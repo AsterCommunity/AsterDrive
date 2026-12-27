@@ -1,10 +1,10 @@
 ---
-description: "AsterDrive 运维 CLI 参考：doctor 部署检查、离线系统设置、远程节点 enroll 和跨数据库迁移四个任务的命令用法。"
+description: "AsterDrive 运维 CLI 参考：doctor 部署检查、离线系统设置、远程节点 enroll、跨数据库迁移和审计恢复核对的命令用法。"
 title: "运维 CLI"
 ---
 
 :::tip[这一篇覆盖什么]
-`aster_drive` 可执行文件除了启动服务，还带一组命令行子命令：`doctor`（部署检查）、`config`（离线系统设置）、`node`（远程节点接入）、`database-migrate`（跨数据库迁移）。
+`aster_drive` 可执行文件除了启动服务，还带一组命令行子命令：`doctor`（部署检查）、`config`（离线系统设置）、`node`（远程节点接入）、`database-migrate`（跨数据库迁移）、`audit reconcile`（审计恢复文件核对）。
 **日常改设置优先走管理后台**——这一篇适合的是"后台进不去"、"想纳入脚本"、"要换数据库后端"这类场景。
 :::
 
@@ -40,6 +40,7 @@ AsterDrive 现在自带一组命令行工具，适合下面这些场景：
 | 离线修改系统设置 | `config set` / `config import` | 停机窗口、批量配置、灾难恢复 |
 | 在 follower 上完成接入 | `node enroll` | 主控后台生成 enroll 命令后 |
 | SQLite / PostgreSQL / MySQL 之间迁移 | `database-migrate` | 换数据库后端或做迁移演练 |
+| 核对并导入未确认的审计恢复文件 | `audit reconcile` | 审计落盘失败后在 `data/audit-recovery/` 留下文件时 |
 
 :::caution[先备份再让 CLI 写数据]
 `doctor --fix`、`config set`、`config import`、`database-migrate` 都可能改变数据库。正式环境先备份，避免在未备份的情况下执行试操作，导致后续需要恢复事故。

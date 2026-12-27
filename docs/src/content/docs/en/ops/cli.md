@@ -1,10 +1,10 @@
 ---
-description: "AsterDrive operations CLI reference: doctor deployment checks, offline system settings, remote node enroll, and cross-database migration command usage."
+description: "AsterDrive operations CLI reference: doctor deployment checks, offline system settings, remote node enroll, cross-database migration, and audit recovery reconcile command usage."
 title: "Operations CLI"
 ---
 
 :::tip[What this page covers]
-Besides starting the service, the `aster_drive` executable includes a set of command-line subcommands: `doctor` for deployment checks, `config` for offline system settings, `node` for follower node enrollment, and `database-migrate` for cross-database migration.
+Besides starting the service, the `aster_drive` executable includes a set of command-line subcommands: `doctor` for deployment checks, `config` for offline system settings, `node` for follower node enrollment, `database-migrate` for cross-database migration, and `audit reconcile` for audit recovery files.
 **Use the admin panel first for day-to-day settings changes**. This page is for cases such as "the admin panel is inaccessible", "I want to script this", or "I need to switch database backends".
 :::
 
@@ -40,6 +40,7 @@ Command results go to stdout; errors, interactive prompts, and migration progres
 | Modify system settings offline | `config set` / `config import` | Maintenance windows, batch configuration, disaster recovery |
 | Complete enrollment on a follower | `node enroll` | After the primary admin panel generates an enrollment command |
 | Migrate between SQLite / PostgreSQL / MySQL | `database-migrate` | Switching database backends or rehearsing migration |
+| Compare and import unconfirmed audit recovery files | `audit reconcile` | After a failed audit drain left a file under `data/audit-recovery/` |
 
 :::caution[Back up before letting the CLI write data]
 `doctor --fix`, `config set`, `config import`, and `database-migrate` may all change the database. Back up production first. Avoid experimental writes without a backup, because that may turn into a restore incident later.

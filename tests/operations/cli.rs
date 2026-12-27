@@ -237,6 +237,8 @@ mod fixtures;
 use fixtures::{
     assert_migrated_fixture, seed_contact_verification_history, seed_migration_fixture,
 };
+#[path = "cli_cases/audit.rs"]
+mod audit;
 #[path = "cli_cases/completions.rs"]
 mod completions;
 #[path = "cli_cases/config.rs"]

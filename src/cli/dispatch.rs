@@ -7,7 +7,7 @@ use std::io;
 
 #[cfg(feature = "operations-cli")]
 use super::{
-    commands::{config, database_migration, doctor, node},
+    commands::{audit, config, database_migration, doctor, node},
     common::error::CliError,
     common::output::ResolvedOutputFormat,
     common::{context::CliContext, terminal},
@@ -114,6 +114,37 @@ pub(super) async fn execute(
                 return Ok(CommandOutcome::Exit(1));
             }
             return Ok(CommandOutcome::Exit(0));
+        }
+        #[cfg(feature = "operations-cli")]
+        Some(RootCommand::Audit {
+            action: audit::args::AuditCommand::Reconcile(args),
+        }) => {
+            let output_format = args.output_format;
+            let context = match CliContext::existing(&config_location, args.database_url.as_deref())
+            {
+                Ok(context) => context,
+                Err(error) => {
+                    eprintln!("{}", audit::render::render_error(output_format, &error));
+                    return Ok(CommandOutcome::Exit(1));
+                }
+            };
+            match audit::execute::execute(&args, &context).await {
+                Ok(report) => {
+                    println!("{}", audit::render::render_success(output_format, &report));
+                    return Ok(CommandOutcome::Exit(0));
+                }
+                Err(CliError::Canceled) => {
+                    eprintln!(
+                        "\n{}",
+                        terminal::CliTerminalPalette::stderr().warn("Canceled.")
+                    );
+                    return Ok(CommandOutcome::Exit(130));
+                }
+                Err(CliError::Failed(error)) => {
+                    eprintln!("{}", audit::render::render_error(output_format, &error));
+                    return Ok(CommandOutcome::Exit(1));
+                }
+            }
         }
         #[cfg(feature = "operations-cli")]
         Some(RootCommand::Config {

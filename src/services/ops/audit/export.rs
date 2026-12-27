@@ -110,6 +110,12 @@ pub struct AuditCsvBatch {
     rows: HashMap<i64, AuditCsvRowInfo>,
 }
 
+impl AuditCsvBatch {
+    fn row(&self, entry_id: i64) -> Option<&AuditCsvRowInfo> {
+        self.rows.get(&entry_id)
+    }
+}
+
 /// Product columns of the audit CSV export: actor and member usernames, entity names with
 /// share tokens dropped, redacted details, and member roles. Forge owns the encoder, the
 /// Forge-owned columns, the snapshot and keyset paging.
@@ -180,7 +186,7 @@ impl AuditCsvProductColumns for AuditCsvColumns {
         batch: &'a Self::Batch,
         entry: &ForgeAuditLogEntry,
     ) -> Option<&'a Self::Row> {
-        batch.rows.get(&entry.id)
+        batch.row(entry.id)
     }
 
     fn cell<'a>(
@@ -189,22 +195,26 @@ impl AuditCsvProductColumns for AuditCsvColumns {
         _entry: &'a ForgeAuditLogEntry,
         row: Option<&'a Self::Row>,
     ) -> CsvCell<'a> {
-        match column {
-            AuditCsvColumn::ActorUsername => {
-                CsvCell::from(row.and_then(|row| row.actor_username.as_deref()))
-            }
-            AuditCsvColumn::EntityName => {
-                CsvCell::from(row.and_then(|row| row.entity_name.as_deref()))
-            }
-            AuditCsvColumn::Detail => CsvCell::from(row.and_then(|row| row.detail.as_deref())),
-            AuditCsvColumn::MemberUserId => CsvCell::from(row.and_then(|row| row.member_user_id)),
-            AuditCsvColumn::MemberUsername => {
-                CsvCell::from(row.and_then(|row| row.member_username.as_deref()))
-            }
-            AuditCsvColumn::Role => CsvCell::from(row.and_then(|row| row.role)),
-            AuditCsvColumn::PreviousRole => CsvCell::from(row.and_then(|row| row.previous_role)),
-            AuditCsvColumn::NextRole => CsvCell::from(row.and_then(|row| row.next_role)),
+        product_cell(column, row)
+    }
+}
+
+/// Renders one product cell from the row [`AuditCsvProductColumns::lookup`] returned for an
+/// entry; a missing row renders like a missing field.
+fn product_cell<'a>(column: AuditCsvColumn, row: Option<&'a AuditCsvRowInfo>) -> CsvCell<'a> {
+    match column {
+        AuditCsvColumn::ActorUsername => {
+            CsvCell::from(row.and_then(|row| row.actor_username.as_deref()))
         }
+        AuditCsvColumn::EntityName => CsvCell::from(row.and_then(|row| row.entity_name.as_deref())),
+        AuditCsvColumn::Detail => CsvCell::from(row.and_then(|row| row.detail.as_deref())),
+        AuditCsvColumn::MemberUserId => CsvCell::from(row.and_then(|row| row.member_user_id)),
+        AuditCsvColumn::MemberUsername => {
+            CsvCell::from(row.and_then(|row| row.member_username.as_deref()))
+        }
+        AuditCsvColumn::Role => CsvCell::from(row.and_then(|row| row.role)),
+        AuditCsvColumn::PreviousRole => CsvCell::from(row.and_then(|row| row.previous_role)),
+        AuditCsvColumn::NextRole => CsvCell::from(row.and_then(|row| row.next_role)),
     }
 }
 
@@ -523,6 +533,100 @@ mod tests {
             Some("admin")
         );
         assert!(!details.to_string().contains("secret-value"));
+    }
+
+    const ALL_PRODUCT_COLUMNS: [AuditCsvColumn; 8] = [
+        AuditCsvColumn::ActorUsername,
+        AuditCsvColumn::EntityName,
+        AuditCsvColumn::Detail,
+        AuditCsvColumn::MemberUserId,
+        AuditCsvColumn::MemberUsername,
+        AuditCsvColumn::Role,
+        AuditCsvColumn::PreviousRole,
+        AuditCsvColumn::NextRole,
+    ];
+
+    #[test]
+    fn product_cells_render_empty_when_the_looked_up_row_is_missing() {
+        for column in ALL_PRODUCT_COLUMNS {
+            assert_eq!(
+                product_cell(column, None),
+                CsvCell::Empty,
+                "{column:?} should render an empty cell without a row"
+            );
+        }
+    }
+
+    #[test]
+    fn product_cells_read_only_the_looked_up_row() {
+        let row = AuditCsvRowInfo {
+            actor_username: Some("alice".to_string()),
+            entity_name: Some("report.txt".to_string()),
+            detail: Some(r#"{"size":12}"#.to_string()),
+            member_user_id: Some(42),
+            member_username: Some("bob".to_string()),
+            role: Some("admin"),
+            previous_role: Some("member"),
+            next_role: Some("admin"),
+        };
+        let render = |column| product_cell(column, Some(&row));
+        assert_eq!(
+            render(AuditCsvColumn::ActorUsername),
+            CsvCell::Text("alice".into())
+        );
+        assert_eq!(
+            render(AuditCsvColumn::EntityName),
+            CsvCell::Text("report.txt".into())
+        );
+        assert_eq!(
+            render(AuditCsvColumn::Detail),
+            CsvCell::Text(r#"{"size":12}"#.into())
+        );
+        assert_eq!(render(AuditCsvColumn::MemberUserId), CsvCell::Integer(42));
+        assert_eq!(
+            render(AuditCsvColumn::MemberUsername),
+            CsvCell::Text("bob".into())
+        );
+        assert_eq!(render(AuditCsvColumn::Role), CsvCell::Text("admin".into()));
+        assert_eq!(
+            render(AuditCsvColumn::PreviousRole),
+            CsvCell::Text("member".into())
+        );
+        assert_eq!(
+            render(AuditCsvColumn::NextRole),
+            CsvCell::Text("admin".into())
+        );
+    }
+
+    #[test]
+    fn batch_lookup_returns_each_entry_row_and_none_for_missing_entries() {
+        let batch = AuditCsvBatch {
+            rows: HashMap::from([
+                (
+                    1,
+                    AuditCsvRowInfo {
+                        actor_username: Some("alice".to_string()),
+                        ..AuditCsvRowInfo::default()
+                    },
+                ),
+                (
+                    2,
+                    AuditCsvRowInfo {
+                        actor_username: Some("bob".to_string()),
+                        ..AuditCsvRowInfo::default()
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            batch.row(1).and_then(|row| row.actor_username.as_deref()),
+            Some("alice")
+        );
+        assert_eq!(
+            batch.row(2).and_then(|row| row.actor_username.as_deref()),
+            Some("bob")
+        );
+        assert!(batch.row(3).is_none());
     }
 
     #[test]
