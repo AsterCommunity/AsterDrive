@@ -2234,6 +2234,18 @@ pub fn configure_test_public_site_url(state: &PrimaryAppState) {
     ));
 }
 
+/// Configures SMTP sender settings so external sign-in flows see mail as available.
+pub fn configure_test_mail_delivery(state: &PrimaryAppState) {
+    state.runtime_config.apply(system_config_model(
+        aster_drive::config::mail::MAIL_SMTP_HOST_KEY,
+        "smtp.example.test",
+    ));
+    state.runtime_config.apply(system_config_model(
+        aster_drive::config::mail::MAIL_FROM_ADDRESS_KEY,
+        "noreply@example.test",
+    ));
+}
+
 /// Clears any public site origin bootstrapped by setup, for tests that exercise the
 /// unconfigured-origin fallback or request-origin behavior.
 pub fn clear_test_public_site_url(state: &PrimaryAppState) {
