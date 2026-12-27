@@ -413,7 +413,7 @@ export default function AdminUsersPage() {
 			});
 			if (isInviteCurrent()) {
 				setCreatedInvitation(invitation);
-				setInviteForm({ email: invitation.email });
+				setInviteForm({ email: invitation.email ?? "" });
 			}
 			toast.success(t("invitation_created"));
 		} catch (e) {

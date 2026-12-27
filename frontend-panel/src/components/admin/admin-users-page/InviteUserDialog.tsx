@@ -113,7 +113,7 @@ function InviteUserDialogContent({
 							<p className="text-xs text-muted-foreground">
 								{createdInvitation.mail_queued
 									? t("invitation_email_sent", {
-											email: createdInvitation.email,
+											email: createdInvitation.email ?? "",
 										})
 									: t("invitation_email_not_sent")}
 							</p>

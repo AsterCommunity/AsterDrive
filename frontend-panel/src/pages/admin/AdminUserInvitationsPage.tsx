@@ -129,7 +129,7 @@ function adminUserInvitationsPageReducer(
 			return {
 				...state,
 				createdInvitation: action.invitation,
-				inviteForm: { email: action.invitation.email },
+				inviteForm: { email: action.invitation.email ?? "" },
 			};
 		case "inviteFieldChanged":
 			return {

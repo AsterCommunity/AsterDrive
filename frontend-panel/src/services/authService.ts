@@ -445,9 +445,8 @@ export const authService = {
 	confirmPasswordReset: (payload: PasswordResetConfirmRequest) =>
 		api.post<ActionMessageResp>("/auth/password/reset/confirm", payload),
 
-	// TODO(#881): invitation acceptance is still path-token based on this branch
-	// while Forge's invitation flow migrates; the page reads the token from the
-	// link fragment and passes it here.
+	// Forge's invitation flow keeps the one-time token in the path; the page
+	// reads it from the mailed link's fragment and passes it here.
 	verifyInvitation: (token: string) =>
 		api.get<PublicUserInvitationInfo>(
 			`/auth/invitations/${encodeURIComponent(token)}`,

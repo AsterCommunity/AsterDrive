@@ -734,8 +734,8 @@ export default function InviteRegisterPage() {
 	useEffect(() => {
 		let canceled = false;
 
-		// TODO(#881): verify/accept still use the path-token endpoints until
-		// Forge's invitation flow replaces them; the link itself is a fragment.
+		// The mailed link carries its secret in the fragment; Forge's invitation
+		// endpoints take the token as a path segment.
 		if (!token) {
 			dispatch({ type: "missingToken" });
 			return () => {

@@ -85,7 +85,7 @@ export function UserInvitationsTableRow({
 				<div className={ADMIN_TABLE_TEXT_CELL_CLASS}>
 					<div className={ADMIN_TABLE_STACKED_CELL_CLASS}>
 						<div className="truncate font-medium text-foreground">
-							{invitation.email}
+							{invitation.email ?? "—"}
 						</div>
 						{invitation.accepted_user_id ? (
 							<div className={ADMIN_TABLE_MUTED_TEXT_CLASS}>
