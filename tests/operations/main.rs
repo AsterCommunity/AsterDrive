@@ -7,6 +7,7 @@ mod common;
 mod admin;
 mod admin_content_access;
 mod audit;
+mod audit_cursor;
 mod audit_writer;
 mod cli;
 mod mail_services;

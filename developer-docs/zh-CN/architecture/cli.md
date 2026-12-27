@@ -19,6 +19,7 @@ CLI 只向进程公开 `run()` 和结果类型；参数、报告、执行器和�
 | --- | --- | --- |
 | `config` | `commands/config/` | `args` 定义参数，`values` 解析并复用产品归一化，`execute` 编排事务和刷新，`model` 表达结果，`render` 只展示报告；`interaction` 与 `transfer` 分别负责终端和备份格式 |
 | `doctor` | `commands/doctor/` | `args`、`report`、`execute`、`render` 分离；`checks/config`、`checks/database`、`checks/integrity` 分组检查，`storage_scan` 适配驱动审计；数据核对和修复仍归 `services::ops::integrity` |
+| `audit reconcile` | `commands/audit/` | 参数、核对执行、报告与渲染分离；通过 Forge 审计存储的 `find_record` 判断恢复记录是否存在，并用 `create_many` 导入缺失记录 |
 | `node enroll` | `commands/node/` | 参数、输入/确认与执行、报告及渲染分离；enrollment 协议和持久化复用 `services::remote::node_enrollment` |
 | `database-migrate` | `commands/database_migration/` | `plan` 选择表、顺序和复制计划，`schema` 读取后端元数据；`apply`、`checkpoint`、`verify` 负责复制、恢复与校验；`model`、`render`、`progress` 分离结果与终端输出 |
 | `completions` | `commands/completions.rs` | 从同一份 Clap 元数据生成补全、补齐 Fish 位置参数枚举，按 shell/XDG 规则安装 |

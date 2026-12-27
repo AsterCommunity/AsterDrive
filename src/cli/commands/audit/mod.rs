@@ -1,5 +1,5 @@
 //! Audit recovery reconciliation command.
 
 pub(in crate::cli) mod args;
-mod execute;
-mod render;
+pub(in crate::cli) mod execute;
+pub(in crate::cli) mod render;

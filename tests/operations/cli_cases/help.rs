@@ -37,6 +37,8 @@ fn test_root_binary_help_lists_config_subcommand() {
     assert!(stdout.contains("Run the server with all, API, or worker responsibilities"));
     assert!(stdout.contains("config"));
     assert!(stdout.contains("View and manage runtime settings"));
+    assert!(stdout.contains("audit"));
+    assert!(stdout.contains("Reconcile audit recovery files with the audit log"));
     assert!(stdout.contains("doctor"));
     assert!(stdout.contains("Check instance health and configuration"));
     assert!(stdout.contains("database-migrate"));
@@ -167,6 +169,7 @@ fn root_help_is_compact_hides_environment_values_and_orders_common_commands_firs
         let commands = [
             "  serve ",
             "  config ",
+            "  audit ",
             "  doctor ",
             "  node ",
             "  database-migrate ",
