@@ -611,6 +611,7 @@ use utoipa::{Modify, OpenApi};
             crate::services::user::invitation::PublicUserInvitationInfo,
             crate::services::user::account::MeResponse,
             crate::services::user::account::MePartialResponse,
+            crate::services::user::account::ReverifyMethod,
             crate::services::events::storage_change::StorageChangeEvent,
             crate::services::events::storage_change::StorageChangeKind,
             crate::services::events::storage_change::StorageChangeWorkspace,

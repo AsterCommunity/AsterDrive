@@ -21,6 +21,8 @@ export function createMeResponse(
 		role: "user",
 		status: "active",
 		must_change_password: false,
+		access_review_required: false,
+		reverify_method: "unavailable",
 		policy_group_id: null,
 		storage_used: 0,
 		storage_quota: 0,

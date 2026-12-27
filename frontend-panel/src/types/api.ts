@@ -79,6 +79,7 @@ export type CreateUserInvitationRequest =
 	components["schemas"]["CreateUserInvitationReq"];
 export type MeResponse = components["schemas"]["MeResponse"];
 export type MePartialResponse = components["schemas"]["MePartialResponse"];
+export type ReverifyMethod = components["schemas"]["ReverifyMethod"];
 export type MeField = "profile" | "preferences" | "quota" | "session";
 export type PasswordResetConfirmRequest =
 	components["schemas"]["PasswordResetConfirmReq"];

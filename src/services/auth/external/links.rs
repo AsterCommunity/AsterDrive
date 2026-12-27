@@ -89,9 +89,9 @@ pub async fn delete_link_for_request(
     audit_info: &AuditRequestInfo,
 ) -> Result<bool> {
     let live = local::current_live(state, req).await?;
-    let proof = SessionProof::new(&live).map_err(|_| {
-        crate::errors::auth_forbidden_with_code(
-            crate::api::api_error_code::ApiErrorCode::AuthPasswordChangeRequired,
+    let proof = SessionProof::new(&live).map_err(|error| {
+        local::session_proof_error(
+            error,
             "a restricted session cannot unlink external accounts",
         )
     })?;

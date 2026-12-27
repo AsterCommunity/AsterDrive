@@ -179,6 +179,8 @@ function cachedUserToOfflineUser(cached: CachedUser | null): MeResponse | null {
 		role: "user",
 		status: "active",
 		must_change_password: false,
+		access_review_required: false,
+		reverify_method: "unavailable",
 		policy_group_id: null,
 		storage_used: 0,
 		storage_quota: 0,
@@ -395,6 +397,9 @@ function mergePartialUser(
 		pending_email: partial.pending_email,
 		role: partial.role,
 		status: partial.status,
+		access_review_required:
+			partial.access_review_required ?? current.access_review_required,
+		reverify_method: partial.reverify_method ?? current.reverify_method,
 		policy_group_id: partial.policy_group_id,
 		created_at: partial.created_at,
 		updated_at: partial.updated_at,

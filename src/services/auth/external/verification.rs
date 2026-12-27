@@ -9,8 +9,9 @@ use aster_forge_auth::external::sign_in::{
 };
 use aster_forge_utils::url::RequestOrigin;
 
+use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::external_auth_provider_repo;
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
@@ -211,9 +212,10 @@ fn mail_step_rejected(rejection: MailStepRejection) -> AsterError {
         MailStepRejection::DomainNotAllowed => AsterError::auth_forbidden(
             "external auth email domain is not allowed for this provider",
         ),
-        MailStepRejection::RegistrationClosed => {
-            AsterError::auth_forbidden("new user registration is disabled")
-        }
+        MailStepRejection::RegistrationClosed => auth_forbidden_with_code(
+            ApiErrorCode::AuthRegistrationDisabled,
+            "new user registration is disabled",
+        ),
         MailStepRejection::MailUnavailable => {
             AsterError::mail_not_configured("mail delivery is not configured")
         }
