@@ -174,7 +174,7 @@ AsterDrive 返回 `index.html` 时会同时做两件事：
 当前基线策略的关键约束：
 
 - `default-src 'self'` —— 默认只允许同源资源
-- `script-src 'self' 'unsafe-inline'` —— 允许内联脚本
+- `script-src 'self'` —— 只允许同源外部脚本，不允许内联脚本
 - `style-src 'self' 'unsafe-inline'` —— 允许内联样式
 - `img-src 'self' data: blob: http: https:` —— 图片可以是同源、data URI、blob 或 HTTP(S) 来源
 - `font-src 'self' data:` —— 字体只允许同源或 data URI
@@ -190,10 +190,19 @@ AsterDrive 返回 `index.html` 时会同时做两件事：
 :::caution[第三方脚本 / 字体 / 字库会被 CSP 拦住]
 如果你的前端用了 Google Fonts、外部 CDN 脚本、Sentry、GA 之类的第三方资源，**会直接被浏览器拦下**。
 
-当前没有提供 CSP 的可配置覆盖机制。想用外部依赖，建议：
+默认策略不允许内联脚本和第三方来源。自定义前端如果确实需要调整策略（例如内联脚本或外部 CDN），可以在 `config.toml` 的 `[frontend]` 段显式覆盖：
+
+```toml
+[frontend]
+# 空字符串 = 使用内置基线策略；非空时替换 index.html 响应头与 %ASTERDRIVE_CSP% 中的策略。
+# 必须是单行、不能包含控制字符；frame-ancestors 只保留在响应头（meta 中会自动移除）。
+csp = ""
+```
+
+覆盖只建议用于 `./frontend-override/` 自定义前端；内置前端应保持严格基线。如果不设置覆盖，想用外部依赖建议：
 
 1. 把依赖打包进你自己的 `dist/`（最推荐）
-2. 或者**先提 issue 讨论**再考虑怎么放行特定源
+2. 或者用 `[frontend] csp` 显式放行特定源
 :::
 
 ## PWA 与特殊路径

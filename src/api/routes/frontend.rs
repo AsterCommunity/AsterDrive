@@ -25,7 +25,7 @@ pub const FRONTEND_CSP_HEADER: &str = concat!(
     "base-uri 'self'; ",
     "object-src 'none'; ",
     "frame-ancestors 'self'; ",
-    "script-src 'self' 'unsafe-inline'; ",
+    "script-src 'self'; ",
     "style-src 'self' 'unsafe-inline'; ",
     "img-src 'self' data: blob: http: https:; ",
     "font-src 'self' data:; ",
@@ -44,7 +44,7 @@ pub const FRONTEND_CSP_META: &str = concat!(
     "default-src 'self'; ",
     "base-uri 'self'; ",
     "object-src 'none'; ",
-    "script-src 'self' 'unsafe-inline'; ",
+    "script-src 'self'; ",
     "style-src 'self' 'unsafe-inline'; ",
     "img-src 'self' data: blob: http: https:; ",
     "font-src 'self' data:; ",
@@ -56,6 +56,23 @@ pub const FRONTEND_CSP_META: &str = concat!(
     "frame-src 'self' http: https:; ",
     "manifest-src 'self'"
 );
+
+/// The meta-tag form of a configured CSP override: `frame-ancestors` is a
+/// header-only directive, so remove it from the `<meta>` copy.
+fn meta_csp_from_header(header: &str) -> String {
+    let directives: Vec<&str> = header
+        .split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .filter(|directive| {
+            directive
+                .split_whitespace()
+                .next()
+                .is_none_or(|name| !name.eq_ignore_ascii_case("frame-ancestors"))
+        })
+        .collect();
+    directives.join("; ")
+}
 
 /// 前端静态资源服务：优先读运行时覆盖目录，再回退到编译期嵌入的前端产物。
 pub struct FrontendService;
@@ -84,6 +101,10 @@ impl FrontendService {
                 include_str!(concat!(env!("ASTER_FRONTEND_DIST_DIR"), "/index.html")).to_string()
             }
         };
+        let (header_csp, meta_csp) = match state.config.frontend.csp_override() {
+            Some(csp) => (csp.to_owned(), meta_csp_from_header(csp)),
+            None => (FRONTEND_CSP_HEADER.to_owned(), FRONTEND_CSP_META.to_owned()),
+        };
 
         let processed = html
             .replace("%ASTERDRIVE_VERSION%", env!("CARGO_PKG_VERSION"))
@@ -111,10 +132,10 @@ impl FrontendService {
                     state.runtime_config(),
                 )),
             )
-            .replace("%ASTERDRIVE_CSP%", &escape_html(FRONTEND_CSP_META));
+            .replace("%ASTERDRIVE_CSP%", &escape_html(&meta_csp));
 
         HttpResponse::Ok()
-            .insert_header(("Content-Security-Policy", FRONTEND_CSP_HEADER))
+            .insert_header(("Content-Security-Policy", header_csp))
             .insert_header(("Cache-Control", INDEX_CACHE_CONTROL))
             .content_type("text/html; charset=utf-8")
             .body(processed)
@@ -412,6 +433,50 @@ mod tests {
         assert!(
             csp.contains("media-src 'self' blob: http: https:;"),
             "frontend CSP should allow presigned audio/video media URLs, got {csp}"
+        );
+        assert!(
+            csp.contains("script-src 'self';")
+                && !csp.contains("script-src 'self' 'unsafe-inline'"),
+            "built-in CSP must not grant unsafe-inline scripts, got {csp}"
+        );
+    }
+
+    #[actix_web::test]
+    async fn configured_frontend_csp_override_replaces_header_and_meta() {
+        let mut state = frontend_test_state().await;
+        state.config = Arc::new(Config {
+            frontend: crate::config::frontend::FrontendConfig {
+                csp:
+                    "default-src 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'"
+                        .to_string(),
+            },
+            ..Config::default()
+        });
+        let app = test::init_service(
+            App::new()
+                .app_data(actix_web::web::Data::new(state))
+                .service(routes()),
+        )
+        .await;
+
+        let resp = test::call_service(&app, test::TestRequest::get().uri("/").to_request()).await;
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .and_then(|value| value.to_str().ok()),
+            Some("default-src 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'")
+        );
+        let body = test::read_body(resp).await;
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("script-src &#39;self&#39; &#39;unsafe-inline&#39;"),
+            "meta CSP should carry the configured script-src"
+        );
+        assert!(
+            !body.contains("frame-ancestors"),
+            "meta CSP must drop the header-only frame-ancestors directive"
         );
     }
 

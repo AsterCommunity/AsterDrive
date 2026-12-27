@@ -59,6 +59,9 @@ pub struct Config {
     /// Per-tier rate limiting thresholds.
     #[serde(default)]
     pub rate_limit: RateLimitConfig,
+    /// Frontend serving overrides for custom frontend replacements.
+    #[serde(default)]
+    pub frontend: crate::config::frontend::FrontendConfig,
 }
 
 impl Config {

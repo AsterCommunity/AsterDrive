@@ -124,4 +124,14 @@ async fn test_frontend_csp_constants_split_header_only_directives() {
         FRONTEND_CSP_META.contains("connect-src 'self' http: https: ws: wss: blob:"),
         "meta CSP should still allow presigned and remote browser connections"
     );
+    assert!(
+        FRONTEND_CSP_HEADER.contains("script-src 'self';")
+            && !FRONTEND_CSP_HEADER.contains("script-src 'self' 'unsafe-inline'"),
+        "header script-src should not grant unsafe-inline"
+    );
+    assert!(
+        FRONTEND_CSP_META.contains("script-src 'self';")
+            && !FRONTEND_CSP_META.contains("script-src 'self' 'unsafe-inline'"),
+        "meta script-src should not grant unsafe-inline"
+    );
 }
