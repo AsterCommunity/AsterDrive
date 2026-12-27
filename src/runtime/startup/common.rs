@@ -1,5 +1,4 @@
 use crate::config;
-use crate::config::auth_runtime::AUTH_COOKIE_SECURE_KEY;
 use crate::config::definitions::{CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS};
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::db;
@@ -322,13 +321,6 @@ async fn initialize_database_state_with(
         .await?;
     }
 
-    let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();
-    crate::db::repository::config_repo::ensure_system_value_if_missing(
-        system_config,
-        AUTH_COOKIE_SECURE_KEY,
-        &bootstrap_cookie_secure,
-    )
-    .await?;
     crate::db::repository::config_repo::ensure_defaults_with_env(
         system_config,
         database,
@@ -449,7 +441,7 @@ mod tests {
             )
             .await
             .unwrap();
-            let mut config = crate::config::Config {
+            let config = crate::config::Config {
                 deployment: crate::config::DeploymentConfig {
                     profile,
                     ..Default::default()
@@ -468,23 +460,10 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-            let auth_cookie_secure = store
-                .find(AUTH_COOKIE_SECURE_KEY)
-                .await
-                .unwrap()
-                .expect("bootstrap cookie setting should exist");
-            assert_eq!(auth_cookie_secure.value, "false");
-
-            config.auth.bootstrap_insecure_cookies = false;
-            initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
-                .await
-                .unwrap();
-            let preserved_auth_cookie_secure = store
-                .find(AUTH_COOKIE_SECURE_KEY)
-                .await
-                .unwrap()
-                .expect("bootstrap cookie setting should be preserved");
-            assert_eq!(preserved_auth_cookie_secure.value, "false");
+            assert!(
+                store.find("auth_cookie_secure").await.unwrap().is_none(),
+                "startup must not seed the removed auth_cookie_secure setting"
+            );
 
             let groups = aster_drive_model::entities::storage_policy_group::Entity::find()
                 .all(&db)
@@ -556,7 +535,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_database_state_honors_explicit_secure_cookie_bootstrap() {
+    async fn initialize_database_state_removes_legacy_auth_cookie_secure_row() {
+        use sea_orm::{ConnectionTrait as _, Statement};
         let db = crate::db::connect_with_metrics(
             &crate::config::DatabaseConfig {
                 url: "sqlite::memory:".into(),
@@ -567,25 +547,50 @@ mod tests {
         )
         .await
         .unwrap();
-        let config = crate::config::Config {
-            auth: {
-                let mut auth = crate::config::AuthConfig::default();
-                auth.bootstrap_insecure_cookies = false;
-                auth
-            },
-            ..Default::default()
-        };
-
+        let config = crate::config::Config::default();
         initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
             .await
             .unwrap();
 
         let store = system_config_store(&db).await;
-        let auth_cookie_secure = store
-            .find(AUTH_COOKIE_SECURE_KEY)
+        let updated_at = store
+            .find(crate::config::auth_runtime::AUTH_ALLOW_USER_REGISTRATION_KEY)
             .await
             .unwrap()
-            .expect("bootstrap cookie setting should exist");
-        assert_eq!(auth_cookie_secure.value, "true");
+            .expect("a seeded config row should exist")
+            .updated_at;
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO aster_forge_system_config (key, value, category, description, updated_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                "auth_cookie_secure".into(),
+                "true".into(),
+                "auth".into(),
+                "legacy secure share cookie setting".into(),
+                updated_at.into(),
+            ],
+        ))
+        .await
+        .expect("legacy auth_cookie_secure row should insert");
+
+        let runtime_config = crate::config::RuntimeConfig::new();
+        runtime_config
+            .reload(&store)
+            .await
+            .expect("runtime config load should tolerate the legacy row");
+        assert!(
+            CONFIG_REGISTRY.get("auth_cookie_secure").is_none(),
+            "the legacy setting must not remain in the registry"
+        );
+
+        initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
+            .await
+            .unwrap();
+        assert!(
+            store.find("auth_cookie_secure").await.unwrap().is_none(),
+            "startup must delete the legacy auth_cookie_secure row"
+        );
+        runtime_config.reload(&store).await.unwrap();
+        assert!(runtime_config.get("auth_cookie_secure").is_none());
     }
 }

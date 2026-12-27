@@ -228,7 +228,6 @@ fn spawn_primary(
             "ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY",
             "4123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
-        .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true")
         .env("RUST_LOG", "aster_drive=info");
     TestProcess::spawn(name, &mut command)
 }

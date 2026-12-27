@@ -1,10 +1,10 @@
 ---
-description: "AsterDrive `config.toml` 的 `[auth]` 静态认证字段：六个签名与加密密钥、Argon2 并发上限、bootstrap_insecure_cookies，以及后台运行时认证设置清单。"
+description: "AsterDrive `config.toml` 的 `[auth]` 静态认证字段：六个签名与加密密钥、Argon2 并发上限，以及后台运行时认证设置清单。"
 title: "登录与会话"
 ---
 
 :::tip[这一页只剩静态字段与设置清单]
-- 本页：`config.toml` 里的 `[auth]` —— **启动时的静态认证配置**（签名密钥、Argon2 并发上限、首次纯 HTTP 引导），以及后台运行时认证设置清单
+- 本页：`config.toml` 里的 `[auth]` —— **启动时的静态认证配置**（签名密钥、Argon2 并发上限），以及后台运行时认证设置清单
 - 第一个管理员和登录页状态机 —— [首次启动与第一个管理员](/start/first-admin/)
 - 注册开关、MFA 策略、Passkey 开关、外部认证接入 —— [注册、登录与 SSO](/admin/auth-sso/)
 - 用户自己绑定 MFA / Passkey / 外部身份 —— [账号与安全](/using/account-security/)
@@ -21,7 +21,6 @@ mfa_secret_key = "<首次生成的一串随机密钥>"
 storage_credential_secret_key = "<首次生成的一串随机密钥>"
 webdav_auth_cache_secret = "<首次生成的一串随机密钥>"
 password_hash_max_concurrency = 2
-bootstrap_insecure_cookies = true
 ```
 
 ### `jwt_secret`
@@ -90,18 +89,17 @@ bootstrap_insecure_cookies = true
 
 服务会继续验证旧版较低参数的密码 hash，并在用户成功登录、WebDAV 凭据成功验证或分享密码成功验证后渐进升级；这个过程不会修改明文密码。
 
-### `bootstrap_insecure_cookies`
+### Cookie 的 `Secure` 属性
 
-- **默认 `true`** —— 新数据库先写入 `auth_cookie_secure = false`；如果管理员从 HTTPS 来源创建，setup 会在自动登录前将其提升为 `true`
-- **显式 `false`** —— 要求数据库第一次初始化时就写入 `auth_cookie_secure = true`
+登录、会话、密码重置和外部登录 Cookie 的 `Secure` 与 `__Host-` 前缀由 Forge 按请求来源（或匹配请求 Host 的公开站点地址）自动决定；公开分享密码验证 Cookie 的 `Secure` 使用同一规则。没有单独的 Cookie 安全开关：HTTPS 请求使用 Secure Cookie，纯 HTTP 请求不带 `Secure`。
 
-`auth_cookie_secure` 现在只控制公开分享密码验证 Cookie 的 `Secure` 属性；登录、会话、密码重置和外部登录 Cookie 的 `Secure` 与 `__Host-` 前缀由 Forge 按请求来源（或已配置的公开站点 URL）自动决定。这个静态项**只影响第一次初始化** `auth_cookie_secure` 时写入的默认值，不是长期覆盖项；数据库里已经有运行时设置后，再改这里不会回写旧值。整体流程见 [首次启动与第一个管理员](/start/first-admin/)。
+反向代理部署时请正确传递公网协议，并把 `公开站点地址` 填成实际使用的外部来源；纯 HTTP 内网部署请保持请求协议为 `http`（或把 `公开站点地址` 配成 `http://...`）。旧的 `auth.bootstrap_insecure_cookies` 与运行时设置 `auth_cookie_secure` 已移除，旧配置文件中的该键会在启动时清理，设置对应环境变量会拒绝启动。整体流程见 [首次启动与第一个管理员](/start/first-admin/)。
 
 ## 常见写法
 
 ### 本地或内网 HTTP 试跑
 
-默认配置已经适合 HTTP 首次登录，无需额外覆盖。`bootstrap_insecure_cookies = true` 只是默认值的显式写法，不是必需配置。
+默认配置已经适合 HTTP 首次登录，无需额外覆盖；Cookie 的 `Secure` 属性按请求来源和公开站点地址自动决定。
 
 ### 正式 HTTPS 部署
 
@@ -113,7 +111,6 @@ direct_link_secret = "replace-with-direct-link-secret"
 mfa_secret_key = "replace-with-another-stable-secret"
 storage_credential_secret_key = "replace-with-storage-credential-secret"
 webdav_auth_cache_secret = "replace-with-webdav-auth-cache-secret"
-bootstrap_insecure_cookies = false
 ```
 
 环境变量覆盖：
@@ -125,14 +122,12 @@ ASTER__AUTH__DIRECT_LINK_SECRET="replace-with-direct-link-secret"
 ASTER__AUTH__MFA_SECRET_KEY="replace-with-another-stable-secret"
 ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY="replace-with-storage-credential-secret"
 ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET="replace-with-webdav-auth-cache-secret"
-ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 ```
 
 ## 日常真正常改的是后台这些
 
 下面这些不在 `config.toml` 里，全在后台维护：
 
-- `auth_cookie_secure` —— 分享密码验证 Cookie 是否仅 HTTPS 发送（登录/会话 Cookie 按请求来源自动标记 Secure）
 - `auth_access_token_ttl_secs` —— 访问令牌有效期
 - `auth_refresh_token_ttl_secs` —— 刷新令牌有效期
 - `auth_register_activation_ttl_secs` —— 注册激活链接有效期

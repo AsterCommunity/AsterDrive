@@ -298,7 +298,7 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 4. 准备 SQLite 搜索加速能力（若当前后端适用）
 5. 保持产品存储初始化与 deployment profile 无关；两种 profile 的启动流程都不会创建存储策略
 6. primary 模式仅在管理员已经配置默认策略时协调默认策略组；多个 Primary 使用数据库锁串行化同一次协调
-7. 初始化 `auth_cookie_secure` 引导值，写入 `system_config` 默认值并清理废弃配置键
+7. 写入 `system_config` 默认值并清理废弃配置键
 8. follower 模式按需执行环境变量 enrollment bootstrap
 9. primary 模式校验当前数据库中的部署拓扑
 10. 创建 reader 数据库句柄
@@ -430,7 +430,6 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 - `trash_retention_days`
 - `team_archive_retention_days`
 - `max_versions_per_file`
-- `auth_cookie_secure`
 - `auth_*_ttl_secs`
 - `auth_email_code_login_*`
 - `public_site_url`

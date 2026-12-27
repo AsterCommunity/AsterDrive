@@ -228,7 +228,7 @@ Prometheus metrics are not initialized directly in `main.rs`. `prepare_common()`
 4. Prepare SQLite search acceleration if the current backend supports it
 5. Keep product storage setup profile-independent; startup does not create a storage policy for either profile
 6. In primary mode, reconcile the default policy group only when an administrator-configured default policy exists; multiple Primaries serialize the reconciliation with a database lock
-7. Initialize the `auth_cookie_secure` bootstrap value, write `system_config` defaults, and remove obsolete configuration keys
+7. Write `system_config` defaults and remove obsolete configuration keys
 8. In follower mode, optionally apply the enrollment bootstrap from environment variables
 9. In primary mode, validate the deployment topology stored in the database
 10. Create the reader database handles
@@ -353,7 +353,6 @@ The single source of truth is `src/config/definitions.rs`. Common keys include:
 - `trash_retention_days`
 - `team_archive_retention_days`
 - `max_versions_per_file`
-- `auth_cookie_secure`
 - `auth_*_ttl_secs`
 - `auth_email_code_login_*`
 - `public_site_url`

@@ -393,7 +393,7 @@ async fn config_import_rejects_invalid_batch_without_partial_writes() {
     );
     std::fs::create_dir_all(dir.path()).unwrap();
     let path = dir.path().join("invalid.json");
-    std::fs::write(&path, r#"{"format":"asterdrive.runtime-config","version":1,"configs":[{"key":"custom.must_not_write","value":"first","source":"custom","visibility":"private","is_sensitive":false},{"key":"auth_cookie_secure","value":"yes","source":"system","visibility":"private","is_sensitive":false}],"omitted_sensitive_keys":[]}"#).unwrap();
+    std::fs::write(&path, r#"{"format":"asterdrive.runtime-config","version":1,"configs":[{"key":"custom.must_not_write","value":"first","source":"custom","visibility":"private","is_sensitive":false},{"key":"auth_allow_user_registration","value":"yes","source":"system","visibility":"private","is_sensitive":false}],"omitted_sensitive_keys":[]}"#).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let output = run_aster_drive(&[
         "config",

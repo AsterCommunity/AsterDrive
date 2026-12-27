@@ -88,7 +88,7 @@ http://127.0.0.1:3000
 
 首次启动会进入初始化设置流程，在其中创建 `admin`。普通注册仅在设置完成后开放，且不会授予管理员角色。
 
-新安装默认允许通过 HTTP 完成首次登录；如果第一个管理员从 HTTPS 来源创建，AsterDrive 会在随后的自动登录前开启 Secure Cookie。正式环境仍应放到 HTTPS 后面，并在系统设置中确认“认证 Cookie 仅 HTTPS 发送”已经开启。
+新安装默认允许通过 HTTP 完成首次登录。Cookie 的 `Secure` 属性按请求来源和公开站点地址自动决定：HTTPS 请求带 Secure，纯 HTTP 请求不带，没有单独的 Cookie 开关。正式环境仍应放到 HTTPS 后面，并把公开站点地址填成真实的 HTTPS 来源。
 
 也可以直接使用仓库里的 Compose 文件：
 

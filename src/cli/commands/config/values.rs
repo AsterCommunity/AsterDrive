@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn storage_conversion_keeps_key_and_hides_value() {
         let entries = vec![ImportItem {
-            key: "auth_cookie_secure".to_string(),
+            key: "auth_allow_user_registration".to_string(),
             value: ConfigValue::StringArray(vec!["secret-value-marker".to_string()]),
             source: ConfigSource::System,
             visibility: ConfigVisibility::Private,
@@ -317,7 +317,7 @@ mod tests {
             .err()
             .expect("invalid storage type should be refused");
         assert!(
-            error.message().contains("auth_cookie_secure"),
+            error.message().contains("auth_allow_user_registration"),
             "{}",
             error.message()
         );

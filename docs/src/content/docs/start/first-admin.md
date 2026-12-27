@@ -35,20 +35,13 @@ title: "首次启动与第一个管理员"
 
 ## 首次登录的 Cookie 策略
 
-新安装默认允许直接通过 HTTP 创建管理员并登录，不需要额外添加环境变量：
+新安装默认允许直接通过 HTTP 创建管理员并登录，不需要额外环境变量或 Cookie 开关。
 
-```toml
-[auth]
-bootstrap_insecure_cookies = true
-```
+登录、会话和密码流程 Cookie 以及公开分享密码验证 Cookie 的 `Secure` 属性由请求来源（HTTPS/HTTP，或匹配请求 Host 的公开站点地址）自动决定：HTTPS 下登录/会话 Cookie 使用 `Secure` 和 `__Host-` 前缀，纯 HTTP 下不带。没有控制这项行为的配置项。
 
-登录、会话和密码流程 Cookie 的 `Secure` 属性由请求来源（HTTPS/HTTP，或已配置的公开站点地址）自动决定，无需为首次登录调整开关。
-
-- **从 HTTP 来源创建管理员** —— 默认 `bootstrap_insecure_cookies = true` 时保持 `auth_cookie_secure = false`；显式设为 `false` 或数据库已有 `true` 时不会降级
-- **从 HTTPS 来源创建管理员** —— 在随后的自动登录前自动把 `auth_cookie_secure` 提升为 `true`
-- **要求首次初始化就写入 `auth_cookie_secure = true`** —— 在数据库首次初始化前显式设 `bootstrap_insecure_cookies = false`
-
-`auth_cookie_secure` 现在只控制公开分享密码验证 Cookie 的 `Secure` 属性；这个静态项**只影响数据库第一次写入** `auth_cookie_secure` 的默认值，数据库里已经有运行时设置后，再改 `config.toml` 不会回写旧值。如果最初通过 HTTP 引导、后来切换到 HTTPS，分享密码验证 Cookie 可在 `管理 -> 系统设置 -> 认证与 Cookie` 开启“分享验证 Cookie 仅 HTTPS 发送”。
+- **从 HTTP 来源创建管理员** —— 自动使用 HTTP 兼容的 Cookie
+- **从 HTTPS 来源创建管理员** —— 自动使用 Secure Cookie
+- **最初通过 HTTP 引导、后来切换到 HTTPS** —— 把 `管理 -> 系统设置 -> 站点配置 -> 公开站点地址` 填成真实的 `https://` 来源，并确保反向代理传递正确的公网协议，之后请求按 HTTPS 判断
 
 ## 相关页面
 

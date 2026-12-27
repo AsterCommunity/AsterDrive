@@ -16,7 +16,7 @@ async fn config_missing_terminal_input_and_invalid_clear_never_write() {
         vec!["set", "branding_title"],
         vec!["set", "mail_smtp_password"],
         vec!["set", "branding_title", "--value-prompt"],
-        vec!["set", "auth_cookie_secure", "--clear"],
+        vec!["set", "auth_allow_user_registration", "--clear"],
         vec!["validate", "branding_title"],
     ] {
         let args: Vec<_> = ["config", "--database-url", &database_url]

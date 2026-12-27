@@ -785,7 +785,6 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `audit_log_recorded_actions`
 - `audit_log_retention_days`
 - `public_site_url`
-- `auth_cookie_secure`
 - `cors_enabled`
 - `cors_allowed_origins`
 - `cors_allow_credentials`

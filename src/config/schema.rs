@@ -271,8 +271,6 @@ pub struct AuthConfig {
     pub webdav_auth_cache_secret: String,
     /// Upper bound on concurrent Argon2 verifications.
     pub password_hash_max_concurrency: usize,
-    /// 首次初始化 system_config 时，是否把 auth_cookie_secure 设为 false；默认允许 HTTP 首启。
-    pub bootstrap_insecure_cookies: bool,
     /// The MFA master key earlier releases used, kept only while legacy MFA envelopes are resealed
     /// by the startup step.
     // TODO(v1.0.0): remove the legacy MFA envelope migration and this key.
@@ -298,8 +296,6 @@ struct AuthConfigFields {
     webdav_auth_cache_secret: String,
     #[serde(default = "AuthConfig::default_password_hash_max_concurrency")]
     password_hash_max_concurrency: usize,
-    #[serde(default = "AuthConfig::default_bootstrap_insecure_cookies")]
-    bootstrap_insecure_cookies: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_mfa_secret_key: Option<String>,
 }
@@ -314,7 +310,6 @@ impl From<AuthConfigFields> for AuthConfig {
             storage_credential_secret_key,
             webdav_auth_cache_secret,
             password_hash_max_concurrency,
-            bootstrap_insecure_cookies,
             legacy_mfa_secret_key,
         } = fields;
         let mfa_sealer = SecretSealer::new(
@@ -333,7 +328,6 @@ impl From<AuthConfigFields> for AuthConfig {
             storage_credential_secret_key,
             webdav_auth_cache_secret,
             password_hash_max_concurrency,
-            bootstrap_insecure_cookies,
             legacy_mfa_secret_key,
             mfa_sealer,
             storage_credential_sealer,
@@ -351,7 +345,6 @@ impl From<AuthConfig> for AuthConfigFields {
             storage_credential_secret_key: auth.storage_credential_secret_key,
             webdav_auth_cache_secret: auth.webdav_auth_cache_secret,
             password_hash_max_concurrency: auth.password_hash_max_concurrency,
-            bootstrap_insecure_cookies: auth.bootstrap_insecure_cookies,
             legacy_mfa_secret_key: auth.legacy_mfa_secret_key,
         }
     }
@@ -367,7 +360,6 @@ impl Default for AuthConfig {
             storage_credential_secret_key: MasterKey::generate(),
             webdav_auth_cache_secret: Self::default_webdav_auth_cache_secret(),
             password_hash_max_concurrency: Self::default_password_hash_max_concurrency(),
-            bootstrap_insecure_cookies: Self::default_bootstrap_insecure_cookies(),
             legacy_mfa_secret_key: None,
         }
         .into()
@@ -454,10 +446,6 @@ impl AuthConfig {
 
     fn default_password_hash_max_concurrency() -> usize {
         aster_forge_auth::credentials::DEFAULT_PASSWORD_HASH_MAX_CONCURRENCY.get::<usize>()
-    }
-
-    fn default_bootstrap_insecure_cookies() -> bool {
-        true
     }
 }
 

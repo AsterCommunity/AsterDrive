@@ -79,7 +79,7 @@ docker run -d \
   ghcr.io/astercommunity/asterdrive:latest
 ```
 
-Fresh installations disable the browser Cookie HTTPS requirement only for first initialization by default, so a plain-HTTP trial needs no extra environment variable. If the administrator is created directly from an HTTPS origin, setup enables Secure cookies before automatic login. If the instance moves from HTTP to HTTPS later, enable the corresponding system setting in the admin panel.
+Fresh installations support plain-HTTP trial login by default without an extra cookie environment variable. Login/session cookies and share password verification cookies derive `Secure` from the request origin (HTTPS/HTTP, or the public site origin matching the request host): HTTPS requests include `Secure`, plain HTTP omits it.
 
 After startup, use `docker ps` to check container status. Normally it becomes `healthy` after a short time.
 
@@ -98,7 +98,7 @@ temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
 
-Restart the container after editing for changes to take effect. `bootstrap_insecure_cookies` is the exception: it only matters before the database is initialized for the first time and sets the initial `auth_cookie_secure` value for share password verification cookies; login and session cookies derive `Secure` from the request origin. For an existing instance, change the share verification cookie security requirement in the admin system settings.
+Restart the container after editing for changes to take effect. Cookie `Secure` attributes follow the request origin and `Public Site URL`; there is no cookie switch for first initialization or the admin console.
 
 ## 3. Compose Example
 
@@ -199,8 +199,8 @@ See [Backup and Restore](/en/ops/backup/) for more complete backup / restore gui
 First deployment checks worth doing:
 
 - Whether `auth.jwt_secret` has been fixed.
-- Whether plain-HTTP first login works with the default `bootstrap_insecure_cookies = true`, without an extra environment variable.
-- Whether HTTPS initialization enabled the cookie security switch automatically; if HTTPS was added later, whether it was enabled manually in the admin panel.
+- Whether plain-HTTP first login works; cookies omit `Secure` from the request origin automatically, without an extra environment variable.
+- If initialized from an HTTPS origin, whether `Public Site URL` and Secure cookies under HTTPS requests work; if HTTPS was added later, whether `Public Site URL` was updated and the proxy passes HTTPS.
 - Whether the home page response headers include the browser page baseline `Content-Security-Policy` returned by AsterDrive, and whether the proxy has removed it or replaced it with an incompatible policy.
 - If the site is publicly accessible, whether `Public Site URL` is set to a real `https://` origin. Add multiple public domains one by one, with the default origin first.
 - If public registration, password recovery, or email rebinding will be enabled, whether a test email has been sent successfully.

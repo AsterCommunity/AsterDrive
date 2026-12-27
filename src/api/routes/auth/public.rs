@@ -10,10 +10,7 @@ use super::{
 use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::{
-    auth_runtime::{self, RuntimeAuthPolicy},
-    cors, site_url,
-};
+use crate::config::{auth_runtime::RuntimeAuthPolicy, cors, site_url};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::auth::local::{
@@ -34,30 +31,6 @@ fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
         .and_then(|origin| cors::normalize_origin(origin, false).ok())
-}
-
-async fn promote_secure_share_cookies_for_https_setup(
-    state: &PrimaryAppState,
-    origin: &str,
-    user_id: i64,
-) {
-    if !origin.starts_with("https://")
-        || RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure
-    {
-        return;
-    }
-
-    match config::set(state, auth_runtime::AUTH_COOKIE_SECURE_KEY, "true", user_id).await {
-        Ok(_) => tracing::info!(
-            origin,
-            "enabled secure share verification cookies for HTTPS setup"
-        ),
-        Err(error) => tracing::warn!(
-            origin,
-            error = %error,
-            "failed to enable secure auth cookies for HTTPS setup"
-        ),
-    }
 }
 
 async fn bootstrap_public_site_url_from_setup(state: &PrimaryAppState, origin: &str, user_id: i64) {
@@ -91,7 +64,6 @@ async fn bootstrap_runtime_config_from_setup(
         return;
     };
 
-    promote_secure_share_cookies_for_https_setup(state, &origin, user_id).await;
     bootstrap_public_site_url_from_setup(state, &origin, user_id).await;
 }
 
@@ -128,7 +100,7 @@ pub async fn check(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Resul
 }
 
 /// One-time initial setup: creates the first admin account. Also bootstraps the
-/// public site URL and secure-cookie config from the request origin.
+/// public site URL from the request origin.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/setup",

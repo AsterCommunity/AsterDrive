@@ -746,12 +746,8 @@ async fn test_legacy_share_password_rehashes_and_preserves_concurrent_updates() 
 }
 
 #[actix_web::test]
-async fn test_share_verify_cookie_scope_and_secure_attribute_follow_runtime_policy() {
+async fn test_share_verify_cookie_scope_and_secure_attribute_follow_request_origin() {
     let state = common::setup().await;
-    state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "true",
-    ));
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let file_id = upload_test_file!(app, token);
@@ -770,44 +766,55 @@ async fn test_share_verify_cookie_scope_and_secure_attribute_follow_runtime_poli
     let body: Value = test::read_body_json(resp).await;
     let share_token = body["data"]["token"].as_str().unwrap().to_string();
 
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/s/{share_token}/verify"))
-        .set_json(serde_json::json!({ "password": "secret123" }))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-
     let expected_path = format!("/api/v1/s/{share_token}");
-    let share_cookie = resp
-        .response()
-        .cookies()
-        .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
-        .expect("share verification cookie should be set");
+    let share_cookie_secure = |resp: &actix_web::dev::ServiceResponse| {
+        let cookie = resp
+            .response()
+            .cookies()
+            .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
+            .expect("share verification cookie should be set");
+        assert_eq!(cookie.path(), Some(expected_path.as_str()));
+        assert_eq!(cookie.http_only(), Some(true));
+        assert_eq!(cookie.same_site(), Some(SameSite::Lax));
+        cookie.secure()
+    };
+    let verify = || {
+        test::TestRequest::post()
+            .uri(&format!("/api/v1/s/{share_token}/verify"))
+            .insert_header(("Host", "localhost:8080"))
+            .set_json(serde_json::json!({ "password": "secret123" }))
+            .to_request()
+    };
 
-    assert_eq!(share_cookie.path(), Some(expected_path.as_str()));
-    assert_eq!(share_cookie.http_only(), Some(true));
-    assert_eq!(share_cookie.same_site(), Some(SameSite::Lax));
-    assert_eq!(share_cookie.secure(), Some(true));
+    let resp = test::call_service(&app, verify()).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(share_cookie_secure(&resp), None);
 
     state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "false",
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["https://pan.example.com"]"#,
     ));
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/s/{share_token}/verify"))
+        .insert_header(("Host", "pan.example.com"))
         .set_json(serde_json::json!({ "password": "secret123" }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let share_cookie = resp
-        .response()
-        .cookies()
-        .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
-        .expect("share verification cookie should be set");
-    assert_eq!(share_cookie.path(), Some(expected_path.as_str()));
-    assert_eq!(share_cookie.http_only(), Some(true));
-    assert_eq!(share_cookie.same_site(), Some(SameSite::Lax));
-    assert_eq!(share_cookie.secure(), None);
+    assert_eq!(share_cookie_secure(&resp), Some(true));
+
+    let req = test::TestRequest::post()
+        .uri(&format!("/api/v1/s/{share_token}/verify"))
+        .insert_header(("Host", "files.example.com"))
+        .set_json(serde_json::json!({ "password": "secret123" }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        share_cookie_secure(&resp),
+        None,
+        "a host outside public_site_url should fall back to the HTTP request scheme"
+    );
 }
 
 #[actix_web::test]

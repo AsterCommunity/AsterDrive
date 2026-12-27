@@ -59,14 +59,7 @@ These two directories usually do not need backup, but the local disk must have a
 
 ### Access Method
 
-For production launch, you **must** serve HTTPS through a reverse proxy. To require Secure cookies from the first database initialization, explicitly set:
-
-```toml
-[auth]
-bootstrap_insecure_cookies = false
-```
-
-The default is `true`, so local or intranet HTTP first bootstrap needs no extra configuration. If the administrator is created directly from an HTTPS origin, setup enables Secure cookies before automatic login. If HTTPS is added after an HTTP bootstrap, enable the setting in the admin system settings.
+For production launch, you **must** serve HTTPS through a reverse proxy. Login/session cookies and share password verification cookies derive `Secure` from the request origin and `Public Site URL`; there is no separate switch: HTTPS requests use Secure cookies and plain-HTTP requests omit `Secure`. Local or intranet HTTP first bootstrap needs no extra configuration; if the administrator is created directly from an HTTPS origin, setup writes that origin to `Public Site URL`. If HTTPS is added after an HTTP bootstrap, update `Public Site URL` and make the proxy pass HTTPS.
 
 If the site will be externally accessible, also confirm:
 

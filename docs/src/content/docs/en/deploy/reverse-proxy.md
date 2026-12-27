@@ -22,8 +22,8 @@ The examples on this page proxy to one Primary. Before distributing one public e
 ## Align These Values Before Launch
 
 - Set `Admin -> System Settings -> Site Configuration -> Public Site URL` to a real `https://` origin. Add multiple public domains one by one, for example `https://drive.example.com`.
-- Login and session cookies derive `Secure` / `__Host-` from the request origin (HTTPS/HTTP) and the public site URL; `auth_cookie_secure` controls only share password verification cookies.
-- If the instance was bootstrapped over HTTP and HTTPS is added later, enable share verification cookie `auth_cookie_secure` in the admin panel as needed; changing static `auth.bootstrap_insecure_cookies` does not rewrite an existing database value.
+- Login/session cookies derive `Secure` / `__Host-`, and share password verification cookies derive `Secure`, from the request origin (HTTPS/HTTP) and the public site URL; there is no separate switch.
+- The proxy must pass the public protocol correctly (the connection protocol, or `X-Forwarded-Proto` from a trusted proxy) and `Public Site URL` must hold the real `https://` origin; setup from an HTTPS origin bootstraps that origin automatically.
 - The home page response headers should include the browser page baseline `Content-Security-Policy` returned by AsterDrive. The proxy must not remove it or overwrite it with an incompatible policy.
 - Do not rewrite the site's own baseline CSP into a site-wide `sandbox`.
 - The proxy must not block WebDAV methods such as `PROPFIND`, `MOVE`, `COPY`, `LOCK`, and `UNLOCK`.

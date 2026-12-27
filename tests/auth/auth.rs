@@ -1567,7 +1567,7 @@ async fn test_setup_still_works_when_public_registration_is_disabled() {
 }
 
 #[actix_web::test]
-async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
+async fn test_https_setup_bootstraps_public_site_url_and_secure_session_cookies() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
 
@@ -1594,19 +1594,15 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
     assert_eq!(stored.value, format!(r#"["{TEST_PUBLIC_SITE_ORIGIN}"]"#));
     assert_eq!(stored.updated_by, Some(1));
 
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.system_config(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
-    .await
-    .unwrap()
-    .expect("auth_cookie_secure should exist");
-    assert_eq!(cookie_config.value, "true");
     assert!(
-        aster_drive::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
-            state.runtime_config()
+        aster_drive::db::repository::config_repo::find_by_key(
+            state.system_config(),
+            "auth_cookie_secure",
         )
-        .cookie_secure
+        .await
+        .unwrap()
+        .is_none(),
+        "setup must not store the removed auth_cookie_secure setting"
     );
 
     let req = test::TestRequest::post()
@@ -1651,19 +1647,15 @@ async fn test_http_setup_keeps_auth_cookies_http_compatible() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.system_config(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
-    .await
-    .unwrap()
-    .expect("auth_cookie_secure should exist");
-    assert_eq!(cookie_config.value, "false");
     assert!(
-        !aster_drive::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
-            state.runtime_config()
+        aster_drive::db::repository::config_repo::find_by_key(
+            state.system_config(),
+            "auth_cookie_secure",
         )
-        .cookie_secure
+        .await
+        .unwrap()
+        .is_none(),
+        "setup must not store the removed auth_cookie_secure setting"
     );
 
     let req = test::TestRequest::post()
@@ -1723,15 +1715,16 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     .unwrap()
     .expect("public_site_url should exist");
     assert_eq!(stored.value, r#"["https://pan-cloudreve.example.com"]"#);
-
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.system_config(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
-    .await
-    .unwrap()
-    .expect("auth_cookie_secure should exist");
-    assert_eq!(cookie_config.value, "true");
+    assert!(
+        aster_drive::db::repository::config_repo::find_by_key(
+            state.system_config(),
+            "auth_cookie_secure",
+        )
+        .await
+        .unwrap()
+        .is_none(),
+        "setup must not store the removed auth_cookie_secure setting"
+    );
 }
 
 #[actix_web::test]

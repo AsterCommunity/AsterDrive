@@ -38,7 +38,7 @@ docker run -d \
   ghcr.io/astercommunity/asterdrive:latest
 ```
 
-这条命令适合本机、内网或临时纯 HTTP 试跑环境。新安装默认允许 HTTP 首次登录；如果你直接从 HTTPS 来源创建管理员，AsterDrive 会在自动登录前开启 Secure Cookie。正式上线时仍要到后台确认 Cookie 安全开关已经开启。
+这条命令适合本机、内网或临时纯 HTTP 试跑环境。新安装默认允许 HTTP 首次登录；Cookie 的 `Secure` 属性由请求来源（或匹配请求 Host 的公开站点地址）自动决定：纯 HTTP 下不带 `Secure`，HTTPS 请求下带 `Secure`。正式上线时仍要配置 HTTPS 反向代理和 `公开站点地址`。
 
 :::tip[为什么必须 chown 给 10001]
 镜像内部由 UID `10001` 的 `aster` 用户负责写入 `/data`。如果直接将一个属主为当前 shell 用户的目录 bind mount 进去，容器启动时将无法写入 `config.toml`、SQLite 文件和临时目录，会因权限错误直接退出。
