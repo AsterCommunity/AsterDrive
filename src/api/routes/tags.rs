@@ -6,7 +6,6 @@ use crate::api::dto::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::api::pagination::SortOrderNameIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
@@ -22,6 +21,7 @@ use crate::services::{
 };
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::EntityType;
+use aster_forge_api::SortOrderNameIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, SortOrderNameIdCursor};
 use aster_forge_api::{LimitQuery, MAX_PAGE_SIZE};

@@ -11,6 +11,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::external_auth_provider::{self, Entity as ExternalAuthProvider};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::{Locked, LockingSelect, Shared};
+use aster_forge_db::sort::after_value;
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_external_auth::provider::ExternalAuthProviderKind;
 
@@ -41,7 +42,7 @@ pub async fn find_cursor(
     let mut query = base;
     if let Some((name, id)) = after {
         let name: String = cursor::decode_cursor_value(&name, "external auth provider")?;
-        query = query.filter(cursor::after_value(
+        query = query.filter(after_value(
             external_auth_provider::Column::DisplayName,
             external_auth_provider::Column::Id,
             name,

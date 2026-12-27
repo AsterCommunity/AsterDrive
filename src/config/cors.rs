@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use aster_forge_config::ConfigCoreError;
 use aster_forge_config::system::{
     ConfigKey, ConfigReadError, ConfigValueLookup, ConfigValueType, SettingValue,
     SyncConfigSnapshot,
 };
+use aster_forge_config::{ConfigCoreError, ConfigValueProblem};
 use aster_forge_middleware::cors::{
     CorsAllowedOrigins, CorsCredentials, CorsGrant, RuntimeCorsPolicy,
 };
@@ -297,9 +297,10 @@ pub fn check_origins_against_credentials(
     key: &str,
     normalized_value: &str,
 ) -> aster_forge_config::Result<()> {
-    let origins = normalized_value
-        .parse::<CorsOrigins>()
-        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
+    let origins = normalized_value.parse::<CorsOrigins>().map_err(|error| {
+        let setting = error.setting();
+        ConfigCoreError::from(ConfigReadError::refused(setting, error))
+    })?;
     let allow_credentials = read_sibling(lookup, &CORS_ALLOW_CREDENTIALS)?.get();
     refuse_wildcard_with_credentials(key, &origins, allow_credentials)
 }
@@ -315,7 +316,7 @@ pub fn check_credentials_against_origins(
 ) -> aster_forge_config::Result<()> {
     let allow_credentials = normalized_value
         .parse::<Switch>()
-        .map_err(|error| ConfigCoreError::rejected_value(key, error))?
+        .map_err(|_| ConfigCoreError::invalid_value_of(key, ConfigValueProblem::NotBoolean))?
         .get();
     let origins = read_sibling(lookup, &CORS_ALLOWED_ORIGINS)?;
     refuse_wildcard_with_credentials(key, &origins, allow_credentials)
@@ -325,8 +326,7 @@ fn read_sibling<T: SettingValue>(
     lookup: &dyn ConfigValueLookup<Product>,
     key: &ConfigKey<T, Product>,
 ) -> aster_forge_config::Result<T> {
-    key.read(lookup)
-        .map_err(|error| ConfigCoreError::rejected_value(key.key(), error))
+    key.read(lookup).map_err(ConfigCoreError::from)
 }
 
 fn refuse_wildcard_with_credentials(
@@ -592,5 +592,71 @@ mod tests {
             parsed.to_string(),
             r#"["https://a.example.com","https://b.example.com"]"#
         );
+    }
+
+    #[test]
+    fn write_checks_keep_keys_and_redact_values() {
+        use super::{check_credentials_against_origins, check_origins_against_credentials};
+        use aster_forge_config::ConfigValueProblem;
+        use aster_forge_config::system::SyncConfigSnapshot;
+
+        let empty = SyncConfigSnapshot::<super::Product>::from_configs(Vec::new());
+        let marker = "secret-origin-marker";
+        let error = check_origins_against_credentials(
+            &empty,
+            CORS_ALLOWED_ORIGINS_KEY,
+            &format!(r#"["not-a-url-{marker}"]"#),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::InvalidTypedValue { key, .. } if key == CORS_ALLOWED_ORIGINS_KEY
+            ),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains(marker));
+        let source = std::error::Error::source(&error).expect("the parse error is the source");
+        assert!(!source.to_string().contains(marker));
+
+        let error = check_credentials_against_origins(
+            &empty,
+            CORS_ALLOW_CREDENTIALS_KEY,
+            "secret-boolean-marker",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::InvalidValue {
+                    key,
+                    problem: ConfigValueProblem::NotBoolean,
+                } if key == CORS_ALLOW_CREDENTIALS_KEY
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("config {CORS_ALLOW_CREDENTIALS_KEY} must be 'true' or 'false'")
+        );
+
+        let invalid_sibling = snapshot(&[(CORS_ALLOW_CREDENTIALS_KEY, "secret-bool-marker")]);
+        let error = check_origins_against_credentials(
+            &invalid_sibling,
+            CORS_ALLOWED_ORIGINS_KEY,
+            r#"["https://app.example.com"]"#,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                ConfigCoreError::InvalidTypedValue { key, .. }
+                    if key == CORS_ALLOW_CREDENTIALS_KEY
+            ),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains("secret-bool-marker"));
+        let source = std::error::Error::source(&error).expect("the parse error is the source");
+        assert!(!source.to_string().contains("secret-bool-marker"));
     }
 }

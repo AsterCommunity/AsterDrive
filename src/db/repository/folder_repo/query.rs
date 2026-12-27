@@ -10,10 +10,10 @@ use sea_orm::{
 use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfd};
 
 use crate::api::pagination::SortBy;
-use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::folder::{self, Entity as Folder};
 use aster_forge_api::SortOrder;
+use aster_forge_db::sort::after_value;
 use chrono::{DateTime, Utc};
 
 use super::common::{FolderScope, active_scope_condition, apply_parent_condition, scope_condition};
@@ -340,7 +340,7 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
             let mut q = base;
             if let Some((value, id)) = after {
                 let value = parse_folder_cursor_time(&value)?;
-                q = q.filter(cursor::after_value(
+                q = q.filter(after_value(
                     folder::Column::CreatedAt,
                     folder::Column::Id,
                     value,
@@ -354,7 +354,7 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
             let mut q = base;
             if let Some((value, id)) = after {
                 let value = parse_folder_cursor_time(&value)?;
-                q = q.filter(cursor::after_value(
+                q = q.filter(after_value(
                     folder::Column::UpdatedAt,
                     folder::Column::Id,
                     value,
@@ -367,7 +367,7 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
         SortBy::Name | SortBy::Size | SortBy::Type => {
             let mut q = base;
             if let Some((value, id)) = after {
-                q = q.filter(cursor::after_value(
+                q = q.filter(after_value(
                     folder::Column::Name,
                     folder::Column::Id,
                     value,

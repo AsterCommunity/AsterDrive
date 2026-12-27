@@ -5,7 +5,10 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::managed_follower::{self, Entity as ManagedFollower};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -101,30 +104,30 @@ fn remote_node_cursor_condition(
     Ok(match sort_by {
         AdminRemoteNodeSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "remote node")?;
-            cursor::after_id(managed_follower::Column::Id, id, sort_order)
+            after_id(managed_follower::Column::Id, id, sort_order)
         }
-        AdminRemoteNodeSortBy::Name => cursor::after_value(
+        AdminRemoteNodeSortBy::Name => after_value(
             managed_follower::Column::Name,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<String>(value, "remote node")?,
             id,
             sort_order,
         ),
-        AdminRemoteNodeSortBy::BaseUrl => cursor::after_value(
+        AdminRemoteNodeSortBy::BaseUrl => after_value(
             managed_follower::Column::BaseUrl,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<String>(value, "remote node")?,
             id,
             sort_order,
         ),
-        AdminRemoteNodeSortBy::IsEnabled => cursor::after_value(
+        AdminRemoteNodeSortBy::IsEnabled => after_value(
             managed_follower::Column::IsEnabled,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<bool>(value, "remote node")?,
             id,
             sort_order,
         ),
-        AdminRemoteNodeSortBy::LastProbeAt => cursor::after_optional_value(
+        AdminRemoteNodeSortBy::LastProbeAt => after_optional_value(
             managed_follower::Column::LastProbeAt,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(
@@ -133,15 +136,16 @@ fn remote_node_cursor_condition(
             )?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminRemoteNodeSortBy::CreatedAt => cursor::after_value(
+        AdminRemoteNodeSortBy::CreatedAt => after_value(
             managed_follower::Column::CreatedAt,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "remote node")?,
             id,
             sort_order,
         ),
-        AdminRemoteNodeSortBy::UpdatedAt => cursor::after_value(
+        AdminRemoteNodeSortBy::UpdatedAt => after_value(
             managed_follower::Column::UpdatedAt,
             managed_follower::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "remote node")?,
@@ -178,10 +182,11 @@ fn apply_admin_remote_node_sort(
             sort_order,
             managed_follower::Column::Id,
         ),
-        AdminRemoteNodeSortBy::LastProbeAt => cursor::order_by_optional_value(
+        AdminRemoteNodeSortBy::LastProbeAt => order_by_column_with_nulls(
             query,
             managed_follower::Column::LastProbeAt,
             sort_order,
+            NullPlacement::Last,
             managed_follower::Column::Id,
         ),
         AdminRemoteNodeSortBy::CreatedAt => order_by_column_with_id(

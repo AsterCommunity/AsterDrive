@@ -3,7 +3,6 @@
 use crate::api::dto::admin::{AdminCreateTeamReq, AdminPatchTeamReq, AdminTeamListQuery};
 use crate::api::dto::teams::{AddTeamMemberReq, ListTeamMembersQuery, PatchTeamMemberReq};
 use crate::api::dto::validate_request;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -11,6 +10,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -20,7 +20,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     path = "/api/v1/admin/teams",
     tag = "admin",
     operation_id = "admin_list_teams",
-    params(LimitQuery, StringIdCursorQuery, AdminTeamListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminTeamListQuery),
     responses(
         (status = 200, description = "List active teams", body = inline(ApiResponse<CursorPage<crate::services::workspace::team::AdminTeamInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -31,7 +31,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 pub async fn list_teams(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminTeamListQuery>,
 ) -> Result<HttpResponse> {
     let teams = team::list_admin_teams(
@@ -213,7 +213,7 @@ pub async fn restore_team(
     params(
         ("id" = i64, Path, description = "Team ID"),
         LimitQuery,
-        StringIdCursorQuery,
+        SortValueIdCursorQuery,
         audit::AuditLogFilterQuery
     ),
     responses(
@@ -228,7 +228,7 @@ pub async fn list_team_audit_logs(
     state: web::Data<PrimaryAppState>,
     path: web::Path<i64>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
 ) -> Result<HttpResponse> {
     let page = team::list_admin_team_audit_entries(
@@ -285,7 +285,7 @@ pub async fn export_team_audit_logs(
     params(
         ("id" = i64, Path, description = "Team ID"),
         LimitQuery,
-        StringIdCursorQuery,
+        SortValueIdCursorQuery,
         ListTeamMembersQuery
     ),
     responses(
@@ -300,7 +300,7 @@ pub async fn list_team_members(
     state: web::Data<PrimaryAppState>,
     path: web::Path<i64>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<ListTeamMembersQuery>,
 ) -> Result<HttpResponse> {
     let members = team::list_admin_members(

@@ -14,7 +14,10 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::resource_lock::{self, Entity as ResourceLock};
 use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockRootKind};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 
 /// Inserts a new resource lock row.
 pub async fn create<C: ConnectionTrait>(
@@ -85,51 +88,54 @@ fn lock_cursor_condition(
     Ok(match sort_by {
         AdminLockSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "lock")?;
-            cursor::after_id(resource_lock::Column::Id, id, sort_order)
+            after_id(resource_lock::Column::Id, id, sort_order)
         }
-        AdminLockSortBy::LockrootPath => cursor::after_optional_value(
+        AdminLockSortBy::LockrootPath => after_optional_value(
             resource_lock::Column::LockrootPath,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<Option<String>>(value, "lock")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminLockSortBy::RootKind => cursor::after_value(
+        AdminLockSortBy::RootKind => after_value(
             resource_lock::Column::RootKind,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<LockRootKind>(value, "lock")?,
             id,
             sort_order,
         ),
-        AdminLockSortBy::HolderUserId => cursor::after_optional_value(
+        AdminLockSortBy::HolderUserId => after_optional_value(
             resource_lock::Column::HolderUserId,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<Option<i64>>(value, "lock")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminLockSortBy::TimeoutAt => cursor::after_optional_value(
+        AdminLockSortBy::TimeoutAt => after_optional_value(
             resource_lock::Column::TimeoutAt,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "lock")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminLockSortBy::Mode => cursor::after_value(
+        AdminLockSortBy::Mode => after_value(
             resource_lock::Column::Mode,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<LockMode>(value, "lock")?,
             id,
             sort_order,
         ),
-        AdminLockSortBy::Depth => cursor::after_value(
+        AdminLockSortBy::Depth => after_value(
             resource_lock::Column::Depth,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<LockDepth>(value, "lock")?,
             id,
             sort_order,
         ),
-        AdminLockSortBy::CreatedAt => cursor::after_value(
+        AdminLockSortBy::CreatedAt => after_value(
             resource_lock::Column::CreatedAt,
             resource_lock::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "lock")?,
@@ -146,10 +152,11 @@ fn apply_admin_lock_sort(
 ) -> Select<ResourceLock> {
     match sort_by {
         AdminLockSortBy::Id => order_by_column(query, resource_lock::Column::Id, sort_order),
-        AdminLockSortBy::LockrootPath => cursor::order_by_optional_value(
+        AdminLockSortBy::LockrootPath => order_by_column_with_nulls(
             query,
             resource_lock::Column::LockrootPath,
             sort_order,
+            NullPlacement::Last,
             resource_lock::Column::Id,
         ),
         AdminLockSortBy::RootKind => order_by_column_with_id(
@@ -158,16 +165,18 @@ fn apply_admin_lock_sort(
             sort_order,
             resource_lock::Column::Id,
         ),
-        AdminLockSortBy::HolderUserId => cursor::order_by_optional_value(
+        AdminLockSortBy::HolderUserId => order_by_column_with_nulls(
             query,
             resource_lock::Column::HolderUserId,
             sort_order,
+            NullPlacement::Last,
             resource_lock::Column::Id,
         ),
-        AdminLockSortBy::TimeoutAt => cursor::order_by_optional_value(
+        AdminLockSortBy::TimeoutAt => order_by_column_with_nulls(
             query,
             resource_lock::Column::TimeoutAt,
             sort_order,
+            NullPlacement::Last,
             resource_lock::Column::Id,
         ),
         AdminLockSortBy::Mode => order_by_column_with_id(
