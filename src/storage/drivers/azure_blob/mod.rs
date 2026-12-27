@@ -503,7 +503,6 @@ mod tests {
         StorageDriver,
     };
     use base64::Engine as _;
-    use hmac::{Hmac, KeyInit, Mac};
 
     fn sample_config() -> AzureBlobDriverConfig {
         AzureBlobDriverConfig {
@@ -928,10 +927,9 @@ mod tests {
             "r\n{}\n{}\n/blob/account-name/photos/base path/files/opaque-id\n\n\nhttps\n2023-11-03\nb\n\n\n{cache_control}\n{disposition}\n\n\n{content_type}",
             query["st"], query["se"],
         );
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(b"secret").expect("fixture key");
-        mac.update(string_to_sign.as_bytes());
-        let signature =
-            base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+        let mac = aster_forge_crypto::HmacSha256Key::new(b"secret").expect("fixture key");
+        let signature = base64::engine::general_purpose::STANDARD
+            .encode(&mac.mac(&[string_to_sign.as_bytes()])[..]);
         assert_eq!(query.get("sig"), Some(&signature));
     }
 

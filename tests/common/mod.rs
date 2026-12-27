@@ -473,6 +473,8 @@ pub async fn rerun_migration(db: &sea_orm::DatabaseConnection, migration: &str) 
 pub const RUSTFS_ACCESS_KEY: &str = "rustfsadmin";
 /// Secret paired with [`RUSTFS_ACCESS_KEY`].
 pub const RUSTFS_SECRET_KEY: &str = "rustfsadmin123";
+/// The MFA master key the integration-test runtime and its migration context share.
+pub const TEST_MFA_SECRET_KEY: &str = "test-mfa-secret-key-for-integration-tests";
 
 /// A rustfs S3 server in its own container, with one bucket created.
 pub struct RustfsBucket {
@@ -1780,9 +1782,15 @@ async fn setup_with_database_url_and_pool_size(
     if used_mysql_schema_template {
         clone_mysql_schema_from_template(writer.writer()).await;
     } else {
+        let master_key = aster_forge_crypto::MasterKey::new(TEST_MFA_SECRET_KEY)
+            .expect("test MFA master key should be valid");
         aster_drive_migration::Migrator::run(
             writer.writer(),
-            aster_drive_migration::system_clock(),
+            aster_drive_migration::MigrationContext::new(
+                master_key,
+                None,
+                aster_drive_migration::system_clock(),
+            ),
         )
         .await
         .unwrap();
@@ -1824,11 +1832,15 @@ async fn setup_with_database_url_and_pool_size(
             auth.bootstrap_insecure_cookies = true;
             auth.set_envelope_key(
                 aster_drive::config::MasterKeySetting::Master,
-                "test-mfa-secret-key-for-integration-tests",
+                aster_forge_crypto::MasterKey::new(TEST_MFA_SECRET_KEY)
+                    .expect("test MFA master key should be valid"),
             );
             auth.set_envelope_key(
                 aster_drive::config::MasterKeySetting::StorageCredential,
-                "test-storage-credential-secret-key-for-integration-tests",
+                aster_forge_crypto::MasterKey::new(
+                    "test-storage-credential-secret-key-for-integration-tests".to_owned(),
+                )
+                .expect("test storage credential master key"),
             );
             auth
         },

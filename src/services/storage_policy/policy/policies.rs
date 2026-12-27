@@ -362,7 +362,7 @@ pub async fn create(
                 state
                     .config()
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 result.id,
                 &connector_config,
                 credential,
@@ -691,7 +691,7 @@ pub async fn update(
                         state
                             .config()
                             .auth
-                            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                         &saved,
                         &descriptor.connector_id,
                         descriptor.credential_schema_version.unwrap_or(1),
@@ -742,7 +742,7 @@ pub async fn update(
                         state
                             .config()
                             .auth
-                            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                         &result,
                     )
                     .await?;
@@ -754,7 +754,7 @@ pub async fn update(
                     state
                         .config()
                         .auth
-                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                        .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                     result.id,
                     &connector_config,
                     credential,
@@ -904,7 +904,9 @@ mod tests {
         let mut config = Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            "storage-token-test-master-key-32bytes".to_string(),
+            crate::storage::connectors::test_support::master_key(
+                "storage-token-test-master-key-32bytes",
+            ),
         );
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,

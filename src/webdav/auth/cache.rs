@@ -15,12 +15,18 @@ pub(super) fn username_cache_component(username: &str) -> String {
     hash::sha256_hex(username.as_bytes())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the HMAC key is a SHA-512 digest, always 64 bytes and therefore non-empty"
+)]
 fn credential_cache_component(
     cache_secret: &str,
     username: &str,
     password: &str,
 ) -> hash::Result<String> {
     let cache_key = Sha512::digest(cache_secret.as_bytes());
+    let key = hash::HmacSha256Key::new(cache_key.as_slice())
+        .expect("SHA-512 digest is always a non-empty HMAC key");
     let username_digest = Sha256::digest(username.as_bytes());
     let password_digest = Sha256::digest(password.as_bytes());
     let mut credential_material = Vec::with_capacity(
@@ -30,12 +36,7 @@ fn credential_cache_component(
     credential_material.extend_from_slice(&username_digest);
     credential_material.extend_from_slice(&password_digest);
 
-    let tag = hash::hmac_sign(
-        hash::HmacAlgorithm::Sha256,
-        &cache_key,
-        &credential_material,
-    )?;
-    Ok(hash::bytes_to_hex(tag.as_bytes()))
+    Ok(key.mac_hex(&[credential_material.as_slice()]))
 }
 
 /// Group holding every cached credential verification of one username; invalidating it

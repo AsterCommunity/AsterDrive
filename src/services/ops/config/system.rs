@@ -583,9 +583,12 @@ mod tests {
         let db = sea_orm::Database::connect("sqlite::memory:")
             .await
             .expect("config service test db should connect");
-        let ready = aster_drive_migration::Migrator::run(&db, system_clock())
-            .await
-            .expect("config service test migrations should run");
+        let ready = aster_drive_migration::Migrator::run(
+            &db,
+            aster_drive_migration::MigrationContext::without_mfa_key(system_clock()),
+        )
+        .await
+        .expect("config service test migrations should run");
         let store = SystemConfigStore::connect(
             &ready,
             SystemConfigStoreConfig::new(

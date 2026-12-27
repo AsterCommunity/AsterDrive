@@ -169,7 +169,9 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     let mut config = crate::config::Config::default();
     config.auth.set_envelope_key(
         crate::config::MasterKeySetting::StorageCredential,
-        "qiniu-cors-tests-encryption-master-key-32".to_string(),
+        crate::storage::connectors::test_support::master_key(
+            "qiniu-cors-tests-encryption-master-key-32",
+        ),
     );
     let registry = crate::storage::DriverRegistry::noop().unwrap();
     let runtime = runtime(r#"["https://drive.test"]"#);
@@ -187,7 +189,7 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
         &db,
         config
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         policy.id,
         &aster_drive_storage::ConnectorId::new(QiniuConnector::ID),
         1,

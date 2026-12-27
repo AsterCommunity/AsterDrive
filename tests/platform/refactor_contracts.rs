@@ -98,11 +98,14 @@ async fn test_share_cookie_signatures_are_token_specific_and_deterministic() {
     );
 
     let sig1 =
-        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret);
+        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret)
+            .expect("test share cookie should sign");
     let sig2 =
-        aster_drive::services::share::sign_share_cookie("token-beta", &binding, None, secret);
+        aster_drive::services::share::sign_share_cookie("token-beta", &binding, None, secret)
+            .expect("test share cookie should sign");
     let sig1_replay =
-        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret);
+        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret)
+            .expect("test share cookie should sign");
 
     assert_ne!(
         sig1, sig2,
@@ -137,7 +140,8 @@ async fn test_share_cookie_signature_format_is_sha256_hex() {
         Some("AsterDrive Test/1.0"),
         Some("203.0.113.42"),
     );
-    let sig = aster_drive::services::share::sign_share_cookie("any-token", &binding, None, secret);
+    let sig = aster_drive::services::share::sign_share_cookie("any-token", &binding, None, secret)
+        .expect("test share cookie should sign");
 
     let (issued_at, digest) = sig.split_once('.').expect("value must be ts.hex");
     assert!(
@@ -168,7 +172,8 @@ async fn test_share_cookie_forged_signature_rejected() {
         Some("203.0.113.42"),
     );
     let sig_wrong =
-        aster_drive::services::share::sign_share_cookie("wrong-token", &binding, None, secret);
+        aster_drive::services::share::sign_share_cookie("wrong-token", &binding, None, secret)
+            .expect("test share cookie should sign");
 
     let valid = aster_drive::services::share::verify_share_cookie(
         "correct-token",

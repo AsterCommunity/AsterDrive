@@ -204,7 +204,7 @@ async fn persist_credential<S: FollowerRuntimeState>(
                     state
                         .config()
                         .auth
-                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                        .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                     target_id,
                     connection.connector_config.connector_id.as_str(),
                     schema_version,

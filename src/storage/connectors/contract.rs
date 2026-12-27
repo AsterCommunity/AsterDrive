@@ -21,7 +21,6 @@ use aster_drive_storage::connector_descriptor::{
 use aster_drive_storage::{ConnectorId, MultipartStorageDriver, StorageDriver, StorageErrorKind};
 
 use super::common;
-use crate::services::storage_policy::credential::OauthCredentialPersistence;
 use super::models::{
     ExecuteDraftStorageConnectorActionInput, ExecuteSavedStorageConnectorActionInput,
     LocalFilesystemPolicyProjection, RemotePolicyBindingProjection, StorageConnectorActionResult,
@@ -32,6 +31,7 @@ use super::models::{
     StoragePolicyCleanupSnapshots, TestDraftStorageConnectorConnectionInput,
 };
 use super::upload::StorageConnectorUploadTransport;
+use crate::services::storage_policy::credential::OauthCredentialPersistence;
 
 /// Dependencies available while executing connector configuration workflows.
 ///
@@ -202,7 +202,7 @@ pub(crate) trait StorageConnector: Send + Sync {
     async fn reconcile_saved_credential(
         &self,
         _db: &DatabaseTransaction,
-        _encryption_key: &str,
+        _sealer: &aster_forge_crypto::SecretSealer,
         _policy: &storage_policy::Model,
     ) -> Result<bool> {
         Ok(false)
@@ -315,7 +315,7 @@ pub(crate) trait StorageConnector: Send + Sync {
             context
                 .config()
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             &saved,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,
@@ -326,7 +326,7 @@ pub(crate) trait StorageConnector: Send + Sync {
     async fn persist_credential(
         &self,
         db: &DatabaseTransaction,
-        encryption_key: &str,
+        sealer: &aster_forge_crypto::SecretSealer,
         policy_id: i64,
         connector_config: &ConnectorConfigEnvelope,
         credential: StorageConnectorCredentialInput,
@@ -336,7 +336,7 @@ pub(crate) trait StorageConnector: Send + Sync {
             StorageConnectorCredentialInput::Static(values) => {
                 super::persist_static_credential(
                     db,
-                    encryption_key,
+                    sealer,
                     policy_id,
                     connector_config,
                     super::credential_schema_version(&self.descriptor())?,
@@ -426,7 +426,7 @@ pub(crate) trait StorageConnector: Send + Sync {
         let values = super::decode_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,

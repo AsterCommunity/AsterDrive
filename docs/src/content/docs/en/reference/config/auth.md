@@ -92,10 +92,10 @@ The service continues to verify password hashes created with the previous lower 
 
 ### `bootstrap_insecure_cookies`
 
-- **Default `true`** - a new database first stores `auth_cookie_secure = false` so HTTP first login works; setup promotes it to `true` before automatic login when the administrator is created from an HTTPS origin
+- **Default `true`** - a new database first stores `auth_cookie_secure = false`; when the administrator is created from an HTTPS origin, setup promotes it to `true` before automatic login
 - **Explicit `false`** - require the first database initialization to store `auth_cookie_secure = true`
 
-It **only affects the default value written when `auth_cookie_secure` is initialized for the first time**; it is not a persistent override. If the runtime setting already exists, changing this value does not rewrite it. Setup only promotes `false` to `true` for HTTPS first initialization and never downgrades an explicit secure policy because of an HTTP request. See [First Start and the First Admin](/en/start/first-admin/) for the full flow.
+`auth_cookie_secure` now controls only the `Secure` attribute of public-share password verification cookies; login, session, password-reset, and external sign-in cookies derive `Secure` and the `__Host-` prefix from the request origin (or configured public site URL) through Forge. This setting **only affects the default value written when `auth_cookie_secure` is initialized for the first time**; it is not a persistent override. If the runtime setting already exists, changing this value does not rewrite it. See [First Start and the First Admin](/en/start/first-admin/) for the full flow.
 
 ## Common Examples
 
@@ -132,7 +132,7 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 
 The following settings are not in `config.toml`; they are all maintained in the admin console:
 
-- `auth_cookie_secure` - Whether cookies are sent only over HTTPS
+- `auth_cookie_secure` - Whether share password verification cookies are sent only over HTTPS (session cookies follow the request origin)
 - `auth_access_token_ttl_secs` - Access token TTL
 - `auth_refresh_token_ttl_secs` - Refresh token TTL
 - `auth_register_activation_ttl_secs` - Registration activation link TTL

@@ -1,5 +1,4 @@
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use aster_forge_crypto::HmacSha256Key;
 
 use crate::errors::{AsterError, Result};
 
@@ -42,18 +41,15 @@ pub fn sign_internal_request(
     content_length: Option<u64>,
     body_sha256: &str,
 ) -> String {
-    let digest = internal_request_mac(
-        secret_key,
+    let canonical = internal_request_canonical(
         method,
         path_and_query,
         timestamp,
         nonce,
         content_length,
         body_sha256,
-    )
-    .finalize()
-    .into_bytes();
-    hex::encode(digest)
+    );
+    hmac_key(secret_key).mac_hex(&[canonical.as_bytes()])
 }
 
 /// 空请求体的规范 SHA-256 摘要（sha256("")），无 body 的签名请求必须携带
@@ -65,26 +61,26 @@ pub fn empty_body_sha256() -> &'static str {
 /// 计算请求 body 的规范 SHA-256 摘要（hex）。签名输入格式的一部分，
 /// 集成测试需要用它构造带 body 的合法签名。
 pub fn body_sha256_hex(body: &[u8]) -> String {
-    use sha2::Digest;
-    let mut hasher = Sha256::new();
-    hasher.update(body);
-    hex::encode(hasher.finalize())
+    aster_forge_crypto::sha256_hex(body)
 }
 
 #[expect(
     clippy::expect_used,
-    reason = "HMAC-SHA256 accepts keys of every length, so construction with secret bytes is infallible"
+    reason = "remote node secret keys are validated non-empty before transport or binding construction"
 )]
-pub(crate) fn internal_request_mac(
-    secret_key: &str,
+fn hmac_key(secret_key: &str) -> HmacSha256Key {
+    HmacSha256Key::new(secret_key.as_bytes()).expect("remote node secret keys are non-empty")
+}
+
+fn internal_request_canonical(
     method: &str,
     path_and_query: &str,
     timestamp: i64,
     nonce: &str,
     content_length: Option<u64>,
     body_sha256: &str,
-) -> Hmac<Sha256> {
-    let canonical = format!(
+) -> String {
+    format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
         method,
         path_and_query,
@@ -94,11 +90,7 @@ pub(crate) fn internal_request_mac(
             .map(|value| value.to_string())
             .unwrap_or_default(),
         body_sha256
-    );
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret_key.as_bytes())
-        .expect("HMAC accepts any key length");
-    mac.update(canonical.as_bytes());
-    mac
+    )
 }
 
 /// 验证内部协议签名，覆盖请求 body。
@@ -112,9 +104,8 @@ pub(crate) fn internal_request_mac(
 /// 不接受旧版 5 行 canonical：primary 与 follower 必须同时升级，混合版本
 /// 部署的内部请求一律 401，不做滚动窗口。
 #[expect(
-    clippy::expect_used,
     clippy::too_many_arguments,
-    reason = "HMAC-SHA256 accepts keys of every length, so construction with secret bytes is infallible; the eight-parameter form mirrors the six-line canonical plus verifier inputs"
+    reason = "the eight-parameter form mirrors the six-line canonical plus verifier inputs"
 )]
 pub(crate) fn verify_internal_request_signature(
     secret_key: &str,
@@ -131,32 +122,30 @@ pub(crate) fn verify_internal_request_signature(
         return false;
     }
 
-    let content_length = content_length
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    let new_canonical = |body_sha256: &str| {
-        format!("{method}\n{path_and_query}\n{timestamp}\n{nonce}\n{content_length}\n{body_sha256}")
+    let key = hmac_key(secret_key);
+    let canonical = |body_sha256: &str| {
+        internal_request_canonical(
+            method,
+            path_and_query,
+            timestamp,
+            nonce,
+            content_length,
+            body_sha256,
+        )
     };
-    let mut canonicals: Vec<String> = Vec::with_capacity(2);
     match body_sha256 {
         // 已知 digest：只接受精确覆盖该 digest 的签名，不回退占位
-        Some(digest) => canonicals.push(new_canonical(digest)),
+        Some(digest) => key
+            .verify(&[canonical(digest).as_bytes()], &decoded)
+            .is_ok(),
         // digest 未知：流式占位与空 body digest 两种形态
         None => {
-            canonicals.push(new_canonical(""));
-            canonicals.push(new_canonical(empty_body_sha256()));
+            key.verify(&[canonical("").as_bytes()], &decoded).is_ok()
+                || key
+                    .verify(&[canonical(empty_body_sha256()).as_bytes()], &decoded)
+                    .is_ok()
         }
     }
-
-    for canonical in canonicals {
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret_key.as_bytes())
-            .expect("HMAC accepts any key length");
-        mac.update(canonical.as_bytes());
-        if mac.verify_slice(&decoded).is_ok() {
-            return true;
-        }
-    }
-    false
 }
 
 /// 对象上传响应的 body digest 签名：follower 收完流式 body 后把它算出的
@@ -169,8 +158,8 @@ pub fn sign_internal_response_signature(
     nonce: &str,
     body_sha256: &str,
 ) -> String {
-    let mac = internal_response_mac(secret_key, nonce, body_sha256);
-    hex::encode(mac.finalize().into_bytes())
+    let canonical = internal_response_canonical(nonce, body_sha256);
+    hmac_key(secret_key).mac_hex(&[canonical.as_bytes()])
 }
 
 /// 校验 [`sign_internal_response_signature`] 产生的响应签名。签名不是合法
@@ -185,20 +174,14 @@ pub fn verify_internal_response_signature(
     if hex::decode_to_slice(provided_signature, &mut decoded).is_err() {
         return false;
     }
-    let mac = internal_response_mac(secret_key, nonce, body_sha256);
-    mac.verify_slice(&decoded).is_ok()
+    let canonical = internal_response_canonical(nonce, body_sha256);
+    hmac_key(secret_key)
+        .verify(&[canonical.as_bytes()], &decoded)
+        .is_ok()
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "HMAC-SHA256 accepts keys of every length, so construction with secret bytes is infallible"
-)]
-fn internal_response_mac(secret_key: &str, nonce: &str, body_sha256: &str) -> Hmac<Sha256> {
-    let canonical = format!("response\n{nonce}\n{body_sha256}");
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret_key.as_bytes())
-        .expect("HMAC accepts any key length");
-    mac.update(canonical.as_bytes());
-    mac
+fn internal_response_canonical(nonce: &str, body_sha256: &str) -> String {
+    format!("response\n{nonce}\n{body_sha256}")
 }
 
 /// 计算浏览器 presigned URL 签名：对四行 canonical（method、request_target、
@@ -211,11 +194,8 @@ pub fn sign_presigned_request(
     access_key: &str,
     expires_at: i64,
 ) -> String {
-    hex::encode(
-        presigned_request_mac(secret_key, method, request_target, access_key, expires_at)
-            .finalize()
-            .into_bytes(),
-    )
+    let canonical = presigned_request_canonical(method, request_target, access_key, expires_at);
+    hmac_key(secret_key).mac_hex(&[canonical.as_bytes()])
 }
 
 /// Verifies a presigned request signature in constant time relative to the
@@ -234,30 +214,22 @@ pub fn verify_presigned_request_signature(
         return false;
     }
 
-    presigned_request_mac(secret_key, method, request_target, access_key, expires_at)
-        .verify_slice(&decoded)
+    let canonical = presigned_request_canonical(method, request_target, access_key, expires_at);
+    hmac_key(secret_key)
+        .verify(&[canonical.as_bytes()], &decoded)
         .is_ok()
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "HMAC-SHA256 accepts keys of every length, so construction with secret bytes is infallible"
-)]
-fn presigned_request_mac(
-    secret_key: &str,
+fn presigned_request_canonical(
     method: &str,
     request_target: &str,
     access_key: &str,
     expires_at: i64,
-) -> Hmac<Sha256> {
-    let canonical = format!(
+) -> String {
+    format!(
         "{}\n{}\n{}\n{}",
         method, request_target, access_key, expires_at
-    );
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret_key.as_bytes())
-        .expect("HMAC accepts any key length");
-    mac.update(canonical.as_bytes());
-    mac
+    )
 }
 
 #[cfg(test)]

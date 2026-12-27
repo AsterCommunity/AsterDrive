@@ -47,6 +47,7 @@ pub fn database_migration_lock_options() -> MigrationLockOptions {
         .without_postgres_transaction()
         .with_upgrade_floor(UPGRADE_FLOOR)
         .with_existing_install_markers(EXISTING_INSTALL_MARKERS)
+        .with_preflight(crate::totp_import::preflight)
 }
 
 /// The Forge domains Drive uses, one migration set each. Dropping a domain whose entries

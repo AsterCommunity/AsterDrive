@@ -1,9 +1,7 @@
 //! TOTP 生成与校验。
 
 use data_encoding::BASE32_NOPAD;
-use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
-use sha1::Sha1;
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_utils::numbers::{i64_to_u64, u64_to_usize};
@@ -12,8 +10,6 @@ const TOTP_SECRET_BYTES: usize = 20;
 const TOTP_STEP_SECS: u64 = 30;
 const TOTP_DIGITS: u32 = 6;
 const TOTP_WINDOW_STEPS: i64 = 1;
-
-type HmacSha1 = Hmac<Sha1>;
 
 /// 从 OS CSPRNG 生成新的 TOTP secret。
 ///
@@ -117,10 +113,13 @@ fn normalize_code(code: &str) -> Result<String> {
 }
 
 fn totp_code(secret: &[u8], step: u64) -> Result<String> {
-    let mut mac = <HmacSha1 as KeyInit>::new_from_slice(secret)
-        .map_aster_err_ctx("invalid TOTP secret", AsterError::internal_error)?;
-    mac.update(&step.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
+    let tag = aster_forge_crypto::hmac_sign(
+        aster_forge_crypto::HmacAlgorithm::Sha1,
+        secret,
+        &step.to_be_bytes(),
+    )
+    .map_aster_err_ctx("invalid TOTP secret", AsterError::internal_error)?;
+    let digest = tag.as_bytes();
     let offset = usize::from(digest[19] & 0x0f);
     let binary = ((u32::from(digest[offset]) & 0x7f) << 24)
         | (u32::from(digest[offset + 1]) << 16)

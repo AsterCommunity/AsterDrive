@@ -400,10 +400,10 @@ impl StorageConnector for RemoteConnector {
             AsterError::validation_error("remote storage policy requires remote_node_id")
         })?;
         let remote = managed_follower_repo::find_by_id(context.writer_db(), remote_node_id).await?;
-        let encryption_key = context
+        let sealer = context
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential);
         StoragePolicyCleanupDriverSnapshot::encode(
             aster_drive_storage::ConnectorId::new(Self::ID),
             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
@@ -413,14 +413,14 @@ impl StorageConnector for RemoteConnector {
                 base_url: remote.base_url,
                 transport_mode: remote.transport_mode,
                 access_key_ciphertext: encrypt_remote_snapshot_secret(
-                    encryption_key,
+                    sealer,
                     policy.id,
                     remote.id,
                     "access_key",
                     &remote.access_key,
                 )?,
                 secret_key_ciphertext: encrypt_remote_snapshot_secret(
-                    encryption_key,
+                    sealer,
                     policy.id,
                     remote.id,
                     "secret_key",
@@ -447,23 +447,23 @@ impl StorageConnector for RemoteConnector {
         snapshots: StoragePolicyCleanupSnapshots<'_>,
     ) -> Result<Arc<dyn StorageDriver>> {
         let remote = remote_snapshot_from_cleanup_input(snapshots)?;
-        let encryption_key = context
+        let sealer = context
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential);
         let follower = managed_follower::Model {
             id: remote.id,
             name: remote.name.clone(),
             base_url: remote.base_url.clone(),
             access_key: decrypt_remote_snapshot_secret(
-                encryption_key,
+                sealer,
                 policy.id,
                 remote.id,
                 "access_key",
                 &remote.access_key_ciphertext,
             )?,
             secret_key: decrypt_remote_snapshot_secret(
-                encryption_key,
+                sealer,
                 policy.id,
                 remote.id,
                 "secret_key",
@@ -512,28 +512,28 @@ fn remote_snapshot_secret_aad(policy_id: i64, remote_node_id: i64, field: &str) 
 }
 
 fn encrypt_remote_snapshot_secret(
-    encryption_key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     policy_id: i64,
     remote_node_id: i64,
     field: &str,
     plaintext: &str,
 ) -> Result<String> {
     crypto::encrypt_token(
-        encryption_key,
+        sealer,
         remote_snapshot_secret_aad(policy_id, remote_node_id, field).as_bytes(),
         plaintext,
     )
 }
 
 fn decrypt_remote_snapshot_secret(
-    encryption_key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     policy_id: i64,
     remote_node_id: i64,
     field: &str,
     ciphertext: &str,
 ) -> Result<String> {
     crypto::decrypt_token(
-        encryption_key,
+        sealer,
         remote_snapshot_secret_aad(policy_id, remote_node_id, field).as_bytes(),
         ciphertext,
     )

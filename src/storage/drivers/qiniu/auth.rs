@@ -2,9 +2,7 @@
 use super::{QiniuDriver, invalid};
 use aster_drive_storage::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE};
-use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
-use sha1::Sha1;
 
 pub(super) fn encode(value: impl AsRef<[u8]>) -> String {
     URL_SAFE.encode(value)
@@ -12,13 +10,16 @@ pub(super) fn encode(value: impl AsRef<[u8]>) -> String {
 
 impl QiniuDriver {
     pub(super) fn sign(&self, data: &[u8]) -> Result<String> {
-        let mut mac = Hmac::<Sha1>::new_from_slice(self.credentials.secret_key.as_bytes())
-            .map_err(|_| invalid("invalid Qiniu signing key"))?;
-        mac.update(data);
+        let tag = aster_forge_crypto::hmac_sign(
+            aster_forge_crypto::HmacAlgorithm::Sha1,
+            self.credentials.secret_key.as_bytes(),
+            data,
+        )
+        .map_err(|_| invalid("invalid Qiniu signing key"))?;
         Ok(format!(
             "{}:{}",
             self.credentials.access_key,
-            encode(mac.finalize().into_bytes())
+            encode(tag.as_bytes())
         ))
     }
 

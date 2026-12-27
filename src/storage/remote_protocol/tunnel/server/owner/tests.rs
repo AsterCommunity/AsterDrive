@@ -39,9 +39,12 @@ async fn setup() -> Fixture {
     .await
     .expect("owner directory database should open");
     let db = writer.writer().clone();
-    let ready: ForgeReady = aster_drive_migration::Migrator::run(&db, clock.clone())
-        .await
-        .expect("owner directory migrations should run");
+    let ready: ForgeReady = aster_drive_migration::Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(clock.clone()),
+    )
+    .await
+    .expect("owner directory migrations should run");
     let lease_store =
         RuntimeLeaseDbStore::connect(&ready, ()).expect("runtime lease store should connect");
     managed_follower::ActiveModel {

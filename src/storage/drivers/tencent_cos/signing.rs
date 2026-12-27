@@ -9,7 +9,6 @@ use aws_smithy_runtime_api::client::identity::{Identity, SharedIdentityResolver}
 use aws_smithy_runtime_api::client::orchestrator::HttpRequest;
 use aws_smithy_runtime_api::client::runtime_components::{GetIdentityResolver, RuntimeComponents};
 use aws_smithy_types::config_bag::ConfigBag;
-use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, percent_encode};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use sha1::{Digest, Sha1};
@@ -19,8 +18,6 @@ use url::Url;
 use aster_drive_storage::error::{StorageErrorKind, storage_driver_error};
 
 use super::TencentCosDriver;
-
-type HmacSha1 = Hmac<Sha1>;
 
 const COS_SIGN_ALGORITHM: &str = "sha1";
 const COS_AUTH_SCHEME_ID: AuthSchemeId = aws_runtime::auth::sigv4::SCHEME_ID;
@@ -632,10 +629,9 @@ fn sha1_hex(bytes: &[u8]) -> String {
 }
 
 fn hmac_sha1_hex(key: &[u8], message: &[u8]) -> Result<String> {
-    let mut mac = HmacSha1::new_from_slice(key)
+    let tag = aster_forge_crypto::hmac_sign(aster_forge_crypto::HmacAlgorithm::Sha1, key, message)
         .map_aster_err_ctx("COS HMAC-SHA1 key", AsterError::storage_driver_error)?;
-    mac.update(message);
-    Ok(hex::encode(mac.finalize().into_bytes()))
+    Ok(hex::encode(tag.as_bytes()))
 }
 
 #[cfg(test)]

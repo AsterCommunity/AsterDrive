@@ -42,11 +42,13 @@ title: "首次启动与第一个管理员"
 bootstrap_insecure_cookies = true
 ```
 
+登录、会话和密码流程 Cookie 的 `Secure` 属性由请求来源（HTTPS/HTTP，或已配置的公开站点地址）自动决定，无需为首次登录调整开关。
+
 - **从 HTTP 来源创建管理员** —— 默认 `bootstrap_insecure_cookies = true` 时保持 `auth_cookie_secure = false`；显式设为 `false` 或数据库已有 `true` 时不会降级
 - **从 HTTPS 来源创建管理员** —— 在随后的自动登录前自动把 `auth_cookie_secure` 提升为 `true`
-- **要求进程从首次启动起就只发 Secure Cookie** —— 在数据库首次初始化前显式设 `bootstrap_insecure_cookies = false`
+- **要求首次初始化就写入 `auth_cookie_secure = true`** —— 在数据库首次初始化前显式设 `bootstrap_insecure_cookies = false`
 
-这个静态项**只影响数据库第一次写入** `auth_cookie_secure`。数据库里已经有运行时设置后，再改 `config.toml` 不会回写旧值；如果最初通过 HTTP 引导、后来切换到 HTTPS，请到 `管理 -> 系统设置 -> 认证与 Cookie` 开启“认证 Cookie 仅 HTTPS 发送”。
+`auth_cookie_secure` 现在只控制公开分享密码验证 Cookie 的 `Secure` 属性；这个静态项**只影响数据库第一次写入** `auth_cookie_secure` 的默认值，数据库里已经有运行时设置后，再改 `config.toml` 不会回写旧值。如果最初通过 HTTP 引导、后来切换到 HTTPS，分享密码验证 Cookie 可在 `管理 -> 系统设置 -> 认证与 Cookie` 开启“分享验证 Cookie 仅 HTTPS 发送”。
 
 ## 相关页面
 

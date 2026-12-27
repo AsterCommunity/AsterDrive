@@ -69,7 +69,8 @@ pub(super) async fn prepare_common(
         .map_err(|error| AsterError::config_error(error.to_string()))?;
     let clock = aster_drive_migration::system_clock();
     let database_config = db::resolve_database_config(&cfg.database)?;
-    let prepared = migrate_and_attach(&database_config, &metrics, clock.clone()).await?;
+    let context = migration_context(cfg.as_ref(), clock.clone())?;
+    let prepared = migrate_and_attach(&database_config, &metrics, context).await?;
     let db_handles = prepared.handles;
     let database = db_handles.writer().clone();
     let stores = connect_forge_stores(&prepared.ready, &db_handles, &config_sync, clock)?;
@@ -134,10 +135,10 @@ struct PreparedDatabase {
 async fn migrate_and_attach(
     config: &aster_forge_db::DatabaseConfig,
     metrics: &SharedMetricsRecorder,
-    clock: Clock,
+    context: aster_drive_migration::MigrationContext,
 ) -> Result<PreparedDatabase> {
     let writer = db::open(config, metrics).await?;
-    let ready = match aster_drive_migration::Migrator::run(writer.writer(), clock).await {
+    let ready = match aster_drive_migration::Migrator::run(writer.writer(), context).await {
         Ok(ready) => ready,
         Err(failed) => {
             match failed.kind() {
@@ -242,6 +243,23 @@ async fn create_runtime_cache(
         })
 }
 
+/// The migration run's runtime context: the configured MFA master key (validated as a Forge
+/// master key), the legacy MFA key when present for unsealing pre-Forge envelopes, and `clock`.
+fn migration_context(
+    cfg: &crate::config::Config,
+    clock: Clock,
+) -> Result<aster_drive_migration::MigrationContext> {
+    let master_key = cfg
+        .auth
+        .envelope_master_key(crate::config::MasterKeySetting::Master)
+        .clone();
+    Ok(aster_drive_migration::MigrationContext::new(
+        master_key,
+        cfg.auth.legacy_mfa_secret_key.clone(),
+        clock,
+    ))
+}
+
 /// Applies pending Forge and product migrations, then initializes product configuration before
 /// opening listeners. Fresh deployments remain in administrator/storage setup instead of creating
 /// an implicit storage policy.
@@ -250,10 +268,10 @@ pub async fn initialize_database_state(
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
 ) -> Result<crate::storage::connectors::StorageConnectorRegistry> {
-    let ready =
-        aster_drive_migration::Migrator::run(database, aster_drive_migration::system_clock())
-            .await
-            .map_err(|failed| migration_error(&failed))?;
+    let context = migration_context(cfg, aster_drive_migration::system_clock())?;
+    let ready = aster_drive_migration::Migrator::run(database, context)
+        .await
+        .map_err(|failed| migration_error(&failed))?;
     let system_config = SystemConfigStore::connect(
         &ready,
         SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
@@ -276,7 +294,7 @@ async fn initialize_database_state_with(
     let legacy_mfa_report = crate::services::auth::mfa::legacy::migrate_legacy_mfa_envelopes(
         database,
         cfg.auth
-            .envelope_key(crate::config::MasterKeySetting::Master),
+            .envelope_sealer(crate::config::MasterKeySetting::Master),
         cfg.auth.legacy_mfa_secret_key.as_deref(),
     )
     .await?;

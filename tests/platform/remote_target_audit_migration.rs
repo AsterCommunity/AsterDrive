@@ -302,9 +302,14 @@ async fn assert_invalid_config(db: &DatabaseConnection) {
     fixture(db, "invalid-array-do-not-log").await;
     let before = logs(db).await;
     // The production entry reports the cause through `operator_detail`, never the stored value.
-    let error = Migrator::run(db, aster_drive_migration::system_clock())
-        .await
-        .expect_err("malformed action selection must block the production migration");
+    let error = Migrator::run(
+        db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect_err("malformed action selection must block the production migration");
     let detail = error.operator_detail().to_string();
     assert!(detail.contains("audit_log_recorded_actions"), "{detail}");
     assert!(!detail.contains("invalid-array-do-not-log"), "{detail}");
