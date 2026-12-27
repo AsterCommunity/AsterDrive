@@ -632,7 +632,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `password` 可省略或留空。此时服务端会生成 24 字符临时密码，自动设置 `must_change_password = true`，并且只在创建响应里返回一次 `generated_password`。如果请求里提供了密码，`must_change_password` 默认是 `false`，除非显式传 `true`。
 
-邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox。创建响应可以包含只出现一次的 `invitation_url`，列表响应不会重复暴露 token URL。列表使用 `limit` / `offset`，状态包括 `pending`、`accepted`、`expired`、`revoked`；撤销接口只接受仍为 pending 的邀请。
+邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox；链接只通过邮件发给被邀请人，任何 API 响应都不返回链接。创建邀请要求已配置邮件投递和 public site URL，且关闭密码登录时拒绝邀请。列表按 `(issued_at, id)` 倒序使用游标分页（`after_created_at` / `after_id`）。状态包括 `pending`、`accepted`、`expired`、`revoked`；接受后 `email` 为 `null`（地址归接受该邀请的账号），撤销接口只接受仍为 pending 的邀请。
 
 ### 更新用户示例
 

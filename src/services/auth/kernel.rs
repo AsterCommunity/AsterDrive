@@ -635,6 +635,10 @@ pub fn map_flow_error(
         E::Mfa(error) => {
             AsterError::database_operation(format!("MFA store failed: {error}"))
         }
+        E::InvitationEndedMeanwhile => crate::errors::validation_error_with_code(
+            crate::api::api_error_code::ApiErrorCode::AuthInvitationInvalid,
+            "invitation token is invalid",
+        ),
         other => AsterError::database_operation(format!("account flow failed: {other}")),
     }
 }

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 
-use aster_drive_model::entities::{auth_session, contact_verification_token, user_invitation};
-use aster_drive_model::types::{UserInvitationStatus, VerificationPurpose};
+use aster_drive_model::entities::{auth_session, contact_verification_token};
+use aster_drive_model::types::VerificationPurpose;
 
 use super::{AuthFlowKind, AuthFlowSnapshot, AuthFlowState};
 
@@ -46,32 +46,6 @@ pub fn contact_verification_snapshot(
         attempt_count: 0,
         max_attempts: Some(1),
         expires_at: token.expires_at,
-    }
-}
-
-/// Projects a user invitation into a flow snapshot.
-///
-/// Accepted maps to `Completed`, revoked to `Cancelled`, and a pending invitation past its
-/// deadline to `Expired`; only pending, unexpired invitations sit in `RecoveryPending`.
-pub fn invitation_snapshot(
-    invitation: &user_invitation::Model,
-    now: DateTime<Utc>,
-) -> AuthFlowSnapshot {
-    let state = match invitation.status {
-        UserInvitationStatus::Pending if invitation.expires_at <= now => AuthFlowState::Expired,
-        UserInvitationStatus::Pending => AuthFlowState::RecoveryPending,
-        UserInvitationStatus::Accepted => AuthFlowState::Completed,
-        UserInvitationStatus::Expired => AuthFlowState::Expired,
-        UserInvitationStatus::Revoked => AuthFlowState::Cancelled,
-    };
-    AuthFlowSnapshot {
-        flow_id: format!("invitation:{}", invitation.id),
-        kind: AuthFlowKind::InvitationAcceptance,
-        state,
-        revision: u64::from(!invitation.status.is_pending()),
-        attempt_count: 0,
-        max_attempts: Some(1),
-        expires_at: invitation.expires_at,
     }
 }
 
@@ -122,7 +96,7 @@ pub fn auth_session_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_drive_model::types::{UserInvitationStatus, VerificationChannel};
+    use aster_drive_model::types::VerificationChannel;
     use chrono::Duration;
 
     #[test]
@@ -161,31 +135,6 @@ mod tests {
         assert_eq!(snapshot.kind, AuthFlowKind::PasswordReset);
         assert_eq!(snapshot.flow_id, "contact-verification:9");
         assert!(!snapshot.flow_id.contains("secret"));
-    }
-
-    #[test]
-    fn invitation_terminal_states_are_distinct() {
-        let now = Utc::now();
-        for (status, expected) in [
-            (UserInvitationStatus::Accepted, AuthFlowState::Completed),
-            (UserInvitationStatus::Expired, AuthFlowState::Expired),
-            (UserInvitationStatus::Revoked, AuthFlowState::Cancelled),
-        ] {
-            let invitation = user_invitation::Model {
-                id: 7,
-                email: "alice@example.com".to_string(),
-                token_hash: "hash".to_string(),
-                status,
-                invited_by: 1,
-                accepted_user_id: None,
-                expires_at: now + Duration::minutes(5),
-                created_at: now,
-                updated_at: now,
-                accepted_at: None,
-                revoked_at: None,
-            };
-            assert_eq!(invitation_snapshot(&invitation, now).state, expected);
-        }
     }
 
     #[test]

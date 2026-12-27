@@ -49,7 +49,8 @@ const EXTERNAL_MAIL_STEP_PAGE: LinkPage = LinkPage::new("/login");
 const ACTIVATION_PAGE: LinkPage = LinkPage::new("/login");
 const PASSWORD_RESET_PAGE: LinkPage = LinkPage::new("/reset-password");
 const EMAIL_CHANGE_PAGE: LinkPage = LinkPage::new("/login");
-/// The invitation acceptance page; TODO(#881): align with Forge's fragment link page.
+/// The invitation acceptance page; the mail carries the secret in the fragment
+/// (`/invite#token=…`).
 const INVITATION_PAGE: LinkPage = LinkPage::new("/invite");
 
 /// Drive's account hooks over its live runtime configuration and process clock.
@@ -192,14 +193,23 @@ fn hook_error(error: impl std::fmt::Display) -> AsterError {
 
 /// Formats a remaining lifetime like the existing mail templates expect.
 fn format_duration(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let seconds = (expires_at - now).num_seconds().max(1);
-    if seconds >= 3600 && seconds % 3600 == 0 {
-        format!("{} hours", seconds / 3600)
-    } else if seconds >= 60 {
-        format!("{} minutes", (seconds + 59) / 60)
+    format_mail_duration((expires_at - now).num_seconds().max(1))
+}
+
+/// Formats a whole number of seconds as the mails' human-readable lifetime.
+fn format_mail_duration(total_secs: i64) -> String {
+    let total_secs = total_secs.max(1);
+    let (value, unit) = if total_secs >= 86_400 && total_secs % 86_400 == 0 {
+        (total_secs / 86_400, "day")
+    } else if total_secs >= 3_600 && total_secs % 3_600 == 0 {
+        (total_secs / 3_600, "hour")
+    } else if total_secs >= 60 {
+        ((total_secs + 59) / 60, "minute")
     } else {
-        format!("{seconds} seconds")
-    }
+        (total_secs, "second")
+    };
+    let suffix = if value == 1 { "" } else { "s" };
+    format!("{value} {unit}{suffix}")
 }
 
 /// The audit action and entity type of a flow event; `None` where Drive has no audit action
@@ -255,6 +265,11 @@ const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEnt
         AccountEvent::ProvenByEmailCode => (
             AuditAction::UserConfirmEmailChange,
             AuditEntityType::User,
+        ),
+        AccountEvent::Administered(AdminAction::Invite)
+        | AccountEvent::AdministrationRefused(AdminAction::Invite) => (
+            AuditAction::AdminCreateInvitation,
+            AuditEntityType::Invitation,
         ),
         AccountEvent::Administered(action) => (
             administered_action(action),
@@ -401,11 +416,14 @@ impl AccountHooks for DriveAccountHooks {
                 Self::outbox_row(mail, &payload, None)
             }
             FlowMail::Invitation(invitation) => {
+                let lifetime =
+                    crate::config::auth_runtime::user_invitation_ttl_secs(&self.runtime_config);
+                let expires_in = format_mail_duration(i64::try_from(lifetime).unwrap_or(i64::MAX));
                 let payload = MailTemplatePayload::user_invitation(
                     invitation.to(),
                     &invitation.url(INVITATION_PAGE),
                     &self.site_name(),
-                    "72 hours",
+                    &expires_in,
                 );
                 Self::outbox_row(mail, &payload, None)
             }

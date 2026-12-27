@@ -40,7 +40,6 @@ pub mod team_repo;
 pub mod upload_session_part_repo;
 pub mod upload_session_repo;
 pub mod user_email_claim_repo;
-pub mod user_invitation_repo;
 pub mod user_repo;
 pub mod webdav_account_repo;
 pub mod wopi_session_repo;

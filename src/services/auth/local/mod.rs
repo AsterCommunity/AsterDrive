@@ -52,6 +52,7 @@ pub use flows::{
     sign_in_factor_for_request,
 };
 pub use password::{change_password, login, set_password};
+pub(crate) use flows::insert_profile;
 pub(crate) use password::{ensure_password_login_enabled, verify_user_password};
 pub use session::{
     authenticate_access_token, authenticate_live, auth_user_info, cleanup_expired_auth_sessions,

@@ -116,7 +116,9 @@ fn identifier_taken() -> AsterError {
     )
 }
 
-async fn insert_profile<C: sea_orm::ConnectionTrait + aster_forge_db::transaction::InTransaction>(
+pub(crate) async fn insert_profile<
+    C: sea_orm::ConnectionTrait + aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     account: &Account,

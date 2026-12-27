@@ -1,53 +1,60 @@
-//! 用户邀请注册服务。
+//! Invitations through Forge's account flows (AsterForge #683): an administrator invites an
+//! address, Forge mails the link (the only place it goes), and accepting it creates the account
+//! with the address proven. Drive keeps who may invite (the admin route's guard and
+//! `may_administer_in`), the local address policy, the new account's profile row, and that
+//! invitations need mail delivery and a public site URL.
+//!
+//! The legacy `user_invitations` table is no longer read or written here: pending invitations
+//! were cleared by the account adoption migration, while accepted, revoked and expired rows stay
+//! as upgrade history.
 
-use aster_forge_db::transaction;
-use chrono::{DateTime, Duration, Utc};
-use sea_orm::{ActiveValue::Set, ConnectionTrait};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
+use aster_forge_auth::AccountId;
+use aster_forge_auth::AuthConnection;
+use aster_forge_auth::accounts::lifecycle::invitation::State as InvitationState;
+use aster_forge_auth::accounts::{Invitation, InvitationId};
+use aster_forge_auth::flows::{InvitationAcceptance, InvitationIssue, InvitationRevoke};
+use aster_forge_auth::sessions::Actor;
+use aster_forge_db::transaction::with_transaction;
+use aster_forge_utils::url::RequestOrigin;
+use aster_forge_validation::email::NormalizedEmail;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::config::{auth_runtime, branding, local_email_policy::LocalEmailPolicy, site_url};
-use crate::db::repository::{user_invitation_repo, user_repo};
+use crate::config::local_email_policy::LocalEmailPolicy;
+use crate::config::mail::runtime_mail_settings;
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
-use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
-use crate::services::commit_effects::CommitEffects;
-use crate::services::auth::local::ensure_password_login_enabled;
-use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
+use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error};
+use crate::services::auth::local;
+use crate::services::ops::audit::AuditRequestInfo;
+use aster_drive_model::types::{UserInvitationStatus, UserRole};
 
-fn mail_idempotency_key(purpose: &str, unique: &str) -> String {
-    format!("{purpose}:{unique}")
-}
-use aster_drive_model::entities::{user, user_invitation};
-use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
-use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
-use aster_forge_crypto as hash;
-use aster_forge_mail::MailSupersede;
-use aster_forge_utils::{id, numbers::u64_to_i64};
-
-/// Admin-facing view of one user invitation.
+/// Admin-facing view of one user invitation. Its link is never shown: only the invitee's mail
+/// carries it.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 pub struct AdminUserInvitationInfo {
     /// Database ID of the invitation.
     pub id: i64,
-    /// Email address the invitation was sent to.
-    pub email: String,
+    /// Invited address; `None` once accepted (the account has the address then).
+    pub email: Option<String>,
     /// Lifecycle state: pending, accepted, expired, or revoked.
     pub status: UserInvitationStatus,
-    /// ID of the admin who created the invitation.
-    pub invited_by: i64,
+    /// ID of the admin who issued the invitation; `None` for the server's command line.
+    pub invited_by: Option<i64>,
     /// ID of the account created by accepting the invitation.
     pub accepted_user_id: Option<i64>,
     /// Time after which a pending invitation expires (UTC).
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub expires_at: DateTime<Utc>,
-    /// When the invitation was created (UTC).
+    /// When the invitation was issued (UTC).
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub created_at: DateTime<Utc>,
-    /// When the invitation row was last updated (UTC).
+    /// When the invitation row last changed (UTC).
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub updated_at: DateTime<Utc>,
     /// When the invitation was accepted (UTC), if accepted.
@@ -56,11 +63,48 @@ pub struct AdminUserInvitationInfo {
     /// When the invitation was revoked (UTC), if revoked.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
     pub revoked_at: Option<DateTime<Utc>>,
-    /// Accept URL containing the one-time token; only included right after creation.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub invitation_url: Option<String>,
-    /// Whether the invitation mail was enqueued during creation.
+    /// Whether the invitation mail was queued during creation.
     pub mail_queued: bool,
+}
+
+impl AdminUserInvitationInfo {
+    /// Projects Forge's invitation into the admin view; `mail_queued` is true only on the issue
+    /// response, whose transaction enqueued the mail.
+    fn from_invitation(invitation: &Invitation, mail_queued: bool) -> Self {
+        let status = status_of(invitation.state());
+        let ended_at = invitation.ended_at();
+        Self {
+            id: invitation.id().get(),
+            email: invitation.email().map(str::to_owned),
+            status,
+            invited_by: invitation.issued_by().map(AccountId::get),
+            accepted_user_id: invitation.accepted_account().map(AccountId::get),
+            expires_at: invitation.expires_at(),
+            created_at: invitation.issued_at(),
+            updated_at: ended_at.unwrap_or_else(|| invitation.issued_at()),
+            accepted_at: if status == UserInvitationStatus::Accepted {
+                ended_at
+            } else {
+                None
+            },
+            revoked_at: if status == UserInvitationStatus::Revoked {
+                ended_at
+            } else {
+                None
+            },
+            mail_queued,
+        }
+    }
+}
+
+/// The API status of a stored invitation's Forge state. A stored invitation is never `Absent`.
+fn status_of(state: InvitationState) -> UserInvitationStatus {
+    match state {
+        InvitationState::Pending | InvitationState::Absent => UserInvitationStatus::Pending,
+        InvitationState::Expired => UserInvitationStatus::Expired,
+        InvitationState::Accepted => UserInvitationStatus::Accepted,
+        InvitationState::Revoked => UserInvitationStatus::Revoked,
+    }
 }
 
 /// Minimal invitation details exposed to the unauthenticated holder of a
@@ -73,284 +117,6 @@ pub struct PublicUserInvitationInfo {
     /// Time after which the invitation can no longer be accepted (UTC).
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub expires_at: DateTime<Utc>,
-}
-
-/// Creates a pending invitation for `email` and enqueues the invitation mail.
-///
-/// Any earlier pending invitation for the same email is revoked first, so
-/// only the newest token stays usable. The token itself is never stored,
-/// only its SHA-256 hash.
-pub async fn create_invitation(
-    state: &impl MailRuntimeState,
-    email: &str,
-    invited_by: i64,
-) -> Result<AdminUserInvitationInfo> {
-    let email = aster_forge_validation::email::NormalizedEmail::parse(email)?.into_string();
-    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&email)?;
-
-    let token = id::new_short_token();
-    let token_hash = hash::sha256_hex(token.as_bytes());
-    let now = Utc::now();
-    let invitation_ttl_secs = u64_to_i64(
-        auth_runtime::user_invitation_ttl_secs(state.runtime_config()),
-        "user invitation ttl",
-    )?;
-    if invitation_ttl_secs <= 0 {
-        return Err(invitation_invalid_error());
-    }
-    let expires_at = now + Duration::seconds(invitation_ttl_secs);
-    let invitation_url = invitation_url(state.runtime_config(), &token);
-    let expires_in = format_mail_duration_seconds(invitation_ttl_secs);
-    let site_name = branding::title_or_default(state.runtime_config());
-
-    let txn = transaction::begin_write(state.writer_db()).await?;
-    let result = async {
-        ensure_email_available(&txn, state.account_store(), &email).await?;
-        for existing in user_invitation_repo::find_pending_by_email(&txn, &email).await? {
-            user_invitation_repo::mark_revoked_if_pending(&txn, existing.id).await?;
-        }
-
-        let invitation = user_invitation_repo::create(
-            &txn,
-            user_invitation::ActiveModel {
-                email: Set(email.clone()),
-                token_hash: Set(token_hash),
-                status: Set(UserInvitationStatus::Pending),
-                invited_by: Set(invited_by),
-                accepted_user_id: Set(None),
-                expires_at: Set(expires_at),
-                created_at: Set(now),
-                updated_at: Set(now),
-                accepted_at: Set(None),
-                revoked_at: Set(None),
-                ..Default::default()
-            },
-        )
-        .await?;
-
-        let key = mail_idempotency_key("user-invitation", &invitation.id.to_string());
-        let payload =
-            MailTemplatePayload::user_invitation(&email, &invitation_url, &site_name, &expires_in);
-        let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
-        outbox::enqueue(state, &txn, request).await?;
-
-        Ok::<_, AsterError>(invitation)
-    }
-    .await;
-    let invitation = match result {
-        Ok(invitation) => {
-            transaction::commit(txn).await?;
-            state.mail_outbox_wakeup().notify();
-            invitation
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            return Err(error);
-        }
-    };
-
-    Ok(to_admin_info(invitation, Some(invitation_url), true))
-}
-
-/// Lists invitations for the admin console with cursor pagination, newest
-/// first; expired pending invitations are reported as expired without touching
-/// the rows.
-pub async fn list_invitations(
-    state: &impl SharedRuntimeState,
-    limit: PageLimit,
-    cursor: Option<(String, i64)>,
-) -> Result<CursorPage<AdminUserInvitationInfo, StringIdCursor>> {
-    let page = user_invitation_repo::find_cursor(state.writer_db(), limit, cursor).await?;
-    let items = page
-        .items
-        .into_iter()
-        .map(|item| to_admin_info(invitation_list_view(item), None, false))
-        .collect();
-    Ok(CursorPage::new(
-        items,
-        page.total,
-        page.limit,
-        page.next_cursor,
-    ))
-}
-
-/// Marks a pending invitation as revoked; its token becomes unusable.
-///
-/// Fails when the invitation is not in pending state.
-pub async fn revoke_invitation(
-    state: &impl SharedRuntimeState,
-    id: i64,
-) -> Result<AdminUserInvitationInfo> {
-    let invitation = user_invitation_repo::find_by_id(state.writer_db(), id).await?;
-    let invitation = refresh_expired_status(state.writer_db(), invitation).await?;
-    if invitation.status != UserInvitationStatus::Pending {
-        return Err(invitation_status_error(invitation.status));
-    }
-
-    if !user_invitation_repo::mark_revoked_if_pending(state.writer_db(), invitation.id).await? {
-        return Err(current_invitation_status_error(state.writer_db(), invitation.id).await);
-    }
-
-    let invitation = user_invitation_repo::find_by_id(state.writer_db(), id).await?;
-    Ok(to_admin_info(invitation, None, false))
-}
-
-/// Validates an invitation token for the public sign-up page and returns the
-/// email it will register plus its expiry.
-pub async fn verify_public_invitation(
-    state: &impl SharedRuntimeState,
-    token: &str,
-) -> Result<PublicUserInvitationInfo> {
-    let invitation = find_valid_invitation_by_token(state.writer_db(), token).await?;
-    Ok(PublicUserInvitationInfo {
-        email: invitation.email,
-        expires_at: invitation.expires_at,
-    })
-}
-
-/// Consumes a valid invitation token and creates the account it was issued
-/// for.
-///
-/// The account is created as an active, verified `User` with the given
-/// username and credential; email verification is inherited from the
-/// invitation. The token must still be pending and unexpired, and the email
-/// must not have been taken in the meantime.
-pub async fn accept_invitation(
-    state: &impl SharedRuntimeState,
-    _token: &str,
-    _username: &str,
-    _password: &str,
-) -> Result<user::Model> {
-    ensure_password_login_enabled(state)?;
-    Err(AsterError::internal_error(
-        "invitation acceptance awaits Forge's invitation flow adoption (#881)",
-    ))
-}
-
-async fn find_valid_invitation_by_token<C: ConnectionTrait>(
-    db: &C,
-    token: &str,
-) -> Result<user_invitation::Model> {
-    let token_hash = invitation_token_hash(token)?;
-    let Some(invitation) = user_invitation_repo::find_by_token_hash(db, &token_hash).await? else {
-        return Err(invitation_invalid_error());
-    };
-    let invitation = refresh_expired_status(db, invitation).await?;
-    ensure_invitation_flow_active(&invitation)?;
-    ensure_invitation_not_expired(db, &invitation).await?;
-    Ok(invitation)
-}
-
-async fn refresh_expired_status<C: ConnectionTrait>(
-    db: &C,
-    mut invitation: user_invitation::Model,
-) -> Result<user_invitation::Model> {
-    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
-        if !user_invitation_repo::mark_expired_if_pending(db, invitation.id).await? {
-            return user_invitation_repo::find_by_id(db, invitation.id).await;
-        }
-        invitation.status = UserInvitationStatus::Expired;
-        invitation.updated_at = Utc::now();
-    }
-    Ok(invitation)
-}
-
-fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitation::Model {
-    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
-        invitation.status = UserInvitationStatus::Expired;
-    }
-    invitation
-}
-
-async fn ensure_invitation_not_expired<C: ConnectionTrait>(
-    db: &C,
-    invitation: &user_invitation::Model,
-) -> Result<()> {
-    if invitation.expires_at > Utc::now() {
-        return Ok(());
-    }
-    if !user_invitation_repo::mark_expired_if_pending(db, invitation.id).await? {
-        return Err(current_invitation_status_error(db, invitation.id).await);
-    }
-    Err(invitation_status_error(UserInvitationStatus::Expired))
-}
-
-fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<()> {
-    match invitation_snapshot(invitation, Utc::now()).state {
-        AuthFlowState::RecoveryPending => Ok(()),
-        AuthFlowState::Expired => Err(invitation_status_error(UserInvitationStatus::Expired)),
-        AuthFlowState::Cancelled => Err(invitation_status_error(UserInvitationStatus::Revoked)),
-        AuthFlowState::Completed => Err(invitation_status_error(UserInvitationStatus::Accepted)),
-        AuthFlowState::FirstFactorPending
-        | AuthFlowState::SecondFactorPending
-        | AuthFlowState::Processing
-        | AuthFlowState::PasswordChangeRequired
-        | AuthFlowState::Authenticated
-        | AuthFlowState::Failed
-        | AuthFlowState::Consumed => Err(invitation_invalid_error()),
-    }
-}
-
-async fn ensure_email_available<C: ConnectionTrait>(
-    db: &C,
-    accounts: &aster_forge_auth::accounts::AccountStore,
-    email: &str,
-) -> Result<()> {
-    if user_repo::find_by_email(db, accounts, email).await?.is_some() {
-        return Err(validation_error_with_code(
-            ApiErrorCode::AuthEmailExists,
-            "email already exists",
-        ));
-    }
-    Ok(())
-}
-
-fn invitation_token_hash(token: &str) -> Result<String> {
-    let token = token.trim();
-    if token.is_empty() {
-        return Err(invitation_invalid_error());
-    }
-    Ok(hash::sha256_hex(token.as_bytes()))
-}
-
-fn invitation_url(runtime_config: &crate::config::RuntimeConfig, token: &str) -> String {
-    site_url::public_app_url_or_path(runtime_config, &format!("/invite/{token}"))
-}
-
-fn format_mail_duration_seconds(total_secs: i64) -> String {
-    let total_secs = total_secs.max(1);
-    let (value, unit) = if total_secs >= 86_400 && total_secs % 86_400 == 0 {
-        (total_secs / 86_400, "day")
-    } else if total_secs >= 3_600 && total_secs % 3_600 == 0 {
-        (total_secs / 3_600, "hour")
-    } else if total_secs >= 60 {
-        ((total_secs + 59) / 60, "minute")
-    } else {
-        (total_secs, "second")
-    };
-    let suffix = if value == 1 { "" } else { "s" };
-    format!("{value} {unit}{suffix}")
-}
-
-fn to_admin_info(
-    invitation: user_invitation::Model,
-    invitation_url: Option<String>,
-    mail_queued: bool,
-) -> AdminUserInvitationInfo {
-    AdminUserInvitationInfo {
-        id: invitation.id,
-        email: invitation.email,
-        status: invitation.status,
-        invited_by: invitation.invited_by,
-        accepted_user_id: invitation.accepted_user_id,
-        expires_at: invitation.expires_at,
-        created_at: invitation.created_at,
-        updated_at: invitation.updated_at,
-        accepted_at: invitation.accepted_at,
-        revoked_at: invitation.revoked_at,
-        invitation_url,
-        mail_queued,
-    }
 }
 
 fn invitation_invalid_error() -> AsterError {
@@ -382,9 +148,242 @@ fn invitation_status_error(status: UserInvitationStatus) -> AsterError {
     validation_error_with_code(code, message)
 }
 
-async fn current_invitation_status_error<C: ConnectionTrait>(db: &C, id: i64) -> AsterError {
-    match user_invitation_repo::find_by_id(db, id).await {
-        Ok(invitation) => invitation_status_error(invitation.status),
-        Err(error) => error,
+fn sign_in_again() -> AsterError {
+    AsterError::auth_token_invalid("administrator session ended")
+}
+
+/// Invites `email`, `actor` acting: any pending invitation to the address is revoked, and the
+/// new one's link is mailed to the address and nowhere else. The address must pass the local
+/// email policy, and mail delivery must be configured: an invitation is only a mailed link.
+///
+/// # Errors
+///
+/// 503 while mail delivery is not configured (`mail.not_configured`);
+/// `config.public_site_url_required` without a public site URL; a malformed or refused address;
+/// `auth.identifier_exists` for an address a live account has; 429 while the address's
+/// invitation mails are used up; `auth.token_invalid` when the administrator's session ended;
+/// 403 for a refusal.
+pub async fn issue_invitation<S>(
+    state: &S,
+    actor: Actor<'_>,
+    email: &str,
+    origin: &RequestOrigin,
+    info: &AuditRequestInfo,
+) -> Result<AdminUserInvitationInfo>
+where
+    S: SharedRuntimeState + MailRuntimeState,
+{
+    if !runtime_mail_settings(state.runtime_config()).is_configured() {
+        return Err(AsterError::mail_not_configured(
+            "configure mail delivery before inviting: an invitation is only a mail",
+        ));
     }
+    let email = NormalizedEmail::parse(email)?;
+    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(email.as_str())?;
+    let flows = state.account_kernel().flows();
+    // An address with an account keeps the allowance slot its issue took, and a refusal keeps
+    // its audit: both commit before the answer.
+    let issued = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<InvitationIssue> {
+            flows
+                .issue_invitation_in(auth, &actor, &email, origin, info)
+                .await
+                .map_err(map_flow_error)
+        },
+    )
+    .await?;
+    match issued {
+        InvitationIssue::Issued(invitation) => {
+            state.mail_outbox_wakeup().notify();
+            Ok(AdminUserInvitationInfo::from_invitation(&invitation, true))
+        }
+        InvitationIssue::EmailTaken => Err(validation_error_with_code(
+            ApiErrorCode::AuthEmailExists,
+            "email already exists",
+        )),
+        InvitationIssue::AllowanceUsedUp { retry_after } => {
+            let secs = retry_after.as_secs().max(1);
+            Err(AsterError::rate_limited(format!(
+                "too many invitation emails to this address; retry in {secs} seconds"
+            ))
+            .with_retry_after(secs))
+        }
+        InvitationIssue::SignInAgain => Err(sign_in_again()),
+        InvitationIssue::Refused => Err(AsterError::auth_forbidden(
+            "administrator may not create invitations",
+        )),
+    }
+}
+
+/// Lists invitations for the admin console with cursor pagination, newest first; each is judged
+/// as the page is read (a pending one past its expiry is expired). No invitation's link is ever
+/// listed.
+///
+/// # Errors
+///
+/// The store's error.
+pub async fn list_invitations<S>(
+    state: &S,
+    limit: PageLimit,
+    cursor: Option<(DateTime<Utc>, i64)>,
+) -> Result<CursorPage<AdminUserInvitationInfo, DateTimeIdCursor>>
+where
+    S: SharedRuntimeState,
+{
+    let cursor = cursor.map(|(value, id)| DateTimeIdCursor { value, id });
+    let page = state
+        .account_kernel()
+        .accounts()
+        .invitation_page(limit, cursor.as_ref())
+        .await?;
+    Ok(CursorPage::new(
+        page.items
+            .iter()
+            .map(|invitation| AdminUserInvitationInfo::from_invitation(invitation, false))
+            .collect(),
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
+}
+
+/// Revokes the pending invitation `id`, `actor` acting: its link stops working. Only pending
+/// invitations can be revoked.
+///
+/// # Errors
+///
+/// 404 for an unknown invitation; a validation error naming the status of one that is not
+/// pending; `auth.token_invalid` when the administrator's session ended.
+pub async fn revoke_invitation<S>(
+    state: &S,
+    actor: Actor<'_>,
+    id: i64,
+) -> Result<AdminUserInvitationInfo>
+where
+    S: SharedRuntimeState,
+{
+    let flows = state.account_kernel().flows();
+    let revoked = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<InvitationRevoke> {
+            flows
+                .revoke_invitation_in(auth, &actor, InvitationId::new(id))
+                .await
+                .map_err(map_flow_error)
+        },
+    )
+    .await?;
+    match revoked {
+        InvitationRevoke::Revoked(invitation) => {
+            Ok(AdminUserInvitationInfo::from_invitation(&invitation, false))
+        }
+        InvitationRevoke::NotPending(invitation) => {
+            Err(invitation_status_error(status_of(invitation.state())))
+        }
+        InvitationRevoke::NotFound => {
+            Err(AsterError::record_not_found("user invitation not found"))
+        }
+        InvitationRevoke::SignInAgain => Err(sign_in_again()),
+    }
+}
+
+/// Validates an invitation token for the public sign-up page and returns the email it will
+/// register plus its expiry. Every dead link (unknown, expired, revoked or accepted) answers
+/// `auth.invitation_invalid`.
+///
+/// # Errors
+///
+/// `auth.invitation_invalid`; the local email policy's refusal of the invited address; the
+/// store's error.
+pub async fn verify_public_invitation<S>(state: &S, token: &str) -> Result<PublicUserInvitationInfo>
+where
+    S: SharedRuntimeState,
+{
+    let found = state
+        .account_kernel()
+        .flows()
+        .find_invitation(token.trim())
+        .await
+        .map_err(map_flow_error)?
+        .ok_or_else(invitation_invalid_error)?;
+    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(found.email())?;
+    Ok(PublicUserInvitationInfo {
+        email: found.email().to_owned(),
+        expires_at: found.expires_at(),
+    })
+}
+
+/// Accepts an invitation token: creates the account with the invited address (proven: only the
+/// mail to it carried the link), the chosen username and password, writes its profile row, and
+/// returns the new account id. Forge audits the acceptance.
+///
+/// # Errors
+///
+/// `auth.invitation_invalid` for a link that does not work any more, also when the invitation
+/// ended between the page and the acceptance; a malformed username; the password policy's
+/// refusal; the local email policy's refusal; `auth.username_exists` or `auth.email_exists`.
+pub async fn accept_invitation<S>(
+    state: &S,
+    token: &str,
+    username: &str,
+    password: &str,
+    info: &AuditRequestInfo,
+) -> Result<i64>
+where
+    S: SharedRuntimeState,
+{
+    local::ensure_password_login_enabled(state)?;
+    let username = USERNAME_POLICY.parse(username.trim()).map_err(|_| {
+        AsterError::validation_error(
+            "username must be 4-16 letters, numbers, underscores or hyphens",
+        )
+    })?;
+    // The policy check and Argon2 run before the transaction.
+    let password_hash = state
+        .account_kernel()
+        .credentials()
+        .hash_new_password(password)
+        .await
+        .map_err(|error| local::new_password_error(error, password))?;
+    let flows = state.account_kernel().flows();
+    let found = flows
+        .find_invitation(token.trim())
+        .await
+        .map_err(map_flow_error)?
+        .ok_or_else(invitation_invalid_error)?;
+    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(found.email())?;
+    with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<i64> {
+            match flows
+                .accept_invitation_in(auth, found, &username, &password_hash, info)
+                .await
+                .map_err(map_flow_error)?
+            {
+                InvitationAcceptance::Accepted(created) => {
+                    let account = created.account().clone();
+                    let id = account.id().get();
+                    local::insert_profile(
+                        &created.auth().transaction(),
+                        state,
+                        &account,
+                        UserRole::User,
+                        None,
+                    )
+                    .await?;
+                    Ok(id)
+                }
+                InvitationAcceptance::UsernameTaken => Err(validation_error_with_code(
+                    ApiErrorCode::AuthUsernameExists,
+                    "username already exists",
+                )),
+                InvitationAcceptance::EmailTaken => Err(validation_error_with_code(
+                    ApiErrorCode::AuthEmailExists,
+                    "email already exists",
+                )),
+            }
+        },
+    )
+    .await
 }
