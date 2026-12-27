@@ -15,13 +15,9 @@ import { useDialogActivity } from "@/components/ui/dialog-lifecycle";
 import { Icon } from "@/components/ui/icon";
 import { getApiErrorMessage, handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -45,6 +41,7 @@ import type {
 	PolicyGroupAssignmentMigrationResult,
 	StoragePlacementSimulationResult,
 	StoragePolicyGroup,
+	StringIdCursor,
 } from "@/types/api";
 
 const POLICY_GROUP_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
@@ -65,21 +62,18 @@ const DEFAULT_POLICY_GROUP_SORT_BY =
 const DEFAULT_POLICY_GROUP_SORT_ORDER = "desc" as const satisfies SortOrder;
 
 type ManagedPolicyGroupQuery = {
-	offset: number;
 	pageSize: (typeof POLICY_GROUP_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminPolicyGroupSortBy;
 	sortOrder: SortOrder;
 };
 
 const MANAGED_POLICY_GROUP_QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_POLICY_GROUP_PAGE_SIZE,
 	sortBy: DEFAULT_POLICY_GROUP_SORT_BY,
 	sortOrder: DEFAULT_POLICY_GROUP_SORT_ORDER,
 } satisfies ManagedPolicyGroupQuery;
 
 const MANAGED_POLICY_GROUP_QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		POLICY_GROUP_PAGE_SIZE_OPTIONS,
 		DEFAULT_POLICY_GROUP_PAGE_SIZE,
@@ -117,10 +111,11 @@ export default function AdminPolicyGroupsPage() {
 		searchParams,
 		setSearchParams,
 	});
-	const { offset, pageSize, sortBy, sortOrder } = query;
-	const setOffset = useManagedOffset(setQuery);
+	const { pageSize, sortBy, sortOrder } = query;
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items: groups,
 		total,
 		totalPages,
@@ -128,16 +123,20 @@ export default function AdminPolicyGroupsPage() {
 		reload,
 		nextPageDisabled,
 		prevPageDisabled,
-	} = useManagedAdminList<StoragePolicyGroup, ManagedPolicyGroupQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<
+		StoragePolicyGroup,
+		ManagedPolicyGroupQuery,
+		StringIdCursor
+	>({
+		loadPage: (query, cursor) =>
 			adminPolicyGroupService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const initialPolicies = readAdminPolicyLookup();
 	const [policies, setPolicies] = useState<PolicyLookup[]>(
@@ -205,14 +204,14 @@ export default function AdminPolicyGroupsPage() {
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, POLICY_GROUP_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleSortChange = (
 		nextSortBy: AdminPolicyGroupSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const loadPolicies = useCallback(
@@ -405,8 +404,8 @@ export default function AdminPolicyGroupsPage() {
 			try {
 				await adminPolicyGroupService.delete(id);
 				invalidateAdminPolicyGroupLookup();
-				if (groups.length === 1 && offset > 0) {
-					setOffset(Math.max(0, offset - pageSize));
+				if (groups.length === 1 && !prevPageDisabled) {
+					goPreviousPage();
 				} else {
 					await reload();
 				}
@@ -531,10 +530,8 @@ export default function AdminPolicyGroupsPage() {
 					sortOrder={sortOrder}
 					nextPageDisabled={nextPageDisabled}
 					onPageSizeChange={handlePageSizeChange}
-					onPreviousPage={() =>
-						setOffset((current) => Math.max(0, current - pageSize))
-					}
-					onNextPage={() => setOffset((current) => current + pageSize)}
+					onPreviousPage={goPreviousPage}
+					onNextPage={goNextPage}
 					onOpenEdit={(group) =>
 						navigate(`/admin/policy-groups/${group.id}`, {
 							viewTransition: false,

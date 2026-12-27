@@ -35,7 +35,16 @@ describe("tagService", () => {
 		const signal = new AbortController().signal;
 		const service = createTagService(PERSONAL_WORKSPACE);
 
-		service.listTags({ params: { limit: 20, offset: 10, q: "ops" }, signal });
+		service.listTags({
+			params: {
+				after_id: 10,
+				after_name: "Ops",
+				after_sort_order: 2,
+				limit: 20,
+				q: "ops",
+			},
+			signal,
+		});
 		service.createTag({ name: "Ops", color: "#3b82f6" });
 		service.patchTag(7, { name: "Infra", color: "#16a34a" });
 		service.deleteTag(7);
@@ -47,7 +56,13 @@ describe("tagService", () => {
 		service.batchDetachTag(2, { file_ids: [9], folder_ids: [4] });
 
 		expect(mockState.get).toHaveBeenNthCalledWith(1, "/tags", {
-			params: { limit: 20, offset: 10, q: "ops" },
+			params: {
+				after_id: 10,
+				after_name: "Ops",
+				after_sort_order: 2,
+				limit: 20,
+				q: "ops",
+			},
 			signal,
 		});
 		expect(mockState.post).toHaveBeenCalledWith("/tags", {

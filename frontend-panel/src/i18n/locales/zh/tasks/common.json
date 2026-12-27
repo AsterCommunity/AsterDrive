@@ -98,5 +98,7 @@
 	"cancel_title": "取消这个任务？",
 	"cancel_description": "将停止后续工作，已经提交的文件和变更会保留，不会回滚",
 	"cancel_requested": "已请求取消，正在等待 worker 确认",
-	"cancel_success": "任务已取消"
+	"cancel_success": "任务已取消",
+	"undecodable_title": "无法解析的任务 #{{id}}",
+	"undecodable_desc": "当前版本无法解析这条任务记录"
 }

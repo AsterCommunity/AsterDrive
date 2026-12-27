@@ -7,7 +7,6 @@ export type {
 	AdminPolicySortBy,
 	AdminRemoteNodeSortBy,
 	AdminShareSortBy,
-	AdminTaskSortBy,
 	AdminTeamMemberSortBy,
 	AdminTeamSortBy,
 	AdminUserSortBy,

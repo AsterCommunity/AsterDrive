@@ -1,14 +1,3 @@
-import { buildQueryParams, type QueryParamRecord } from "@/lib/queryParams";
-
-export function parseOffsetSearchParam(rawValue: string | null): number {
-	const parsed = Number(rawValue ?? "0");
-	if (!Number.isFinite(parsed) || parsed < 0 || !Number.isInteger(parsed)) {
-		return 0;
-	}
-
-	return Math.min(parsed, Number.MAX_SAFE_INTEGER);
-}
-
 export function parsePageSizeSearchParam<PageSize extends number>(
 	rawValue: string | null,
 	pageSizeOptions: readonly PageSize[],
@@ -52,29 +41,4 @@ export function parseSortOrderSearchParam(
 	defaultValue: SortOrder,
 ): SortOrder {
 	return rawValue === "asc" || rawValue === "desc" ? rawValue : defaultValue;
-}
-
-export function buildOffsetPaginationSearchParams<PageSize extends number>({
-	offset,
-	pageSize,
-	defaultPageSize,
-	extraParams,
-}: {
-	offset: number;
-	pageSize: PageSize;
-	defaultPageSize: PageSize;
-	extraParams?: QueryParamRecord;
-}): URLSearchParams {
-	const query = buildQueryParams(extraParams);
-	query.delete("offset");
-	query.delete("pageSize");
-
-	if (offset > 0) {
-		query.set("offset", String(offset));
-	}
-	if (pageSize !== defaultPageSize) {
-		query.set("pageSize", String(pageSize));
-	}
-
-	return query;
 }

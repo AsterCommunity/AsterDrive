@@ -286,5 +286,6 @@
 	"audit_action_webdav_account_update": "编辑 WebDAV 账号",
 	"audit_action_team_webdav_account_update": "编辑团队 WebDAV 账号",
 	"audit_presentation_webdav_account_updated": "范围 {{old_root_folder_path}} → {{new_root_folder_path}}，模式 {{new_access_mode}}，启用 {{old_is_active}} → {{new_is_active}}",
-	"audit_presentation_team_webdav_account_updated": "团队 {{team_id}}，范围 {{old_root_folder_path}} → {{new_root_folder_path}}，模式 {{new_access_mode}}，启用 {{old_is_active}} → {{new_is_active}}"
+	"audit_presentation_team_webdav_account_updated": "团队 {{team_id}}，范围 {{old_root_folder_path}} → {{new_root_folder_path}}，模式 {{new_access_mode}}，启用 {{old_is_active}} → {{new_is_active}}",
+	"audit_presentation_admin_deleted": "用户已删除，内容清理已排队"
 }

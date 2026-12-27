@@ -486,21 +486,24 @@ vi.mock("@/services/adminService", () => ({
 		list: (...args: unknown[]) => mockState.listGroups(...args),
 		listAll: async (pageSize = 100) => {
 			const allGroups: Array<Record<string, unknown>> = [];
-			let offset = 0;
+			let cursor: { id: number; value: string } | null = null;
 			let total = 0;
 
 			do {
 				const page = await mockState.listGroups({
+					after_id: cursor?.id,
+					after_value: cursor?.value,
 					limit: pageSize,
-					offset,
+					sort_by: "id",
+					sort_order: "asc",
 				});
 				allGroups.push(...page.items);
 				total = page.total;
-				offset += page.items.length;
+				cursor = page.next_cursor ?? null;
 				if (page.items.length === 0) {
 					break;
 				}
-			} while (allGroups.length < total);
+			} while (allGroups.length < total && cursor != null);
 
 			return allGroups;
 		},
@@ -597,25 +600,53 @@ describe("AdminPolicyGroupsPage", () => {
 		mockState.createGroup.mockResolvedValue(createGroup({ id: 99 }));
 		mockState.deleteGroup.mockResolvedValue(undefined);
 		mockState.listGroups.mockImplementation(
-			async (params?: { limit?: number; offset?: number }) => {
+			async (params?: {
+				limit?: number;
+				after_id?: number;
+				after_value?: string;
+			}) => {
 				const limit = params?.limit ?? 20;
-				const offset = params?.offset ?? 0;
+				const start =
+					params?.after_id == null
+						? 0
+						: mockState.groupItems.findIndex(
+								(item) => item.id === params.after_id,
+							) + 1;
+				const items = mockState.groupItems.slice(start, start + limit);
+				const last = items.at(-1);
 				return {
-					items: mockState.groupItems.slice(offset, offset + limit),
+					items,
 					limit,
-					offset,
+					next_cursor:
+						last && start + limit < mockState.groupItems.length
+							? { id: Number(last.id), value: String(last.id) }
+							: null,
 					total: mockState.groupItems.length,
 				};
 			},
 		);
 		mockState.listPolicies.mockImplementation(
-			async (params?: { limit?: number; offset?: number }) => {
+			async (params?: {
+				limit?: number;
+				after_id?: number;
+				after_value?: string;
+			}) => {
 				const limit = params?.limit ?? 100;
-				const offset = params?.offset ?? 0;
+				const start =
+					params?.after_id == null
+						? 0
+						: mockState.policies.findIndex(
+								(item) => item.id === params.after_id,
+							) + 1;
+				const items = mockState.policies.slice(start, start + limit);
+				const last = items.at(-1);
 				return {
-					items: mockState.policies.slice(offset, offset + limit),
+					items,
 					limit,
-					offset,
+					next_cursor:
+						last && start + limit < mockState.policies.length
+							? { id: Number(last.id), value: String(last.id) }
+							: null,
 					total: mockState.policies.length,
 				};
 			},
@@ -837,17 +868,17 @@ describe("AdminPolicyGroupsPage", () => {
 	});
 
 	it("loads all policy groups for migration targets when the current page is incomplete", async () => {
-		mockState.searchParams = "offset=20";
-		mockState.groupItems = Array.from({ length: 21 }, (_, index) =>
-			createGroup({
-				id: index + 1,
-				name: `Group ${index + 1}`,
-			}),
-		);
+		mockState.groupItems = Array.from({ length: 21 }, (_, index) => {
+			const id = 21 - index;
+			return createGroup({
+				id,
+				name: `Group ${id}`,
+			});
+		});
 
 		render(<AdminPolicyGroupsPage />);
 
-		const migrateButton = await screen.findByRole("button", {
+		const [migrateButton] = await screen.findAllByRole("button", {
 			name: "migrate_policy_group_assignments",
 		});
 		expect(migrateButton).not.toBeDisabled();
@@ -974,7 +1005,7 @@ describe("AdminPolicyGroupsPage", () => {
 			.mockImplementationOnce(async () => ({
 				items: mockState.groupItems,
 				limit: 20,
-				offset: 0,
+				next_cursor: null,
 				total: 3,
 			}))
 			.mockRejectedValueOnce(new Error("migration lookup failed"));

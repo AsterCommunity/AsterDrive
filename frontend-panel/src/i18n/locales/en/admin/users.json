@@ -67,6 +67,7 @@
 	"edit_quota": "Click to edit",
 	"quota_unlimited_short": "Unlimited",
 	"user_deleted": "User deleted",
+	"user_deleted_named": "User {{username}} deleted",
 	"view_details": "View details",
 	"user_details": "User details",
 	"user_details_page_desc": "Manage profile settings, storage assignment, and account security.",

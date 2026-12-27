@@ -4,19 +4,23 @@ import type { AuditLogListQuery, AuditLogPage } from "@/types/api";
 
 export const auditService = {
 	list: (params: AuditLogListQuery = {}) => {
-		const { limit, offset, sort_by, sort_order, ...filters } = params;
+		const { limit, after_value, after_id, sort_by, sort_order, ...filters } =
+			params;
 
 		return api.get<AuditLogPage>(
 			withQuery("/admin/audit-logs", {
 				limit,
-				offset,
+				after_value,
+				after_id,
 				sort_by,
 				sort_order,
 				...filters,
 			}),
 		);
 	},
-	export: (params: Omit<AuditLogListQuery, "limit" | "offset"> = {}) =>
+	export: (
+		params: Omit<AuditLogListQuery, "limit" | "after_value" | "after_id"> = {},
+	) =>
 		downloadFile(
 			withQuery("/admin/audit-logs/export", params),
 			undefined,

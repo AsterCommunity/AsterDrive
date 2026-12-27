@@ -5,6 +5,7 @@ import type {
 	AdminLookupKind,
 	AdminLookupOption,
 } from "@/services/adminLookupService";
+import type { StringIdCursor } from "@/types/api";
 
 export function useAdminLookup(
 	kind: AdminLookupKind,
@@ -18,17 +19,21 @@ export function useAdminLookup(
 	const [page, setPage] = useState({
 		keyword: "",
 		items: [] as AdminLookupOption[],
+		nextCursor: null as StringIdCursor | null,
 		total: 0,
 	});
-	const [offset, setOffset] = useState(0);
+	const [requestedCursor, setRequestedCursor] = useState<StringIdCursor | null>(
+		null,
+	);
 	const [selected, setSelected] = useState<AdminLookupOption | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [selectedLoading, setSelectedLoading] = useState(value != null);
 	const [searchFailed, setSearchFailed] = useState(false);
 	const [selectedFailed, setSelectedFailed] = useState(false);
-	const [retry, setRetry] = useState(0);
-	const identityRetry = useRef(0);
-	const searchRetry = useRef(0);
+	const [searchRetry, setSearchRetry] = useState(0);
+	const [selectedRetry, setSelectedRetry] = useState(0);
+	const selectedRetryRef = useRef(0);
+	const searchRetryRef = useRef(0);
 	useEffect(() => {
 		setSelectedFailed(false);
 		if (value == null) {
@@ -39,8 +44,8 @@ export function useAdminLookup(
 		const controller = new AbortController();
 		setSelected((current) => (current?.id === value ? current : null));
 		setSelectedLoading(true);
-		const force = identityRetry.current !== retry;
-		identityRetry.current = retry;
+		const force = selectedRetryRef.current !== selectedRetry;
+		selectedRetryRef.current = selectedRetry;
 		resource
 			.get(kind, value, controller.signal, force)
 			.then((option) => {
@@ -53,24 +58,25 @@ export function useAdminLookup(
 				if (!controller.signal.aborted) setSelectedLoading(false);
 			});
 		return () => controller.abort();
-	}, [kind, value, retry, resource]);
+	}, [kind, value, selectedRetry, resource]);
 	useEffect(() => {
 		if (!open || search !== keyword) return;
 		const controller = new AbortController();
 		setLoading(true);
 		setSearchFailed(false);
-		const force = searchRetry.current !== retry;
-		searchRetry.current = retry;
+		const force = searchRetryRef.current !== searchRetry;
+		searchRetryRef.current = searchRetry;
 		resource
-			.search(kind, keyword, offset, controller.signal, force)
+			.search(kind, keyword, requestedCursor, controller.signal, force)
 			.then((result) => {
 				if (controller.signal.aborted) return;
 				setPage((previous) => ({
 					keyword,
 					items:
-						offset > 0 && previous.keyword === keyword
-							? [...previous.items.slice(0, offset), ...result.items]
+						requestedCursor != null && previous.keyword === keyword
+							? [...previous.items, ...result.items]
 							: result.items,
+					nextCursor: result.nextCursor,
 					total: result.total,
 				}));
 			})
@@ -81,7 +87,7 @@ export function useAdminLookup(
 				if (!controller.signal.aborted) setLoading(false);
 			});
 		return () => controller.abort();
-	}, [kind, open, keyword, search, offset, retry, resource]);
+	}, [kind, open, keyword, search, requestedCursor, searchRetry, resource]);
 	const options = useMemo(() => {
 		const items = page.keyword === search ? page.items : [];
 		const current = selected?.id === value ? selected : null;
@@ -100,12 +106,19 @@ export function useAdminLookup(
 		search,
 		setSearch: (value: string) => {
 			setSearch(value);
-			setOffset(0);
+			setRequestedCursor(null);
 		},
 		loading: loading || search !== keyword,
 		failed: searchFailed || selectedFailed,
-		hasMore: page.keyword === search && page.items.length < page.total,
-		loadMore: () => setOffset(page.items.length),
-		retry: () => setRetry((value) => value + 1),
+		hasMore: page.keyword === search && page.nextCursor != null,
+		loadMore: () => {
+			if (page.nextCursor != null) setRequestedCursor(page.nextCursor);
+		},
+		retry: () => {
+			if (searchFailed || requestedCursor === null) {
+				setSearchRetry((value) => value + 1);
+			}
+			if (selectedFailed) setSelectedRetry((value) => value + 1);
+		},
 	};
 }

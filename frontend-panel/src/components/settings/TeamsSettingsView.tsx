@@ -39,7 +39,7 @@ export function TeamsSettingsView() {
 
 		setArchivedLoading(true);
 		try {
-			setArchivedTeams(await teamService.list({ archived: true }));
+			setArchivedTeams(await teamService.listAll({ archived: true }));
 		} catch (error) {
 			handleApiError(error);
 		} finally {

@@ -262,12 +262,14 @@ describe("MySharesPage", () => {
 				items: [
 					createShare({ id: 1, resource_name: "Page One", token: "page-1" }),
 				],
+				next_cursor: { id: 1, value: "2026-04-08T00:00:00Z" },
 				total: 51,
 			})
 			.mockResolvedValueOnce({
 				items: [
 					createShare({ id: 51, resource_name: "Last Item", token: "page-2" }),
 				],
+				next_cursor: null,
 				total: 51,
 			})
 			.mockResolvedValueOnce({
@@ -285,16 +287,18 @@ describe("MySharesPage", () => {
 
 		await screen.findByText("Page One");
 		expect(mockState.listMine).toHaveBeenNthCalledWith(1, {
+			after_created_at: undefined,
+			after_id: undefined,
 			limit: 50,
-			offset: 0,
 		});
 
 		fireEvent.click(screen.getByText("share:my_shares_next"));
 
 		await screen.findByText("Last Item");
 		expect(mockState.listMine).toHaveBeenNthCalledWith(2, {
+			after_created_at: "2026-04-08T00:00:00Z",
+			after_id: 1,
 			limit: 50,
-			offset: 50,
 		});
 
 		fireEvent.click(screen.getByText("share:my_shares_card_delete"));
@@ -310,8 +314,9 @@ describe("MySharesPage", () => {
 		);
 		await waitFor(() => {
 			expect(mockState.listMine).toHaveBeenNthCalledWith(4, {
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 50,
-				offset: 0,
 			});
 		});
 	});

@@ -46,7 +46,6 @@ interface MembersSectionProps {
 	memberIdentifier: string;
 	memberLoading: boolean;
 	memberMutating: boolean;
-	memberOffset: number;
 	memberQuery: string;
 	memberRole: TeamMemberRole;
 	memberRoleFilter: "__all__" | TeamMemberRole;
@@ -57,6 +56,8 @@ interface MembersSectionProps {
 	memberTotalPages: number;
 	members: TeamMemberInfo[];
 	nextMemberPageDisabled: boolean;
+	onNextMemberPage: () => void;
+	onPreviousMemberPage: () => void;
 	ownerCount: number;
 	prevMemberPageDisabled: boolean;
 	roleFilterOptions: ReadonlyArray<{
@@ -66,7 +67,6 @@ interface MembersSectionProps {
 	roleLabel: (role: TeamMemberRole) => string;
 	roleOptions: TeamMemberRole[];
 	setMemberIdentifier: (value: string) => void;
-	setMemberOffset: (offset: number | ((offset: number) => number)) => void;
 	setMemberQuery: (value: string) => void;
 	setMemberRole: (role: TeamMemberRole) => void;
 	setMemberRoleFilter: (value: "__all__" | TeamMemberRole) => void;
@@ -106,13 +106,14 @@ export function AdminTeamDetailMembersSection({
 	memberTotalPages,
 	members,
 	nextMemberPageDisabled,
+	onNextMemberPage,
+	onPreviousMemberPage,
 	ownerCount,
 	prevMemberPageDisabled,
 	roleFilterOptions,
 	roleLabel,
 	roleOptions,
 	setMemberIdentifier,
-	setMemberOffset,
 	setMemberQuery,
 	setMemberRole,
 	setMemberRoleFilter,
@@ -142,7 +143,6 @@ export function AdminTeamDetailMembersSection({
 		(memberRoleFilter !== "__all__" ? 1 : 0) +
 		(memberStatusFilter !== "__all__" ? 1 : 0);
 	const resetMemberFilters = () => {
-		setMemberOffset(0);
 		setMemberQuery("");
 		setMemberRoleFilter("__all__");
 		setMemberStatusFilter("__all__");
@@ -167,7 +167,6 @@ export function AdminTeamDetailMembersSection({
 					<Input
 						value={memberQuery}
 						onChange={(event) => {
-							setMemberOffset(0);
 							setMemberQuery(event.target.value);
 						}}
 						placeholder={t("team_member_search_placeholder")}
@@ -177,7 +176,6 @@ export function AdminTeamDetailMembersSection({
 						items={roleFilterOptions}
 						value={memberRoleFilter}
 						onValueChange={(value) => {
-							setMemberOffset(0);
 							setMemberRoleFilter(
 								(value as "__all__" | TeamMemberRole) ?? "__all__",
 							);
@@ -198,7 +196,6 @@ export function AdminTeamDetailMembersSection({
 						items={statusFilterOptions}
 						value={memberStatusFilter}
 						onValueChange={(value) => {
-							setMemberOffset(0);
 							setMemberStatusFilter(
 								(value as "__all__" | UserStatus) ?? "__all__",
 							);
@@ -501,11 +498,7 @@ export function AdminTeamDetailMembersSection({
 									variant="outline"
 									size="sm"
 									disabled={prevMemberPageDisabled || memberLoading}
-									onClick={() =>
-										setMemberOffset((currentOffset) =>
-											Math.max(0, currentOffset - 10),
-										)
-									}
+									onClick={onPreviousMemberPage}
 								>
 									<Icon name="CaretLeft" className="size-4" />
 								</Button>
@@ -514,9 +507,7 @@ export function AdminTeamDetailMembersSection({
 									variant="outline"
 									size="sm"
 									disabled={nextMemberPageDisabled || memberLoading}
-									onClick={() =>
-										setMemberOffset((currentOffset) => currentOffset + 10)
-									}
+									onClick={onNextMemberPage}
 								>
 									<Icon name="CaretRight" className="size-4" />
 								</Button>

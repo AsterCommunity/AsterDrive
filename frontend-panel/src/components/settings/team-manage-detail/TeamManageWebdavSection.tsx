@@ -50,7 +50,7 @@ export function TeamManageWebdavSection({
 		loading,
 		reload,
 	} = useApiList(
-		() => webdavAccountService.listForTeam(teamId, { limit: 200, offset: 0 }),
+		() => webdavAccountService.listForTeam(teamId, { limit: 200 }),
 		[teamId],
 	);
 	const [folders, setFolders] = useState<FolderListItem[]>([]);

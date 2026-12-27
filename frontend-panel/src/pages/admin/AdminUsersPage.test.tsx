@@ -573,7 +573,11 @@ describe("AdminUsersPage", () => {
 
 		mockState.create.mockResolvedValue({ user: createUser() });
 		mockState.createInvitation.mockResolvedValue(createInvitation());
-		mockState.deleteUser.mockResolvedValue(undefined);
+		mockState.deleteUser.mockResolvedValue({
+			deleted_at: "2026-06-07T10:00:00Z",
+			id: 1,
+			username: "deleted-user",
+		});
 		mockState.list.mockResolvedValue({
 			items: [createUser()],
 			total: 1,
@@ -593,14 +597,15 @@ describe("AdminUsersPage", () => {
 			});
 
 		renderPage(
-			"/admin/users?keyword=alice&role=admin&status=disabled&offset=10&pageSize=10",
+			"/admin/users?keyword=alice&role=admin&status=disabled&pageSize=10",
 		);
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				keyword: "alice",
 				limit: 10,
-				offset: 10,
 				role: "admin",
 				sort_by: "created_at",
 				sort_order: "desc",
@@ -608,7 +613,7 @@ describe("AdminUsersPage", () => {
 			});
 		});
 
-		expect(screen.getByText("entries:2/3/21")).toBeInTheDocument();
+		expect(screen.getByText("entries:1/3/21")).toBeInTheDocument();
 		expect(screen.getByText("alice")).toBeInTheDocument();
 		expect(screen.getByTestId("avatar:alice")).toBeInTheDocument();
 		const storageSummary = screen.getByText("bytes:5242880 / bytes:10485760");
@@ -627,18 +632,19 @@ describe("AdminUsersPage", () => {
 		});
 	});
 
-	it("does not reset the initial page offset from the keyword debounce effect", async () => {
+	it("keeps the initial query unchanged through the keyword debounce effect", async () => {
 		vi.useFakeTimers();
 		try {
-			renderPage("/admin/users?keyword=alice&offset=20&pageSize=10");
+			renderPage("/admin/users?keyword=alice&pageSize=10");
 
 			await act(async () => {
 				await Promise.resolve();
 			});
 			expect(mockState.list).toHaveBeenCalledWith(
 				expect.objectContaining({
+					after_id: undefined,
+					after_value: undefined,
 					keyword: "alice",
-					offset: 20,
 				}),
 			);
 
@@ -650,8 +656,9 @@ describe("AdminUsersPage", () => {
 				"keyword=alice",
 			);
 			expect(screen.getByTestId("location-search")).toHaveTextContent(
-				"offset=20",
+				"pageSize=10",
 			);
+			expect(mockState.list).toHaveBeenCalledTimes(1);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -662,9 +669,10 @@ describe("AdminUsersPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				keyword: "alice",
 				limit: 20,
-				offset: 0,
 				role: "admin",
 				sort_by: "created_at",
 				sort_order: "desc",
@@ -746,9 +754,11 @@ describe("AdminUsersPage", () => {
 		expect(screen.getByLabelText("email")).toHaveValue("");
 	});
 
-	it("updates the URL when paging through users", async () => {
+	it("pages through users with cursors without writing offsets to the URL", async () => {
+		const cursor = { id: 20, value: "cursor-20" };
 		mockState.list.mockResolvedValue({
 			items: [createUser()],
+			next_cursor: cursor,
 			total: 45,
 		});
 
@@ -756,9 +766,10 @@ describe("AdminUsersPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				keyword: undefined,
 				limit: 20,
-				offset: 0,
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
@@ -769,34 +780,34 @@ describe("AdminUsersPage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
 
 		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe(
-				"?offset=20",
-			);
+			expect(mockState.list).toHaveBeenLastCalledWith({
+				after_id: 20,
+				after_value: "cursor-20",
+				keyword: undefined,
+				limit: 20,
+				role: undefined,
+				sort_by: "created_at",
+				sort_order: "desc",
+				status: undefined,
+			});
 		});
-		expect(mockState.list).toHaveBeenCalledWith({
-			keyword: undefined,
-			limit: 20,
-			offset: 20,
-			role: undefined,
-			sort_by: "created_at",
-			sort_order: "desc",
-			status: undefined,
-		});
+		expect(screen.getByTestId("location-search").textContent).toBe("");
 
 		fireEvent.click(screen.getByRole("button", { name: "CaretLeft" }));
 
 		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe("");
+			expect(mockState.list).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
+				keyword: undefined,
+				limit: 20,
+				role: undefined,
+				sort_by: "created_at",
+				sort_order: "desc",
+				status: undefined,
+			});
 		});
-		expect(mockState.list).toHaveBeenCalledWith({
-			keyword: undefined,
-			limit: 20,
-			offset: 0,
-			role: undefined,
-			sort_by: "created_at",
-			sort_order: "desc",
-			status: undefined,
-		});
+		expect(screen.getByTestId("location-search").textContent).toBe("");
 	});
 
 	it("validates the create form, trims inputs, creates the user, and reloads the list", async () => {
@@ -1049,29 +1060,43 @@ describe("AdminUsersPage", () => {
 		});
 	});
 
-	it("deletes the last user on a page and rolls the offset back before reloading", async () => {
+	it("deletes the last user on a page and returns to the previous cursor page", async () => {
+		const cursor = { id: 5, value: "cursor-5" };
 		mockState.list
 			.mockResolvedValueOnce({
+				items: [createUser({ id: 5, username: "page-one-user" })],
+				next_cursor: cursor,
+				total: 11,
+			})
+			.mockResolvedValueOnce({
 				items: [createUser({ id: 21, username: "page-two-user" })],
+				next_cursor: null,
 				total: 11,
 			})
 			.mockResolvedValueOnce({
 				items: [createUser({ id: 5, username: "page-one-user" })],
+				next_cursor: cursor,
 				total: 10,
 			});
+		mockState.deleteUser.mockResolvedValueOnce({
+			deleted_at: "2026-06-07T10:00:00Z",
+			id: 21,
+			username: "page-two-user",
+		});
 
-		renderPage("/admin/users?offset=10&pageSize=10");
-
-		await waitFor(() => {
-			expect(mockState.list).toHaveBeenCalledWith({
-				keyword: undefined,
-				limit: 10,
-				offset: 10,
-				role: undefined,
-				sort_by: "created_at",
-				sort_order: "desc",
-				status: undefined,
-			});
+		renderPage("/admin/users?pageSize=10");
+		await screen.findByText("page-one-user");
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await screen.findByText("page-two-user");
+		expect(mockState.list).toHaveBeenNthCalledWith(2, {
+			after_id: 5,
+			after_value: "cursor-5",
+			keyword: undefined,
+			limit: 10,
+			role: undefined,
+			sort_by: "created_at",
+			sort_order: "desc",
+			status: undefined,
 		});
 
 		fireEvent.click(screen.getByRole("button", { name: "delete_user" }));
@@ -1084,10 +1109,11 @@ describe("AdminUsersPage", () => {
 			expect(mockState.deleteUser).toHaveBeenCalledWith(21);
 		});
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenLastCalledWith({
+			expect(mockState.list).toHaveBeenNthCalledWith(3, {
+				after_id: undefined,
+				after_value: undefined,
 				keyword: undefined,
 				limit: 10,
-				offset: 0,
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
@@ -1095,7 +1121,7 @@ describe("AdminUsersPage", () => {
 			});
 		});
 		expect(await screen.findByText("page-one-user")).toBeInTheDocument();
-		expect(mockState.toastSuccess).toHaveBeenCalledWith("user_deleted");
+		expect(mockState.toastSuccess).toHaveBeenCalledWith("user_deleted_named");
 	});
 	it.each(["create", "invite"])(
 		"reports an active %s failure and restores submission",

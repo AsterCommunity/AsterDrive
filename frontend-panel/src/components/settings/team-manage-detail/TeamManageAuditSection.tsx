@@ -20,14 +20,13 @@ interface AuditSectionProps {
 	auditCurrentPage: number;
 	auditEntries: TeamAuditEntryInfo[];
 	auditLoading: boolean;
-	auditOffset: number;
-	auditPageSize: number;
 	auditTotal: number;
 	auditTotalPages: number;
 	nextAuditPageDisabled: boolean;
+	onNextAuditPage: () => void;
+	onPreviousAuditPage: () => void;
 	prevAuditPageDisabled: boolean;
 	roleLabel: (role: TeamMemberRole) => string;
-	setAuditOffset: (offset: number) => void;
 }
 
 export function TeamManageAuditSection({
@@ -35,14 +34,13 @@ export function TeamManageAuditSection({
 	auditCurrentPage,
 	auditEntries,
 	auditLoading,
-	auditOffset,
-	auditPageSize,
 	auditTotal,
 	auditTotalPages,
 	nextAuditPageDisabled,
+	onNextAuditPage,
+	onPreviousAuditPage,
 	prevAuditPageDisabled,
 	roleLabel,
-	setAuditOffset,
 }: AuditSectionProps) {
 	const { t } = useTranslation(["core", "settings", "admin"]);
 	const [exporting, setExporting] = useState(false);
@@ -68,8 +66,6 @@ export function TeamManageAuditSection({
 			if (mountedRef.current) setExporting(false);
 		}
 	};
-	const prevAuditOffset = Math.max(0, auditOffset - auditPageSize);
-	const nextAuditOffset = auditOffset + auditPageSize;
 
 	return (
 		<section className="space-y-8">
@@ -137,7 +133,7 @@ export function TeamManageAuditSection({
 							);
 						})}
 					</div>
-					{auditTotal > auditPageSize ? (
+					{auditTotalPages > 1 ? (
 						<div className="mt-4 flex items-center justify-between gap-3 text-sm text-muted-foreground">
 							<span>
 								{t("settings:settings_team_entries_page", {
@@ -152,7 +148,7 @@ export function TeamManageAuditSection({
 									variant="outline"
 									size="sm"
 									disabled={prevAuditPageDisabled || auditLoading}
-									onClick={() => setAuditOffset(prevAuditOffset)}
+									onClick={onPreviousAuditPage}
 								>
 									<Icon name="CaretLeft" className="size-4" />
 								</Button>
@@ -161,7 +157,7 @@ export function TeamManageAuditSection({
 									variant="outline"
 									size="sm"
 									disabled={nextAuditPageDisabled || auditLoading}
-									onClick={() => setAuditOffset(nextAuditOffset)}
+									onClick={onNextAuditPage}
 								>
 									<Icon name="CaretRight" className="size-4" />
 								</Button>

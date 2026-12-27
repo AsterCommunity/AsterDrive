@@ -1,8 +1,4 @@
 import type { FormEvent } from "react";
-import {
-	TEAM_MANAGE_AUDIT_PAGE_SIZE,
-	TEAM_MANAGE_MEMBER_PAGE_SIZE,
-} from "@/components/settings/team-manage-detail/teamManageDetailState";
 import type {
 	TeamAuditEntryInfo,
 	TeamInfo,
@@ -23,7 +19,6 @@ interface UseTeamManageSectionsArgs {
 	auditCurrentPage: number;
 	auditEntries: TeamAuditEntryInfo[];
 	auditLoading: boolean;
-	auditOffset: number;
 	auditTotal: number;
 	auditTotalPages: number;
 	canArchiveTeam: boolean;
@@ -46,7 +41,6 @@ interface UseTeamManageSectionsArgs {
 	memberRole: TeamMemberRole;
 	memberRoleFilter: "__all__" | TeamMemberRole;
 	memberStatusFilter: "__all__" | UserStatus;
-	memberOffset: number;
 	memberQuery: string;
 	memberTotal: number;
 	memberTotalPages: number;
@@ -55,6 +49,10 @@ interface UseTeamManageSectionsArgs {
 	nextAuditPageDisabled: boolean;
 	nextMemberPageDisabled: boolean;
 	onAddMember: (event: FormEvent<HTMLFormElement>) => void;
+	onNextAuditPage: () => void;
+	onNextMemberPage: () => void;
+	onPreviousAuditPage: () => void;
+	onPreviousMemberPage: () => void;
 	onUpdateTeam: (event: FormEvent<HTMLFormElement>) => void;
 	ownerCount: number;
 	prevAuditPageDisabled: boolean;
@@ -66,9 +64,7 @@ interface UseTeamManageSectionsArgs {
 	roleLabel: (role: TeamMemberRole) => string;
 	roleOptions: TeamMemberRole[];
 	setArchiveConfirmValue: (value: string) => void;
-	setAuditOffset: (offset: number) => void;
 	setMemberIdentifier: (value: string) => void;
-	setMemberOffset: (offset: number) => void;
 	setMemberQuery: (value: string) => void;
 	setMemberRole: (value: TeamMemberRole) => void;
 	setMemberRoleFilter: (value: "__all__" | TeamMemberRole) => void;
@@ -91,7 +87,6 @@ export function buildTeamManageSections({
 	auditCurrentPage,
 	auditEntries,
 	auditLoading,
-	auditOffset,
 	auditTotal,
 	auditTotalPages,
 	canArchiveTeam,
@@ -108,7 +103,6 @@ export function buildTeamManageSections({
 	memberCurrentPage,
 	memberIdentifier,
 	memberLoading,
-	memberOffset,
 	memberQuery,
 	memberRole,
 	memberRoleFilter,
@@ -120,6 +114,10 @@ export function buildTeamManageSections({
 	nextAuditPageDisabled,
 	nextMemberPageDisabled,
 	onAddMember,
+	onNextAuditPage,
+	onNextMemberPage,
+	onPreviousAuditPage,
+	onPreviousMemberPage,
 	onUpdateTeam,
 	ownerCount,
 	prevAuditPageDisabled,
@@ -128,9 +126,7 @@ export function buildTeamManageSections({
 	roleLabel,
 	roleOptions,
 	setArchiveConfirmValue,
-	setAuditOffset,
 	setMemberIdentifier,
-	setMemberOffset,
 	setMemberQuery,
 	setMemberRole,
 	setMemberRoleFilter,
@@ -167,8 +163,6 @@ export function buildTeamManageSections({
 			memberCurrentPage={memberCurrentPage}
 			memberIdentifier={memberIdentifier}
 			memberLoading={memberLoading}
-			memberOffset={memberOffset}
-			memberPageSize={TEAM_MANAGE_MEMBER_PAGE_SIZE}
 			memberQuery={memberQuery}
 			memberRole={memberRole}
 			memberRoleFilter={memberRoleFilter}
@@ -179,6 +173,8 @@ export function buildTeamManageSections({
 			mutating={mutating}
 			nextMemberPageDisabled={nextMemberPageDisabled}
 			onAddMember={(event) => void onAddMember(event)}
+			onNextMemberPage={onNextMemberPage}
+			onPreviousMemberPage={onPreviousMemberPage}
 			onRemoveMember={handleRemoveMember}
 			onUpdateMemberRole={handleUpdateMemberRole}
 			ownerCount={ownerCount}
@@ -187,7 +183,6 @@ export function buildTeamManageSections({
 			roleLabel={roleLabel}
 			roleOptions={roleOptions}
 			setMemberIdentifier={setMemberIdentifier}
-			setMemberOffset={setMemberOffset}
 			setMemberQuery={setMemberQuery}
 			setMemberRole={setMemberRole}
 			setMemberRoleFilter={setMemberRoleFilter}
@@ -203,14 +198,13 @@ export function buildTeamManageSections({
 			auditCurrentPage={auditCurrentPage}
 			auditEntries={auditEntries}
 			auditLoading={auditLoading}
-			auditOffset={auditOffset}
-			auditPageSize={TEAM_MANAGE_AUDIT_PAGE_SIZE}
 			auditTotal={auditTotal}
 			auditTotalPages={auditTotalPages}
 			nextAuditPageDisabled={nextAuditPageDisabled}
+			onNextAuditPage={onNextAuditPage}
+			onPreviousAuditPage={onPreviousAuditPage}
 			prevAuditPageDisabled={prevAuditPageDisabled}
 			roleLabel={roleLabel}
-			setAuditOffset={setAuditOffset}
 		/>
 	) : null;
 	const dangerSection = canArchiveTeam ? (

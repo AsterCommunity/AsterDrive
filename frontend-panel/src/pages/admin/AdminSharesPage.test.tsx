@@ -71,8 +71,8 @@ vi.mock("sonner", () => ({
 	},
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: ({
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: ({
 		currentPage,
 		nextDisabled,
 		onNext,
@@ -435,8 +435,9 @@ describe("AdminSharesPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -458,36 +459,35 @@ describe("AdminSharesPage", () => {
 		expect(screen.getByTestId("location-search").textContent).toBe("");
 	});
 
-	it("deletes a share after confirmation and updates the list", async () => {
+	it("deletes the last share on a page and returns to the previous page", async () => {
+		const cursor = { id: 1, value: "2026-03-28T00:00:00Z" };
 		mockState.list
 			.mockResolvedValueOnce({
-				items: [
-					createShare({
-						id: 21,
-						token: "page-two-share",
-					}),
-				],
+				items: [createShare({ id: 1, token: "page-one-share" })],
+				next_cursor: cursor,
 				total: 21,
 			})
 			.mockResolvedValueOnce({
-				items: [
-					createShare({
-						id: 1,
-						token: "page-one-share",
-					}),
-				],
+				items: [createShare({ id: 21, token: "page-two-share" })],
+				next_cursor: null,
+				total: 21,
+			})
+			.mockResolvedValueOnce({
+				items: [createShare({ id: 1, token: "page-one-share" })],
+				next_cursor: cursor,
 				total: 20,
 			});
 
-		renderPage("/admin/shares?offset=20&pageSize=20");
-
-		await waitFor(() => {
-			expect(mockState.list).toHaveBeenCalledWith({
-				limit: 20,
-				offset: 20,
-				sort_by: "created_at",
-				sort_order: "desc",
-			});
+		renderPage();
+		await screen.findByText("page-one-share");
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await screen.findByText("page-two-share");
+		expect(mockState.list).toHaveBeenNthCalledWith(2, {
+			after_id: 1,
+			after_value: "2026-03-28T00:00:00Z",
+			limit: 20,
+			sort_by: "created_at",
+			sort_order: "desc",
 		});
 
 		fireEvent.click(screen.getAllByRole("button", { name: "core:delete" })[0]);
@@ -508,17 +508,17 @@ describe("AdminSharesPage", () => {
 			expect(mockState.deleteShare).toHaveBeenCalledWith(21);
 		});
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenLastCalledWith({
+			expect(mockState.list).toHaveBeenNthCalledWith(3, {
+				after_id: undefined,
+				after_value: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith("share_deleted");
-		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe("");
-		});
+		expect(await screen.findByText("page-one-share")).toBeInTheDocument();
+		expect(screen.getByTestId("location-search").textContent).toBe("");
 	});
 
 	it("routes delete failures through handleApiError", async () => {
@@ -583,18 +583,22 @@ describe("AdminSharesPage", () => {
 		});
 	});
 
-	it("syncs offset and page size into the url and refetches when pagination changes", async () => {
+	it("paginates with cursors, keeps page size in the URL, and refetches on page size change", async () => {
+		const cursor = { id: 1, value: "2026-03-28T00:00:00Z" };
 		mockState.list
 			.mockResolvedValueOnce({
 				items: [createShare({ id: 1, token: "first-page" })],
+				next_cursor: cursor,
 				total: 25,
 			})
 			.mockResolvedValueOnce({
 				items: [createShare({ id: 21, token: "second-page" })],
+				next_cursor: null,
 				total: 25,
 			})
 			.mockResolvedValueOnce({
 				items: [createShare({ id: 1, token: "page-size-change" })],
+				next_cursor: null,
 				total: 25,
 			});
 
@@ -602,8 +606,9 @@ describe("AdminSharesPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(1, {
+				after_id: undefined,
+				after_value: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -613,18 +618,14 @@ describe("AdminSharesPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(2, {
+				after_id: 1,
+				after_value: "2026-03-28T00:00:00Z",
 				limit: 20,
-				offset: 20,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
 		});
-		await waitFor(() => {
-			expect(screen.getByTestId("page-size")).toBeInTheDocument();
-		});
-		expect(screen.getByTestId("location-search").textContent).toBe(
-			"?offset=20",
-		);
+		expect(screen.getByTestId("location-search").textContent).toBe("");
 
 		fireEvent.change(screen.getByTestId("page-size"), {
 			target: { value: "50" },
@@ -632,8 +633,9 @@ describe("AdminSharesPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(3, {
+				after_id: undefined,
+				after_value: undefined,
 				limit: 50,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -644,9 +646,22 @@ describe("AdminSharesPage", () => {
 	});
 
 	it("combines creator and target type changes while returning to the first page", async () => {
-		mockState.list.mockResolvedValue({ items: [createShare()], total: 100 });
-		renderPage("/admin/shares?offset=20");
+		mockState.list.mockResolvedValue({
+			items: [createShare()],
+			next_cursor: { id: 1, value: "2026-03-28T00:00:00Z" },
+			total: 100,
+		});
+		renderPage();
 		await screen.findByText("share-token");
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await waitFor(() =>
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					after_id: 1,
+					after_value: "2026-03-28T00:00:00Z",
+				}),
+			),
+		);
 		fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 		fireEvent.change(screen.getByLabelText("filter_share_user"), {
 			target: { value: "42" },
@@ -655,9 +670,10 @@ describe("AdminSharesPage", () => {
 		await waitFor(() =>
 			expect(mockState.list).toHaveBeenLastCalledWith(
 				expect.objectContaining({
-					user_id: 42,
+					after_id: undefined,
+					after_value: undefined,
 					target_type: "folder",
-					offset: 0,
+					user_id: 42,
 				}),
 			),
 		);
@@ -671,9 +687,10 @@ describe("AdminSharesPage", () => {
 		await waitFor(() =>
 			expect(mockState.list).toHaveBeenLastCalledWith(
 				expect.objectContaining({
-					user_id: undefined,
+					after_id: undefined,
+					after_value: undefined,
 					target_type: undefined,
-					offset: 0,
+					user_id: undefined,
 				}),
 			),
 		);
@@ -698,9 +715,10 @@ describe("AdminSharesPage", () => {
 		await waitFor(() =>
 			expect(mockState.list).toHaveBeenLastCalledWith(
 				expect.objectContaining({
+					after_id: undefined,
+					after_value: undefined,
 					user_id: undefined,
 					target_type: undefined,
-					offset: 0,
 				}),
 			),
 		);

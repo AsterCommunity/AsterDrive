@@ -1,11 +1,16 @@
 import { adminPolicyService, adminUserService } from "@/services/adminService";
-import type { StoragePolicy, UserInfo } from "@/types/api";
+import type { StoragePolicy, StringIdCursor, UserInfo } from "@/types/api";
 
 export type AdminLookupKind = "users" | "policies";
 export type AdminLookupOption = {
 	id: number;
 	label: string;
 	description: string;
+};
+export type AdminLookupSearchResult = {
+	items: AdminLookupOption[];
+	total: number;
+	nextCursor: StringIdCursor | null;
 };
 
 function userOption(user: UserInfo): AdminLookupOption {
@@ -20,22 +25,31 @@ export const adminLookupService = {
 	async search(
 		kind: AdminLookupKind,
 		keyword: string,
-		offset: number,
+		cursor: StringIdCursor | null,
 		signal: AbortSignal,
-	) {
+	): Promise<AdminLookupSearchResult> {
 		const params = {
 			keyword: keyword.trim() || undefined,
-			offset,
+			after_value: cursor?.value,
+			after_id: cursor?.id,
 			limit: 20,
 			sort_by: "id" as const,
 			sort_order: "asc" as const,
 		};
 		if (kind === "users") {
 			const page = await adminUserService.list(params, { signal });
-			return { items: page.items.map(userOption), total: page.total };
+			return {
+				items: page.items.map(userOption),
+				nextCursor: page.next_cursor ?? null,
+				total: page.total,
+			};
 		}
 		const page = await adminPolicyService.list(params, { signal });
-		return { items: page.items.map(policyOption), total: page.total };
+		return {
+			items: page.items.map(policyOption),
+			nextCursor: page.next_cursor ?? null,
+			total: page.total,
+		};
 	},
 	async get(kind: AdminLookupKind, id: number, signal: AbortSignal) {
 		return kind === "users"

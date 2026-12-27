@@ -1,4 +1,4 @@
-import type { E2eOffsetPage, E2eTaskInfo } from "./support/api";
+import type { E2eCursorPage, E2eTaskInfo } from "./support/api";
 import { authenticate, gotoAdminPage } from "./support/auth";
 import {
 	dialogByTitle,
@@ -53,9 +53,9 @@ test.describe
 			await expect(extractDialog).toBeHidden();
 
 			const displayName = `Extract ${archiveFile.name}`;
-			await waitForApiCondition<E2eOffsetPage<E2eTaskInfo>>(
+			await waitForApiCondition<E2eCursorPage<E2eTaskInfo>>(
 				page,
-				"/api/v1/tasks?limit=20&offset=0",
+				"/api/v1/tasks?limit=20",
 				(data) =>
 					data.items.some(
 						(task) =>

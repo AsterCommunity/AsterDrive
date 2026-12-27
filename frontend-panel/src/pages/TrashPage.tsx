@@ -105,7 +105,7 @@ export default function TrashPage() {
 	const itemCount = folders.length + files.length;
 	const totalItems = contents.files_total + contents.folders_total;
 	const hasMoreFiles = contents.next_file_cursor != null;
-	const hasMoreFolders = contents.folders.length < contents.folders_total;
+	const hasMoreFolders = contents.next_folder_cursor != null;
 	const hasMore = hasMoreFiles || hasMoreFolders;
 	const selectionCount = selectedFileIds.size + selectedFolderIds.size;
 	const allSelected = itemCount > 0 && selectionCount === itemCount;
@@ -165,10 +165,17 @@ export default function TrashPage() {
 		try {
 			const data = await trashService.list({
 				folder_limit: hasMoreFolders ? FOLDER_LIMIT : 0,
-				folder_offset: hasMoreFolders ? contents.folders.length : 0,
+				folder_after_expires_at: hasMoreFolders
+					? contents.next_folder_cursor?.expires_at
+					: undefined,
+				folder_after_id: hasMoreFolders
+					? contents.next_folder_cursor?.id
+					: undefined,
 				file_limit: hasMoreFiles ? TRASH_PAGE_SIZE : 0,
-				file_after_expires_at: contents.next_file_cursor?.expires_at,
-				file_after_id: contents.next_file_cursor?.id,
+				file_after_expires_at: hasMoreFiles
+					? contents.next_file_cursor?.expires_at
+					: undefined,
+				file_after_id: hasMoreFiles ? contents.next_file_cursor?.id : undefined,
 			});
 			setContents((prev) => ({
 				...prev,
@@ -176,7 +183,12 @@ export default function TrashPage() {
 				files: [...prev.files, ...data.files],
 				folders_total: data.folders_total,
 				files_total: data.files_total,
-				next_file_cursor: data.next_file_cursor,
+				next_folder_cursor: hasMoreFolders
+					? data.next_folder_cursor
+					: prev.next_folder_cursor,
+				next_file_cursor: hasMoreFiles
+					? data.next_file_cursor
+					: prev.next_file_cursor,
 			}));
 		} catch (err) {
 			handleApiError(err);
@@ -184,8 +196,8 @@ export default function TrashPage() {
 			setLoadingMore(false);
 		}
 	}, [
-		contents.folders.length,
 		contents.next_file_cursor,
+		contents.next_folder_cursor,
 		hasMoreFiles,
 		hasMoreFolders,
 		loadingMore,

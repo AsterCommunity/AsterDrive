@@ -232,6 +232,7 @@ const page: AdminWorkspaceContents = {
 		files_total: 1,
 		folders_total: 101,
 		next_file_cursor: { id: 51, value: "target" },
+		next_folder_cursor: { id: 42, value: "folder-next" },
 	},
 	ancestors: [{ id: 19, name: "folder", icon: { kind: "default" } }],
 	deleted: false,
@@ -270,21 +271,30 @@ beforeEach(() => {
 		next_file_cursor: null,
 	});
 });
-it("paginates folders in both directions and resets the file cursor independently", async () => {
-	mount("?folderOffset=50&fileAfterId=9&fileAfterValue=old");
+it("paginates folders with cursors and resets the file cursor independently", async () => {
+	mount(
+		"?folderAfterId=50&folderAfterValue=old-folder&fileAfterId=9&fileAfterValue=old",
+	);
 	await screen.findByTestId("items");
 	fireEvent.click(
-		screen.getByRole("button", { name: "content_previous_folders" }),
+		screen.getByRole("button", { name: "content_first_folders" }),
 	);
 	await waitFor(() =>
 		expect(mocks.list).toHaveBeenLastCalledWith(
-			expect.objectContaining({ folder_offset: 0, file_after_id: 9 }),
+			expect.objectContaining({
+				file_after_id: 9,
+				folder_after_id: undefined,
+				folder_after_value: undefined,
+			}),
 		),
 	);
 	fireEvent.click(screen.getByRole("button", { name: "content_next_folders" }));
 	await waitFor(() =>
 		expect(mocks.list).toHaveBeenLastCalledWith(
-			expect.objectContaining({ folder_offset: 50 }),
+			expect.objectContaining({
+				folder_after_id: 42,
+				folder_after_value: "folder-next",
+			}),
 		),
 	);
 	fireEvent.click(screen.getByRole("button", { name: "content_first_files" }));
@@ -301,13 +311,16 @@ it.each(["table-sort", "sort-by", "sort-order"])(
 	"uses controlled %s without changing the ordinary workspace sort",
 	async (control) => {
 		useFileStore.setState({ sortBy: "name", sortOrder: "asc" });
-		mount("?folderOffset=50&fileAfterId=9&fileAfterValue=old");
+		mount(
+			"?folderAfterId=50&folderAfterValue=old-folder&fileAfterId=9&fileAfterValue=old",
+		);
 		await screen.findByTestId("items");
 		fireEvent.click(screen.getByRole("button", { name: control }));
 		await waitFor(() =>
 			expect(mocks.list).toHaveBeenLastCalledWith(
 				expect.objectContaining({
-					folder_offset: 0,
+					folder_after_id: undefined,
+					folder_after_value: undefined,
 					file_after_id: undefined,
 					sort_by:
 						control === "table-sort"
@@ -371,7 +384,7 @@ it("routes list, detail and revision downloads through the same access, reportin
 	expect(screen.getByTestId("url")).toHaveTextContent("fileId=51");
 });
 it("clears stale navigation on recycle-bin entry and blocks opening deleted folders", async () => {
-	mount("?folderId=19&folderOffset=50&fileAfterId=9");
+	mount("?folderId=19&folderAfterValue=old&folderAfterId=50&fileAfterId=9");
 	await screen.findByTestId("items");
 	fireEvent.click(
 		screen.getAllByRole("button", { name: "trash", exact: true })[1],

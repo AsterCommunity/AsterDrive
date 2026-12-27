@@ -3,6 +3,7 @@ import {
 	type AdminLookupOption,
 	adminLookupService,
 } from "@/services/adminLookupService";
+import type { StringIdCursor } from "@/types/api";
 
 export const ADMIN_LOOKUP_CACHE_TTL_MS = 30_000;
 const MAX_CACHE_ENTRIES = 100;
@@ -101,16 +102,21 @@ export function createAdminLookupResource() {
 		search(
 			kind: AdminLookupKind,
 			keyword: string,
-			offset: number,
+			cursor: StringIdCursor | null,
 			signal: AbortSignal,
 			force = false,
 		) {
 			const normalized = keyword.trim();
 			return pages.load(
-				JSON.stringify([kind, normalized, offset]),
+				JSON.stringify([
+					kind,
+					normalized,
+					cursor?.value ?? null,
+					cursor?.id ?? null,
+				]),
 				signal,
 				(sharedSignal) =>
-					adminLookupService.search(kind, normalized, offset, sharedSignal),
+					adminLookupService.search(kind, normalized, cursor, sharedSignal),
 				force,
 			);
 		},

@@ -3,13 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -21,7 +17,11 @@ import { parsePageSizeOption, type SortOrder } from "@/lib/pagination";
 import { adminPolicyService } from "@/services/adminService";
 import { ApiError } from "@/services/http";
 import type { AdminPolicySortBy } from "@/types/adminSort";
-import type { DeletePolicyQuery, StoragePolicy } from "@/types/api";
+import type {
+	DeletePolicyQuery,
+	StoragePolicy,
+	StringIdCursor,
+} from "@/types/api";
 import { ApiErrorCode } from "@/types/api-helpers";
 
 const POLICY_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
@@ -41,21 +41,18 @@ const POLICY_UPLOAD_SESSION_BLOCKER_CODE =
 	ApiErrorCode.PolicyUploadSessionsExist;
 
 type ManagedPolicyQuery = {
-	offset: number;
 	pageSize: (typeof POLICY_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminPolicySortBy;
 	sortOrder: SortOrder;
 };
 
 const MANAGED_POLICY_QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_POLICY_PAGE_SIZE,
 	sortBy: DEFAULT_POLICY_SORT_BY,
 	sortOrder: DEFAULT_POLICY_SORT_ORDER,
 } satisfies ManagedPolicyQuery;
 
 const MANAGED_POLICY_QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		POLICY_PAGE_SIZE_OPTIONS,
 		DEFAULT_POLICY_PAGE_SIZE,
@@ -84,10 +81,12 @@ export function useStoragePolicyListController(
 		searchParams,
 		setSearchParams,
 	});
-	const { offset, pageSize, sortBy, sortOrder } = query;
-	const setOffset = useManagedOffset(setQuery);
+	const { pageSize, sortBy, sortOrder } = query;
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
+		goToFirstPage,
 		items: policies,
 		setItems: setPolicies,
 		total,
@@ -97,16 +96,16 @@ export function useStoragePolicyListController(
 		reload,
 		nextPageDisabled,
 		prevPageDisabled,
-	} = useManagedAdminList<StoragePolicy, ManagedPolicyQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<StoragePolicy, ManagedPolicyQuery, StringIdCursor>({
+		loadPage: (query, cursor) =>
 			adminPolicyService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const {
 		clearPending: clearDeletingPolicy,
@@ -117,20 +116,20 @@ export function useStoragePolicyListController(
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, POLICY_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleSortChange = (
 		nextSortBy: AdminPolicySortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const finalizePolicyDelete = async () => {
 		invalidateAdminPolicyLookup();
-		if (policies.length === 1 && offset > 0) {
-			setOffset(Math.max(0, offset - pageSize));
+		if (policies.length === 1 && !prevPageDisabled) {
+			goPreviousPage();
 		} else {
 			await reload();
 		}
@@ -204,17 +203,18 @@ export function useStoragePolicyListController(
 		forceDeleteDialogProps,
 		forceDeleteId,
 		handlePageSizeChange,
+		goNextPage,
+		goPreviousPage,
+		goToFirstPage,
 		handleSortChange,
 		loading,
 		nextPageDisabled,
-		offset,
 		pageSize,
 		pageSizeOptions,
 		policies,
 		prevPageDisabled,
 		reload,
 		requestDeleteConfirm,
-		setOffset,
 		setPolicies,
 		setTotal,
 		sortBy,

@@ -93,25 +93,30 @@ type TranslationFn = (key: string, options?: Record<string, unknown>) => string;
 
 async function loadAllSystemConfigs() {
 	const items: SystemConfig[] = [];
-	let offset = 0;
+	let cursor: number | undefined;
+	let total = 0;
+	let pageCount = 0;
+	let maxPages = Number.POSITIVE_INFINITY;
 
-	while (true) {
+	do {
+		pageCount += 1;
+		if (pageCount > maxPages) {
+			throw new Error("pagination exceeded max iterations");
+		}
 		const page = await adminConfigService.list({
 			limit: CONFIG_PAGE_SIZE,
-			offset,
+			after_id: cursor,
 		});
 		items.push(...page.items);
-
-		const nextOffset = page.offset + page.items.length;
-		const total = Number(page.total);
-		const loadedAllKnownItems = Number.isFinite(total) && nextOffset >= total;
-		const reachedShortPage =
-			!Number.isFinite(total) && page.items.length < CONFIG_PAGE_SIZE;
-		if (loadedAllKnownItems || reachedShortPage || page.items.length === 0) {
-			break;
+		total = page.total;
+		maxPages = Math.max(1, Math.ceil(total / CONFIG_PAGE_SIZE)) + 2;
+		const nextCursor = page.next_cursor?.id;
+		if (nextCursor == null) break;
+		if (cursor != null && nextCursor <= cursor) {
+			throw new Error("pagination did not make progress");
 		}
-		offset = nextOffset;
-	}
+		cursor = nextCursor;
+	} while (items.length < total);
 
 	return items;
 }

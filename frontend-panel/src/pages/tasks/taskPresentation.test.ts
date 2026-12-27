@@ -42,14 +42,6 @@ function t(key: string, values?: Record<string, number | string>) {
 		"tasks:blob_maintenance_ref_count_reconcile_name":
 			"Reconcile blob references",
 		"tasks:blob_maintenance_orphan_cleanup_name": "Clean orphan blobs",
-		"tasks:runtime_task_system_health_check": "System health check",
-		"tasks:runtime_task_trash_cleanup": "Trash cleanup",
-		"tasks:runtime_system_health_issue_detail": `Issues: ${values?.components}`,
-		"tasks:runtime_health_component_database": "Database",
-		"tasks:runtime_health_component_remote_nodes": "Remote nodes",
-		"tasks:runtime_health_component_status": `${values?.component} ${values?.status}`,
-		"tasks:runtime_health_status_degraded": "degraded",
-		"tasks:runtime_health_status_unhealthy": "unhealthy",
 		"tasks:status_text_storage_migration_completed":
 			"Localized storage migration completed",
 		"tasks:status_text_system_healthy": "System healthy",
@@ -313,90 +305,6 @@ describe("taskPresentation structured presentation", () => {
 				}),
 			),
 		).toBe("Image preview ready");
-		expect(
-			formatTaskDetail(
-				t,
-				createTask({
-					status_text: "remote_nodes=unhealthy: stale detail",
-					presentation: {
-						status: {
-							code: "runtime_system_health_issue_detail",
-							params: {
-								components: [
-									{
-										message: "lagging",
-										name: "database",
-										status: "degraded",
-									},
-								],
-								status: "degraded",
-							},
-						},
-					},
-				}),
-			),
-		).toBe("Issues: Database degraded: lagging");
-		expect(
-			formatTaskDetail(
-				t,
-				createTask({
-					status_text: "system unhealthy",
-					presentation: {
-						status: {
-							code: "runtime_system_health_issue_detail",
-							params: {
-								components: [],
-								status: "unhealthy",
-							},
-						},
-					},
-				}),
-			),
-		).toBe("Issues: unhealthy");
-		expect(
-			formatTaskDetail(
-				t,
-				createTask({
-					status_text: "backend fallback detail",
-					presentation: {
-						status: {
-							code: "runtime_system_health_issue_detail",
-							params: {
-								components: [
-									{
-										message: "ignored because status is missing",
-										name: "database",
-									},
-								],
-							},
-						},
-					},
-				}),
-			),
-		).toBe("backend fallback detail");
-		expect(
-			formatTaskDetail(
-				t,
-				createTask({
-					status_text: "backend fallback detail",
-					presentation: {
-						status: {
-							code: "runtime_system_health_issue_detail",
-							params: {
-								components: [
-									{
-										message: "ignored because name is not a string",
-										name: 42,
-										status: "degraded",
-									},
-								],
-								status: 7,
-							},
-						},
-					},
-				}),
-			),
-		).toBe("backend fallback detail");
 	});
 
 	it("falls back safely for unknown or missing structured messages", () => {
@@ -539,53 +447,6 @@ describe("taskPresentation storage policy migration", () => {
 				}),
 			),
 		).toBe("Backend maintenance name");
-	});
-
-	it("localizes system runtime names only from structured presentation", () => {
-		expect(
-			formatTaskDisplayName(
-				t,
-				createTask({
-					display_name: "Backend system health fallback",
-					kind: "system_runtime",
-					payload: {
-						kind: "system_runtime",
-						task_name: "system-health-check",
-					},
-					presentation: {
-						title: {
-							code: "runtime_task_system_health_check",
-						},
-					},
-				}),
-			),
-		).toBe("System health check");
-		expect(
-			formatTaskDisplayName(
-				t,
-				createTask({
-					display_name: "Backend trash cleanup",
-					kind: "system_runtime",
-					payload: {
-						kind: "system_runtime",
-						task_name: "trash-cleanup",
-					},
-				}),
-			),
-		).toBe("Backend trash cleanup");
-		expect(
-			formatTaskDisplayName(
-				t,
-				createTask({
-					display_name: "Custom runtime task",
-					kind: "system_runtime",
-					payload: {
-						kind: "system_runtime",
-						task_name: "custom-runtime-task",
-					},
-				}),
-			),
-		).toBe("Custom runtime task");
 	});
 
 	it("keeps raw media metadata display names without structured presentation", () => {

@@ -60,8 +60,8 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: ({
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: ({
 		currentPage,
 		nextDisabled,
 		onNext,
@@ -681,7 +681,8 @@ describe("AdminFilesPage", () => {
 				deleted: false,
 				limit: 20,
 				name: "report",
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				owner_user_id: undefined,
 				policy_id: undefined,
 				sort_by: "created_at",
@@ -710,7 +711,8 @@ describe("AdminFilesPage", () => {
 				deleted: true,
 				limit: 20,
 				name: "report",
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				owner_user_id: undefined,
 				policy_id: 3,
 				sort_by: "created_at",
@@ -763,7 +765,8 @@ describe("AdminFilesPage", () => {
 			expect(mockState.listBlobs).toHaveBeenCalledWith({
 				hash: "fedcba",
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				policy_id: undefined,
 				ref_count_max: undefined,
 				ref_count_min: 1,
@@ -792,7 +795,8 @@ describe("AdminFilesPage", () => {
 			expect(mockState.listBlobs).toHaveBeenLastCalledWith({
 				hash: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				policy_id: undefined,
 				ref_count_max: undefined,
 				ref_count_min: undefined,
@@ -858,23 +862,27 @@ describe("AdminFilesPage", () => {
 		).not.toBeInTheDocument();
 	});
 	it("updates blob range filters, pagination, and detail dialog visibility", async () => {
+		const cursor = { id: 31, value: "2026-03-28T00:00:00Z" };
 		mockState.listBlobs
 			.mockResolvedValueOnce({
 				items: [createBlob()],
+				next_cursor: cursor,
 				total: 45,
 			})
 			.mockResolvedValue({
 				items: [createBlob()],
+				next_cursor: cursor,
 				total: 45,
 			});
 
-		renderPage("blobs", "/admin/file-blobs?offset=20");
+		renderPage("blobs");
 
 		await waitFor(() => {
 			expect(mockState.listBlobs).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				hash: undefined,
 				limit: 20,
-				offset: 20,
 				policy_id: undefined,
 				ref_count_max: undefined,
 				ref_count_min: undefined,
@@ -886,14 +894,28 @@ describe("AdminFilesPage", () => {
 			});
 		});
 
-		fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
-		fireEvent.click(screen.getByText("next"));
+		fireEvent.click(screen.getByRole("button", { name: "next" }));
 		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toContain(
-				"offset=40",
-			);
+			expect(mockState.listBlobs).toHaveBeenLastCalledWith({
+				after_id: 31,
+				after_value: "2026-03-28T00:00:00Z",
+				hash: undefined,
+				limit: 20,
+				policy_id: undefined,
+				ref_count_max: undefined,
+				ref_count_min: undefined,
+				size_max: undefined,
+				size_min: undefined,
+				sort_by: "created_at",
+				sort_order: "desc",
+				storage_path: undefined,
+			});
 		});
+		expect(screen.getByTestId("location-search").textContent).not.toContain(
+			"offset",
+		);
 
+		fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 		fireEvent.change(screen.getByPlaceholderText("admin_ref_count_max"), {
 			target: { value: "5" },
 		});
@@ -903,9 +925,10 @@ describe("AdminFilesPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.listBlobs).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				hash: undefined,
 				limit: 20,
-				offset: 0,
 				policy_id: undefined,
 				ref_count_max: 5,
 				ref_count_min: undefined,
@@ -917,12 +940,6 @@ describe("AdminFilesPage", () => {
 			});
 		});
 
-		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).not.toContain(
-				"offset=40",
-			);
-		});
-
 		fireEvent.click(await screen.findByText("fedcba9876...fedcba"));
 		expect(await screen.findByText("Blob #31")).toBeInTheDocument();
 		fireEvent.click(screen.getByText("close"));
@@ -931,87 +948,80 @@ describe("AdminFilesPage", () => {
 		});
 	});
 
-	it("falls back from an empty page to the last available blob page", async () => {
+	it("falls back when a later cursor page comes back empty", async () => {
+		const cursor = { id: 31, value: "2026-03-28T00:00:00Z" };
 		mockState.listBlobs
 			.mockResolvedValueOnce({
+				items: [createBlob()],
+				next_cursor: cursor,
+				total: 21,
+			})
+			.mockResolvedValueOnce({
 				items: [],
+				next_cursor: null,
 				total: 21,
 			})
 			.mockResolvedValue({
 				items: [createBlob()],
+				next_cursor: cursor,
 				total: 21,
 			});
 
-		renderPage("blobs", "/admin/file-blobs?offset=40");
+		renderPage("blobs");
+		await screen.findByText("fedcba9876...fedcba");
+		fireEvent.click(screen.getByRole("button", { name: "next" }));
 
 		await waitFor(() => {
-			expect(mockState.listBlobs).toHaveBeenCalledWith({
-				hash: undefined,
-				limit: 20,
-				offset: 40,
-				policy_id: undefined,
-				ref_count_max: undefined,
-				ref_count_min: undefined,
-				size_max: undefined,
-				size_min: undefined,
-				sort_by: "created_at",
-				sort_order: "desc",
-				storage_path: undefined,
-			});
+			expect(mockState.listBlobs).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					after_id: undefined,
+					after_value: undefined,
+				}),
+			);
 		});
-
-		await waitFor(() => {
-			expect(mockState.listBlobs).toHaveBeenLastCalledWith({
-				hash: undefined,
-				limit: 20,
-				offset: 20,
-				policy_id: undefined,
-				ref_count_max: undefined,
-				ref_count_min: undefined,
-				size_max: undefined,
-				size_min: undefined,
-				sort_by: "created_at",
-				sort_order: "desc",
-				storage_path: undefined,
-			});
-		});
-		expect(screen.getByTestId("location-search").textContent).toContain(
-			"offset=20",
+		expect(screen.getByTestId("location-search").textContent).not.toContain(
+			"offset",
 		);
 	});
 
-	it("resets offset when changing file page size or sort", async () => {
+	it("resets pagination when changing file page size or sort", async () => {
 		mockState.listFiles.mockResolvedValue({
 			items: [createFile()],
+			next_cursor: { id: 21, value: "2026-03-28T00:00:00Z" },
 			total: 65,
 		});
 
-		renderPage("files", "/admin/files?offset=20");
-
+		renderPage("files");
 		await waitFor(() => {
-			expect(mockState.listFiles).toHaveBeenCalledWith({
-				blob_id: undefined,
-				deleted: undefined,
-				limit: 20,
-				name: undefined,
-				offset: 20,
-				owner_user_id: undefined,
-				policy_id: undefined,
-				sort_by: "created_at",
-				sort_order: "desc",
-				team_id: undefined,
-			});
+			expect(mockState.listFiles).toHaveBeenCalledWith(
+				expect.objectContaining({
+					after_id: undefined,
+					after_value: undefined,
+					limit: 20,
+				}),
+			);
+		});
+		fireEvent.click(screen.getByRole("button", { name: "next" }));
+		await waitFor(() => {
+			expect(mockState.listFiles).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					after_id: 21,
+					after_value: "2026-03-28T00:00:00Z",
+					limit: 20,
+				}),
+			);
 		});
 
 		fireEvent.click(screen.getByRole("button", { name: "size:50" }));
 
 		await waitFor(() => {
 			expect(mockState.listFiles).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				blob_id: undefined,
 				deleted: undefined,
 				limit: 50,
 				name: undefined,
-				offset: 0,
 				owner_user_id: undefined,
 				policy_id: undefined,
 				sort_by: "created_at",
@@ -1022,18 +1032,19 @@ describe("AdminFilesPage", () => {
 		await waitFor(() => {
 			const search = screen.getByTestId("location-search").textContent ?? "";
 			expect(search).toContain("pageSize=50");
-			expect(search).not.toContain("offset=20");
+			expect(search).not.toContain("offset");
 		});
 
 		fireEvent.click(screen.getByRole("button", { name: "core:name" }));
 
 		await waitFor(() => {
 			expect(mockState.listFiles).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				blob_id: undefined,
 				deleted: undefined,
 				limit: 50,
 				name: undefined,
-				offset: 0,
 				owner_user_id: undefined,
 				policy_id: undefined,
 				sort_by: "name",
@@ -1046,7 +1057,7 @@ describe("AdminFilesPage", () => {
 			expect(search).toContain("pageSize=50");
 			expect(search).toContain("sortBy=name");
 			expect(search).toContain("sortOrder=asc");
-			expect(search).not.toContain("offset=20");
+			expect(search).not.toContain("offset");
 		});
 	});
 
@@ -1620,7 +1631,7 @@ it("refreshes the same open Blob after maintenance without changing its URL", as
 
 it("debounces raw file input before changing URL and resets the page once", async () => {
 	mockState.listFiles.mockResolvedValue({ items: [createFile()], total: 100 });
-	renderPage("files", "/admin/files?offset=20");
+	renderPage("files");
 	await screen.findByText("report.txt");
 	fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 	const input = screen.getByPlaceholderText("admin_file_name_filter");
@@ -1634,7 +1645,11 @@ it("debounces raw file input before changing URL and resets the page once", asyn
 		expect(mockState.listFiles).toHaveBeenCalledTimes(before + 1),
 	);
 	expect(mockState.listFiles).toHaveBeenLastCalledWith(
-		expect.objectContaining({ name: "report", offset: 0 }),
+		expect.objectContaining({
+			after_id: undefined,
+			after_value: undefined,
+			name: "report",
+		}),
 	);
 	expect(input).toHaveValue("report ");
 	expect(screen.getByTestId("location-search")).toHaveTextContent(
@@ -1806,7 +1821,7 @@ it.each(["clear", "navigate"] as const)(
 
 it("combines Blob filter changes and waits for a valid size range before querying", async () => {
 	mockState.listBlobs.mockResolvedValue({ items: [createBlob()], total: 100 });
-	renderPage("blobs", "/admin/file-blobs?offset=20");
+	renderPage("blobs");
 	await waitFor(() => expect(mockState.listBlobs).toHaveBeenCalled());
 	fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 	fireEvent.change(screen.getByLabelText("filter_uploader"), {
@@ -1832,7 +1847,8 @@ it("combines Blob filter changes and waits for a valid size range before queryin
 				storage_path: "archive/",
 				ref_count_min: 0,
 				ref_count_max: 2,
-				offset: 0,
+				after_id: undefined,
+				after_value: undefined,
 			}),
 		),
 	);
@@ -1866,7 +1882,7 @@ it("combines Blob filter changes and waits for a valid size range before queryin
 
 it("combines file owner, Blob and team identities and resets pagination", async () => {
 	mockState.listFiles.mockResolvedValue({ items: [createFile()], total: 100 });
-	renderPage("files", "/admin/files?offset=20");
+	renderPage("files");
 	await screen.findByText("report.txt");
 	fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 	fireEvent.change(screen.getByLabelText("filter_owner"), {
@@ -1884,7 +1900,8 @@ it("combines file owner, Blob and team identities and resets pagination", async 
 				owner_user_id: 9,
 				blob_id: 31,
 				team_id: 7,
-				offset: 0,
+				after_id: undefined,
+				after_value: undefined,
 			}),
 		),
 	);
@@ -1895,7 +1912,8 @@ it("combines file owner, Blob and team identities and resets pagination", async 
 				owner_user_id: undefined,
 				blob_id: undefined,
 				team_id: undefined,
-				offset: 0,
+				after_id: undefined,
+				after_value: undefined,
 			}),
 		),
 	);

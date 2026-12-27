@@ -1386,7 +1386,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lists users with pagination, keyword filtering, and sorting. */
+        /** Lists users with cursor pagination, keyword filtering, and sorting. */
         get: operations["list_users"];
         put?: never;
         /**
@@ -1407,7 +1407,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lists user invitations with pagination. */
+        /** Lists user invitations with cursor pagination. */
         get: operations["admin_list_user_invitations"];
         put?: never;
         /** Creates an email invitation for a new user and records the change in the audit log. */
@@ -1447,8 +1447,9 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Permanently deletes a user and all associated data, and records the action in the
-         *     audit log. Cannot target an admin user.
+         * Permanently deletes a user account, closes its access, and queues the purge of its
+         *     content; records the deletion in the audit log. Refuses removing the last active
+         *     administrator.
          */
         delete: operations["force_delete_user"];
         options?: never;
@@ -1531,6 +1532,26 @@ export interface paths {
          *     in the audit log.
          */
         post: operations["revoke_user_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/access-review/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes the access review a password reset opened: every other session of the account ends
+         *     and this session goes on with fresh credentials.
+         */
+        post: operations["finish_access_review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1625,10 +1646,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * OAuth callback endpoint for external auth login: exchanges the provider code,
-         *     completes or starts the login flow, and redirects the browser to the app.
-         */
+        /** OAuth callback endpoint for external auth login. */
         get: operations["finish_external_auth_login"];
         put?: never;
         post?: never;
@@ -1645,11 +1663,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Confirms the emailed verification link in the browser that started the sign-in.
-         */
         get?: never;
         put?: never;
+        /** Confirms the emailed verification link in the browser that started the sign-in. */
         post: operations["confirm_external_auth_email_verification"];
         delete?: never;
         options?: never;
@@ -1666,10 +1682,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Queues the email verification mail for a pending external auth registration or
-         *     linking flow.
-         */
+        /** Queues the email verification mail for a pending external auth sign-in. */
         post: operations["start_external_auth_email_verification"];
         delete?: never;
         options?: never;
@@ -1705,30 +1718,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Unlinks an external auth identity from the current account and records the
-         *     change in the audit log.
+         * Unlinks an external auth identity from the current account and records the change in the
+         *     audit log.
          */
         delete: operations["delete_external_auth_link"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/external-auth/password-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Links a pending external auth identity to an existing account by verifying the
-         *     local password; returns a login response or an MFA challenge.
-         */
-        post: operations["link_external_auth_with_password"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1759,8 +1752,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Legacy per-provider OAuth callback endpoint kept for old provider registrations;
-         *     behaves like the unified callback.
+         * Legacy per-provider OAuth callback endpoint kept for old provider registrations; it checks
+         *     the callback's flow provider against the path segments and otherwise behaves like the unified
+         *     callback.
          */
         get: operations["finish_external_auth_login_legacy"];
         put?: never;
@@ -1781,8 +1775,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Starts an external auth login: validates the CSRF source, creates the browser
-         *     binding cookie, and returns the provider authorization URL.
+         * Starts an external auth login: validates the CSRF source, starts the flow on Forge (which
+         *     answers the cookie intent binding it to this browser), and returns the provider authorization
+         *     URL.
          */
         post: operations["start_external_auth_login"];
         delete?: never;
@@ -1822,7 +1817,7 @@ export interface paths {
         put?: never;
         /**
          * Accepts an invitation by creating the user account with the chosen username and
-         *     password, and records the registration in the audit log.
+         *     password; Forge records the acceptance in the audit log.
          */
         post: operations["accept_user_invitation"];
         delete?: never;
@@ -1860,10 +1855,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Logs out the current session: durably revokes the refresh token (failing closed
-         *     on writer errors) and clears the auth cookies.
-         */
+        /** Logs out the current session through Forge's browser transport and clears the auth cookies. */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -2304,10 +2296,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rotates the refresh token and issues new session tokens in HttpOnly cookies,
-         *     guarded by CSRF double-submit.
-         */
+        /** Rotates the refresh token through Forge's browser session transport. */
         post: operations["refresh"];
         delete?: never;
         options?: never;
@@ -2360,10 +2349,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Lists the current user's active login devices, marking the one matching the
-         *     caller's refresh session.
-         */
+        /** Lists the current user's active login devices, marking the caller's own session. */
         get: operations["list_auth_sessions"];
         put?: never;
         post?: never;
@@ -6349,21 +6335,24 @@ export interface components {
          * @enum {string}
          */
         AdminSystemHealthStatus: "unknown" | "healthy" | "degraded" | "unhealthy";
-        /** @description Latest system health result derived from the most recent health-check task. */
+        /** @description Latest system health result derived from the scheduled health-check task's run status. */
         AdminSystemHealthSummary: {
-            /** @description When the latest check finished, falling back to its last update time. */
+            /** @description When the latest check finished; `None` before its first run. */
             checked_at?: string | null;
-            /** @description Per-component reports of the latest check. */
+            /** @description Per-component reports of the latest check; the scheduled catalog status holds none. */
             components: components["schemas"]["AdminSystemHealthComponent"][];
-            /** @description Issue details written by the latest health-check task. */
+            /** @description Operator text of the latest failed health-check run, if it is failing. */
             details?: string | null;
             /** @description Overall status; [`AdminSystemHealthStatus::Unknown`] before any check ran. */
             status: components["schemas"]["AdminSystemHealthStatus"];
-            /** @description Status text written by the latest health-check task. */
+            /**
+             * @description Latest failed run's operator text while failing, otherwise the last summary of a
+             *     scheduled run that did work.
+             */
             summary?: string | null;
             /**
              * Format: int64
-             * @description Background task the summary was derived from.
+             * @description Background task the summary was derived from; the scheduled catalog keeps no task row.
              */
             task_id?: number | null;
         };
@@ -6383,15 +6372,8 @@ export interface components {
          */
         AdminTaskListQuery: {
             kind?: components["schemas"]["BackgroundTaskKind"] | null;
-            sort_by?: components["schemas"]["AdminTaskSortBy"] | null;
-            sort_order?: components["schemas"]["SortOrder"] | null;
             status?: components["schemas"]["BackgroundTaskStatus"] | null;
         };
-        /**
-         * @description 管理端后台任务列表的排序字段。
-         * @enum {string}
-         */
-        AdminTaskSortBy: "id" | "display_name" | "kind" | "status" | "progress" | "created_at" | "updated_at" | "started_at" | "finished_at";
         /** @description Team view for the admin console; identical to `TeamInfo` minus the requester-relative role. */
         AdminTeamInfo: {
             /** @description Archive time; omitted while the team is active. */
@@ -6457,8 +6439,8 @@ export interface components {
          */
         AdminTeamSortBy: "id" | "name" | "storage_used" | "storage_quota" | "created_at" | "updated_at" | "archived_at";
         /**
-         * @description Admin-facing view of one user invitation. Its link is never shown: only the
-         *     invitee's mail carries it.
+         * @description Admin-facing view of one user invitation. Its link is never shown: only the invitee's mail
+         *     carries it.
          */
         AdminUserInvitationInfo: {
             /** @description When the invitation was accepted (UTC), if accepted. */
@@ -6471,7 +6453,7 @@ export interface components {
             /** @description When the invitation was issued (UTC). */
             created_at: string;
             /** @description Invited address; `None` once accepted (the account has the address then). */
-            email: string | null;
+            email?: string | null;
             /** @description Time after which a pending invitation expires (UTC). */
             expires_at: string;
             /**
@@ -6483,7 +6465,7 @@ export interface components {
              * Format: int64
              * @description ID of the admin who issued the invitation; `None` for the server's command line.
              */
-            invited_by: number | null;
+            invited_by?: number | null;
             /** @description Whether the invitation mail was queued during creation. */
             mail_queued: boolean;
             /** @description When the invitation was revoked (UTC), if revoked. */
@@ -6525,7 +6507,7 @@ export interface components {
          * @description Stable product error codes exchanged by the REST envelope.
          * @enum {string}
          */
-        ApiErrorCode: "success" | "bad_request" | "not_found" | "internal_server_error" | "database.error" | "config.error" | "endpoint.not_found" | "rate_limited" | "operation.resource_limit_exceeded" | "mail.not_configured" | "mail.delivery_failed" | "conflict" | "config.public_site_url_required" | "config.public_site_url_invalid" | "admin.content_access_disabled" | "admin.content_context_required" | "admin.content_context_invalid" | "admin.content_target_unavailable" | "admin.content_reason_required" | "admin.content_audit_unavailable" | "auth.failed" | "auth.token_expired" | "auth.token_invalid" | "forbidden" | "auth.pending_activation" | "auth.contact_verification_invalid" | "auth.contact_verification_expired" | "auth.token_missing" | "auth.credentials_failed" | "auth.mfa_failed" | "auth.refresh_token_stale" | "auth.refresh_token_reuse_detected" | "file.not_found" | "file.too_large" | "file.type_not_allowed" | "file.upload_failed" | "upload.session_not_found" | "upload.session_expired" | "upload.chunk_failed" | "upload.assembly_failed" | "upload.target_capacity_insufficient" | "upload.capacity_unavailable" | "upload.staging_capacity_insufficient" | "thumbnail.failed" | "resource.locked" | "precondition_failed" | "upload.assembling" | "storage.policy_not_found" | "storage.driver_error" | "storage.quota_exceeded" | "storage.unsupported_driver" | "storage.auth_failed" | "storage.permission_denied" | "storage.misconfigured" | "storage.object_not_found" | "storage.rate_limited" | "storage.transient_failure" | "storage.precondition_failed" | "storage.operation_unsupported" | "policy.blob_references_exist" | "folder.not_found" | "share.not_found" | "share.expired" | "share.password_required" | "share.download_limit_reached" | "archive_preview.disabled" | "archive_preview.user_disabled" | "archive_preview.share_disabled" | "archive_preview.source_too_large" | "archive_preview.invalid_archive" | "archive_preview.manifest_too_large" | "archive_preview.unsupported_type" | "archive_preview.rejected" | "archive_preview.source_size_mismatch" | "archive_compress.disabled" | "archive_download.user_disabled" | "archive_download.share_disabled" | "auth.username_exists" | "auth.email_exists" | "auth.identifier_exists" | "auth.admin_required" | "auth.account_disabled" | "auth.request_source_untrusted" | "auth.request_origin_untrusted" | "auth.request_referer_untrusted" | "auth.request_source_missing" | "auth.session_user_mismatch" | "auth.csrf_cookie_missing" | "auth.csrf_header_missing" | "auth.csrf_token_invalid" | "auth.passkey_login_disabled" | "auth.password_login_disabled" | "auth.registration_disabled" | "auth.email_blocked" | "auth.email_not_allowlisted" | "auth.mfa_flow_invalid" | "auth.mfa_flow_expired" | "auth.mfa_code_invalid" | "auth.mfa_attempts_exceeded" | "auth.mfa_factor_required" | "auth.mfa_factor_already_exists" | "auth.mfa_recovery_code_used" | "auth.mfa_email_code_required" | "auth.mfa_email_code_expired" | "auth.invitation_invalid" | "auth.invitation_expired" | "auth.invitation_revoked" | "auth.invitation_accepted" | "auth.password_change_required" | "auth.access_review_pending" | "auth.access_review_not_due" | "avatar.file_required" | "avatar.upload_read_failed" | "avatar.processor_unavailable" | "avatar.empty_image" | "avatar.render_failed" | "avatar.output_invalid" | "file.name_conflict" | "file.etag_mismatch" | "file.modified_during_write" | "folder.name_conflict" | "trash.purge_in_progress" | "lock.not_owner" | "share.scope_denied" | "remote_storage_target.binding_mismatch" | "remote_storage_target.unavailable" | "remote_storage_target.not_applied" | "remote_storage_target.connector_unsupported" | "remote_storage_target.local_path_invalid" | "remote_storage_target.required" | "remote_storage_target.referenced" | "remote_storage_target.single_primary_required" | "remote_storage_target.not_found" | "master_binding.disabled" | "passkey.name_invalid" | "passkey.name_too_long" | "passkey.not_discoverable" | "team.not_member" | "team.owner_required" | "team.admin_or_owner_required" | "policy.upload_sessions_exist" | "policy.storage_access_key_required" | "policy.storage_secret_key_required" | "policy.storage_bucket_required" | "policy.storage_endpoint_invalid" | "policy.remote_node_required" | "policy.remote_node_unexpected" | "policy.remote_storage_target_required" | "policy.remote_storage_location_immutable" | "policy.remote_node_disabled" | "policy.remote_node_base_url_required" | "policy.remote_node_transfer_strategy_unsupported" | "policy.onedrive_options_unsupported" | "policy.sftp_options_unsupported" | "policy.onedrive_account_mode_required" | "policy.onedrive_personal_china_cloud_unsupported" | "policy.onedrive_sharepoint_site_required" | "policy.onedrive_group_required" | "policy.native_thumbnail_unsupported" | "policy.native_media_metadata_unsupported" | "policy.action_unsupported" | "policy.action_parameter_required" | "policy.action_parameter_invalid" | "policy.promotion_source_unsupported" | "policy.promotion_source_config_unsupported" | "policy.promotion_target_unsupported" | "workspace.scope_denied" | "external_auth.provider_disabled" | "external_auth.policy_denied" | "external_auth.callback_redirect_uri_required" | "offline_download.aria2_rpc_auth_failed" | "offline_download.aria2_rpc_probe_failed" | "remote_node.disabled" | "remote_node.enrollment_required" | "remote_node.unique_conflict" | "storage.auth" | "storage.not_found" | "storage.permission" | "storage.precondition" | "storage.transient" | "storage.unsupported" | "storage.unknown" | "task.cancellation_requested" | "task.cancel_not_allowed" | "task.lease_lost" | "task.lease_renewal_timed_out" | "task.worker_shutdown_requested" | "task.retry_status_conflict" | "task.retry_not_allowed" | "team.member_exists" | "thumbnail.format_guess_failed" | "thumbnail.decode_failed" | "thumbnail.encode_failed" | "thumbnail.source_open_failed" | "thumbnail.source_stream_failed" | "thumbnail.task_panicked" | "thumbnail.source_too_large" | "thumbnail.processor_unavailable" | "thumbnail.render_failed" | "thumbnail.output_invalid" | "thumbnail.source_temp_create_failed" | "thumbnail.source_temp_flush_failed" | "thumbnail.source_temp_copy_failed" | "wopi.public_site_url_required" | "wopi.app_disabled" | "wopi.request_origin_untrusted" | "wopi.request_referer_untrusted" | "upload.temp_dir_create_failed" | "upload.temp_file_create_failed" | "upload.temp_file_write_failed" | "upload.temp_file_flush_failed" | "upload.request_body_incomplete" | "upload.request_body_read_failed" | "upload.request_body_size_overflow" | "upload.request_size_mismatch" | "upload.hash_temp_open_failed" | "upload.hash_temp_read_failed" | "upload.field_read_failed" | "upload.local_staging_path_resolve_failed" | "upload.local_staging_dir_create_failed" | "upload.local_staging_file_create_failed" | "upload.local_staging_write_failed" | "upload.local_staging_flush_failed" | "upload.direct_relay_write_failed" | "upload.direct_relay_shutdown_failed" | "upload.direct_relay_task_failed" | "upload.body_size_overflow" | "upload.declared_size_invalid" | "upload.empty_file" | "upload.chunk_persist_failed" | "upload.chunk_relay_failed" | "upload.chunk_pending" | "upload.chunk_transport_mismatch" | "upload.chunk_session_invalid" | "upload.chunk_number_out_of_range" | "upload.chunk_size_mismatch" | "upload.chunk_too_large" | "upload.chunk_size_overflow" | "upload.status_conflict" | "upload.completed_file_missing" | "upload.previous_failure" | "upload.parts_required" | "upload.incomplete_chunks" | "upload.incomplete_parts" | "upload.missing_part" | "upload.temp_object_missing" | "upload.temp_object_size_mismatch" | "upload.final_object_size_mismatch" | "upload.session_corrupted" | "upload.part_numbers_empty" | "upload.part_numbers_too_many" | "upload.part_number_out_of_range" | "upload.assembly_io_failed" | "upload.assembly_size_overflow" | "webdav.username_exists" | "webdav.access_read_only" | "wopi.max_expected_size_exceeded" | "validation.request_origin_invalid" | "validation.request_referer_invalid" | "validation.request_host_invalid" | "validation.request_scheme_invalid" | "validation.request_header_value_invalid" | "validation.system_already_initialized" | "validation.system_not_initialized" | "search.query_empty" | "search.type_invalid" | "search.tag_match_invalid" | "search.size_range_invalid" | "search.file_filter_type_conflict" | "search.mime_type_empty" | "search.category_invalid" | "search.extensions_invalid" | "search.tag_ids_invalid" | "search.date_invalid" | "search.date_range_invalid" | "internal_storage.range_length_invalid" | "internal_storage.range_empty_object" | "internal_storage.range_offset_out_of_bounds" | "internal_storage.range_header_invalid" | "internal_storage.range_multiple_unsupported" | "internal_storage.range_bounds_invalid" | "internal_storage.content_length_required" | "internal_storage.content_length_invalid" | "internal_storage.compose_parts_required" | "internal_storage.compose_expected_size_invalid";
+        ApiErrorCode: "success" | "bad_request" | "not_found" | "internal_server_error" | "database.error" | "config.error" | "endpoint.not_found" | "rate_limited" | "operation.resource_limit_exceeded" | "mail.not_configured" | "mail.delivery_failed" | "conflict" | "config.public_site_url_required" | "config.public_site_url_invalid" | "admin.content_access_disabled" | "admin.content_context_required" | "admin.content_context_invalid" | "admin.content_target_unavailable" | "admin.content_reason_required" | "admin.content_audit_unavailable" | "auth.failed" | "auth.token_expired" | "auth.token_invalid" | "forbidden" | "auth.pending_activation" | "auth.contact_verification_invalid" | "auth.contact_verification_expired" | "auth.token_missing" | "auth.credentials_failed" | "auth.mfa_failed" | "auth.refresh_token_stale" | "auth.refresh_token_reuse_detected" | "file.not_found" | "file.too_large" | "file.type_not_allowed" | "file.upload_failed" | "upload.session_not_found" | "upload.session_expired" | "upload.chunk_failed" | "upload.assembly_failed" | "upload.target_capacity_insufficient" | "upload.capacity_unavailable" | "upload.staging_capacity_insufficient" | "thumbnail.failed" | "resource.locked" | "precondition_failed" | "upload.assembling" | "storage.policy_not_found" | "storage.driver_error" | "storage.quota_exceeded" | "storage.unsupported_driver" | "storage.auth_failed" | "storage.permission_denied" | "storage.misconfigured" | "storage.object_not_found" | "storage.rate_limited" | "storage.transient_failure" | "storage.precondition_failed" | "storage.operation_unsupported" | "policy.blob_references_exist" | "folder.not_found" | "share.not_found" | "share.expired" | "share.password_required" | "share.download_limit_reached" | "archive_preview.disabled" | "archive_preview.user_disabled" | "archive_preview.share_disabled" | "archive_preview.source_too_large" | "archive_preview.invalid_archive" | "archive_preview.manifest_too_large" | "archive_preview.unsupported_type" | "archive_preview.rejected" | "archive_preview.source_size_mismatch" | "archive_compress.disabled" | "archive_download.user_disabled" | "archive_download.share_disabled" | "auth.username_exists" | "auth.email_exists" | "auth.identifier_exists" | "auth.admin_required" | "auth.account_disabled" | "auth.request_source_untrusted" | "auth.request_origin_untrusted" | "auth.request_referer_untrusted" | "auth.request_source_missing" | "auth.session_user_mismatch" | "auth.csrf_cookie_missing" | "auth.csrf_header_missing" | "auth.csrf_token_invalid" | "auth.passkey_login_disabled" | "auth.password_login_disabled" | "auth.registration_disabled" | "auth.email_blocked" | "auth.email_not_allowlisted" | "auth.mfa_flow_invalid" | "auth.mfa_flow_expired" | "auth.mfa_code_invalid" | "auth.mfa_attempts_exceeded" | "auth.mfa_factor_required" | "auth.mfa_factor_already_exists" | "auth.mfa_recovery_code_used" | "auth.mfa_email_code_required" | "auth.mfa_email_code_expired" | "auth.invitation_invalid" | "auth.invitation_expired" | "auth.invitation_revoked" | "auth.invitation_accepted" | "auth.password_change_required" | "auth.access_review_pending" | "auth.access_review_not_due" | "avatar.file_required" | "avatar.upload_read_failed" | "avatar.processor_unavailable" | "avatar.empty_image" | "avatar.render_failed" | "avatar.output_invalid" | "file.name_conflict" | "file.etag_mismatch" | "file.modified_during_write" | "folder.name_conflict" | "trash.purge_in_progress" | "lock.not_owner" | "share.scope_denied" | "remote_storage_target.binding_mismatch" | "remote_storage_target.unavailable" | "remote_storage_target.not_applied" | "remote_storage_target.connector_unsupported" | "remote_storage_target.local_path_invalid" | "remote_storage_target.required" | "remote_storage_target.referenced" | "remote_storage_target.single_primary_required" | "remote_storage_target.not_found" | "master_binding.disabled" | "passkey.name_invalid" | "passkey.name_too_long" | "passkey.not_discoverable" | "team.not_member" | "team.owner_required" | "team.admin_or_owner_required" | "policy.upload_sessions_exist" | "policy.storage_access_key_required" | "policy.storage_secret_key_required" | "policy.storage_bucket_required" | "policy.storage_endpoint_invalid" | "policy.remote_node_required" | "policy.remote_node_unexpected" | "policy.remote_storage_target_required" | "policy.remote_storage_location_immutable" | "policy.remote_node_disabled" | "policy.remote_node_base_url_required" | "policy.remote_node_transfer_strategy_unsupported" | "policy.onedrive_options_unsupported" | "policy.sftp_options_unsupported" | "policy.onedrive_account_mode_required" | "policy.onedrive_personal_china_cloud_unsupported" | "policy.onedrive_sharepoint_site_required" | "policy.onedrive_group_required" | "policy.native_thumbnail_unsupported" | "policy.native_media_metadata_unsupported" | "policy.action_unsupported" | "policy.action_parameter_required" | "policy.action_parameter_invalid" | "policy.promotion_source_unsupported" | "policy.promotion_source_config_unsupported" | "policy.promotion_target_unsupported" | "workspace.scope_denied" | "external_auth.provider_disabled" | "external_auth.policy_denied" | "external_auth.callback_redirect_uri_required" | "external_auth.provider_unavailable" | "external_auth.provider_invalid" | "offline_download.aria2_rpc_auth_failed" | "offline_download.aria2_rpc_probe_failed" | "remote_node.disabled" | "remote_node.enrollment_required" | "remote_node.unique_conflict" | "storage.auth" | "storage.not_found" | "storage.permission" | "storage.precondition" | "storage.transient" | "storage.unsupported" | "storage.unknown" | "task.cancellation_requested" | "task.cancel_not_allowed" | "task.lease_lost" | "task.lease_renewal_timed_out" | "task.worker_shutdown_requested" | "task.retry_status_conflict" | "task.retry_not_allowed" | "team.member_exists" | "thumbnail.format_guess_failed" | "thumbnail.decode_failed" | "thumbnail.encode_failed" | "thumbnail.source_open_failed" | "thumbnail.source_stream_failed" | "thumbnail.task_panicked" | "thumbnail.source_too_large" | "thumbnail.processor_unavailable" | "thumbnail.render_failed" | "thumbnail.output_invalid" | "thumbnail.source_temp_create_failed" | "thumbnail.source_temp_flush_failed" | "thumbnail.source_temp_copy_failed" | "wopi.public_site_url_required" | "wopi.app_disabled" | "wopi.request_origin_untrusted" | "wopi.request_referer_untrusted" | "upload.temp_dir_create_failed" | "upload.temp_file_create_failed" | "upload.temp_file_write_failed" | "upload.temp_file_flush_failed" | "upload.request_body_incomplete" | "upload.request_body_read_failed" | "upload.request_body_size_overflow" | "upload.request_size_mismatch" | "upload.hash_temp_open_failed" | "upload.hash_temp_read_failed" | "upload.field_read_failed" | "upload.local_staging_path_resolve_failed" | "upload.local_staging_dir_create_failed" | "upload.local_staging_file_create_failed" | "upload.local_staging_write_failed" | "upload.local_staging_flush_failed" | "upload.direct_relay_write_failed" | "upload.direct_relay_shutdown_failed" | "upload.direct_relay_task_failed" | "upload.body_size_overflow" | "upload.declared_size_invalid" | "upload.empty_file" | "upload.chunk_persist_failed" | "upload.chunk_relay_failed" | "upload.chunk_pending" | "upload.chunk_transport_mismatch" | "upload.chunk_session_invalid" | "upload.chunk_number_out_of_range" | "upload.chunk_size_mismatch" | "upload.chunk_too_large" | "upload.chunk_size_overflow" | "upload.status_conflict" | "upload.completed_file_missing" | "upload.previous_failure" | "upload.parts_required" | "upload.incomplete_chunks" | "upload.incomplete_parts" | "upload.missing_part" | "upload.temp_object_missing" | "upload.temp_object_size_mismatch" | "upload.final_object_size_mismatch" | "upload.session_corrupted" | "upload.part_numbers_empty" | "upload.part_numbers_too_many" | "upload.part_number_out_of_range" | "upload.assembly_io_failed" | "upload.assembly_size_overflow" | "webdav.username_exists" | "webdav.access_read_only" | "wopi.max_expected_size_exceeded" | "validation.request_origin_invalid" | "validation.request_referer_invalid" | "validation.request_host_invalid" | "validation.request_scheme_invalid" | "validation.request_header_value_invalid" | "validation.system_already_initialized" | "validation.system_not_initialized" | "search.query_empty" | "search.type_invalid" | "search.tag_match_invalid" | "search.size_range_invalid" | "search.file_filter_type_conflict" | "search.mime_type_empty" | "search.category_invalid" | "search.extensions_invalid" | "search.tag_ids_invalid" | "search.date_invalid" | "search.date_range_invalid" | "internal_storage.range_length_invalid" | "internal_storage.range_empty_object" | "internal_storage.range_offset_out_of_bounds" | "internal_storage.range_header_invalid" | "internal_storage.range_multiple_unsupported" | "internal_storage.range_bounds_invalid" | "internal_storage.content_length_required" | "internal_storage.content_length_invalid" | "internal_storage.compose_parts_required" | "internal_storage.compose_expected_size_invalid";
         /**
          * @description Typed storage/connector diagnostics attached to an API error.
          *
@@ -7118,9 +7100,9 @@ export interface components {
         AuthSessionInfo: {
             /** @description When the session was created. */
             created_at: string;
-            /** @description Refresh-window deadline; the session cannot be refreshed past it. */
+            /** @description Refresh-window deadline. */
             expires_at: string;
-            /** @description Session identifier (`sid` claim of its access tokens). */
+            /** @description Session identifier (`sid`). */
             id: string;
             /** @description Client IP recorded at session creation, if any. */
             ip_address?: string | null;
@@ -7173,12 +7155,12 @@ export interface components {
             profile: components["schemas"]["UserProfileInfo"];
         };
         /**
-         * @description 后台任务类型
+         * @description 后台任务类型（wire value，与 Forge 任务队列的 kind 名一致）。
          * @enum {string}
          */
         BackgroundTaskKind: "archive_extract" | "archive_compress" | "archive_preview_generate" | "thumbnail_generate" | "image_preview_generate" | "media_metadata_extract" | "trash_purge_all" | "folder_tree_mutation" | "storage_policy_temp_cleanup" | "storage_policy_migration" | "storage_policy_forced_purge" | "blob_maintenance" | "offline_download" | "system_runtime";
         /**
-         * @description 后台任务状态
+         * @description 后台任务状态（wire value，与 Forge 任务队列的 status 一致）。
          * @enum {string}
          */
         BackgroundTaskStatus: "pending" | "processing" | "canceling" | "retry" | "succeeded" | "failed" | "canceled";
@@ -7638,9 +7620,11 @@ export interface components {
         /**
          * @description Stable connector/plugin identifier.
          *
-         *     Built-in connectors use reverse-DNS-style identifiers such as
-         *     `asterdrive.storage.local`. Dynamically loaded plugins use the same type and
-         *     registry path, so core code never needs a built-in connector enum.
+         *     Built-in connectors use reverse-DNS identifiers such as
+         *     `asterdrive.storage.local`; dynamically loaded plugins use their own reverse-DNS
+         *     namespace. The value is validated by Forge's [`ReverseDns`]: a literal is checked at
+         *     compile time and a runtime value is parsed once at the boundary, so an unvalidated id
+         *     cannot exist.
          */
         ConnectorId: string;
         /** @description Query parameters for email contact verification confirmation. */
@@ -7928,6 +7912,1473 @@ export interface components {
             /** @description Username of the new WebDAV sub-account. */
             username: string;
         };
+        /** @description Cursor query for resources ordered by creation time and numeric id. */
+        CreatedAtCursorQuery: {
+            /**
+             * Format: date-time
+             * @description Cursor creation timestamp.
+             */
+            after_created_at?: string | null;
+            /**
+             * Format: int64
+             * @description Cursor numeric id used as a stable tie breaker.
+             */
+            after_id?: number | null;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AdminExternalAuthProviderInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Email domains allowed to log in or link through this provider; empty allows all. */
+                allowed_domains: string[];
+                /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
+                authorization_url?: string | null;
+                /** @description Whether identities are linked automatically to accounts with a verified matching email. */
+                auto_link_verified_email_enabled: boolean;
+                /** @description Whether first-time external logins create local accounts automatically. */
+                auto_provision_enabled: boolean;
+                /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
+                avatar_url_claim?: string | null;
+                /** @description Whether logins redirect to the unified or the legacy per-provider callback path. */
+                callback_mode: components["schemas"]["ExternalAuthCallbackMode"];
+                /** @description Absolute callback URI in effect; administrators register it at the provider. */
+                callback_uri: string;
+                /** @description OAuth client id issued by the provider. */
+                client_id: string;
+                /** @description Redacted placeholder whenever a secret is stored; the value itself never leaves the server. */
+                client_secret?: string | null;
+                /** @description Whether a non-empty client secret is stored, without exposing it. */
+                client_secret_configured: boolean;
+                /** @description When the provider row was created. */
+                created_at: string;
+                /** @description Administrator-configured label shown on login screens. */
+                display_name: string;
+                /** @description Claim mapped to the display name; `None` uses the protocol default. */
+                display_name_claim?: string | null;
+                /** @description Claim mapped to the email address; `None` uses the protocol default. */
+                email_claim?: string | null;
+                /** @description Claim asserting the provider verified the email; `None` uses the protocol default. */
+                email_verified_claim?: string | null;
+                /** @description Whether the provider currently accepts logins. */
+                enabled: boolean;
+                /** @description Claim read as the list of group memberships; `None` disables group sync. */
+                groups_claim?: string | null;
+                /** @description Optional icon URL rendered next to the provider button. */
+                icon_url?: string | null;
+                /**
+                 * Format: int64
+                 * @description Provider row id used by the update, delete and test endpoints.
+                 */
+                id: number;
+                /** @description Issuer URL used for discovery; `None` for kinds with fixed endpoints or tenant options. */
+                issuer_url?: string | null;
+                /** @description Immutable unique key generated at creation; names the legacy callback path. */
+                key: string;
+                /** @description Absolute legacy per-provider callback URI, kept for existing provider registrations. */
+                legacy_callback_uri: string;
+                /** @description Kind-specific driver options (e.g. the Microsoft tenant). */
+                options: components["schemas"]["ExternalAuthProviderOptions"];
+                /** @description Wire protocol spoken by this provider. */
+                protocol: components["schemas"]["ExternalAuthProtocol"];
+                /** @description Provider family that selects the protocol driver. */
+                provider_kind: components["schemas"]["ExternalAuthProviderKind"];
+                /** @description Whether logins are rejected unless the provider asserts a verified email. */
+                require_email_verified: boolean;
+                /** @description Space-separated OAuth scopes requested during authorization. */
+                scopes: string;
+                /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
+                subject_claim?: string | null;
+                /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
+                token_url?: string | null;
+                /** @description Absolute unified callback URI shared by all providers. */
+                unified_callback_uri: string;
+                /** @description When the provider row was last updated, including successful connection tests. */
+                updated_at: string;
+                /** @description Manually configured userinfo endpoint; only present for manual-endpoint kinds. */
+                userinfo_url?: string | null;
+                /** @description Claim mapped to the local preferred username; `None` uses the protocol default. */
+                username_claim?: string | null;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AdminFileBlobInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /**
+                 * Format: int64
+                 * @description `file_ref_count + version_ref_count`, used to verify `ref_count`.
+                 */
+                actual_ref_count: number;
+                /** @description Blob creation timestamp (UTC). */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Number of live file rows referencing this blob.
+                 */
+                file_ref_count: number;
+                /**
+                 * @description Content hash; SHA-256 hex for content-addressed blobs, otherwise an
+                 *     opaque identifier.
+                 */
+                hash: string;
+                /** @description How the stored hash should be interpreted. */
+                hash_kind: components["schemas"]["AdminFileBlobHashKind"];
+                /** @description Consistency verdict computed from `ref_count` vs `actual_ref_count`. */
+                health: components["schemas"]["AdminFileBlobHealth"];
+                /**
+                 * Format: int64
+                 * @description Blob row ID.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description Storage policy the blob is stored under.
+                 */
+                policy_id: number;
+                /**
+                 * Format: int32
+                 * @description Reference count recorded on the blob row; the cleanup sentinel value
+                 *     marks blobs claimed for deletion.
+                 */
+                ref_count: number;
+                /**
+                 * Format: int64
+                 * @description Stored byte count of the blob content.
+                 */
+                size: number;
+                /** @description Backend-relative storage path; virtual empty blobs have none. */
+                storage_path?: string | null;
+                /** @description Backend-relative path of the generated thumbnail. */
+                thumbnail_path?: string | null;
+                /** @description Processor that produced the thumbnail. */
+                thumbnail_processor?: string | null;
+                /** @description Processor version used to produce the thumbnail. */
+                thumbnail_version?: string | null;
+                /** @description Blob last update timestamp (UTC). */
+                updated_at: string;
+                /**
+                 * Format: int64
+                 * @description Distinct users who created files referencing this blob.
+                 */
+                uploader_count: number;
+                /** @description Summaries of those users. */
+                uploaders: components["schemas"]["UserSummary"][];
+                /**
+                 * Format: int64
+                 * @description Number of non-current revisions referencing this blob.
+                 */
+                version_ref_count: number;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AdminFileInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Snapshot of the blob backing the current content. */
+                blob: components["schemas"]["AdminFileBlobSummary"];
+                /**
+                 * Format: int64
+                 * @description Blob ID of the current content revision.
+                 */
+                blob_id: number;
+                /** @description Compound extension (e.g. `tar.gz`) without the leading dot. */
+                compound_extension?: string | null;
+                /** @description Creation timestamp (UTC). */
+                created_at: string;
+                created_by?: components["schemas"]["UserSummary"] | null;
+                /**
+                 * Format: int64
+                 * @description Creator's user ID.
+                 */
+                created_by_user_id?: number | null;
+                /** @description Creator username snapshot taken when the file row was written. */
+                created_by_username: string;
+                /** @description Trash timestamp; `None` while the file is active. */
+                deleted_at?: string | null;
+                /** @description Lowercase simple extension without the leading dot. */
+                extension: string;
+                /** @description Content category derived from the file type. */
+                file_category: components["schemas"]["FileCategory"];
+                /**
+                 * Format: int64
+                 * @description Parent folder ID; `None` for team root-level files.
+                 */
+                folder_id?: number | null;
+                /**
+                 * Format: int64
+                 * @description File row ID.
+                 */
+                id: number;
+                /** @description Locks currently held on this file. */
+                lock_state: components["schemas"]["ResourceLockState"];
+                /** @description MIME type recorded at upload time. */
+                mime_type: string;
+                /** @description File name including its extension. */
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Current owner's user ID.
+                 */
+                owner_user_id?: number | null;
+                /**
+                 * Format: int64
+                 * @description Logical file size in bytes.
+                 */
+                size: number;
+                /**
+                 * Format: int64
+                 * @description Owning team ID; `None` for personal files.
+                 */
+                team_id?: number | null;
+                /** @description Last metadata update timestamp (UTC). */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AdminTeamInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Archive time; omitted while the team is active. */
+                archived_at?: string | null;
+                /** @description Creation time. */
+                created_at: string;
+                created_by?: components["schemas"]["UserSummary"] | null;
+                /** @description Team description; empty when unset. */
+                description: string;
+                /**
+                 * Format: int64
+                 * @description Team ID.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description Current number of members.
+                 */
+                member_count: number;
+                /** @description Team display name. */
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Policy group governing the team's storage policy; `None` when unassigned.
+                 */
+                policy_group_id?: number | null;
+                /**
+                 * Format: int64
+                 * @description Storage quota in bytes.
+                 */
+                storage_quota: number;
+                /**
+                 * Format: int64
+                 * @description Storage used by the team workspace in bytes.
+                 */
+                storage_used: number;
+                /** @description Last row update time. */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AdminUserInvitationInfo_DateTimeIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description When the invitation was accepted (UTC), if accepted. */
+                accepted_at?: string | null;
+                /**
+                 * Format: int64
+                 * @description ID of the account created by accepting the invitation.
+                 */
+                accepted_user_id?: number | null;
+                /** @description When the invitation was issued (UTC). */
+                created_at: string;
+                /** @description Invited address; `None` once accepted (the account has the address then). */
+                email?: string | null;
+                /** @description Time after which a pending invitation expires (UTC). */
+                expires_at: string;
+                /**
+                 * Format: int64
+                 * @description Database ID of the invitation.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description ID of the admin who issued the invitation; `None` for the server's command line.
+                 */
+                invited_by?: number | null;
+                /** @description Whether the invitation mail was queued during creation. */
+                mail_queued: boolean;
+                /** @description When the invitation was revoked (UTC), if revoked. */
+                revoked_at?: string | null;
+                /** @description Lifecycle state: pending, accepted, expired, or revoked. */
+                status: components["schemas"]["UserInvitationStatus"];
+                /** @description When the invitation row last changed (UTC). */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor timestamp. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_AuditLogEntry_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Audited action. */
+                action: components["schemas"]["AuditAction"];
+                /** @description When the action was performed (UTC). */
+                created_at: string;
+                /**
+                 * @description Sanitized JSON details of the action, serialized as a string; `None`
+                 *     when the entry recorded no details or the stored payload was invalid.
+                 */
+                details?: string | null;
+                /**
+                 * Format: int64
+                 * @description Id of the targeted entity, when it has a numeric identity.
+                 */
+                entity_id?: number | null;
+                /**
+                 * @description Display name of the targeted entity; omitted for share entries so
+                 *     share tokens never reach responses.
+                 */
+                entity_name?: string | null;
+                /** @description Type of the entity the action targeted. */
+                entity_type: components["schemas"]["AuditEntityType"];
+                /**
+                 * Format: int64
+                 * @description Audit entry id.
+                 */
+                id: number;
+                /** @description Client IP recorded with the action, if known. */
+                ip_address?: string | null;
+                presentation?: components["schemas"]["AuditPresentation"] | null;
+                user?: components["schemas"]["UserSummary"] | null;
+                /** @description Client user agent recorded with the action, if known. */
+                user_agent?: string | null;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_MyShareInfo_DateTimeIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Creation time, serialized as RFC 3339. */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Number of completed downloads so far.
+                 */
+                download_count: number;
+                /** @description Expiry instant; `None` means the share never expires. */
+                expires_at?: string | null;
+                folder_icon?: components["schemas"]["FolderIcon"] | null;
+                /** @description Whether anonymous access requires a password. */
+                has_password: boolean;
+                /**
+                 * Format: int64
+                 * @description Share database ID.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description Maximum allowed downloads; `0` means unlimited.
+                 */
+                max_downloads: number;
+                /**
+                 * Format: int64
+                 * @description Downloads left before the limit is reached; `None` when unlimited.
+                 */
+                remaining_downloads?: number | null;
+                /** @description Whether the shared resource has been moved to trash. */
+                resource_deleted: boolean;
+                /**
+                 * Format: int64
+                 * @description Database ID of the shared file or folder.
+                 */
+                resource_id: number;
+                /** @description Display name of the shared resource; a placeholder when it is gone. */
+                resource_name: string;
+                /** @description Whether the share targets a file or a folder. */
+                resource_type: components["schemas"]["EntityType"];
+                /** @description Lifecycle state derived from expiry, download limit, and target state. */
+                status: components["schemas"]["ShareStatus"];
+                /** @description Public share token used to build the share link; keep it out of logs. */
+                token: string;
+                /** @description Last modification time, serialized as RFC 3339. */
+                updated_at: string;
+                /**
+                 * Format: int64
+                 * @description Number of times the share page has been viewed.
+                 */
+                view_count: number;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor timestamp. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_RemoteNodeInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Direct transport base URL, or empty when reverse tunnel is selected. */
+                base_url: string;
+                /** @description Capabilities returned by the most recent explicit probe. */
+                capabilities: components["schemas"]["RemoteStorageCapabilities"];
+                /** @description Time at which the remote node was created. */
+                created_at: string;
+                /** @description Current enrollment lifecycle state. */
+                enrollment_status: components["schemas"]["RemoteNodeEnrollmentStatus"];
+                /**
+                 * Format: int64
+                 * @description Stable database identifier of the remote node.
+                 */
+                id: number;
+                /** @description Whether the remote node is enabled for administration and transport. */
+                is_enabled: boolean;
+                /**
+                 * Format: date-time
+                 * @description Timestamp of the most recent explicit capability probe.
+                 */
+                last_probe_at?: string | null;
+                /** @description Result of the most recent explicit capability probe or connection test. */
+                last_probe_error: string;
+                /** @description Administrative display name. */
+                name: string;
+                /** @description Configured transport choice; `auto` is resolved from `base_url` at runtime. */
+                transport_mode: components["schemas"]["RemoteNodeTransportMode"];
+                /** @description Runtime reverse-tunnel health telemetry, separate from probe state above. */
+                tunnel: components["schemas"]["RemoteTunnelInfo"];
+                /** @description Time of the latest administrative remote-node change. */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_ResourceLock_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Creation timestamp. */
+                created_at: string;
+                /** @description How far the lock reaches below its root. */
+                depth: components["schemas"]["LockDepth"];
+                /**
+                 * Format: int64
+                 * @description Lock row id.
+                 */
+                id: number;
+                /** @description Presentation path captured at creation; may be stale after renames. */
+                lockroot_path?: string | null;
+                /** @description Lock mode, e.g. exclusive. */
+                mode: components["schemas"]["LockMode"];
+                /**
+                 * Format: int64
+                 * @description Lock namespace the lock belongs to (one per workspace).
+                 */
+                namespace_id: number;
+                /** @description Which surface created the lock, e.g. product UI or WebDAV. */
+                origin: components["schemas"]["LockOrigin"];
+                owner?: components["schemas"]["UserSummary"] | null;
+                owner_info?: components["schemas"]["ResourceLockOwnerInfo"] | null;
+                /**
+                 * Format: int64
+                 * @description Anchoring file id when `root_kind` is file.
+                 */
+                root_file_id?: number | null;
+                /**
+                 * Format: int64
+                 * @description Anchoring folder id when `root_kind` is folder.
+                 */
+                root_folder_id?: number | null;
+                /** @description Kind of resource the lock anchors on. */
+                root_kind: components["schemas"]["LockRootKind"];
+                /** @description Expiry instant; `None` means the lock never expires. */
+                timeout_at?: string | null;
+                /** @description Secret token presented by lock holders to satisfy the lock. */
+                token: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_ShareInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Creation time, serialized as RFC 3339. */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Number of completed downloads so far.
+                 */
+                download_count: number;
+                /** @description Expiry instant; `None` means the share never expires. */
+                expires_at?: string | null;
+                /**
+                 * Format: int64
+                 * @description Share database ID.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description Maximum allowed downloads; `0` means unlimited.
+                 */
+                max_downloads: number;
+                /** @description File or folder the share points at. */
+                target: components["schemas"]["ShareTarget"];
+                /** @description Current display name of the target; `None` once the target is deleted. */
+                target_name?: string | null;
+                /**
+                 * Format: int64
+                 * @description Owning team workspace ID; `None` for personal shares.
+                 */
+                team_id?: number | null;
+                /** @description Public share token used in anonymous share URLs; keep it out of logs. */
+                token: string;
+                /** @description Last modification time, serialized as RFC 3339. */
+                updated_at: string;
+                user?: components["schemas"]["UserSummary"] | null;
+                /**
+                 * Format: int64
+                 * @description Number of times the share page has been viewed.
+                 */
+                view_count: number;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_StoragePolicyGroupInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Admission constraints evaluated before rule matching. */
+                admission: components["schemas"]["StorageAdmissionConstraints"];
+                /** @description Creation timestamp (UTC). */
+                created_at: string;
+                /** @description Optional free-form group description. */
+                description: string;
+                /** @description Upload execution preference for uploads routed through this group. */
+                execution_preference: components["schemas"]["UploadExecutionPreference"];
+                /**
+                 * Format: int64
+                 * @description Policy group id.
+                 */
+                id: number;
+                /** @description Whether this is the system default group. */
+                is_default: boolean;
+                /** @description Disabled groups never route new uploads. */
+                is_enabled: boolean;
+                /** @description Group display name. */
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Bumped on every profile mutation; identifies the compiled placement snapshot entry.
+                 */
+                routing_revision: number;
+                /** @description Placement rules with their candidate targets. */
+                rules: components["schemas"]["StoragePlacementRuleInfo"][];
+                /** @description Last modification timestamp (UTC). */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_StoragePolicy_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Extension allowlist decoded from the persisted JSON column; empty allows all types. */
+                allowed_types: string[];
+                /** @description Connector-defined behavior config values. */
+                behavior: components["schemas"]["StoragePolicyBehaviorConfig"];
+                /**
+                 * Format: int64
+                 * @description Upload chunk size in bytes.
+                 */
+                chunk_size: number;
+                /** @description Schema-versioned connector config values. */
+                connector_config: components["schemas"]["ConnectorConfigEnvelope"];
+                /** @description Connector id backing this policy. */
+                connector_id: string;
+                /** @description Creation timestamp (UTC). */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Storage policy id.
+                 */
+                id: number;
+                /** @description Whether this is the system default policy. */
+                is_default: boolean;
+                /**
+                 * Format: int64
+                 * @description Per-upload size limit in bytes; `0` means unlimited.
+                 */
+                max_file_size: number;
+                /** @description Policy display name. */
+                name: string;
+                /** @description Last modification timestamp (UTC). */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_SystemConfig_IdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Settings page category this entry is grouped under. */
+                category: string;
+                /** @description Plain-text description from the registry definition. */
+                description: string;
+                /**
+                 * Format: int64
+                 * @description Stored row ID.
+                 */
+                id: number;
+                /** @description Whether the value is a credential that must be redacted in listings and audit logs. */
+                is_sensitive: boolean;
+                /** @description Unique config key. */
+                key: string;
+                /** @description Namespace grouping the entry; empty for built-in keys. */
+                namespace: string;
+                /** @description Whether a change requires a process restart to take effect. */
+                requires_restart: boolean;
+                /** @description Where the current value came from, e.g. system default or admin edit. */
+                source: components["schemas"]["ConfigSource"];
+                /** @description Timestamp of the last change. */
+                updated_at: string;
+                /**
+                 * Format: int64
+                 * @description ID of the user who last changed the entry; `None` for seeded defaults.
+                 */
+                updated_by?: number | null;
+                /** @description Presented value; invalid stored values degrade to an empty presentation. */
+                value: components["schemas"]["ConfigValue"];
+                /** @description Storage/validation type of the value. */
+                value_type: components["schemas"]["ConfigValueType"];
+                /** @description Whether the entry is exposed through public (unauthenticated) endpoints. */
+                visibility: components["schemas"]["ConfigVisibility"];
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor id.
+                 */
+                id: number;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_TagInfo_SortOrderNameIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Display color as a hex string, e.g. `#3b82f6`. */
+                color: string;
+                /** @description Creation timestamp (UTC). */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Tag ID, unique across scopes.
+                 */
+                id: number;
+                /** @description Display name as entered; may contain mixed case. */
+                name: string;
+                /** @description Lowercased trimmed name used for uniqueness within a scope. */
+                normalized_name: string;
+                /**
+                 * Format: int64
+                 * @description Owning user for personal-scope tags; `None` for team-scope tags.
+                 */
+                owner_user_id?: number | null;
+                /** @description Scope the tag belongs to (personal or team). */
+                scope_type: components["schemas"]["TagScopeType"];
+                /**
+                 * Format: int32
+                 * @description Manual ordering value; lower sorts earlier.
+                 */
+                sort_order: number;
+                /**
+                 * Format: int64
+                 * @description Owning team for team-scope tags; `None` for personal-scope tags.
+                 */
+                team_id?: number | null;
+                /** @description Last update timestamp (UTC). */
+                updated_at: string;
+                /**
+                 * Format: int64
+                 * @description Number of entities currently carrying this tag.
+                 */
+                usage_count: number;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor display or storage name. */
+                name: string;
+                /**
+                 * Format: int32
+                 * @description Cursor sort order value.
+                 */
+                sort_order: number;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_TaskInfo_DateTimeIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /**
+                 * Format: int32
+                 * @description Attempts made so far, including the current one.
+                 */
+                attempt_count: number;
+                /** @description Whether this scoped user task can accept a cancellation request. */
+                can_cancel: boolean;
+                /** @description Whether the task may be re-enqueued after a failure. */
+                can_retry: boolean;
+                /** @description When the task record was created. */
+                created_at: string;
+                creator?: components["schemas"]["UserSummary"] | null;
+                /** @description Human-readable task name shown in task lists. */
+                display_name: string;
+                /** @description When the task reached a terminal status; `None` while still pending. */
+                finished_at?: string | null;
+                /**
+                 * Format: int64
+                 * @description Task record ID.
+                 */
+                id: number;
+                /** @description Kind identifying the task type. */
+                kind: components["schemas"]["BackgroundTaskKind"];
+                /** @description Display-safe message of the most recent failure. */
+                last_error?: string | null;
+                /** @description Expiry of the current execution lease; `None` when no worker holds it. */
+                lease_expires_at?: string | null;
+                /**
+                 * Format: int32
+                 * @description Attempt budget after which the task is failed permanently.
+                 */
+                max_attempts: number;
+                /** @description Kind-tagged task payload. */
+                payload: components["schemas"]["TaskPayload"];
+                presentation?: components["schemas"]["TaskPresentation"] | null;
+                /**
+                 * Format: int64
+                 * @description Completed work units, in the unit the task defines.
+                 */
+                progress_current: number;
+                /**
+                 * Format: int32
+                 * @description Derived progress in percent, clamped to 0-100; 0 when the total is unknown
+                 *     and the task has not succeeded.
+                 */
+                progress_percent: number;
+                /**
+                 * Format: int64
+                 * @description Total work units, in the unit the task defines; non-positive when unknown.
+                 */
+                progress_total: number;
+                result?: components["schemas"]["TaskResult"] | null;
+                /**
+                 * Format: int64
+                 * @description Share scope of the task, when created through a public share.
+                 */
+                share_id?: number | null;
+                /** @description When the current attempt started; `None` before the first claim. */
+                started_at?: string | null;
+                /** @description Current lifecycle status of the task. */
+                status: components["schemas"]["BackgroundTaskStatus"];
+                /** @description Legacy plain-text status string; newer tasks use `presentation` instead. */
+                status_text?: string | null;
+                /** @description Progress of each declared task step. */
+                steps: components["schemas"]["TaskStepInfo"][];
+                /**
+                 * Format: int64
+                 * @description Team scope of the task, when team-scoped.
+                 */
+                team_id?: number | null;
+                /** @description When the task record was last updated. */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor timestamp. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_TaskInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /**
+                 * Format: int32
+                 * @description Attempts made so far, including the current one.
+                 */
+                attempt_count: number;
+                /** @description Whether this scoped user task can accept a cancellation request. */
+                can_cancel: boolean;
+                /** @description Whether the task may be re-enqueued after a failure. */
+                can_retry: boolean;
+                /** @description When the task record was created. */
+                created_at: string;
+                creator?: components["schemas"]["UserSummary"] | null;
+                /** @description Human-readable task name shown in task lists. */
+                display_name: string;
+                /** @description When the task reached a terminal status; `None` while still pending. */
+                finished_at?: string | null;
+                /**
+                 * Format: int64
+                 * @description Task record ID.
+                 */
+                id: number;
+                /** @description Kind identifying the task type. */
+                kind: components["schemas"]["BackgroundTaskKind"];
+                /** @description Display-safe message of the most recent failure. */
+                last_error?: string | null;
+                /** @description Expiry of the current execution lease; `None` when no worker holds it. */
+                lease_expires_at?: string | null;
+                /**
+                 * Format: int32
+                 * @description Attempt budget after which the task is failed permanently.
+                 */
+                max_attempts: number;
+                /** @description Kind-tagged task payload. */
+                payload: components["schemas"]["TaskPayload"];
+                presentation?: components["schemas"]["TaskPresentation"] | null;
+                /**
+                 * Format: int64
+                 * @description Completed work units, in the unit the task defines.
+                 */
+                progress_current: number;
+                /**
+                 * Format: int32
+                 * @description Derived progress in percent, clamped to 0-100; 0 when the total is unknown
+                 *     and the task has not succeeded.
+                 */
+                progress_percent: number;
+                /**
+                 * Format: int64
+                 * @description Total work units, in the unit the task defines; non-positive when unknown.
+                 */
+                progress_total: number;
+                result?: components["schemas"]["TaskResult"] | null;
+                /**
+                 * Format: int64
+                 * @description Share scope of the task, when created through a public share.
+                 */
+                share_id?: number | null;
+                /** @description When the current attempt started; `None` before the first claim. */
+                started_at?: string | null;
+                /** @description Current lifecycle status of the task. */
+                status: components["schemas"]["BackgroundTaskStatus"];
+                /** @description Legacy plain-text status string; newer tasks use `presentation` instead. */
+                status_text?: string | null;
+                /** @description Progress of each declared task step. */
+                steps: components["schemas"]["TaskStepInfo"][];
+                /**
+                 * Format: int64
+                 * @description Team scope of the task, when team-scoped.
+                 */
+                team_id?: number | null;
+                /** @description When the task record was last updated. */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_TeamAuditEntryInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Audited action. */
+                action: components["schemas"]["AuditAction"];
+                actor?: components["schemas"]["UserSummary"] | null;
+                /** @description When the action was performed (UTC). */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description Audit entry id.
+                 */
+                id: number;
+                member?: components["schemas"]["UserSummary"] | null;
+                next_role?: components["schemas"]["TeamMemberRole"] | null;
+                presentation?: components["schemas"]["AuditPresentation"] | null;
+                previous_role?: components["schemas"]["TeamMemberRole"] | null;
+                role?: components["schemas"]["TeamMemberRole"] | null;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_TeamInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Archive time; omitted while the team is active. */
+                archived_at?: string | null;
+                /** @description Creation time. */
+                created_at: string;
+                created_by?: components["schemas"]["UserSummary"] | null;
+                /** @description Team description; empty when unset. */
+                description: string;
+                /**
+                 * Format: int64
+                 * @description Team ID.
+                 */
+                id: number;
+                /**
+                 * Format: int64
+                 * @description Current number of members.
+                 */
+                member_count: number;
+                /** @description Role of the requesting user in this team. */
+                my_role: components["schemas"]["TeamMemberRole"];
+                /** @description Team display name. */
+                name: string;
+                /**
+                 * Format: int64
+                 * @description Policy group governing the team's storage policy; `None` when unassigned.
+                 */
+                policy_group_id?: number | null;
+                /**
+                 * Format: int64
+                 * @description Storage quota in bytes.
+                 */
+                storage_quota: number;
+                /**
+                 * Format: int64
+                 * @description Storage used by the team workspace in bytes.
+                 */
+                storage_used: number;
+                /** @description Last row update time. */
+                updated_at: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_UserInfo_StringIdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description When the account was created (UTC). */
+                created_at: string;
+                /** @description Email address currently bound to the account. */
+                email: string;
+                /** @description Whether the current email address has been verified. */
+                email_verified: boolean;
+                /**
+                 * Format: int64
+                 * @description Database ID of the user.
+                 */
+                id: number;
+                /** @description Whether the user must change their password before continuing. */
+                must_change_password: boolean;
+                /** @description Email awaiting verification after a change request. */
+                pending_email?: string | null;
+                /**
+                 * Format: int64
+                 * @description Storage policy group assigned by an admin, if any.
+                 */
+                policy_group_id?: number | null;
+                /** @description Display name and avatar, resolved for the target audience. */
+                profile: components["schemas"]["UserProfileInfo"];
+                /** @description Account role controlling admin capabilities. */
+                role: components["schemas"]["UserRole"];
+                /** @description Account status controlling login and activity. */
+                status: components["schemas"]["UserStatus"];
+                /**
+                 * Format: int64
+                 * @description Maximum storage allowed for the account, in bytes.
+                 */
+                storage_quota: number;
+                /**
+                 * Format: int64
+                 * @description Bytes of storage currently consumed by the account.
+                 */
+                storage_used: number;
+                /** @description When the account row was last updated (UTC). */
+                updated_at: string;
+                /** @description Unique login name. */
+                username: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor numeric id used as a stable tie breaker.
+                 */
+                id: number;
+                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                value: string;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /**
+         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+         *     authorization boundary: apply tenant and permission filtering in the store query on every
+         *     page.
+         */
+        CursorPage_WebdavAccountInfo_IdCursor: {
+            /** @description Items in the current page. */
+            items: {
+                /** @description Access mode assigned to the account. */
+                access_mode: components["schemas"]["WebdavAccessMode"];
+                /** @description 创建时间（UTC）。 */
+                created_at: string;
+                /**
+                 * Format: int64
+                 * @description 账号 ID。
+                 */
+                id: number;
+                /** @description 是否启用；禁用后该账号认证直接失败。 */
+                is_active: boolean;
+                /**
+                 * Format: int64
+                 * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
+                 */
+                root_folder_id?: number | null;
+                /** @description 文件夹路径，如 "/Documents/Photos"，None 表示全部访问 */
+                root_folder_path?: string | null;
+                /**
+                 * Format: int64
+                 * @description 所属团队；个人账号为 `None`。
+                 */
+                team_id?: number | null;
+                /** @description 最近更新时间（UTC）。 */
+                updated_at: string;
+                user?: components["schemas"]["UserSummary"] | null;
+                /**
+                 * Format: int64
+                 * @description 所属用户的 ID。
+                 */
+                user_id: number;
+                /** @description WebDAV 登录用户名。 */
+                username: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Effective page size: the requested size after the server's clamp.
+             */
+            limit: number;
+            /** @description Cursor that can be sent back to fetch the next page. */
+            next_cursor?: {
+                /**
+                 * Format: int64
+                 * @description Cursor id.
+                 */
+                id: number;
+            } | null;
+            /**
+             * Format: int64
+             * @description Total number of items matching the query, whatever the cursor.
+             */
+            total: number;
+        };
+        /** @description Timestamp plus numeric id cursor for resources sorted by time and then id. */
+        DateTimeIdCursor: {
+            /**
+             * Format: int64
+             * @description Cursor numeric id used as a stable tie breaker.
+             */
+            id: number;
+            /** @description Cursor timestamp. */
+            value: string;
+        };
         /**
          * @description Query parameters for deleting a storage policy.
          *     Query parameters for deleting a storage policy.
@@ -8144,15 +9595,6 @@ export interface components {
             /** @description The pending sign-in's public id. */
             pending: string;
         };
-        /** @description Body of the request that links an external identity using password proof as the first factor. */
-        ExternalAuthPasswordLinkRequest: {
-            /** @description Flow token issued when the callback deferred the login to email verification. */
-            flow_token: string;
-            /** @description Local account identifier (username or email) of the account to link. */
-            identifier: string;
-            /** @description Account password verified as the first factor before any identity is written. */
-            password: string;
-        };
         /**
          * @description External authentication protocol families.
          * @enum {string}
@@ -8177,6 +9619,10 @@ export interface components {
         };
         /**
          * @description Built-in external authentication provider kinds.
+         *
+         *     Application crates still own their external-auth tables and migrations. Products that persist
+         *     the shared provider kind and protocol values can enable the optional `sea-orm` feature and use
+         *     these enums directly as active enum fields without copying the wire contract.
          * @enum {string}
          */
         ExternalAuthProviderKind: "oidc" | "generic_oauth2" | "github" | "google" | "microsoft" | "qq";
@@ -8184,7 +9630,10 @@ export interface components {
         ExternalAuthProviderOptions: {
             microsoft?: components["schemas"]["MicrosoftExternalAuthProviderOptions"] | null;
         };
-        /** @description Single provider health/test check. */
+        /**
+         * @description The marker `Debug` prints in place of a secret or personal value.
+         *     Single provider health/test check.
+         */
         ExternalAuthProviderTestCheck: {
             /** @description Human-readable check result. */
             message: string;
@@ -8310,16 +9759,6 @@ export interface components {
          * @enum {string}
          */
         FileCategory: "image" | "video" | "audio" | "document" | "spreadsheet" | "presentation" | "archive" | "code" | "other";
-        /** @description Opaque cursor for file pagination: sort key plus tie-breaking id. */
-        FileCursor: {
-            /**
-             * Format: int64
-             * @description File id used to break ties between entries with equal sort keys.
-             */
-            id: number;
-            /** @description 排序字段值（序列化为字符串） */
-            value: string;
-        };
         /** @description File entry: name, workspace placement, current content blob, and attribution. */
         FileEntity: {
             /**
@@ -8760,7 +10199,8 @@ export interface components {
              * @description Total number of subfolders under the parent.
              */
             folders_total: number;
-            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
         };
         /**
          * @description Folder row in either a personal or a team workspace. Deleting a folder is
@@ -8942,7 +10382,7 @@ export interface components {
             /** @description Last update timestamp of the folder record. */
             updated_at: string;
         };
-        /** @description 文件列表分页参数（文件夹用 offset 分页，文件用 cursor 分页） */
+        /** @description 文件列表分页参数：文件夹和文件分别使用 `(sort_value, id)` cursor。 */
         FolderListQuery: {
             /**
              * Format: int64
@@ -8958,14 +10398,16 @@ export interface components {
             file_limit?: number | null;
             /**
              * Format: int64
+             * @description 文件夹 cursor：上一页最后一条文件夹的 id
+             */
+            folder_after_id?: number | null;
+            /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+            folder_after_value?: string | null;
+            /**
+             * Format: int64
              * @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询）
              */
             folder_limit?: number | null;
-            /**
-             * Format: int64
-             * @description 文件夹偏移量（默认 0）
-             */
-            folder_offset?: number | null;
             sort_by?: components["schemas"]["SortBy"] | null;
             sort_order?: components["schemas"]["SortOrder"] | null;
         };
@@ -9044,6 +10486,22 @@ export interface components {
         HealthResponse: {
             /** @description Service health status string, for example `"ok"` or `"initializing_or_worker_stopped"`. */
             status: string;
+        };
+        /** @description Numeric id cursor for resources sorted by id. */
+        IdCursor: {
+            /**
+             * Format: int64
+             * @description Cursor id.
+             */
+            id: number;
+        };
+        /** @description Query for an id-only cursor on a list ordered by row id. */
+        IdCursorQuery: {
+            /**
+             * Format: int64
+             * @description Id of the previous page's last item.
+             */
+            after_id?: number | null;
         };
         /**
          * @description Extracted metadata for image files; every field is `None` when the
@@ -9222,18 +10680,13 @@ export interface components {
             upload_id?: string | null;
             upload_scheduling?: components["schemas"]["UploadScheduling"] | null;
         };
-        /** @description Query parameters for limit/offset pagination. */
-        LimitOffsetQuery: {
+        /** @description Query parameters for limit-only cursor pagination. */
+        LimitQuery: {
             /**
              * Format: int64
              * @description Requested page size.
              */
             limit?: number | null;
-            /**
-             * Format: int64
-             * @description Requested offset from the beginning of the result set.
-             */
-            offset?: number | null;
         };
         /** @description Query parameters for listing team members. */
         ListTeamMembersQuery: {
@@ -9250,16 +10703,6 @@ export interface components {
             archived?: boolean | null;
             /** @description Optional team name search keyword. */
             keyword?: string | null;
-            /**
-             * Format: int64
-             * @description Requested page size; clamped by `Self::limit`.
-             */
-            limit?: number | null;
-            /**
-             * Format: int64
-             * @description Number of teams to skip.
-             */
-            offset?: number | null;
         };
         /**
          * @description Normalized BCP 47 locale tag used by product preferences and plugin-facing
@@ -9593,28 +11036,25 @@ export interface components {
         MfaChallengeVerifyRequest: {
             /** @description Verifier code: TOTP digits, recovery code, or emailed login code. */
             code: string;
-            /** @description Flow token returned when the challenge started. */
-            flow_token: string;
+            /** @description Public pending sign-in id (optional in the cookie transport; the cookie carries the secret). */
+            flow_token?: string;
             /** @description Second-factor method the code was produced with. */
             method: components["schemas"]["MfaChallengeRequestMethod"];
         };
-        /** @description Result of submitting a second-factor verification. */
+        /** @description Result of submitting a second-factor verification (legacy response type). */
         MfaChallengeVerifyResponse: {
             /**
              * Format: int64
              * @description Remaining challenge lifetime in seconds.
              */
             expires_in: number;
-            /**
-             * @description Verification outcome label matching the `LoginResponse` tag values (`"authenticated"`,
-             *     `"mfa_required"`, `"password_change_required"`).
-             */
+            /** @description Verification outcome label. */
             status: string;
         };
         /** @description Request to mail a login code for a pending MFA challenge. */
         MfaEmailCodeSendRequest: {
-            /** @description Flow token of the pending MFA challenge the code belongs to. */
-            flow_token: string;
+            /** @description Public pending sign-in id (optional; the cookie carries the secret). */
+            flow_token?: string;
         };
         /** @description Lifetime parameters of a freshly mailed login code. */
         MfaEmailCodeSendResponse: {
@@ -9635,14 +11075,14 @@ export interface components {
             enabled_at: string;
             /**
              * Format: int64
-             * @description Factor row primary key.
+             * @description Factor identifier (Forge keys one TOTP factor by account id).
              */
             id: number;
-            /** @description Last successful verification; `None` until first use. */
+            /** @description Last successful verification; Forge does not expose it, so `None`. */
             last_used_at?: string | null;
-            /** @description 只返回长期持久化 factor。恢复码和邮箱验证码不会出现在 MFA factor 列表里。 */
+            /** @description Persisted method (always TOTP). */
             method: components["schemas"]["MfaPersistentFactorType"];
-            /** @description Display name assigned at enrollment time. */
+            /** @description Display name. */
             name: string;
         };
         /**
@@ -9660,17 +11100,14 @@ export interface components {
         MfaPersistentFactorType: "totp";
         /** @description Second-factor confirmation payload required by sensitive MFA operations. */
         MfaSensitiveActionRequest: {
-            /** @description Second-factor confirmation: a TOTP code or a recovery code; `None` always fails. */
+            /** @description Second-factor confirmation: a TOTP code; `None` always fails. */
             code?: string | null;
         };
         /** @description MFA enrollment summary served to the self-management UI. */
         MfaStatus: {
-            /** @description Whether any persistent MFA factor is enrolled for the account. */
+            /** @description Whether TOTP is enrolled for the account. */
             enabled: boolean;
-            /**
-             * @description Enrolled persistent factors; challenge-only methods (recovery codes, email codes) are
-             *     never listed here.
-             */
+            /** @description Enrolled persistent factors; challenge-only methods are never listed here. */
             factors: components["schemas"]["MfaFactorInfo"][];
             /**
              * Format: int64
@@ -9807,1121 +11244,6 @@ export interface components {
              *     is always safe to render in task detail views.
              */
             source_display_url: string;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AdminExternalAuthProviderInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Email domains allowed to log in or link through this provider; empty allows all. */
-                allowed_domains: string[];
-                /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
-                authorization_url?: string | null;
-                /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-                auto_link_verified_email_enabled: boolean;
-                /** @description Whether first-time external logins create local accounts automatically. */
-                auto_provision_enabled: boolean;
-                /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
-                avatar_url_claim?: string | null;
-                /** @description Whether logins redirect to the unified or the legacy per-provider callback path. */
-                callback_mode: components["schemas"]["ExternalAuthCallbackMode"];
-                /** @description Absolute callback URI in effect; administrators register it at the provider. */
-                callback_uri: string;
-                /** @description OAuth client id issued by the provider. */
-                client_id: string;
-                /** @description Redacted placeholder whenever a secret is stored; the value itself never leaves the server. */
-                client_secret?: string | null;
-                /** @description Whether a non-empty client secret is stored, without exposing it. */
-                client_secret_configured: boolean;
-                /** @description When the provider row was created. */
-                created_at: string;
-                /** @description Administrator-configured label shown on login screens. */
-                display_name: string;
-                /** @description Claim mapped to the display name; `None` uses the protocol default. */
-                display_name_claim?: string | null;
-                /** @description Claim mapped to the email address; `None` uses the protocol default. */
-                email_claim?: string | null;
-                /** @description Claim asserting the provider verified the email; `None` uses the protocol default. */
-                email_verified_claim?: string | null;
-                /** @description Whether the provider currently accepts logins. */
-                enabled: boolean;
-                /** @description Claim read as the list of group memberships; `None` disables group sync. */
-                groups_claim?: string | null;
-                /** @description Optional icon URL rendered next to the provider button. */
-                icon_url?: string | null;
-                /**
-                 * Format: int64
-                 * @description Provider row id used by the update, delete and test endpoints.
-                 */
-                id: number;
-                /** @description Issuer URL used for discovery; `None` for kinds with fixed endpoints or tenant options. */
-                issuer_url?: string | null;
-                /** @description Immutable unique key generated at creation; names the legacy callback path. */
-                key: string;
-                /** @description Absolute legacy per-provider callback URI, kept for existing provider registrations. */
-                legacy_callback_uri: string;
-                /** @description Kind-specific driver options (e.g. the Microsoft tenant). */
-                options: components["schemas"]["ExternalAuthProviderOptions"];
-                /** @description Wire protocol spoken by this provider. */
-                protocol: components["schemas"]["ExternalAuthProtocol"];
-                /** @description Provider family that selects the protocol driver. */
-                provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-                /** @description Whether logins are rejected unless the provider asserts a verified email. */
-                require_email_verified: boolean;
-                /** @description Space-separated OAuth scopes requested during authorization. */
-                scopes: string;
-                /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
-                subject_claim?: string | null;
-                /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
-                token_url?: string | null;
-                /** @description Absolute unified callback URI shared by all providers. */
-                unified_callback_uri: string;
-                /** @description When the provider row was last updated, including successful connection tests. */
-                updated_at: string;
-                /** @description Manually configured userinfo endpoint; only present for manual-endpoint kinds. */
-                userinfo_url?: string | null;
-                /** @description Claim mapped to the local preferred username; `None` uses the protocol default. */
-                username_claim?: string | null;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AdminFileBlobInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /**
-                 * Format: int64
-                 * @description `file_ref_count + version_ref_count`, used to verify `ref_count`.
-                 */
-                actual_ref_count: number;
-                /** @description Blob creation timestamp (UTC). */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Number of live file rows referencing this blob.
-                 */
-                file_ref_count: number;
-                /**
-                 * @description Content hash; SHA-256 hex for content-addressed blobs, otherwise an
-                 *     opaque identifier.
-                 */
-                hash: string;
-                /** @description How the stored hash should be interpreted. */
-                hash_kind: components["schemas"]["AdminFileBlobHashKind"];
-                /** @description Consistency verdict computed from `ref_count` vs `actual_ref_count`. */
-                health: components["schemas"]["AdminFileBlobHealth"];
-                /**
-                 * Format: int64
-                 * @description Blob row ID.
-                 */
-                id: number;
-                /**
-                 * Format: int64
-                 * @description Storage policy the blob is stored under.
-                 */
-                policy_id: number;
-                /**
-                 * Format: int32
-                 * @description Reference count recorded on the blob row; the cleanup sentinel value
-                 *     marks blobs claimed for deletion.
-                 */
-                ref_count: number;
-                /**
-                 * Format: int64
-                 * @description Stored byte count of the blob content.
-                 */
-                size: number;
-                /** @description Backend-relative storage path; virtual empty blobs have none. */
-                storage_path?: string | null;
-                /** @description Backend-relative path of the generated thumbnail. */
-                thumbnail_path?: string | null;
-                /** @description Processor that produced the thumbnail. */
-                thumbnail_processor?: string | null;
-                /** @description Processor version used to produce the thumbnail. */
-                thumbnail_version?: string | null;
-                /** @description Blob last update timestamp (UTC). */
-                updated_at: string;
-                /**
-                 * Format: int64
-                 * @description Distinct users who created files referencing this blob.
-                 */
-                uploader_count: number;
-                /** @description Summaries of those users. */
-                uploaders: components["schemas"]["UserSummary"][];
-                /**
-                 * Format: int64
-                 * @description Number of non-current revisions referencing this blob.
-                 */
-                version_ref_count: number;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AdminFileInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Snapshot of the blob backing the current content. */
-                blob: components["schemas"]["AdminFileBlobSummary"];
-                /**
-                 * Format: int64
-                 * @description Blob ID of the current content revision.
-                 */
-                blob_id: number;
-                /** @description Compound extension (e.g. `tar.gz`) without the leading dot. */
-                compound_extension?: string | null;
-                /** @description Creation timestamp (UTC). */
-                created_at: string;
-                created_by?: components["schemas"]["UserSummary"] | null;
-                /**
-                 * Format: int64
-                 * @description Creator's user ID.
-                 */
-                created_by_user_id?: number | null;
-                /** @description Creator username snapshot taken when the file row was written. */
-                created_by_username: string;
-                /** @description Trash timestamp; `None` while the file is active. */
-                deleted_at?: string | null;
-                /** @description Lowercase simple extension without the leading dot. */
-                extension: string;
-                /** @description Content category derived from the file type. */
-                file_category: components["schemas"]["FileCategory"];
-                /**
-                 * Format: int64
-                 * @description Parent folder ID; `None` for team root-level files.
-                 */
-                folder_id?: number | null;
-                /**
-                 * Format: int64
-                 * @description File row ID.
-                 */
-                id: number;
-                /** @description Locks currently held on this file. */
-                lock_state: components["schemas"]["ResourceLockState"];
-                /** @description MIME type recorded at upload time. */
-                mime_type: string;
-                /** @description File name including its extension. */
-                name: string;
-                /**
-                 * Format: int64
-                 * @description Current owner's user ID.
-                 */
-                owner_user_id?: number | null;
-                /**
-                 * Format: int64
-                 * @description Logical file size in bytes.
-                 */
-                size: number;
-                /**
-                 * Format: int64
-                 * @description Owning team ID; `None` for personal files.
-                 */
-                team_id?: number | null;
-                /** @description Last metadata update timestamp (UTC). */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AdminTeamInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Archive time; omitted while the team is active. */
-                archived_at?: string | null;
-                /** @description Creation time. */
-                created_at: string;
-                created_by?: components["schemas"]["UserSummary"] | null;
-                /** @description Team description; empty when unset. */
-                description: string;
-                /**
-                 * Format: int64
-                 * @description Team ID.
-                 */
-                id: number;
-                /**
-                 * Format: int64
-                 * @description Current number of members.
-                 */
-                member_count: number;
-                /** @description Team display name. */
-                name: string;
-                /**
-                 * Format: int64
-                 * @description Policy group governing the team's storage policy; `None` when unassigned.
-                 */
-                policy_group_id?: number | null;
-                /**
-                 * Format: int64
-                 * @description Storage quota in bytes.
-                 */
-                storage_quota: number;
-                /**
-                 * Format: int64
-                 * @description Storage used by the team workspace in bytes.
-                 */
-                storage_used: number;
-                /** @description Last row update time. */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AdminUserInvitationInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description When the invitation was accepted (UTC), if accepted. */
-                accepted_at?: string | null;
-                /**
-                 * Format: int64
-                 * @description ID of the account created by accepting the invitation.
-                 */
-                accepted_user_id?: number | null;
-                /** @description When the invitation was created (UTC). */
-                created_at: string;
-                /** @description Email address the invitation was sent to. */
-                email: string;
-                /** @description Time after which a pending invitation expires (UTC). */
-                expires_at: string;
-                /**
-                 * Format: int64
-                 * @description Database ID of the invitation.
-                 */
-                id: number;
-                /** @description Accept URL containing the one-time token; only included right after creation. */
-                invitation_url?: string | null;
-                /**
-                 * Format: int64
-                 * @description ID of the admin who created the invitation.
-                 */
-                invited_by: number;
-                /** @description Whether the invitation mail was enqueued during creation. */
-                mail_queued: boolean;
-                /** @description When the invitation was revoked (UTC), if revoked. */
-                revoked_at?: string | null;
-                /** @description Lifecycle state: pending, accepted, expired, or revoked. */
-                status: components["schemas"]["UserInvitationStatus"];
-                /** @description When the invitation row was last updated (UTC). */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_AuditLogEntry: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Audited action. */
-                action: components["schemas"]["AuditAction"];
-                /** @description When the action was performed (UTC). */
-                created_at: string;
-                /**
-                 * @description Sanitized JSON details of the action, serialized as a string; `None`
-                 *     when the entry recorded no details or the stored payload was invalid.
-                 */
-                details?: string | null;
-                /**
-                 * Format: int64
-                 * @description Id of the targeted entity, when it has a numeric identity.
-                 */
-                entity_id?: number | null;
-                /**
-                 * @description Display name of the targeted entity; omitted for share entries so
-                 *     share tokens never reach responses.
-                 */
-                entity_name?: string | null;
-                /** @description Type of the entity the action targeted. */
-                entity_type: components["schemas"]["AuditEntityType"];
-                /**
-                 * Format: int64
-                 * @description Audit entry id.
-                 */
-                id: number;
-                /** @description Client IP recorded with the action, if known. */
-                ip_address?: string | null;
-                presentation?: components["schemas"]["AuditPresentation"] | null;
-                user?: components["schemas"]["UserSummary"] | null;
-                /** @description Client user agent recorded with the action, if known. */
-                user_agent?: string | null;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_MyShareInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Creation time, serialized as RFC 3339. */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Number of completed downloads so far.
-                 */
-                download_count: number;
-                /** @description Expiry instant; `None` means the share never expires. */
-                expires_at?: string | null;
-                folder_icon?: components["schemas"]["FolderIcon"] | null;
-                /** @description Whether anonymous access requires a password. */
-                has_password: boolean;
-                /**
-                 * Format: int64
-                 * @description Share database ID.
-                 */
-                id: number;
-                /**
-                 * Format: int64
-                 * @description Maximum allowed downloads; `0` means unlimited.
-                 */
-                max_downloads: number;
-                /**
-                 * Format: int64
-                 * @description Downloads left before the limit is reached; `None` when unlimited.
-                 */
-                remaining_downloads?: number | null;
-                /** @description Whether the shared resource has been moved to trash. */
-                resource_deleted: boolean;
-                /**
-                 * Format: int64
-                 * @description Database ID of the shared file or folder.
-                 */
-                resource_id: number;
-                /** @description Display name of the shared resource; a placeholder when it is gone. */
-                resource_name: string;
-                /** @description Whether the share targets a file or a folder. */
-                resource_type: components["schemas"]["EntityType"];
-                /** @description Lifecycle state derived from expiry, download limit, and target state. */
-                status: components["schemas"]["ShareStatus"];
-                /** @description Public share token used to build the share link; keep it out of logs. */
-                token: string;
-                /** @description Last modification time, serialized as RFC 3339. */
-                updated_at: string;
-                /**
-                 * Format: int64
-                 * @description Number of times the share page has been viewed.
-                 */
-                view_count: number;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_RemoteNodeInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Direct transport base URL, or empty when reverse tunnel is selected. */
-                base_url: string;
-                /** @description Capabilities returned by the most recent explicit probe. */
-                capabilities: components["schemas"]["RemoteStorageCapabilities"];
-                /** @description Time at which the remote node was created. */
-                created_at: string;
-                /** @description Current enrollment lifecycle state. */
-                enrollment_status: components["schemas"]["RemoteNodeEnrollmentStatus"];
-                /**
-                 * Format: int64
-                 * @description Stable database identifier of the remote node.
-                 */
-                id: number;
-                /** @description Whether the remote node is enabled for administration and transport. */
-                is_enabled: boolean;
-                /**
-                 * Format: date-time
-                 * @description Timestamp of the most recent explicit capability probe.
-                 */
-                last_probe_at?: string | null;
-                /** @description Result of the most recent explicit capability probe or connection test. */
-                last_probe_error: string;
-                /** @description Administrative display name. */
-                name: string;
-                /** @description Configured transport choice; `auto` is resolved from `base_url` at runtime. */
-                transport_mode: components["schemas"]["RemoteNodeTransportMode"];
-                /** @description Runtime reverse-tunnel health telemetry, separate from probe state above. */
-                tunnel: components["schemas"]["RemoteTunnelInfo"];
-                /** @description Time of the latest administrative remote-node change. */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_ResourceLock: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Creation timestamp. */
-                created_at: string;
-                /** @description How far the lock reaches below its root. */
-                depth: components["schemas"]["LockDepth"];
-                /**
-                 * Format: int64
-                 * @description Lock row id.
-                 */
-                id: number;
-                /** @description Presentation path captured at creation; may be stale after renames. */
-                lockroot_path?: string | null;
-                /** @description Lock mode, e.g. exclusive. */
-                mode: components["schemas"]["LockMode"];
-                /**
-                 * Format: int64
-                 * @description Lock namespace the lock belongs to (one per workspace).
-                 */
-                namespace_id: number;
-                /** @description Which surface created the lock, e.g. product UI or WebDAV. */
-                origin: components["schemas"]["LockOrigin"];
-                owner?: components["schemas"]["UserSummary"] | null;
-                owner_info?: components["schemas"]["ResourceLockOwnerInfo"] | null;
-                /**
-                 * Format: int64
-                 * @description Anchoring file id when `root_kind` is file.
-                 */
-                root_file_id?: number | null;
-                /**
-                 * Format: int64
-                 * @description Anchoring folder id when `root_kind` is folder.
-                 */
-                root_folder_id?: number | null;
-                /** @description Kind of resource the lock anchors on. */
-                root_kind: components["schemas"]["LockRootKind"];
-                /** @description Expiry instant; `None` means the lock never expires. */
-                timeout_at?: string | null;
-                /** @description Secret token presented by lock holders to satisfy the lock. */
-                token: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_ShareInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Creation time, serialized as RFC 3339. */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Number of completed downloads so far.
-                 */
-                download_count: number;
-                /** @description Expiry instant; `None` means the share never expires. */
-                expires_at?: string | null;
-                /**
-                 * Format: int64
-                 * @description Share database ID.
-                 */
-                id: number;
-                /**
-                 * Format: int64
-                 * @description Maximum allowed downloads; `0` means unlimited.
-                 */
-                max_downloads: number;
-                /** @description File or folder the share points at. */
-                target: components["schemas"]["ShareTarget"];
-                /** @description Current display name of the target; `None` once the target is deleted. */
-                target_name?: string | null;
-                /**
-                 * Format: int64
-                 * @description Owning team workspace ID; `None` for personal shares.
-                 */
-                team_id?: number | null;
-                /** @description Public share token used in anonymous share URLs; keep it out of logs. */
-                token: string;
-                /** @description Last modification time, serialized as RFC 3339. */
-                updated_at: string;
-                user?: components["schemas"]["UserSummary"] | null;
-                /**
-                 * Format: int64
-                 * @description Number of times the share page has been viewed.
-                 */
-                view_count: number;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_StoragePolicy: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Extension allowlist decoded from the persisted JSON column; empty allows all types. */
-                allowed_types: string[];
-                /** @description Connector-defined behavior config values. */
-                behavior: components["schemas"]["StoragePolicyBehaviorConfig"];
-                /**
-                 * Format: int64
-                 * @description Upload chunk size in bytes.
-                 */
-                chunk_size: number;
-                /** @description Schema-versioned connector config values. */
-                connector_config: components["schemas"]["ConnectorConfigEnvelope"];
-                /** @description Connector id backing this policy. */
-                connector_id: string;
-                /** @description Creation timestamp (UTC). */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Storage policy id.
-                 */
-                id: number;
-                /** @description Whether this is the system default policy. */
-                is_default: boolean;
-                /**
-                 * Format: int64
-                 * @description Per-upload size limit in bytes; `0` means unlimited.
-                 */
-                max_file_size: number;
-                /** @description Policy display name. */
-                name: string;
-                /** @description Last modification timestamp (UTC). */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_StoragePolicyGroupInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Admission constraints evaluated before rule matching. */
-                admission: components["schemas"]["StorageAdmissionConstraints"];
-                /** @description Creation timestamp (UTC). */
-                created_at: string;
-                /** @description Optional free-form group description. */
-                description: string;
-                /** @description Upload execution preference for uploads routed through this group. */
-                execution_preference: components["schemas"]["UploadExecutionPreference"];
-                /**
-                 * Format: int64
-                 * @description Policy group id.
-                 */
-                id: number;
-                /** @description Whether this is the system default group. */
-                is_default: boolean;
-                /** @description Disabled groups never route new uploads. */
-                is_enabled: boolean;
-                /** @description Group display name. */
-                name: string;
-                /**
-                 * Format: int64
-                 * @description Bumped on every profile mutation; identifies the compiled placement snapshot entry.
-                 */
-                routing_revision: number;
-                /** @description Placement rules with their candidate targets. */
-                rules: components["schemas"]["StoragePlacementRuleInfo"][];
-                /** @description Last modification timestamp (UTC). */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_SystemConfig: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Settings page category this entry is grouped under. */
-                category: string;
-                /** @description Plain-text description from the registry definition. */
-                description: string;
-                /**
-                 * Format: int64
-                 * @description Stored row ID.
-                 */
-                id: number;
-                /** @description Whether the value is a credential that must be redacted in listings and audit logs. */
-                is_sensitive: boolean;
-                /** @description Unique config key. */
-                key: string;
-                /** @description Namespace grouping the entry; empty for built-in keys. */
-                namespace: string;
-                /** @description Whether a change requires a process restart to take effect. */
-                requires_restart: boolean;
-                /** @description Where the current value came from, e.g. system default or admin edit. */
-                source: components["schemas"]["ConfigSource"];
-                /** @description Timestamp of the last change. */
-                updated_at: string;
-                /**
-                 * Format: int64
-                 * @description ID of the user who last changed the entry; `None` for seeded defaults.
-                 */
-                updated_by?: number | null;
-                /** @description Presented value; invalid stored values degrade to an empty presentation. */
-                value: components["schemas"]["ConfigValue"];
-                /** @description Storage/validation type of the value. */
-                value_type: components["schemas"]["ConfigValueType"];
-                /** @description Whether the entry is exposed through public (unauthenticated) endpoints. */
-                visibility: components["schemas"]["ConfigVisibility"];
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_TagInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Display color as a hex string, e.g. `#3b82f6`. */
-                color: string;
-                /** @description Creation timestamp (UTC). */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Tag ID, unique across scopes.
-                 */
-                id: number;
-                /** @description Display name as entered; may contain mixed case. */
-                name: string;
-                /** @description Lowercased trimmed name used for uniqueness within a scope. */
-                normalized_name: string;
-                /**
-                 * Format: int64
-                 * @description Owning user for personal-scope tags; `None` for team-scope tags.
-                 */
-                owner_user_id?: number | null;
-                /** @description Scope the tag belongs to (personal or team). */
-                scope_type: components["schemas"]["TagScopeType"];
-                /**
-                 * Format: int32
-                 * @description Manual ordering value; lower sorts earlier.
-                 */
-                sort_order: number;
-                /**
-                 * Format: int64
-                 * @description Owning team for team-scope tags; `None` for personal-scope tags.
-                 */
-                team_id?: number | null;
-                /** @description Last update timestamp (UTC). */
-                updated_at: string;
-                /**
-                 * Format: int64
-                 * @description Number of entities currently carrying this tag.
-                 */
-                usage_count: number;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_TaskInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /**
-                 * Format: int32
-                 * @description Attempts made so far, including the current one.
-                 */
-                attempt_count: number;
-                /** @description Whether this scoped user task can accept a cancellation request. */
-                can_cancel: boolean;
-                /** @description Whether the task may be re-enqueued after a failure. */
-                can_retry: boolean;
-                /** @description When the task record was created. */
-                created_at: string;
-                creator?: components["schemas"]["UserSummary"] | null;
-                /** @description Human-readable task name shown in task lists. */
-                display_name: string;
-                /** @description When the finished record becomes eligible for retention cleanup. */
-                expires_at: string;
-                /** @description When the task reached a terminal status; `None` while still pending. */
-                finished_at?: string | null;
-                /**
-                 * Format: int64
-                 * @description Task record ID.
-                 */
-                id: number;
-                /** @description Kind identifying the task type. */
-                kind: components["schemas"]["BackgroundTaskKind"];
-                /** @description Display-safe message of the most recent failure. */
-                last_error?: string | null;
-                /** @description Expiry of the current execution lease; `None` when no worker holds it. */
-                lease_expires_at?: string | null;
-                /**
-                 * Format: int32
-                 * @description Attempt budget after which the task is failed permanently.
-                 */
-                max_attempts: number;
-                /** @description Kind-tagged task payload. */
-                payload: components["schemas"]["TaskPayload"];
-                presentation?: components["schemas"]["TaskPresentation"] | null;
-                /**
-                 * Format: int64
-                 * @description Completed work units, in the unit the task defines.
-                 */
-                progress_current: number;
-                /**
-                 * Format: int32
-                 * @description Derived progress in percent, clamped to 0-100; 0 when the total is unknown
-                 *     and the task has not succeeded.
-                 */
-                progress_percent: number;
-                /**
-                 * Format: int64
-                 * @description Total work units, in the unit the task defines; non-positive when unknown.
-                 */
-                progress_total: number;
-                result?: components["schemas"]["TaskResult"] | null;
-                /**
-                 * Format: int64
-                 * @description Share scope of the task, when created through a public share.
-                 */
-                share_id?: number | null;
-                /** @description When the current attempt started; `None` before the first claim. */
-                started_at?: string | null;
-                /** @description Current lifecycle status of the task. */
-                status: components["schemas"]["BackgroundTaskStatus"];
-                /** @description Legacy plain-text status string; newer tasks use `presentation` instead. */
-                status_text?: string | null;
-                /** @description Progress of each declared task step. */
-                steps: components["schemas"]["TaskStepInfo"][];
-                /**
-                 * Format: int64
-                 * @description Team scope of the task, when team-scoped.
-                 */
-                team_id?: number | null;
-                /** @description When the task record was last updated. */
-                updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_TeamAuditEntryInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Audited action. */
-                action: components["schemas"]["AuditAction"];
-                actor?: components["schemas"]["UserSummary"] | null;
-                /** @description When the action was performed (UTC). */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Audit entry id.
-                 */
-                id: number;
-                member?: components["schemas"]["UserSummary"] | null;
-                next_role?: components["schemas"]["TeamMemberRole"] | null;
-                presentation?: components["schemas"]["AuditPresentation"] | null;
-                previous_role?: components["schemas"]["TeamMemberRole"] | null;
-                role?: components["schemas"]["TeamMemberRole"] | null;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_UserInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description When the account was created (UTC). */
-                created_at: string;
-                /** @description Email address currently bound to the account. */
-                email: string;
-                /** @description Whether the current email address has been verified. */
-                email_verified: boolean;
-                /**
-                 * Format: int64
-                 * @description Database ID of the user.
-                 */
-                id: number;
-                /** @description Whether the user must change their password before continuing. */
-                must_change_password: boolean;
-                /** @description Email awaiting verification after a change request. */
-                pending_email?: string | null;
-                /**
-                 * Format: int64
-                 * @description Storage policy group assigned by an admin, if any.
-                 */
-                policy_group_id?: number | null;
-                /** @description Display name and avatar, resolved for the target audience. */
-                profile: components["schemas"]["UserProfileInfo"];
-                /** @description Account role controlling admin capabilities. */
-                role: components["schemas"]["UserRole"];
-                /** @description Account status controlling login and activity. */
-                status: components["schemas"]["UserStatus"];
-                /**
-                 * Format: int64
-                 * @description Maximum storage allowed for the account, in bytes.
-                 */
-                storage_quota: number;
-                /**
-                 * Format: int64
-                 * @description Bytes of storage currently consumed by the account.
-                 */
-                storage_used: number;
-                /** @description When the account row was last updated (UTC). */
-                updated_at: string;
-                /** @description Unique login name. */
-                username: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_WebdavAccountInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Access mode assigned to the account. */
-                access_mode: components["schemas"]["WebdavAccessMode"];
-                /** @description 创建时间（UTC）。 */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description 账号 ID。
-                 */
-                id: number;
-                /** @description 是否启用；禁用后该账号认证直接失败。 */
-                is_active: boolean;
-                /**
-                 * Format: int64
-                 * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                 */
-                root_folder_id?: number | null;
-                /** @description 文件夹路径，如 "/Documents/Photos"，None 表示全部访问 */
-                root_folder_path?: string | null;
-                /**
-                 * Format: int64
-                 * @description 所属团队；个人账号为 `None`。
-                 */
-                team_id?: number | null;
-                /** @description 最近更新时间（UTC）。 */
-                updated_at: string;
-                user?: components["schemas"]["UserSummary"] | null;
-                /**
-                 * Format: int64
-                 * @description 所属用户的 ID。
-                 */
-                user_id: number;
-                /** @description WebDAV 登录用户名。 */
-                username: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
         };
         /** @description WOPI open file request. */
         OpenWopiRequest: {
@@ -11963,46 +12285,6 @@ export interface components {
             /** @enum {string} */
             state: "inherited";
         };
-        /** @description Per-component health report from a system health check. */
-        RuntimeSystemHealthComponent: {
-            /** @description Optional structured details, present only when the component reports them. */
-            details?: components["schemas"]["HealthComponentDetail"][];
-            /** @description Human-readable summary of the component's condition. */
-            message: string;
-            /** @description Component name, such as `database` or `storage`. */
-            name: string;
-            /** @description Health status of this component. */
-            status: components["schemas"]["RuntimeSystemHealthStatus"];
-        };
-        /** @description Result of a system health check recorded with the runtime task. */
-        RuntimeSystemHealthResult: {
-            /** @description One report per checked component. */
-            components: components["schemas"]["RuntimeSystemHealthComponent"][];
-            /** @description Aggregated health status across all checked components. */
-            status: components["schemas"]["RuntimeSystemHealthStatus"];
-        };
-        /**
-         * @description Overall outcome of a system health check, mirroring the runtime's health
-         *     status.
-         * @enum {string}
-         */
-        RuntimeSystemHealthStatus: "healthy" | "degraded" | "unhealthy";
-        /** @description Persisted payload of a system runtime task execution record. */
-        RuntimeTaskPayload: {
-            /** @description Name of the runtime task that produced this record. */
-            task_name: string;
-        };
-        /** @description Result of a system runtime task execution. */
-        RuntimeTaskResult: {
-            /**
-             * Format: int64
-             * @description Wall-clock execution duration in milliseconds; clamped to non-negative.
-             */
-            duration_ms: number;
-            /** @description Optional short outcome summary; `None` for quiet runs worth no text. */
-            summary?: string | null;
-            system_health?: components["schemas"]["RuntimeSystemHealthResult"] | null;
-        };
         /** @description Query parameters for content search; all filters are optional and combined conjunctively. */
         SearchParams: {
             /** @description Filter by file category (image, video, audio, document, spreadsheet, presentation, archive, code, other) */
@@ -12243,6 +12525,36 @@ export interface components {
          * @enum {string}
          */
         SortOrder: "asc" | "desc";
+        /** @description Sort-order, name, and numeric id cursor for manually ordered named resources. */
+        SortOrderNameIdCursor: {
+            /**
+             * Format: int64
+             * @description Cursor numeric id used as a stable tie breaker.
+             */
+            id: number;
+            /** @description Cursor display or storage name. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Cursor sort order value.
+             */
+            sort_order: number;
+        };
+        /** @description Query for a `(sort_order, name, id)` cursor on manually ordered named lists. */
+        SortOrderNameIdCursorQuery: {
+            /**
+             * Format: int64
+             * @description Tie-breaker id of the previous page's last item.
+             */
+            after_id?: number | null;
+            /** @description Name of the previous page's last item. */
+            after_name?: string | null;
+            /**
+             * Format: int32
+             * @description Sort-order value of the previous page's last item.
+             */
+            after_sort_order?: number | null;
+        };
         /** @description Profile-level admission checks applied before rule matching. */
         StorageAdmissionConstraints: {
             /** @description Whether files without an extension pass admission. */
@@ -13885,6 +14197,36 @@ export interface components {
              */
             token: string;
         };
+        /**
+         * @description String value plus numeric id cursor for a resource ordered by an opaque string position and
+         *     then id. `value` is chosen by the endpoint (commonly a JSON-encoded sort value) and the
+         *     endpoint decides how to decode it; Forge only checks that it is non-blank.
+         */
+        StringIdCursor: {
+            /**
+             * Format: int64
+             * @description Cursor numeric id used as a stable tie breaker.
+             */
+            id: number;
+            /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+            value: string;
+        };
+        /**
+         * @description Query for a `(sort value, id)` cursor on a sortable list.
+         *
+         *     `after_value` is the sort column's value of the previous page's last item,
+         *     JSON-encoded so nullable columns and blank strings stay unambiguous;
+         *     `after_id` is the stable tie-breaker row id.
+         */
+        StringIdCursorQuery: {
+            /**
+             * Format: int64
+             * @description Tie-breaker id of the previous page's last item.
+             */
+            after_id?: number | null;
+            /** @description JSON-encoded sort value of the previous page's last item. */
+            after_value?: string | null;
+        };
         /** @description Admin-facing presentation of one stored system config entry. */
         SystemConfig: {
             /** @description Settings page category this entry is grouped under. */
@@ -13989,6 +14331,19 @@ export interface components {
             /** @description Display name as entered; may contain mixed case. */
             name: string;
         };
+        /** @description One entry of a task list page, in its place in id order. */
+        TaskEntry: (components["schemas"]["TaskInfo"] & {
+            /** @enum {string} */
+            entry: "task";
+        }) | {
+            /** @enum {string} */
+            entry: "undecodable";
+            /**
+             * Format: int64
+             * @description The task's id.
+             */
+            id: number;
+        };
         /**
          * @description API view of one background task row.
          *
@@ -14011,8 +14366,6 @@ export interface components {
             creator?: components["schemas"]["UserSummary"] | null;
             /** @description Human-readable task name shown in task lists. */
             display_name: string;
-            /** @description When the finished record becomes eligible for retention cleanup. */
-            expires_at: string;
             /** @description When the task reached a terminal status; `None` while still pending. */
             finished_at?: string | null;
             /**
@@ -14118,9 +14471,6 @@ export interface components {
         }) | (components["schemas"]["OfflineDownloadTaskPayloadInfo"] & {
             /** @enum {string} */
             kind: "offline_download";
-        }) | (components["schemas"]["RuntimeTaskPayload"] & {
-            /** @enum {string} */
-            kind: "system_runtime";
         });
         /** @description Localizable title and status metadata for a background task. */
         TaskPresentation: {
@@ -14134,7 +14484,7 @@ export interface components {
          *     serialized values are part of the API surface and must stay stable.
          * @enum {string}
          */
-        TaskPresentationCode: "blob_maintenance_integrity_check_name" | "blob_maintenance_orphan_cleanup_name" | "blob_maintenance_ref_count_reconcile_name" | "runtime_system_health_issue_detail" | "runtime_task_audit_cleanup" | "runtime_task_auth_session_cleanup" | "runtime_task_background_task_dispatch" | "runtime_task_blob_reconcile" | "runtime_task_completed_upload_cleanup" | "runtime_task_external_auth_flow_cleanup" | "runtime_task_lock_cleanup" | "runtime_task_mail_outbox_dispatch" | "runtime_task_mfa_flow_cleanup" | "runtime_task_remote_node_health_test" | "runtime_task_system_health_check" | "runtime_task_task_cleanup" | "runtime_task_team_archive_cleanup" | "runtime_task_trash_cleanup" | "runtime_task_upload_cleanup" | "runtime_task_wopi_session_cleanup" | "status_text_archive_extracted" | "status_text_archive_preview_ready" | "status_text_archive_ready" | "status_text_blob_maintenance_finished" | "status_text_folder_tree_delete_finished" | "status_text_folder_tree_mutation_scanning" | "status_text_folder_tree_restore_finished" | "status_text_image_preview_already_available" | "status_text_image_preview_ready" | "status_text_media_metadata_failed" | "status_text_media_metadata_ready" | "status_text_media_metadata_unsupported" | "status_text_offline_download_imported" | "status_text_offline_download_downloaded" | "status_text_offline_download_verified" | "status_text_storage_migration_completed" | "status_text_storage_policy_forced_purge_completed" | "status_text_system_healthy" | "status_text_temporary_upload_cleanup_finished" | "status_text_thumbnail_already_available" | "status_text_thumbnail_ready" | "status_text_trash_purged" | "status_text_waiting_presigned_url_expiry" | "task_name_archive_compress" | "task_name_archive_extract" | "task_name_archive_preview_generate" | "task_name_archive_preview_generate_file_id" | "task_name_folder_tree_delete" | "task_name_folder_tree_restore" | "task_name_image_preview_generate" | "task_name_image_preview_generate_blob_with_processor" | "task_name_media_metadata_extract_blob" | "task_name_media_metadata_extract_source" | "task_name_offline_download_source" | "task_name_offline_download_source_with_engine" | "task_name_offline_download_target_folder" | "task_name_offline_download_target_folder_with_engine" | "task_name_offline_download_url" | "task_name_offline_download_url_with_engine" | "task_name_storage_policy_migration" | "task_name_storage_policy_forced_purge" | "task_name_storage_policy_temp_cleanup" | "task_name_storage_policy_temp_cleanup_policy_id" | "task_name_thumbnail_generate" | "task_name_thumbnail_generate_blob_with_processor" | "task_name_trash_purge_all";
+        TaskPresentationCode: "blob_maintenance_integrity_check_name" | "blob_maintenance_orphan_cleanup_name" | "blob_maintenance_ref_count_reconcile_name" | "status_text_archive_extracted" | "status_text_archive_preview_ready" | "status_text_archive_ready" | "status_text_blob_maintenance_finished" | "status_text_folder_tree_delete_finished" | "status_text_folder_tree_mutation_scanning" | "status_text_folder_tree_restore_finished" | "status_text_image_preview_already_available" | "status_text_image_preview_ready" | "status_text_media_metadata_failed" | "status_text_media_metadata_ready" | "status_text_media_metadata_unsupported" | "status_text_offline_download_imported" | "status_text_offline_download_downloaded" | "status_text_offline_download_verified" | "status_text_storage_migration_completed" | "status_text_storage_policy_forced_purge_completed" | "status_text_temporary_upload_cleanup_finished" | "status_text_thumbnail_already_available" | "status_text_thumbnail_ready" | "status_text_trash_purged" | "status_text_waiting_presigned_url_expiry" | "task_name_archive_compress" | "task_name_archive_extract" | "task_name_archive_preview_generate" | "task_name_archive_preview_generate_file_id" | "task_name_folder_tree_delete" | "task_name_folder_tree_restore" | "task_name_image_preview_generate" | "task_name_image_preview_generate_blob_with_processor" | "task_name_media_metadata_extract_blob" | "task_name_media_metadata_extract_source" | "task_name_offline_download_source" | "task_name_offline_download_source_with_engine" | "task_name_offline_download_target_folder" | "task_name_offline_download_target_folder_with_engine" | "task_name_offline_download_url" | "task_name_offline_download_url_with_engine" | "task_name_storage_policy_migration" | "task_name_storage_policy_forced_purge" | "task_name_storage_policy_temp_cleanup" | "task_name_storage_policy_temp_cleanup_policy_id" | "task_name_thumbnail_generate" | "task_name_thumbnail_generate_blob_with_processor" | "task_name_trash_purge_all";
         /** @description Localizable presentation message attached to a task. */
         TaskPresentationMessage: {
             /** @description Stable presentation code the client resolves to localized copy. */
@@ -14184,9 +14534,6 @@ export interface components {
         }) | (components["schemas"]["OfflineDownloadTaskResult"] & {
             /** @enum {string} */
             kind: "offline_download";
-        }) | (components["schemas"]["RuntimeTaskResult"] & {
-            /** @enum {string} */
-            kind: "system_runtime";
         });
         /** @description Serialized task step shown in task APIs. */
         TaskStepInfo: {
@@ -14307,13 +14654,13 @@ export interface components {
              */
             user_id: number;
         };
-        /** @description Offset-paginated member list with role aggregates for ownership guarding in the UI. */
+        /** @description Cursor-paginated member list with role aggregates for ownership guarding in the UI. */
         TeamMemberPage: {
             /** @description Members in this page, sorted per the requested filters. */
             items: components["schemas"]["TeamMemberInfo"][];
             /**
              * Format: int64
-             * @description Page size.
+             * @description Effective page size.
              */
             limit: number;
             /**
@@ -14321,11 +14668,7 @@ export interface components {
              * @description Number of members who can manage the team (owners plus admins).
              */
             manager_count: number;
-            /**
-             * Format: int64
-             * @description Offset into the filtered result set.
-             */
-            offset: number;
+            next_cursor?: components["schemas"]["StringIdCursor"] | null;
             /**
              * Format: int64
              * @description Number of owners in the whole team.
@@ -14437,8 +14780,8 @@ export interface components {
         TotpSetupFinishRequest: {
             /** @description Current TOTP code generated from the enrolled secret. */
             code: string;
-            /** @description Setup-flow token returned by the start call. */
-            flow_token: string;
+            /** @description Setup-flow marker returned by the start call (the staged secret is on the account). */
+            flow_token?: string;
             /** @description Optional display name; defaults to "Authenticator app". */
             name?: string | null;
         };
@@ -14449,14 +14792,14 @@ export interface components {
             /** @description Fresh recovery codes; the only time they are returned in full. */
             recovery_codes: string[];
         };
-        /** @description Response of starting TOTP enrollment: a pending setup flow plus enrollment material. */
+        /** @description Response of starting TOTP enrollment: enrollment material. */
         TotpSetupStartResponse: {
             /**
              * Format: int64
              * @description Setup-flow lifetime in seconds.
              */
             expires_in: number;
-            /** @description Opaque single-use setup-flow token; presented again to finish enrollment. */
+            /** @description Opaque setup marker; the staged secret lives on the account's factor row. */
             flow_token: string;
             /** @description Ready-to-scan `otpauth://` URI for authenticator apps. */
             otpauth_uri: string;
@@ -14479,10 +14822,14 @@ export interface components {
              * @description Total number of trashed folders.
              */
             folders_total: number;
-            next_file_cursor?: components["schemas"]["TrashFileCursor"] | null;
+            next_file_cursor?: components["schemas"]["TrashCursor"] | null;
+            next_folder_cursor?: components["schemas"]["TrashCursor"] | null;
         };
-        /** @description Opaque cursor for trash file pagination. */
-        TrashFileCursor: {
+        /**
+         * @description Opaque cursor for trash pagination: the client-facing sort key (expiry
+         *     time) plus the entry id tie-breaker.
+         */
+        TrashCursor: {
             /**
              * Format: date-time
              * @description Client-facing sort key: when the entry expires from trash.
@@ -14490,7 +14837,7 @@ export interface components {
             expires_at: string;
             /**
              * Format: int64
-             * @description File id used to break ties between entries with equal expiry.
+             * @description Entry id used to break ties between entries with equal expiry.
              */
             id: number;
         };
@@ -14576,16 +14923,18 @@ export interface components {
              * @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询）
              */
             file_limit?: number | null;
+            /** @description 文件夹 cursor：上一页最后一条文件夹的过期时间（ISO 8601） */
+            folder_after_expires_at?: string | null;
+            /**
+             * Format: int64
+             * @description 文件夹 cursor：上一页最后一条文件夹的 id
+             */
+            folder_after_id?: number | null;
             /**
              * Format: int64
              * @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询）
              */
             folder_limit?: number | null;
-            /**
-             * Format: int64
-             * @description 文件夹偏移量（默认 0）
-             */
-            folder_offset?: number | null;
         };
         /**
          * @description Persisted payload of an empty-trash task; the trash scope is fixed by the
@@ -14607,7 +14956,7 @@ export interface components {
         };
         /**
          * @description Administrator input for patching a provider. Fields left absent keep their stored value;
-         *     nullable fields distinguish "clear" (`null`) from "absent" via `NullablePatch`, and the
+         *     nullable fields distinguish "clear" (`null`) from "absent" via bare `NullablePatch`, and the
          *     redacted secret placeholder is treated as "keep the stored secret".
          */
         UpdateExternalAuthProviderInput: {
@@ -15372,8 +15721,6 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
                 /** @description Restrict entries to actions performed by this user. */
                 user_id?: number | null;
                 /** @description Restrict entries to this exact audit action name (e.g. `user_login`). */
@@ -15396,6 +15743,10 @@ export interface operations {
                 sort_by?: components["schemas"]["AdminAuditLogSortBy"] | null;
                 /** @description Sort direction; defaults to descending when omitted. */
                 sort_order?: components["schemas"]["SortOrder"] | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -15411,23 +15762,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AuditLogEntry"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -15521,8 +15881,8 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -15538,23 +15898,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["SystemConfig"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -16300,7 +16667,8 @@ export interface operations {
             query: {
                 access_id: string;
                 folder_limit?: number;
-                folder_offset?: number;
+                folder_after_expires_at?: string;
+                folder_after_id?: number;
                 file_limit?: number;
                 file_after_expires_at?: string;
                 file_after_id?: number;
@@ -16334,7 +16702,8 @@ export interface operations {
                              * @description Total number of trashed folders.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["TrashFileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["TrashCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["TrashCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -16350,7 +16719,8 @@ export interface operations {
                 folder_id?: number;
                 deleted?: boolean;
                 folder_limit?: number;
-                folder_offset?: number;
+                folder_after_value?: string;
+                folder_after_id?: number;
                 file_limit?: number;
                 file_after_value?: string;
                 file_after_id?: number;
@@ -16507,8 +16877,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -16524,23 +16896,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AdminExternalAuthProviderInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -17131,8 +17512,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Restrict to blobs referenced by files created by this user. */
                 uploader_user_id?: number | null;
                 /** @description Restrict to blobs in one health state. */
@@ -17172,23 +17555,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AdminFileBlobInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -17273,8 +17665,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Case-insensitive partial match against file name. */
                 name?: string | null;
                 /** @description Restrict to files backed by this blob. */
@@ -17309,23 +17703,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AdminFileInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -17459,8 +17862,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Sort key; defaults to `id` when omitted. */
                 sort_by?: components["schemas"]["AdminLockSortBy"] | null;
                 /** @description Sort direction; defaults to ascending when omitted. */
@@ -17480,23 +17885,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["ResourceLock"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -17660,8 +18074,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Case-insensitive partial match against policy name. */
                 keyword?: string | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
@@ -17683,23 +18099,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["StoragePolicy"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -18477,8 +18902,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -19126,8 +19549,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
                 sort_by?: components["schemas"]["AdminPolicyGroupSortBy"] | null;
                 /** @description Sort direction; defaults to descending when omitted. */
@@ -19147,23 +19572,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["StoragePolicyGroupInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -19654,8 +20088,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
                 sort_by?: components["schemas"]["AdminRemoteNodeSortBy"] | null;
                 /** @description Sort direction; defaults to descending when omitted. */
@@ -19675,23 +20111,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["RemoteNodeInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -20602,8 +21047,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /**
                  * @description Restrict to shares of one resource kind (file or folder); omit to
                  *     include both.
@@ -20630,23 +21077,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["ShareInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -20756,8 +21212,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -21003,8 +21457,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -21149,16 +21601,12 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Filter by background task kind. */
                 kind?: components["schemas"]["BackgroundTaskKind"] | null;
                 /** @description Filter by background task lifecycle status. */
                 status?: components["schemas"]["BackgroundTaskStatus"] | null;
-                /** @description Sort key; defaults to `updated_at` when omitted. */
-                sort_by?: components["schemas"]["AdminTaskSortBy"] | null;
-                /** @description Sort direction; defaults to descending when omitted. */
-                sort_order?: components["schemas"]["SortOrder"] | null;
             };
             header?: never;
             path?: never;
@@ -21174,23 +21622,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
-                            items: components["schemas"]["TaskInfo"][];
+                            items: components["schemas"]["TaskEntry"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -21277,8 +21732,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Case-insensitive partial match against team name or description. */
                 keyword?: string | null;
                 /**
@@ -21305,23 +21762,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AdminTeamInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -21726,8 +22192,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Restrict entries to actions performed by this user. */
                 user_id?: number | null;
                 /** @description Restrict entries to this exact audit action name (e.g. `user_login`). */
@@ -21764,23 +22232,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["TeamAuditEntryInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -21887,8 +22364,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Optional username/display-name search keyword. */
                 keyword?: string | null;
                 /** @description Filter by member role. */
@@ -21917,13 +22396,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Offset-paginated member list with role aggregates for ownership guarding in the UI. */
+                        /** @description Cursor-paginated member list with role aggregates for ownership guarding in the UI. */
                         data?: {
                             /** @description Members in this page, sorted per the requested filters. */
                             items: components["schemas"]["TeamMemberInfo"][];
                             /**
                              * Format: int64
-                             * @description Page size.
+                             * @description Effective page size.
                              */
                             limit: number;
                             /**
@@ -21931,11 +22410,7 @@ export interface operations {
                              * @description Number of members who can manage the team (owners plus admins).
                              */
                             manager_count: number;
-                            /**
-                             * Format: int64
-                             * @description Offset into the filtered result set.
-                             */
-                            offset: number;
+                            next_cursor?: components["schemas"]["StringIdCursor"] | null;
                             /**
                              * Format: int64
                              * @description Number of owners in the whole team.
@@ -22277,8 +22752,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Case-insensitive partial match against username or email. */
                 keyword?: string | null;
                 /** @description Filter by account role. */
@@ -22304,23 +22781,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["UserInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -22406,8 +22892,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Cursor creation timestamp. */
+                after_created_at?: string | null;
+                /** @description Cursor numeric id used as a stable tie breaker. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -22423,23 +22911,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["AdminUserInvitationInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor timestamp. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -22485,7 +22982,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Admin-facing view of one user invitation. */
+                        /**
+                         * @description Admin-facing view of one user invitation. Its link is never shown: only the invitee's mail
+                         *     carries it.
+                         */
                         data?: {
                             /** @description When the invitation was accepted (UTC), if accepted. */
                             accepted_at?: string | null;
@@ -22494,10 +22994,10 @@ export interface operations {
                              * @description ID of the account created by accepting the invitation.
                              */
                             accepted_user_id?: number | null;
-                            /** @description When the invitation was created (UTC). */
+                            /** @description When the invitation was issued (UTC). */
                             created_at: string;
-                            /** @description Email address the invitation was sent to. */
-                            email: string;
+                            /** @description Invited address; `None` once accepted (the account has the address then). */
+                            email?: string | null;
                             /** @description Time after which a pending invitation expires (UTC). */
                             expires_at: string;
                             /**
@@ -22505,20 +23005,18 @@ export interface operations {
                              * @description Database ID of the invitation.
                              */
                             id: number;
-                            /** @description Accept URL containing the one-time token; only included right after creation. */
-                            invitation_url?: string | null;
                             /**
                              * Format: int64
-                             * @description ID of the admin who created the invitation.
+                             * @description ID of the admin who issued the invitation; `None` for the server's command line.
                              */
-                            invited_by: number;
-                            /** @description Whether the invitation mail was enqueued during creation. */
+                            invited_by?: number | null;
+                            /** @description Whether the invitation mail was queued during creation. */
                             mail_queued: boolean;
                             /** @description When the invitation was revoked (UTC), if revoked. */
                             revoked_at?: string | null;
                             /** @description Lifecycle state: pending, accepted, expired, or revoked. */
                             status: components["schemas"]["UserInvitationStatus"];
-                            /** @description When the invitation row was last updated (UTC). */
+                            /** @description When the invitation row last changed (UTC). */
                             updated_at: string;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
@@ -22569,7 +23067,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Admin-facing view of one user invitation. */
+                        /**
+                         * @description Admin-facing view of one user invitation. Its link is never shown: only the invitee's mail
+                         *     carries it.
+                         */
                         data?: {
                             /** @description When the invitation was accepted (UTC), if accepted. */
                             accepted_at?: string | null;
@@ -22578,10 +23079,10 @@ export interface operations {
                              * @description ID of the account created by accepting the invitation.
                              */
                             accepted_user_id?: number | null;
-                            /** @description When the invitation was created (UTC). */
+                            /** @description When the invitation was issued (UTC). */
                             created_at: string;
-                            /** @description Email address the invitation was sent to. */
-                            email: string;
+                            /** @description Invited address; `None` once accepted (the account has the address then). */
+                            email?: string | null;
                             /** @description Time after which a pending invitation expires (UTC). */
                             expires_at: string;
                             /**
@@ -22589,20 +23090,18 @@ export interface operations {
                              * @description Database ID of the invitation.
                              */
                             id: number;
-                            /** @description Accept URL containing the one-time token; only included right after creation. */
-                            invitation_url?: string | null;
                             /**
                              * Format: int64
-                             * @description ID of the admin who created the invitation.
+                             * @description ID of the admin who issued the invitation; `None` for the server's command line.
                              */
-                            invited_by: number;
-                            /** @description Whether the invitation mail was enqueued during creation. */
+                            invited_by?: number | null;
+                            /** @description Whether the invitation mail was queued during creation. */
                             mail_queued: boolean;
                             /** @description When the invitation was revoked (UTC), if revoked. */
                             revoked_at?: string | null;
                             /** @description Lifecycle state: pending, accepted, expired, or revoked. */
                             status: components["schemas"]["UserInvitationStatus"];
-                            /** @description When the invitation row was last updated (UTC). */
+                            /** @description When the invitation row last changed (UTC). */
                             updated_at: string;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
@@ -22743,14 +23242,36 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description User and all data permanently deleted */
+            /** @description User deleted; content purge queued */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        code: components["schemas"]["ApiErrorCode"];
+                        /**
+                         * @description Result of a successful administrator deletion: the account as it was at
+                         *     the commit. The account's content is purged afterwards by Forge's account
+                         *     purge task, so its counts are not known when the request returns.
+                         */
+                        data?: {
+                            /** @description When the deletion committed. */
+                            deleted_at: string;
+                            /**
+                             * Format: int64
+                             * @description ID of the deleted account.
+                             */
+                            id: number;
+                            /** @description Username as it was before deletion. */
+                            username: string;
+                        };
+                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
+                        msg: string;
+                    };
+                };
             };
-            /** @description Cannot delete admin user */
+            /** @description Cannot delete the last active administrator */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -23056,6 +23577,63 @@ export interface operations {
             };
             /** @description User not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    finish_access_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Access review finished and session renewed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: components["schemas"]["ApiErrorCode"];
+                        /** @description Response body for token issuance (login / refresh / password change). */
+                        data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
+                            /**
+                             * Format: int64
+                             * @description Access token lifetime in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
+                        };
+                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
+                        msg: string;
+                    };
+                };
+            };
+            /** @description Session ended; sign in again */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Restricted session or untrusted request source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No access review is due */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23450,78 +24028,6 @@ export interface operations {
             };
         };
     };
-    link_external_auth_with_password: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExternalAuthPasswordLinkRequest"];
-            };
-        };
-        responses: {
-            /** @description External auth identity linked; login completed or MFA challenge required */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description Login outcome for the password login endpoint, tagged by `status`. */
-                        data?: {
-                            /**
-                             * Format: int64
-                             * @description Access token lifetime in seconds.
-                             */
-                            expires_in: number;
-                            /** @enum {string} */
-                            status: "authenticated";
-                        } | {
-                            /**
-                             * Format: int64
-                             * @description Access token lifetime in seconds.
-                             */
-                            expires_in: number;
-                            /** @enum {string} */
-                            status: "password_change_required";
-                        } | {
-                            /**
-                             * Format: int64
-                             * @description Lifetime of the MFA flow in seconds.
-                             */
-                            expires_in: number;
-                            /** @description Opaque token identifying the pending MFA flow. */
-                            flow_token: string;
-                            /** @description Second-factor methods available for this account. */
-                            methods: components["schemas"]["MfaChallengeMethodType"][];
-                            /** @enum {string} */
-                            status: "mfa_required";
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Invalid flow or request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid credentials */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     list_external_auth_providers: {
         parameters: {
             query?: never;
@@ -23606,7 +24112,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description External auth authorization URL */
+            /** @description External auth authorization URL; the response sets Forge's sign-in cookie */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23788,19 +24294,27 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description Login outcome for the password login endpoint, tagged by `status`. */
                         data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "authenticated";
                         } | {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "password_change_required";
                         } | {
@@ -23835,6 +24349,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Login backoff or rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     logout: {
@@ -23848,6 +24369,13 @@ export interface operations {
         responses: {
             /** @description Logged out, cookies cleared */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF token missing or invalid, or untrusted request source */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23957,12 +24485,9 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description MFA enrollment summary served to the self-management UI. */
                         data?: {
-                            /** @description Whether any persistent MFA factor is enrolled for the account. */
+                            /** @description Whether TOTP is enrolled for the account. */
                             enabled: boolean;
-                            /**
-                             * @description Enrolled persistent factors; challenge-only methods (recovery codes, email codes) are
-                             *     never listed here.
-                             */
+                            /** @description Enrolled persistent factors; challenge-only methods are never listed here. */
                             factors: components["schemas"]["MfaFactorInfo"][];
                             /**
                              * Format: int64
@@ -24062,19 +24587,27 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description Login outcome for the password login endpoint, tagged by `status`. */
                         data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "authenticated";
                         } | {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "password_change_required";
                         } | {
@@ -24097,6 +24630,13 @@ export interface operations {
             };
             /** @description Invalid MFA flow or code */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Second-factor attempt budget exhausted */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24238,14 +24778,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Response of starting TOTP enrollment: a pending setup flow plus enrollment material. */
+                        /** @description Response of starting TOTP enrollment: enrollment material. */
                         data?: {
                             /**
                              * Format: int64
                              * @description Setup-flow lifetime in seconds.
                              */
                             expires_in: number;
-                            /** @description Opaque single-use setup-flow token; presented again to finish enrollment. */
+                            /** @description Opaque setup marker; the staged secret lives on the account's factor row. */
                             flow_token: string;
                             /** @description Ready-to-scan `otpauth://` URI for authenticator apps. */
                             otpauth_uri: string;
@@ -24346,19 +24886,27 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description Login outcome for the password login endpoint, tagged by `status`. */
                         data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "authenticated";
                         } | {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                             /** @enum {string} */
                             status: "password_change_required";
                         } | {
@@ -24692,11 +25240,15 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description Response body for token issuance (login / refresh / password change). */
                         data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -25064,11 +25616,15 @@ export interface operations {
                         code: components["schemas"]["ApiErrorCode"];
                         /** @description Response body for token issuance (login / refresh / password change). */
                         data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
                             /**
                              * Format: int64
                              * @description Access token lifetime in seconds.
                              */
                             expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -25077,6 +25633,13 @@ export interface operations {
             };
             /** @description Invalid refresh token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF token missing or invalid, or untrusted request source */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25215,9 +25778,9 @@ export interface operations {
                         data?: {
                             /** @description When the session was created. */
                             created_at: string;
-                            /** @description Refresh-window deadline; the session cannot be refreshed past it. */
+                            /** @description Refresh-window deadline. */
                             expires_at: string;
-                            /** @description Session identifier (`sid` claim of its access tokens). */
+                            /** @description Session identifier (`sid`). */
                             id: string;
                             /** @description Client IP recorded at session creation, if any. */
                             ip_address?: string | null;
@@ -25437,8 +26000,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -27420,8 +27981,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -28277,8 +28836,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -28320,7 +28881,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -28442,8 +29004,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -28488,7 +29052,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -28560,8 +29125,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -29935,8 +30498,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -29981,7 +30546,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -30608,8 +31174,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -30656,7 +31224,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -31170,8 +31739,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Cursor creation timestamp. */
+                after_created_at?: string | null;
+                /** @description Cursor numeric id used as a stable tie breaker. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -31187,23 +31758,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["MyShareInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor timestamp. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -31525,8 +32105,12 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Sort-order value of the previous page's last item. */
+                after_sort_order?: number | null;
+                /** @description Name of the previous page's last item. */
+                after_name?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Optional tag name filter (max 64 characters). */
                 q?: string | null;
             };
@@ -31544,23 +32128,37 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["TagInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor display or storage name. */
+                                name: string;
+                                /**
+                                 * Format: int32
+                                 * @description Cursor sort order value.
+                                 */
+                                sort_order: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -31778,8 +32376,8 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -31795,23 +32393,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
-                            items: components["schemas"]["TaskInfo"][];
+                            items: components["schemas"]["TaskEntry"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -31872,8 +32477,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -31996,8 +32599,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -32120,8 +32721,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -32251,8 +32850,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -32343,14 +32940,16 @@ export interface operations {
     list_teams: {
         parameters: {
             query?: {
+                /** @description Requested page size. */
+                limit?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Filter by archived state; defaults to active teams only. */
                 archived?: boolean | null;
                 /** @description Optional team name search keyword. */
                 keyword?: string | null;
-                /** @description Requested page size; clamped by `Self::limit`. */
-                limit?: number | null;
-                /** @description Number of teams to skip. */
-                offset?: number | null;
             };
             header?: never;
             path?: never;
@@ -32366,46 +32965,35 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
-                            /** @description Archive time; omitted while the team is active. */
-                            archived_at?: string | null;
-                            /** @description Creation time. */
-                            created_at: string;
-                            created_by?: components["schemas"]["UserSummary"] | null;
-                            /** @description Team description; empty when unset. */
-                            description: string;
+                            /** @description Items in the current page. */
+                            items: components["schemas"]["TeamInfo"][];
                             /**
                              * Format: int64
-                             * @description Team ID.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
-                            id: number;
+                            limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Current number of members.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
-                            member_count: number;
-                            /** @description Role of the requesting user in this team. */
-                            my_role: components["schemas"]["TeamMemberRole"];
-                            /** @description Team display name. */
-                            name: string;
-                            /**
-                             * Format: int64
-                             * @description Policy group governing the team's storage policy; `None` when unassigned.
-                             */
-                            policy_group_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description Storage quota in bytes.
-                             */
-                            storage_quota: number;
-                            /**
-                             * Format: int64
-                             * @description Storage used by the team workspace in bytes.
-                             */
-                            storage_used: number;
-                            /** @description Last row update time. */
-                            updated_at: string;
-                        }[];
+                            total: number;
+                        };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
                     };
@@ -32799,8 +33387,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Restrict entries to actions performed by this user. */
                 user_id?: number | null;
                 /** @description Restrict entries to this exact audit action name (e.g. `user_login`). */
@@ -32837,23 +33427,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["TeamAuditEntryInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -32960,8 +33559,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description JSON-encoded sort value of the previous page's last item. */
+                after_value?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Optional username/display-name search keyword. */
                 keyword?: string | null;
                 /** @description Filter by member role. */
@@ -32990,13 +33591,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Offset-paginated member list with role aggregates for ownership guarding in the UI. */
+                        /** @description Cursor-paginated member list with role aggregates for ownership guarding in the UI. */
                         data?: {
                             /** @description Members in this page, sorted per the requested filters. */
                             items: components["schemas"]["TeamMemberInfo"][];
                             /**
                              * Format: int64
-                             * @description Page size.
+                             * @description Effective page size.
                              */
                             limit: number;
                             /**
@@ -33004,11 +33605,7 @@ export interface operations {
                              * @description Number of members who can manage the team (owners plus admins).
                              */
                             manager_count: number;
-                            /**
-                             * Format: int64
-                             * @description Offset into the filtered result set.
-                             */
-                            offset: number;
+                            next_cursor?: components["schemas"]["StringIdCursor"] | null;
                             /**
                              * Format: int64
                              * @description Number of owners in the whole team.
@@ -33393,8 +33990,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -35590,8 +36185,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -36544,8 +37137,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -36590,7 +37185,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -36729,8 +37325,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的排序字段值 */
+                folder_after_value?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description 排序字段（name|size|created_at|updated_at|type，默认 name） */
@@ -36777,7 +37375,8 @@ export interface operations {
                              * @description Total number of subfolders under the parent.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["FileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["StringIdCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["StringIdCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -36858,8 +37457,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -37755,8 +38352,10 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Cursor creation timestamp. */
+                after_created_at?: string | null;
+                /** @description Cursor numeric id used as a stable tie breaker. */
+                after_id?: number | null;
             };
             header?: never;
             path: {
@@ -37775,23 +38374,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["MyShareInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor timestamp. */
+                                value: string;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -38120,8 +38728,12 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Sort-order value of the previous page's last item. */
+                after_sort_order?: number | null;
+                /** @description Name of the previous page's last item. */
+                after_name?: string | null;
+                /** @description Tie-breaker id of the previous page's last item. */
+                after_id?: number | null;
                 /** @description Optional tag name filter (max 64 characters). */
                 q?: string | null;
             };
@@ -38142,23 +38754,37 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["TagInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor numeric id used as a stable tie breaker.
+                                 */
+                                id: number;
+                                /** @description Cursor display or storage name. */
+                                name: string;
+                                /**
+                                 * Format: int32
+                                 * @description Cursor sort order value.
+                                 */
+                                sort_order: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -38411,8 +39037,8 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path: {
@@ -38431,23 +39057,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
-                            items: components["schemas"]["TaskInfo"][];
+                            items: components["schemas"]["TaskEntry"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -38518,8 +39151,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -38651,8 +39282,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -38784,8 +39413,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -38924,8 +39551,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -39025,8 +39650,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的过期时间（ISO 8601） */
+                folder_after_expires_at?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description cursor 分页：上一页最后一条文件的 expires_at（ISO 8601） */
@@ -39067,7 +39694,8 @@ export interface operations {
                              * @description Total number of trashed folders.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["TrashFileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["TrashCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["TrashCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -39132,8 +39760,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -39320,8 +39946,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -39421,8 +40045,8 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path: {
@@ -39441,23 +40065,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["WebdavAccountInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };
@@ -39663,8 +40294,10 @@ export interface operations {
             query?: {
                 /** @description 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询） */
                 folder_limit?: number | null;
-                /** @description 文件夹偏移量（默认 0） */
-                folder_offset?: number | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的过期时间（ISO 8601） */
+                folder_after_expires_at?: string | null;
+                /** @description 文件夹 cursor：上一页最后一条文件夹的 id */
+                folder_after_id?: number | null;
                 /** @description 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询） */
                 file_limit?: number | null;
                 /** @description cursor 分页：上一页最后一条文件的 expires_at（ISO 8601） */
@@ -39702,7 +40335,8 @@ export interface operations {
                              * @description Total number of trashed folders.
                              */
                             folders_total: number;
-                            next_file_cursor?: components["schemas"]["TrashFileCursor"] | null;
+                            next_file_cursor?: components["schemas"]["TrashCursor"] | null;
+                            next_folder_cursor?: components["schemas"]["TrashCursor"] | null;
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
@@ -39757,8 +40391,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -39927,8 +40559,6 @@ export interface operations {
                             creator?: components["schemas"]["UserSummary"] | null;
                             /** @description Human-readable task name shown in task lists. */
                             display_name: string;
-                            /** @description When the finished record becomes eligible for retention cleanup. */
-                            expires_at: string;
                             /** @description When the task reached a terminal status; `None` while still pending. */
                             finished_at?: string | null;
                             /**
@@ -40021,8 +40651,8 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description Requested offset from the beginning of the result set. */
-                offset?: number | null;
+                /** @description Id of the previous page's last item. */
+                after_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -40038,23 +40668,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Serialized offset page response. */
+                        /**
+                         * @description One page of a cursor listing. Cursor positions are client-supplied and are not an
+                         *     authorization boundary: apply tenant and permission filtering in the store query on every
+                         *     page.
+                         */
                         data?: {
                             /** @description Items in the current page. */
                             items: components["schemas"]["WebdavAccountInfo"][];
                             /**
                              * Format: int64
-                             * @description Effective page size.
+                             * @description Effective page size: the requested size after the server's clamp.
                              */
                             limit: number;
+                            /** @description Cursor that can be sent back to fetch the next page. */
+                            next_cursor?: {
+                                /**
+                                 * Format: int64
+                                 * @description Cursor id.
+                                 */
+                                id: number;
+                            } | null;
                             /**
                              * Format: int64
-                             * @description Offset used for this page.
-                             */
-                            offset: number;
-                            /**
-                             * Format: int64
-                             * @description Total number of items matching the query.
+                             * @description Total number of items matching the query, whatever the cursor.
                              */
                             total: number;
                         };

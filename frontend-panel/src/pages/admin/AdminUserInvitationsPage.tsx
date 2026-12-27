@@ -3,7 +3,7 @@ import { useMemo, useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { InviteUserDialog } from "@/components/admin/admin-users-page/InviteUserDialog";
 import {
 	UserInvitationsTableHeader,
@@ -19,13 +19,9 @@ import { useDialogActivity } from "@/components/ui/dialog-lifecycle";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	useManagedListQueryState,
 } from "@/hooks/useManagedListQueryState";
@@ -38,23 +34,21 @@ import { adminUserService } from "@/services/adminService";
 import type {
 	AdminUserInvitationInfo,
 	CreateUserInvitationRequest,
+	DateTimeIdCursor,
 } from "@/types/api";
 
 const INVITATION_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_INVITATION_PAGE_SIZE = 20 as const;
 type InvitationPageSize = (typeof INVITATION_PAGE_SIZE_OPTIONS)[number];
 type ManagedInvitationQuery = {
-	offset: number;
 	pageSize: InvitationPageSize;
 };
 
 const MANAGED_INVITATION_QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_INVITATION_PAGE_SIZE,
 } satisfies ManagedInvitationQuery;
 
 const MANAGED_INVITATION_QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		INVITATION_PAGE_SIZE_OPTIONS,
 		DEFAULT_INVITATION_PAGE_SIZE,
@@ -189,10 +183,12 @@ export default function AdminUserInvitationsPage() {
 		searchParams,
 		setSearchParams,
 	});
-	const { offset, pageSize } = query;
-	const setOffset = useManagedOffset(setQuery);
+	const { pageSize } = query;
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
+		goToFirstPage,
 		items: invitations,
 		loading,
 		reload,
@@ -201,14 +197,18 @@ export default function AdminUserInvitationsPage() {
 		totalPages,
 		nextPageDisabled,
 		prevPageDisabled,
-	} = useManagedAdminList<AdminUserInvitationInfo, ManagedInvitationQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<
+		AdminUserInvitationInfo,
+		ManagedInvitationQuery,
+		DateTimeIdCursor
+	>({
+		loadPage: (query, cursor) =>
 			adminUserService.listInvitations({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_created_at: cursor?.value,
+				after_id: cursor?.id,
 			}),
 		query,
-		setOffset,
 	});
 	const {
 		pendingId: revokingInvitationId,
@@ -265,10 +265,10 @@ export default function AdminUserInvitationsPage() {
 			});
 			if (isInviteCurrent()) dispatch({ type: "inviteCreated", invitation });
 			toast.success(t("invitation_created"));
-			if (offset !== 0) {
-				setOffset(0);
-			} else {
+			if (prevPageDisabled) {
 				await reload();
+			} else {
+				goToFirstPage();
 			}
 		} catch (error) {
 			if (isInviteCurrent()) handleApiError(error);
@@ -305,10 +305,10 @@ export default function AdminUserInvitationsPage() {
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, INVITATION_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 	const invitationsPagination = (
-		<AdminOffsetPagination
+		<AdminPagination
 			total={total}
 			currentPage={currentPage}
 			totalPages={totalPages}
@@ -317,8 +317,8 @@ export default function AdminUserInvitationsPage() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => current - pageSize)}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goPreviousPage}
+			onNext={goNextPage}
 		/>
 	);
 	const invitationsEmptyIcon = (

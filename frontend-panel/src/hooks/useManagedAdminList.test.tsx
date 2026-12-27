@@ -1,9 +1,6 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 
 const mockState = vi.hoisted(() => ({
 	fetcher: undefined as undefined | (() => Promise<unknown>),
@@ -24,6 +21,12 @@ vi.mock("@/hooks/useApiList", () => ({
 	},
 }));
 
+type TestCursor = { id: number; value: string };
+
+function page(items: string[], total: number, next_cursor: TestCursor | null) {
+	return { items, next_cursor, total };
+}
+
 describe("useManagedAdminList", () => {
 	beforeEach(() => {
 		mockState.fetcher = undefined;
@@ -36,152 +39,124 @@ describe("useManagedAdminList", () => {
 		mockState.total = 0;
 	});
 
-	it("clamps an empty page back to the last valid offset", async () => {
-		mockState.total = 25;
-		const setOffset = vi.fn();
-
-		renderHook(() =>
-			useManagedAdminList({
-				loadPage: vi.fn(),
-				query: { offset: 40, pageSize: 20 },
-				setOffset,
-			}),
-		);
-
-		await waitFor(() => {
-			expect(setOffset).toHaveBeenCalledWith(20);
+	it("loads the first page without a cursor and exposes next/previous actions", async () => {
+		const loadPage = vi.fn().mockResolvedValue({
+			items: ["a"],
+			next_cursor: { id: 1, value: "a" },
+			total: 2,
 		});
-	});
-
-	it("keeps a valid offset unchanged", async () => {
-		mockState.total = 25;
-		const setOffset = vi.fn();
-
-		renderHook(() =>
-			useManagedAdminList({
-				loadPage: vi.fn(),
-				query: { offset: 20, pageSize: 20 },
-				setOffset,
+		const { result } = renderHook(() =>
+			useManagedAdminList<string, { pageSize: number }, TestCursor>({
+				loadPage,
+				query: { pageSize: 1 },
 			}),
 		);
 
-		await waitFor(() => {
-			expect(setOffset).not.toHaveBeenCalled();
+		await act(async () => {
+			await mockState.fetcher?.();
 		});
-	});
+		expect(loadPage).toHaveBeenCalledWith({ pageSize: 1 }, null);
+		expect(result.current.nextPageDisabled).toBe(false);
+		expect(result.current.prevPageDisabled).toBe(true);
 
-	it("does not clamp while loading", async () => {
-		mockState.loading = true;
-		mockState.total = 25;
-		const setOffset = vi.fn();
-
-		renderHook(() =>
-			useManagedAdminList({
-				loadPage: vi.fn(),
-				query: { offset: 40, pageSize: 20 },
-				setOffset,
-			}),
-		);
-
-		await waitFor(() => {
-			expect(setOffset).not.toHaveBeenCalled();
+		loadPage.mockResolvedValueOnce({
+			items: ["b"],
+			next_cursor: null,
+			total: 2,
 		});
-	});
-
-	it("does not clamp when the current page has items", async () => {
-		mockState.items = ["team"];
-		mockState.total = 25;
-		const setOffset = vi.fn();
-
-		renderHook(() =>
-			useManagedAdminList({
-				loadPage: vi.fn(),
-				query: { offset: 40, pageSize: 20 },
-				setOffset,
-			}),
-		);
-
-		await waitFor(() => {
-			expect(setOffset).not.toHaveBeenCalled();
+		act(() => result.current.goNextPage());
+		await act(async () => {
+			await mockState.fetcher?.();
 		});
-	});
-
-	it("derives reload dependencies from query values", () => {
-		renderHook(() =>
-			useManagedAdminList({
-				loadPage: vi.fn(),
-				query: { offset: 20, pageSize: 10, keyword: "report" },
-				setOffset: vi.fn(),
-			}),
+		expect(loadPage).toHaveBeenLastCalledWith(
+			{ pageSize: 1 },
+			{ id: 1, value: "a" },
 		);
+		expect(result.current.currentPage).toBe(2);
+		expect(result.current.nextPageDisabled).toBe(true);
+		expect(result.current.prevPageDisabled).toBe(false);
 
-		expect(mockState.lastDeps).toEqual([20, 10, "report"]);
+		loadPage.mockResolvedValueOnce(page(["a"], 2, { id: 1, value: "a" }));
+		act(() => result.current.goPreviousPage());
+		await act(async () => {
+			await mockState.fetcher?.();
+		});
+		expect(loadPage).toHaveBeenLastCalledWith({ pageSize: 1 }, null);
 	});
 
-	it("keeps explicit reload dependencies for non-query inputs", () => {
+	it("resets the cursor when the query changes", async () => {
+		const loadPage = vi.fn().mockResolvedValue({
+			items: ["a"],
+			next_cursor: { id: 1, value: "a" },
+			total: 2,
+		});
+		const { result, rerender } = renderHook(
+			({ keyword }) =>
+				useManagedAdminList<
+					string,
+					{ keyword: string; pageSize: number },
+					TestCursor
+				>({
+					loadPage,
+					query: { keyword, pageSize: 1 },
+				}),
+			{ initialProps: { keyword: "draft" } },
+		);
+		await mockState.fetcher?.();
+		act(() => result.current.goNextPage());
+		rerender({ keyword: "report" });
+		expect(mockState.fetcher).toBeDefined();
+		await mockState.fetcher?.();
+		expect(loadPage).toHaveBeenLastCalledWith(
+			{ keyword: "report", pageSize: 1 },
+			null,
+		);
+	});
+
+	it("derives reload dependencies from query values and explicit deps", () => {
 		renderHook(() =>
 			useManagedAdminList({
 				deps: ["files"],
 				loadPage: vi.fn(),
-				query: { offset: 0, pageSize: 20 },
-				setOffset: vi.fn(),
+				query: { pageSize: 10, keyword: "report" },
 			}),
 		);
 
-		expect(mockState.lastDeps).toEqual([0, 20, "files"]);
+		expect(mockState.lastDeps).toEqual([
+			10,
+			"report",
+			"files",
+			JSON.stringify([10, "report", "files"]),
+			null,
+		]);
 	});
 
-	it("refreshes the fetcher when query-derived dependencies change", async () => {
-		const loadPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
-		const { rerender } = renderHook(
-			({ keyword }) =>
-				useManagedAdminList({
-					loadPage,
-					query: { keyword, offset: 0, pageSize: 20 },
-					setOffset: vi.fn(),
-				}),
-			{ initialProps: { keyword: "draft" } },
+	it("steps back to the previous page when an empty later page is returned", async () => {
+		mockState.loading = false;
+		mockState.items = ["a"];
+		mockState.total = 5;
+		const loadPage = vi
+			.fn()
+			.mockResolvedValueOnce({
+				items: ["a"],
+				next_cursor: { id: 1, value: "a" },
+				total: 5,
+			})
+			.mockResolvedValueOnce({ items: [], next_cursor: null, total: 5 });
+		const { result } = renderHook(() =>
+			useManagedAdminList<string, { pageSize: number }, TestCursor>({
+				loadPage,
+				query: { pageSize: 1 },
+			}),
 		);
-
-		await mockState.fetcher?.();
-		rerender({ keyword: "report" });
-		await mockState.fetcher?.();
-
-		expect(loadPage).toHaveBeenNthCalledWith(1, {
-			keyword: "draft",
-			offset: 0,
-			pageSize: 20,
+		await act(async () => {
+			await mockState.fetcher?.();
 		});
-		expect(loadPage).toHaveBeenNthCalledWith(2, {
-			keyword: "report",
-			offset: 0,
-			pageSize: 20,
+		act(() => result.current.goNextPage());
+		mockState.items = [];
+		await act(async () => {
+			await mockState.fetcher?.();
 		});
-	});
-});
-
-describe("useManagedOffset", () => {
-	it("bridges SetStateAction updates to managed query offset patches", () => {
-		const setQuery = vi.fn();
-		const { result } = renderHook(() => useManagedOffset(setQuery));
-
-		act(() => {
-			result.current((current) => current + 10);
-		});
-
-		const update = setQuery.mock.calls[0]?.[0];
-		expect(update({ offset: 5, pageSize: 20 })).toEqual({ offset: 15 });
-	});
-
-	it("normalizes direct offset updates", () => {
-		const setQuery = vi.fn();
-		const { result } = renderHook(() => useManagedOffset(setQuery));
-
-		act(() => {
-			result.current(-1.5);
-		});
-
-		const update = setQuery.mock.calls[0]?.[0];
-		expect(update({ offset: 5, pageSize: 20 })).toEqual({ offset: 0 });
+		expect(result.current.currentPage).toBe(1);
 	});
 });

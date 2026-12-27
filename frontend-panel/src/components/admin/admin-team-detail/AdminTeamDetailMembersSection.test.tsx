@@ -197,7 +197,6 @@ function createProps(
 		memberIdentifier: "new@example.com",
 		memberLoading: false,
 		memberMutating: false,
-		memberOffset: 0,
 		memberQuery: "ada",
 		memberRole: "member",
 		memberRoleFilter: "__all__",
@@ -214,7 +213,6 @@ function createProps(
 		roleLabel: (role) => `role:${role}`,
 		roleOptions: ["owner", "admin", "member"],
 		setMemberIdentifier: vi.fn(),
-		setMemberOffset: vi.fn(),
 		setMemberQuery: vi.fn(),
 		setMemberRole: vi.fn(),
 		setMemberRoleFilter: vi.fn(),
@@ -222,20 +220,13 @@ function createProps(
 		statusFilterOptions: [{ label: "all", value: "__all__" }],
 		team,
 		onAddMember: vi.fn((event) => event.preventDefault()),
+		onNextMemberPage: vi.fn(),
+		onPreviousMemberPage: vi.fn(),
 		onMemberSortChange: vi.fn(),
 		onRemoveMember: vi.fn(),
 		onUpdateMemberRole: vi.fn(),
 		...overrides,
 	} satisfies ComponentProps<typeof AdminTeamDetailMembersSection>;
-}
-
-function expectNumericStateUpdater(
-	value: number | ((current: number) => number) | undefined,
-	current: number,
-	expected: number,
-) {
-	expect(typeof value).toBe("function");
-	expect((value as (current: number) => number)(current)).toBe(expected);
 }
 
 describe("AdminTeamDetailMembersSection", () => {
@@ -250,7 +241,6 @@ describe("AdminTeamDetailMembersSection", () => {
 				target: { value: "query" },
 			},
 		);
-		expect(props.setMemberOffset).toHaveBeenCalledWith(0);
 		expect(props.setMemberQuery).toHaveBeenCalledWith("query");
 
 		fireEvent.click(screen.getByRole("button", { name: "clear_filters" }));
@@ -286,11 +276,7 @@ describe("AdminTeamDetailMembersSection", () => {
 		const nextPageButton = screen.getByText("CaretRight").closest("button");
 		if (!nextPageButton) throw new Error("Expected next page button");
 		fireEvent.click(nextPageButton);
-		expectNumericStateUpdater(
-			vi.mocked(props.setMemberOffset).mock.lastCall?.[0],
-			props.memberOffset,
-			10,
-		);
+		expect(props.onNextMemberPage).toHaveBeenCalled();
 	});
 
 	it("can cancel inline member removal confirmation", () => {

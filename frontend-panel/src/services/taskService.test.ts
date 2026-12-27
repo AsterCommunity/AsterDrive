@@ -25,7 +25,7 @@ describe("taskService", () => {
 	it("uses the expected task endpoints for each workspace", () => {
 		const personalTaskService = createTaskService(PERSONAL_WORKSPACE);
 
-		personalTaskService.listInWorkspace({ limit: 20, offset: 40 });
+		personalTaskService.listInWorkspace({ limit: 20, after_id: 40 });
 		personalTaskService.getTask(7);
 		personalTaskService.retryTask(7);
 
@@ -36,7 +36,7 @@ describe("taskService", () => {
 		teamTaskService.retryTask(9);
 
 		expect(apiGet).toHaveBeenNthCalledWith(1, "/tasks", {
-			params: { limit: 20, offset: 40 },
+			params: { limit: 20, after_id: 40 },
 		});
 		expect(apiGet).toHaveBeenNthCalledWith(2, "/tasks/7");
 		expect(apiPost).toHaveBeenNthCalledWith(1, "/tasks/7/retry");
@@ -51,7 +51,7 @@ describe("taskService", () => {
 		const listInWorkspace = taskService.listInWorkspace;
 		const retryTask = taskService.retryTask;
 
-		listInWorkspace({ offset: 2 });
+		listInWorkspace({ after_id: 2 });
 
 		useWorkspaceStore.getState().setWorkspace({ kind: "team", teamId: 3 });
 
@@ -59,7 +59,7 @@ describe("taskService", () => {
 		retryTask(11);
 
 		expect(apiGet).toHaveBeenNthCalledWith(1, "/tasks", {
-			params: { offset: 2 },
+			params: { after_id: 2 },
 		});
 		expect(apiGet).toHaveBeenNthCalledWith(2, "/teams/3/tasks", {
 			params: { limit: 5 },

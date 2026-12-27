@@ -4,7 +4,7 @@ import { useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { AdminTaskCleanupDialog } from "@/components/admin/admin-tasks-page/AdminTaskCleanupDialog";
 import { AdminTaskFiltersToolbar } from "@/components/admin/admin-tasks-page/AdminTaskFiltersToolbar";
 import {
@@ -21,47 +21,29 @@ import { Button } from "@/components/ui/button";
 import { useDialogActivity } from "@/components/ui/dialog-lifecycle";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
-	managedSortByQueryField,
-	managedSortOrderQueryField,
 	useManagedListQueryState,
 } from "@/hooks/useManagedListQueryState";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { ADMIN_CONTROL_HEIGHT_CLASS } from "@/lib/constants";
 import { toDateTimeLocalValue, toIsoDateTime } from "@/lib/dateTimeLocal";
 import { formatDateTime } from "@/lib/format";
-import { parsePageSizeOption, type SortOrder } from "@/lib/pagination";
+import { parsePageSizeOption } from "@/lib/pagination";
 import { formatTaskKind as formatSharedTaskKind } from "@/pages/tasks/taskPresentation";
 import { adminTaskService } from "@/services/adminService";
-import type { AdminTaskSortBy } from "@/types/adminSort";
 import type {
 	BackgroundTaskKind,
 	BackgroundTaskStatus,
+	IdCursor,
+	TaskEntry,
 	TaskInfo,
 } from "@/types/api";
 
 const TASK_PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 const DEFAULT_TASK_PAGE_SIZE = 20 as const;
-const TASK_SORT_BY_OPTIONS = [
-	"id",
-	"display_name",
-	"kind",
-	"status",
-	"progress",
-	"created_at",
-	"updated_at",
-	"started_at",
-	"finished_at",
-] as const satisfies readonly AdminTaskSortBy[];
-const DEFAULT_TASK_SORT_BY = "updated_at" as const satisfies AdminTaskSortBy;
-const DEFAULT_TASK_SORT_ORDER = "desc" as const satisfies SortOrder;
 type KnownTaskKind = BackgroundTaskKind | "image_preview_generate";
 const TASK_KIND_FILTER_VALUES = [
 	"archive_extract",
@@ -104,12 +86,9 @@ type TaskCleanupRequest = {
 	status?: (typeof TASK_TERMINAL_STATUS_FILTER_VALUES)[number];
 };
 type ManagedTaskQuery = {
-	offset: number;
 	pageSize: (typeof TASK_PAGE_SIZE_OPTIONS)[number];
 	kind: TaskKindFilter;
 	status: TaskStatusFilter;
-	sortBy: AdminTaskSortBy;
-	sortOrder: SortOrder;
 };
 type AdminTasksUiState = {
 	cleanupDialogOpen: boolean;
@@ -148,10 +127,7 @@ function parseTaskStatusSearchParam(value: string | null): TaskStatusFilter {
 
 const MANAGED_TASK_QUERY_DEFAULTS = {
 	kind: "__all__",
-	offset: 0,
 	pageSize: DEFAULT_TASK_PAGE_SIZE,
-	sortBy: DEFAULT_TASK_SORT_BY,
-	sortOrder: DEFAULT_TASK_SORT_ORDER,
 	status: "__all__",
 } satisfies ManagedTaskQuery;
 
@@ -161,13 +137,10 @@ const MANAGED_TASK_QUERY_SCHEMA = {
 		parse: (searchParams) => parseTaskKindSearchParam(searchParams.get("kind")),
 		serialize: (value) => (value !== "__all__" ? value : undefined),
 	},
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		TASK_PAGE_SIZE_OPTIONS,
 		DEFAULT_TASK_PAGE_SIZE,
 	),
-	sortBy: managedSortByQueryField(TASK_SORT_BY_OPTIONS, DEFAULT_TASK_SORT_BY),
-	sortOrder: managedSortOrderQueryField(DEFAULT_TASK_SORT_ORDER),
 	status: {
 		keys: ["status"],
 		parse: (searchParams) =>
@@ -348,14 +321,7 @@ function useAdminTasksPageContent() {
 			setSearchParams,
 		},
 	);
-	const {
-		kind: kindFilter,
-		offset,
-		pageSize,
-		sortBy,
-		sortOrder,
-		status: statusFilter,
-	} = taskQuery;
+	const { kind: kindFilter, pageSize, status: statusFilter } = taskQuery;
 	const [uiState, dispatchUi] = useReducer(
 		adminTasksUiReducer,
 		undefined,
@@ -370,10 +336,11 @@ function useAdminTasksPageContent() {
 		detailDialogTaskId,
 		resumingStorageMigrationTaskId,
 	} = uiState;
-	const setOffset = useManagedOffset(setTaskQuery);
-
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
+		goToFirstPage,
 		items,
 		loading,
 		nextPageDisabled,
@@ -381,20 +348,17 @@ function useAdminTasksPageContent() {
 		reload,
 		total,
 		totalPages,
-	} = useManagedAdminList<TaskInfo, ManagedTaskQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<TaskEntry, ManagedTaskQuery, IdCursor>({
+		loadPage: (query, cursor) =>
 			adminTaskService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_id: cursor?.id,
 				...(query.kind !== "__all__"
 					? { kind: query.kind as BackgroundTaskKind }
 					: {}),
 				...(query.status !== "__all__" ? { status: query.status } : {}),
-				sort_by: query.sortBy,
-				sort_order: query.sortOrder,
 			}),
 		query: taskQuery,
-		setOffset,
 	});
 
 	const activeFilterCount =
@@ -415,7 +379,7 @@ function useAdminTasksPageContent() {
 	const cleanupStatusFilterOptions = buildCleanupStatusFilterOptions(t);
 
 	const resetFilters = () => {
-		setTaskQuery({ kind: "__all__", offset: 0, status: "__all__" });
+		setTaskQuery({ kind: "__all__", status: "__all__" });
 	};
 
 	const resetCleanupConditions = () => {
@@ -425,29 +389,20 @@ function useAdminTasksPageContent() {
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, TASK_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setTaskQuery({ offset: 0, pageSize: next });
+		setTaskQuery({ pageSize: next });
 	};
 
 	const handleKindFilterChange = (value: string | null) => {
 		setTaskQuery({
 			kind: value === "__all__" ? "__all__" : parseTaskKindSearchParam(value),
-			offset: 0,
 		});
 	};
 
 	const handleStatusFilterChange = (value: string | null) => {
 		setTaskQuery({
-			offset: 0,
 			status:
 				value === "__all__" ? "__all__" : parseTaskStatusSearchParam(value),
 		});
-	};
-
-	const handleSortChange = (
-		nextSortBy: AdminTaskSortBy,
-		nextOrder: SortOrder,
-	) => {
-		setTaskQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const cleanupRequest = buildCleanupRequest(
@@ -475,10 +430,10 @@ function useAdminTasksPageContent() {
 			toast.success(t("admin:tasks_cleaned", { count: result.removed }));
 			if (isCleanupCurrent())
 				dispatchUi({ open: false, type: "set_cleanup_dialog_open" });
-			if (offset !== 0) {
-				setOffset(0);
-			} else {
+			if (prevPageDisabled) {
 				await reload();
+			} else {
+				goToFirstPage();
 			}
 		} catch (error) {
 			if (isCleanupCurrent()) handleApiError(error);
@@ -511,22 +466,19 @@ function useAdminTasksPageContent() {
 		}
 	};
 	const detailTask =
-		items.find((task) => task.id === visibleDetailTaskId) ?? null;
+		items.find(
+			(task): task is TaskInfo & { entry: "task" } =>
+				task.entry === "task" && task.id === visibleDetailTaskId,
+		) ?? null;
 	const taskEmptyIcon = <Icon name="Clock" className="size-10" />;
 	const taskFilteredEmptyAction = (
 		<Button variant="outline" onClick={resetFilters}>
 			{t("admin:clear_filters")}
 		</Button>
 	);
-	const taskTableHeader = (
-		<AdminTaskTableHeader
-			sortBy={sortBy}
-			sortOrder={sortOrder}
-			onSortChange={handleSortChange}
-		/>
-	);
+	const taskTableHeader = <AdminTaskTableHeader />;
 	const taskPagination = (
-		<AdminOffsetPagination
+		<AdminPagination
 			total={total}
 			currentPage={currentPage}
 			totalPages={totalPages}
@@ -535,8 +487,8 @@ function useAdminTasksPageContent() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => Math.max(0, current - pageSize))}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goPreviousPage}
+			onNext={goNextPage}
 		/>
 	);
 

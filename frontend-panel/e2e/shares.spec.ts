@@ -156,7 +156,7 @@ test.describe
 					token: string;
 				}>;
 				total: number;
-			}>(page, "/api/v1/shares?limit=50&offset=0");
+			}>(page, "/api/v1/shares?limit=50");
 			const updatedShare = sharePage.items.find(
 				(item) => item.token === shareToken,
 			);

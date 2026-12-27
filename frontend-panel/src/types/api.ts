@@ -52,6 +52,12 @@ export type ApiResponse<T = unknown> = {
 	data?: T | null;
 	error?: ApiErrorInfo | null;
 };
+export type StringIdCursor = components["schemas"]["StringIdCursor"];
+export type DateTimeIdCursor = components["schemas"]["DateTimeIdCursor"];
+export type IdCursor = components["schemas"]["IdCursor"];
+export type SortOrderNameIdCursor =
+	components["schemas"]["SortOrderNameIdCursor"];
+export type TrashCursor = components["schemas"]["TrashCursor"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
 export type MemoryStatsResponse = components["schemas"]["MemoryStatsResponse"];
 export type SystemInfoResponse = components["schemas"]["SystemInfoResponse"];
@@ -124,7 +130,8 @@ export type UpdatePreferencesRequest =
 	components["schemas"]["UpdatePreferencesReq"];
 export type UpdateProfileRequest = components["schemas"]["UpdateProfileReq"];
 export type UserInfo = components["schemas"]["UserInfo"];
-export type UserPage = components["schemas"]["OffsetPage_UserInfo"];
+export type UserPage =
+	components["schemas"]["CursorPage_UserInfo_StringIdCursor"];
 export type UserPreferences = components["schemas"]["UserPreferences"];
 export type UserProfileInfo = components["schemas"]["UserProfileInfo"];
 export type UserRole = components["schemas"]["UserRole"];
@@ -187,12 +194,14 @@ export type ReplaceEntityTagsRequest =
 	components["schemas"]["ReplaceEntityTagsReq"];
 export type TagInfo = components["schemas"]["TagInfo"];
 export type TagListParams = OperationQuery<"list_tags">;
-export type TagPage = components["schemas"]["OffsetPage_TagInfo"];
+export type TagPage =
+	components["schemas"]["CursorPage_TagInfo_SortOrderNameIdCursor"];
 export type TagScopeType = components["schemas"]["TagScopeType"];
 export type TagSummary = components["schemas"]["TagSummary"];
 
 // Sharing and search
-export type AdminSharePage = components["schemas"]["OffsetPage_ShareInfo"];
+export type AdminSharePage =
+	components["schemas"]["CursorPage_ShareInfo_StringIdCursor"];
 export type DirectLinkTokenInfo = components["schemas"]["DirectLinkTokenInfo"];
 export type DirectLinkQuery = components["schemas"]["DirectLinkQuery"];
 export type FileSearchItem = components["schemas"]["FileSearchItem"];
@@ -203,7 +212,8 @@ export type ShareStreamSessionInfo =
 export type SearchParams = components["schemas"]["SearchParams"];
 export type SearchResults = components["schemas"]["SearchResults"];
 export type ShareInfo = components["schemas"]["ShareInfo"];
-export type SharePage = components["schemas"]["OffsetPage_MyShareInfo"];
+export type SharePage =
+	components["schemas"]["CursorPage_MyShareInfo_DateTimeIdCursor"];
 export type ShareListQuery = OperationQuery<"list_my_shares">;
 export type SharePublicInfo = components["schemas"]["SharePublicInfo"];
 export type ShareStatus = components["schemas"]["ShareStatus"];
@@ -227,7 +237,8 @@ export type AuditPresentation = components["schemas"]["AuditPresentation"];
 export type AuditPresentationMessage =
 	components["schemas"]["AuditPresentationMessage"];
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
-export type AuditLogPage = components["schemas"]["OffsetPage_AuditLogEntry"];
+export type AuditLogPage =
+	components["schemas"]["CursorPage_AuditLogEntry_StringIdCursor"];
 export type AdminAuditLogSortBy = components["schemas"]["AdminAuditLogSortBy"];
 export type AdminLockSortBy = components["schemas"]["AdminLockSortBy"];
 export type AdminOverview = components["schemas"]["AdminOverview"];
@@ -249,7 +260,7 @@ export type AdminExternalAuthProviderKindInfo =
 export type AdminExternalAuthProviderInfo =
 	components["schemas"]["AdminExternalAuthProviderInfo"];
 export type AdminExternalAuthProviderPage =
-	components["schemas"]["OffsetPage_AdminExternalAuthProviderInfo"];
+	components["schemas"]["CursorPage_AdminExternalAuthProviderInfo_StringIdCursor"];
 export type AdminExternalAuthProviderListQuery =
 	OperationQuery<"admin_list_external_auth_providers">;
 export type CreateExternalAuthProviderInput =
@@ -263,7 +274,8 @@ export type ExternalAuthProviderTestResult =
 export type AdminCreateTeamRequest =
 	components["schemas"]["AdminCreateTeamReq"];
 export type AdminTeamInfo = components["schemas"]["AdminTeamInfo"];
-export type AdminTeamPage = components["schemas"]["OffsetPage_AdminTeamInfo"];
+export type AdminTeamPage =
+	components["schemas"]["CursorPage_AdminTeamInfo_StringIdCursor"];
 export type AdminTeamSortBy = components["schemas"]["AdminTeamSortBy"];
 export type AdminUpdateTeamRequest = components["schemas"]["AdminPatchTeamReq"];
 export type AdminTeamListQuery = OperationQuery<"admin_list_teams">;
@@ -275,7 +287,7 @@ export type AdminTeamMemberSortBy =
 	components["schemas"]["AdminTeamMemberSortBy"];
 export type TeamAuditEntryInfo = components["schemas"]["TeamAuditEntryInfo"];
 export type TeamAuditPage =
-	components["schemas"]["OffsetPage_TeamAuditEntryInfo"];
+	components["schemas"]["CursorPage_TeamAuditEntryInfo_StringIdCursor"];
 export type TeamMemberPage = components["schemas"]["TeamMemberPage"];
 export type BackgroundTaskKind = components["schemas"]["BackgroundTaskKind"];
 export type BackgroundTaskStatus =
@@ -302,11 +314,10 @@ export type AdminRemoteNodeListQuery = OperationQuery<"list_remote_nodes">;
 export type AdminRemoteNodeSortBy =
 	components["schemas"]["AdminRemoteNodeSortBy"];
 export type AdminShareSortBy = components["schemas"]["AdminShareSortBy"];
-export type AdminTaskSortBy = components["schemas"]["AdminTaskSortBy"];
 export type AdminUserInvitationInfo =
 	components["schemas"]["AdminUserInvitationInfo"];
 export type AdminUserInvitationPage =
-	components["schemas"]["OffsetPage_AdminUserInvitationInfo"];
+	components["schemas"]["CursorPage_AdminUserInvitationInfo_DateTimeIdCursor"];
 export type AdminUserInvitationListQuery =
 	OperationQuery<"admin_list_user_invitations">;
 export type AdminFileSortBy = components["schemas"]["AdminFileSortBy"];
@@ -332,11 +343,13 @@ export type CreateBlobMaintenanceTaskRequest =
 	components["schemas"]["BlobMaintenanceTaskPayload"];
 export type AdminFileListQuery = OperationQuery<"admin_list_files">;
 export type AdminFileBlobListQuery = OperationQuery<"admin_list_file_blobs">;
-export type AdminFilePage = components["schemas"]["OffsetPage_AdminFileInfo"];
+export type AdminFilePage =
+	components["schemas"]["CursorPage_AdminFileInfo_StringIdCursor"];
 export type AdminFileBlobPage =
-	components["schemas"]["OffsetPage_AdminFileBlobInfo"];
+	components["schemas"]["CursorPage_AdminFileBlobInfo_StringIdCursor"];
 export type MediaProcessorKind = components["schemas"]["MediaProcessorKind"];
-export type LockPage = components["schemas"]["OffsetPage_ResourceLock"];
+export type LockPage =
+	components["schemas"]["CursorPage_ResourceLock_StringIdCursor"];
 export type RemoteCreateStorageTargetRequest =
 	components["schemas"]["RemoteCreateStorageTargetRequest"];
 export type RemoteEnrollmentCommandInfo =
@@ -348,7 +361,8 @@ export type RemoteStorageTargetConnectorCatalog =
 export type RemoteNodeEnrollmentStatus =
 	components["schemas"]["RemoteNodeEnrollmentStatus"];
 export type RemoteNodeInfo = components["schemas"]["RemoteNodeInfo"];
-export type RemoteNodePage = components["schemas"]["OffsetPage_RemoteNodeInfo"];
+export type RemoteNodePage =
+	components["schemas"]["CursorPage_RemoteNodeInfo_StringIdCursor"];
 export type RemoteNodeTransportMode =
 	components["schemas"]["RemoteNodeTransportMode"];
 export type RemoteStorageCapabilities =
@@ -412,6 +426,7 @@ export type RemovedCountResponse =
 	components["schemas"]["RemovedCountResponse"];
 export type ResetUserPasswordRequest =
 	components["schemas"]["ResetUserPasswordReq"];
+export type ForceDeleteUserResponse = OperationData<"force_delete_user">;
 export type StoragePolicy = components["schemas"]["StoragePolicy"];
 export type StoragePolicyCapacityInfo = OperationData<"get_policy_capacity">;
 export type StorageConnectorDescriptor =
@@ -449,7 +464,7 @@ export type StorageConnectorActionDescriptor =
 export type StorageConnectorActionKind =
 	components["schemas"]["StorageConnectorActionKind"];
 export type StoragePolicyPage =
-	components["schemas"]["OffsetPage_StoragePolicy"];
+	components["schemas"]["CursorPage_StoragePolicy_StringIdCursor"];
 export type CreateStoragePolicyMigrationRequest =
 	components["schemas"]["CreateStoragePolicyMigrationReq"];
 export type DryRunStoragePolicyMigrationRequest =
@@ -475,7 +490,7 @@ export type StoragePolicyGroup =
 export type PolicyGroupAssignmentMigrationResult =
 	components["schemas"]["PolicyGroupAssignmentMigrationResult"];
 export type StoragePolicyGroupPage =
-	components["schemas"]["OffsetPage_StoragePolicyGroupInfo"];
+	components["schemas"]["CursorPage_StoragePolicyGroupInfo_StringIdCursor"];
 export type AdminShareListQuery = OperationQuery<"list_all_shares">;
 export type AdminTaskListQuery = OperationQuery<"admin_list_tasks">;
 export type AdminTaskCleanupRequest =
@@ -535,7 +550,8 @@ export type PublicFrontendMediaConfig =
 export type PublicFrontendConfig =
 	components["schemas"]["PublicFrontendConfig"];
 export type SystemConfig = components["schemas"]["SystemConfig"];
-export type SystemConfigPage = components["schemas"]["OffsetPage_SystemConfig"];
+export type SystemConfigPage =
+	components["schemas"]["CursorPage_SystemConfig_IdCursor"];
 export type ConfigSource = components["schemas"]["ConfigSource"];
 export type ConfigVisibility = components["schemas"]["ConfigVisibility"];
 export type ConfigValueType = components["schemas"]["ConfigValueType"];
@@ -545,7 +561,7 @@ export type WebdavAccountCreated =
 export type WebdavAccountInfo = components["schemas"]["WebdavAccountInfo"];
 export type WebdavAccessMode = components["schemas"]["WebdavAccessMode"];
 export type WebdavAccountPage =
-	components["schemas"]["OffsetPage_WebdavAccountInfo"];
+	components["schemas"]["CursorPage_WebdavAccountInfo_IdCursor"];
 export type WebdavAccountListQuery = OperationQuery<"list_webdav_accounts">;
 export type TeamWebdavAccountListQuery =
 	OperationQuery<"list_team_webdav_accounts">;
@@ -564,6 +580,8 @@ export type WopiLaunchSession = components["schemas"]["WopiLaunchSession"];
 export type AddTeamMemberRequest = components["schemas"]["AddTeamMemberReq"];
 export type CreateTeamRequest = components["schemas"]["CreateTeamReq"];
 export type TeamInfo = components["schemas"]["TeamInfo"];
+export type TeamInfoPage =
+	components["schemas"]["CursorPage_TeamInfo_StringIdCursor"];
 export type TeamListQuery = OperationQuery<"list_teams">;
 export type TeamAuditLogListQuery = OperationQuery<"list_team_audit_logs">;
 export type TeamMemberInfo = components["schemas"]["TeamMemberInfo"];
@@ -579,7 +597,8 @@ export type TaskStepInfo = components["schemas"]["TaskStepInfo"];
 export type TaskPayload = components["schemas"]["TaskPayload"];
 export type TaskResult = components["schemas"]["TaskResult"];
 export type TaskInfo = components["schemas"]["TaskInfo"];
-export type TaskPage = components["schemas"]["OffsetPage_TaskInfo"];
+export type TaskEntry = components["schemas"]["TaskEntry"];
+export type TaskPage = OperationData<"list_tasks">;
 
 // Upload and batch
 export type BatchItemError = components["schemas"]["BatchItemError"];

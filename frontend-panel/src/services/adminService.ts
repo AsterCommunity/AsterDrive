@@ -57,6 +57,7 @@ import type {
 	ExternalAuthProviderTestParamsInput,
 	ExternalAuthProviderTestResult,
 	FolderInfo,
+	ForceDeleteUserResponse,
 	LockPage,
 	MediaProcessingRuntimeStatus,
 	MigratePolicyGroupAssignmentsRequest,
@@ -153,7 +154,8 @@ export const adminUserService = {
 		api.get<UserPage>(
 			withQuery("/admin/users", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				keyword: params?.keyword,
 				role: params?.role,
 				status: params?.status,
@@ -180,13 +182,15 @@ export const adminUserService = {
 
 	resetMfa: (id: number) => api.delete<void>(`/admin/users/${id}/mfa`),
 
-	delete: (id: number) => api.delete<void>(`/admin/users/${id}`),
+	delete: (id: number) =>
+		api.delete<ForceDeleteUserResponse>(`/admin/users/${id}`),
 
 	listInvitations: (params?: AdminUserInvitationListQuery) =>
 		api.get<AdminUserInvitationPage>(
 			withQuery("/admin/users/invitations", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_created_at: params?.after_created_at,
+				after_id: params?.after_id,
 			}),
 		),
 
@@ -204,7 +208,8 @@ export const adminTeamService = {
 		api.get<AdminTeamPage>(
 			withQuery("/admin/teams", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				keyword: params?.keyword,
 				archived: params?.archived,
 				sort_by: params?.sort_by,
@@ -224,19 +229,23 @@ export const adminTeamService = {
 	restore: (id: number) =>
 		api.post<AdminTeamInfo>(`/admin/teams/${id}/restore`),
 	listAuditLogs: (id: number, params: AdminTeamAuditLogListQuery = {}) => {
-		const { limit, offset, ...filters } = params;
+		const { limit, after_value, after_id, ...filters } = params;
 
 		return api.get<TeamAuditPage>(
 			withQuery(`/admin/teams/${id}/audit-logs`, {
 				limit,
-				offset,
+				after_value,
+				after_id,
 				...filters,
 			}),
 		);
 	},
 	exportAuditLogs: (
 		id: number,
-		params: Omit<AdminTeamAuditLogListQuery, "limit" | "offset"> = {},
+		params: Omit<
+			AdminTeamAuditLogListQuery,
+			"limit" | "after_value" | "after_id"
+		> = {},
 	) =>
 		downloadFile(
 			withQuery(`/admin/teams/${id}/audit-logs/export`, params),
@@ -244,12 +253,14 @@ export const adminTeamService = {
 			`asterdrive-admin-team-${id}-audit.csv`,
 		),
 	listMembers: (id: number, params: AdminTeamMemberListQuery = {}) => {
-		const { limit, offset, sort_by, sort_order, ...filters } = params;
+		const { limit, after_value, after_id, sort_by, sort_order, ...filters } =
+			params;
 
 		return api.get<TeamMemberPage>(
 			withQuery(`/admin/teams/${id}/members`, {
 				limit,
-				offset,
+				after_value,
+				after_id,
 				sort_by,
 				sort_order,
 				...filters,
@@ -281,7 +292,8 @@ export const adminPolicyService = {
 		api.get<StoragePolicyPage>(
 			withQuery("/admin/policies", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				keyword: params?.keyword,
 				sort_by: params?.sort_by,
 				sort_order: params?.sort_order,
@@ -295,7 +307,7 @@ export const adminPolicyService = {
 		}
 
 		const allPolicies: StoragePolicy[] = [];
-		let offset = 0;
+		let cursor: StoragePolicyPage["next_cursor"] = null;
 		let total = 0;
 		let pageCount = 0;
 		let maxPages = Number.POSITIVE_INFINITY;
@@ -306,28 +318,39 @@ export const adminPolicyService = {
 				throw new Error("pagination exceeded max iterations");
 			}
 
-			const previousOffset = offset;
+			const previousCursor = cursor;
 			const previousCount = allPolicies.length;
 			const page = await adminPolicyService.list({
 				limit: pageSize,
-				offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: "id",
 				sort_order: "asc",
 			});
 			allPolicies.push(...page.items);
 			total = page.total;
 			maxPages = Math.max(1, Math.ceil(total / pageSize)) + 2;
-			offset += page.items.length;
-			if (page.items.length === 0) {
-				if (allPolicies.length < total) {
+			cursor = page.next_cursor ?? null;
+			if (cursor == null) {
+				if (allPolicies.length < total && page.items.length === 0) {
 					throw new Error("incomplete pages from adminPolicyService.list");
 				}
 				break;
 			}
-			if (offset <= previousOffset || allPolicies.length <= previousCount) {
+			if (page.items.length === 0) {
+				throw new Error("incomplete pages from adminPolicyService.list");
+			}
+			if (
+				previousCursor != null &&
+				cursor.value === previousCursor.value &&
+				cursor.id === previousCursor.id
+			) {
 				throw new Error("pagination did not make progress");
 			}
-		} while (allPolicies.length < total);
+			if (allPolicies.length <= previousCount) {
+				throw new Error("pagination did not make progress");
+			}
+		} while (allPolicies.length < total && cursor != null);
 
 		return allPolicies;
 	},
@@ -436,7 +459,8 @@ export const adminRemoteNodeService = {
 		api.get<RemoteNodePage>(
 			withQuery("/admin/remote-nodes", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				sort_by: params?.sort_by,
 				sort_order: params?.sort_order,
 			}),
@@ -509,7 +533,8 @@ export const adminExternalAuthService = {
 		api.get<AdminExternalAuthProviderPage>(
 			withQuery("/admin/external-auth/providers", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 			}),
 		),
 
@@ -552,7 +577,8 @@ export const adminPolicyGroupService = {
 		api.get<StoragePolicyGroupPage>(
 			withQuery("/admin/policy-groups", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				sort_by: params?.sort_by,
 				sort_order: params?.sort_order,
 			}),
@@ -564,7 +590,7 @@ export const adminPolicyGroupService = {
 		}
 
 		const allGroups: StoragePolicyGroup[] = [];
-		let offset = 0;
+		let cursor: StoragePolicyGroupPage["next_cursor"] = null;
 		let total = 0;
 		let pageCount = 0;
 		let maxPages = Number.POSITIVE_INFINITY;
@@ -575,26 +601,39 @@ export const adminPolicyGroupService = {
 				throw new Error("pagination exceeded max iterations");
 			}
 
-			const previousOffset = offset;
+			const previousCursor = cursor;
 			const previousCount = allGroups.length;
 			const page = await adminPolicyGroupService.list({
 				limit: pageSize,
-				offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
+				sort_by: "id",
+				sort_order: "asc",
 			});
 			allGroups.push(...page.items);
 			total = page.total;
 			maxPages = Math.max(1, Math.ceil(total / pageSize)) + 2;
-			offset += page.items.length;
-			if (page.items.length === 0) {
-				if (allGroups.length < total) {
+			cursor = page.next_cursor ?? null;
+			if (cursor == null) {
+				if (allGroups.length < total && page.items.length === 0) {
 					throw new Error("incomplete pages from adminPolicyGroupService.list");
 				}
 				break;
 			}
-			if (offset <= previousOffset || allGroups.length <= previousCount) {
+			if (page.items.length === 0) {
+				throw new Error("incomplete pages from adminPolicyGroupService.list");
+			}
+			if (
+				previousCursor != null &&
+				cursor.value === previousCursor.value &&
+				cursor.id === previousCursor.id
+			) {
 				throw new Error("pagination did not make progress");
 			}
-		} while (allGroups.length < total);
+			if (allGroups.length <= previousCount) {
+				throw new Error("pagination did not make progress");
+			}
+		} while (allGroups.length < total && cursor != null);
 
 		return allGroups;
 	},
@@ -636,7 +675,8 @@ export const adminShareService = {
 		api.get<AdminSharePage>(
 			withQuery("/admin/shares", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				target_type: params?.target_type,
 				user_id: params?.user_id,
 				sort_by: params?.sort_by,
@@ -652,7 +692,8 @@ export const adminFileService = {
 		api.get<AdminFilePage>(
 			withQuery("/admin/files", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				name: params?.name,
 				blob_id: params?.blob_id,
 				policy_id: params?.policy_id,
@@ -670,7 +711,8 @@ export const adminFileService = {
 		api.get<AdminFileBlobPage>(
 			withQuery("/admin/file-blobs", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				hash: params?.hash,
 				uploader_user_id: params?.uploader_user_id,
 				health: params?.health,
@@ -698,11 +740,9 @@ export const adminTaskService = {
 		api.get<TaskPage>(
 			withQuery("/admin/tasks", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_id: params?.after_id,
 				kind: params?.kind,
 				status: params?.status,
-				sort_by: params?.sort_by,
-				sort_order: params?.sort_order,
 			}),
 		),
 
@@ -718,7 +758,8 @@ export const adminLockService = {
 		api.get<LockPage>(
 			withQuery("/admin/locks", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_value: params?.after_value,
+				after_id: params?.after_id,
 				sort_by: params?.sort_by,
 				sort_order: params?.sort_order,
 			}),
@@ -735,7 +776,7 @@ export const adminConfigService = {
 		api.get<SystemConfigPage>(
 			withQuery("/admin/config", {
 				limit: params?.limit,
-				offset: params?.offset,
+				after_id: params?.after_id,
 			}),
 		),
 

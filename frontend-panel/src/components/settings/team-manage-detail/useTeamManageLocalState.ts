@@ -11,7 +11,6 @@ interface TeamDraft {
 
 interface MemberState {
 	identifier: string;
-	offset: number;
 	query: string;
 	role: TeamMemberRole;
 	roleFilter: "__all__" | TeamMemberRole;
@@ -24,17 +23,12 @@ interface TeamManageLocalState {
 		teamId: number | null;
 		value: string;
 	};
-	auditPageState: {
-		offset: number;
-		teamId: number | null;
-	};
 	memberState: MemberState;
 	teamDraft: TeamDraft | null;
 }
 
 type TeamManageLocalAction =
 	| { type: "archiveConfirmChanged"; teamId: number | null; value: string }
-	| { type: "auditOffsetChanged"; offset: number; teamId: number | null }
 	| {
 			type: "memberChanged";
 			patch: Partial<Omit<MemberState, "teamId">>;
@@ -44,7 +38,6 @@ type TeamManageLocalAction =
 
 const defaultMemberState: Omit<MemberState, "teamId"> = {
 	identifier: "",
-	offset: 0,
 	query: "",
 	role: "member",
 	roleFilter: "__all__",
@@ -55,10 +48,6 @@ const initialTeamManageLocalState: TeamManageLocalState = {
 	archiveConfirmDraft: {
 		teamId: null,
 		value: "",
-	},
-	auditPageState: {
-		offset: 0,
-		teamId: null,
 	},
 	memberState: {
 		...defaultMemberState,
@@ -78,14 +67,6 @@ function teamManageLocalReducer(
 				archiveConfirmDraft: {
 					teamId: action.teamId,
 					value: action.value,
-				},
-			};
-		case "auditOffsetChanged":
-			return {
-				...state,
-				auditPageState: {
-					offset: action.offset,
-					teamId: action.teamId,
 				},
 			};
 		case "memberChanged": {
@@ -120,10 +101,6 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 		state.memberState.teamId === activeTeamId
 			? state.memberState
 			: { ...defaultMemberState, teamId: activeTeamId };
-	const auditOffset =
-		state.auditPageState.teamId === activeTeamId
-			? state.auditPageState.offset
-			: 0;
 	const archiveConfirmValue =
 		state.archiveConfirmDraft.teamId === activeTeamId
 			? state.archiveConfirmDraft.value
@@ -131,9 +108,7 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 
 	return {
 		archiveConfirmValue,
-		auditOffset,
 		memberIdentifier: memberState.identifier,
-		memberOffset: memberState.offset,
 		memberQuery: memberState.query,
 		memberRole: memberState.role,
 		memberRoleFilter: memberState.roleFilter,
@@ -144,28 +119,16 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 				teamId: activeTeamId,
 				value,
 			}),
-		setAuditOffset: (offset: number) =>
-			dispatch({
-				type: "auditOffsetChanged",
-				offset,
-				teamId: activeTeamId,
-			}),
 		setMemberIdentifier: (identifier: string) =>
 			dispatch({
 				type: "memberChanged",
 				patch: { identifier },
 				teamId: activeTeamId,
 			}),
-		setMemberOffset: (offset: number) =>
-			dispatch({
-				type: "memberChanged",
-				patch: { offset },
-				teamId: activeTeamId,
-			}),
 		setMemberQuery: (query: string) =>
 			dispatch({
 				type: "memberChanged",
-				patch: { offset: 0, query },
+				patch: { query },
 				teamId: activeTeamId,
 			}),
 		setMemberRole: (role: TeamMemberRole) =>
@@ -177,13 +140,13 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 		setMemberRoleFilter: (roleFilter: "__all__" | TeamMemberRole) =>
 			dispatch({
 				type: "memberChanged",
-				patch: { offset: 0, roleFilter },
+				patch: { roleFilter },
 				teamId: activeTeamId,
 			}),
 		setMemberStatusFilter: (statusFilter: "__all__" | UserStatus) =>
 			dispatch({
 				type: "memberChanged",
-				patch: { offset: 0, statusFilter },
+				patch: { statusFilter },
 				teamId: activeTeamId,
 			}),
 		setTeamDraft: (draft: TeamDraft) =>

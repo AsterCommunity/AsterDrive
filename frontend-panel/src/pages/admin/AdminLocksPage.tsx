@@ -20,13 +20,9 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -43,6 +39,7 @@ import type { SortOrder } from "@/lib/pagination";
 import type { WebdavLock } from "@/services/adminService";
 import { adminLockService } from "@/services/adminService";
 import type { AdminLockSortBy } from "@/types/adminSort";
+import type { StringIdCursor } from "@/types/api";
 
 const LOCK_SORT_BY_OPTIONS = [
 	"id",
@@ -60,21 +57,18 @@ const LOCK_PAGE_SIZE_OPTIONS = [100] as const;
 const DEFAULT_LOCK_PAGE_SIZE = 100 as const;
 
 type ManagedLockQuery = {
-	offset: number;
 	pageSize: (typeof LOCK_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminLockSortBy;
 	sortOrder: SortOrder;
 };
 
 const MANAGED_LOCK_QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_LOCK_PAGE_SIZE,
 	sortBy: DEFAULT_LOCK_SORT_BY,
 	sortOrder: DEFAULT_LOCK_SORT_ORDER,
 } satisfies ManagedLockQuery;
 
 const MANAGED_LOCK_QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		LOCK_PAGE_SIZE_OPTIONS,
 		DEFAULT_LOCK_PAGE_SIZE,
@@ -109,22 +103,21 @@ export default function AdminLocksPage() {
 		setSearchParams,
 	});
 	const { sortBy, sortOrder } = query;
-	const setOffset = useManagedOffset(setQuery);
 	const {
 		items: locks,
 		setItems: setLocks,
 		loading,
 		reload,
-	} = useManagedAdminList<WebdavLock, ManagedLockQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<WebdavLock, ManagedLockQuery, StringIdCursor>({
+		loadPage: (query, cursor) =>
 			adminLockService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const { pendingId: unlockingLockId, runWithPending: runWithUnlockingLock } =
 		usePendingId<number>();
@@ -161,7 +154,7 @@ export default function AdminLocksPage() {
 		nextSortBy: AdminLockSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const isExpired = (l: WebdavLock) =>
