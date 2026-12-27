@@ -46,9 +46,13 @@ aster_forge_config::define_config_group! {
         .described("CORS preflight cache duration in seconds");
 }
 
+/// Key of [`CORS_ENABLED`].
 pub const CORS_ENABLED_KEY: &str = CORS_ENABLED.key();
+/// Key of [`CORS_ALLOWED_ORIGINS`].
 pub const CORS_ALLOWED_ORIGINS_KEY: &str = CORS_ALLOWED_ORIGINS.key();
+/// Key of [`CORS_ALLOW_CREDENTIALS`].
 pub const CORS_ALLOW_CREDENTIALS_KEY: &str = CORS_ALLOW_CREDENTIALS.key();
+/// Key of [`CORS_MAX_AGE_SECS`].
 pub const CORS_MAX_AGE_SECS_KEY: &str = CORS_MAX_AGE_SECS.key();
 
 /// Default for `cors_enabled`: cross-origin browser access is off.
@@ -355,6 +359,10 @@ mod tests {
     use aster_forge_middleware::cors::CorsAllowedOrigins;
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn snapshot(entries: &[(&str, &str)]) -> SyncConfigSnapshot<super::Product> {
         SyncConfigSnapshot::from_configs(
             entries
@@ -431,6 +439,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn reject_wildcard_with_credentials_at_write_path() {
         let lookup =
             aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(vec![
@@ -527,7 +539,9 @@ mod tests {
     #[test]
     fn runtime_policy_invalid_enabled_boolean_is_refused() {
         assert!(build_cors_policy(&snapshot(&[("cors_enabled", "yes-maybe")])).is_err());
-        assert!(!DEFAULT_CORS_ENABLED);
+        const {
+            assert!(!DEFAULT_CORS_ENABLED);
+        };
     }
 
     #[test]

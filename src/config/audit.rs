@@ -5,7 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use aster_drive_model::types::AuditAction;
-use aster_forge_config::system::{ConfigReadError, ConfigValueType, SettingValue, SyncConfigSnapshot};
+use aster_forge_config::system::{
+    ConfigReadError, ConfigValueType, SettingValue, SyncConfigSnapshot,
+};
 use aster_forge_tasks::RetentionDays;
 use aster_forge_utils::setting::{Bounded, NonNegative, Switch};
 
@@ -40,9 +42,13 @@ aster_forge_config::define_config_group! {
         .described("Audit actions that should be recorded");
 }
 
+/// Key of [`WORKSPACE_ACTIVITY_RETENTION_DAYS`].
 pub const WORKSPACE_ACTIVITY_RETENTION_DAYS_KEY: &str = WORKSPACE_ACTIVITY_RETENTION_DAYS.key();
+/// Key of [`AUDIT_LOG_ENABLED`].
 pub const AUDIT_LOG_ENABLED_KEY: &str = AUDIT_LOG_ENABLED.key();
+/// Key of [`AUDIT_LOG_RETENTION_DAYS`].
 pub const AUDIT_LOG_RETENTION_DAYS_KEY: &str = AUDIT_LOG_RETENTION_DAYS.key();
+/// Key of [`AUDIT_LOG_RECORDED_ACTIONS`].
 pub const AUDIT_LOG_RECORDED_ACTIONS_KEY: &str = AUDIT_LOG_RECORDED_ACTIONS.key();
 
 /// Default value of [`AUDIT_LOG_ENABLED_KEY`]: audit logging is on.
@@ -178,7 +184,9 @@ impl AuditLogRuntimeSettings {
     ///
     /// # Errors
     /// Returns the read error of a stored boolean or action list that does not parse.
-    pub fn build(values: &SyncConfigSnapshot<Product>) -> std::result::Result<Self, ConfigReadError> {
+    pub fn build(
+        values: &SyncConfigSnapshot<Product>,
+    ) -> std::result::Result<Self, ConfigReadError> {
         let actions = AUDIT_LOG_RECORDED_ACTIONS.read(values)?;
         Ok(Self {
             enabled: AUDIT_LOG_ENABLED.read(values)?.get(),

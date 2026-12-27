@@ -31,6 +31,10 @@ use super::{
     public_thumbnail_support, vips_command_from_registry_value,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn config_model(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,

@@ -130,7 +130,7 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
         return Vec::new();
     }
 
-    let database_url = database_url_override.or_else(|| match &config.database.url {
+    let database_url = database_url_override.or(match &config.database.url {
         Some(aster_forge_utils::url::CredentialedUrl::Url(url)) => Some(url.as_str()),
         Some(aster_forge_utils::url::CredentialedUrl::Credentials { base_url, .. }) => {
             Some(base_url.as_str())
@@ -138,11 +138,7 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
         None => None,
     });
     let mut issues = Vec::new();
-    if database_url.is_none_or(|url| {
-        url.trim_start()
-            .to_ascii_lowercase()
-            .starts_with("sqlite:")
-    }) {
+    if database_url.is_none_or(|url| url.trim_start().to_ascii_lowercase().starts_with("sqlite:")) {
         issues.push("cluster profile requires a shared PostgreSQL or MySQL database".to_string());
     }
 

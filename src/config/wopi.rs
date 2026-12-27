@@ -27,8 +27,11 @@ aster_forge_config::define_config_group! {
         .described("How long fetched WOPI discovery metadata stays cached in seconds");
 }
 
+/// Key of [`WOPI_ACCESS_TOKEN_TTL_SECS`].
 pub const WOPI_ACCESS_TOKEN_TTL_SECS_KEY: &str = WOPI_ACCESS_TOKEN_TTL_SECS.key();
+/// Key of [`WOPI_LOCK_TTL_SECS`].
 pub const WOPI_LOCK_TTL_SECS_KEY: &str = WOPI_LOCK_TTL_SECS.key();
+/// Key of [`WOPI_DISCOVERY_CACHE_TTL_SECS`].
 pub const WOPI_DISCOVERY_CACHE_TTL_SECS_KEY: &str = WOPI_DISCOVERY_CACHE_TTL_SECS.key();
 
 /// Default WOPI access token validity, in seconds (15 minutes).
@@ -116,6 +119,10 @@ mod tests {
     };
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

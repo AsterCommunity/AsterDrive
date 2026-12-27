@@ -59,11 +59,16 @@ aster_forge_config::define_config_group! {
         .described("Basename glob patterns blocked when system file protection is enabled, as a JSON string array; matching is case-insensitive and '*' is a wildcard");
 }
 
+/// Key of [`WEBDAV_ENABLED`].
 pub const WEBDAV_ENABLED_KEY: &str = WEBDAV_ENABLED.key();
+/// Key of [`WEBDAV_MAX_ACTIVE_LOCKS_PER_USER`].
 pub const WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY: &str = WEBDAV_MAX_ACTIVE_LOCKS_PER_USER.key();
+/// Key of [`WEBDAV_DOWNLOAD_AUDIT_COALESCE_WINDOW_SECS`].
 pub const WEBDAV_DOWNLOAD_AUDIT_COALESCE_WINDOW_SECS_KEY: &str =
     WEBDAV_DOWNLOAD_AUDIT_COALESCE_WINDOW_SECS.key();
+/// Key of [`WEBDAV_BLOCK_SYSTEM_FILES_ENABLED`].
 pub const WEBDAV_BLOCK_SYSTEM_FILES_ENABLED_KEY: &str = WEBDAV_BLOCK_SYSTEM_FILES_ENABLED.key();
+/// Key of [`WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS`].
 pub const WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS_KEY: &str = WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS.key();
 
 /// Blocked basename glob patterns, stored as a JSON string array.
@@ -85,15 +90,12 @@ impl FromStr for WebdavSystemFilePatterns {
     type Err = SettingValueError;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-        value
-            .parse::<StringList>()
-            .map(Self)
-            .map_err(|problem| {
-                SettingValueError::new(
-                    WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS_KEY,
-                    SettingValueProblem::Shape(problem),
-                )
-            })
+        value.parse::<StringList>().map(Self).map_err(|problem| {
+            SettingValueError::new(
+                WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS_KEY,
+                SettingValueProblem::Shape(problem),
+            )
+        })
     }
 }
 
@@ -124,9 +126,9 @@ pub fn normalize_max_active_locks_per_user_config_value(value: &str) -> Result<S
     value
         .parse::<Bounded<Positive>>()
         .map(|value| value.to_string())
-        .map_err(|error| AsterError::validation_error(format!(
-            "{WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY}: {error}"
-        )))
+        .map_err(|error| {
+            AsterError::validation_error(format!("{WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY}: {error}"))
+        })
 }
 
 #[cfg(test)]
@@ -136,9 +138,15 @@ mod tests {
         max_active_locks_per_user, normalize_max_active_locks_per_user_config_value,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

@@ -7,50 +7,61 @@ use aster_forge_config::system::{ConfigValueType, SettingValue};
 use aster_forge_utils::setting::{Bounded, Positive, Switch};
 
 use crate::config::definitions::{CONFIG_CATEGORY_FILE_PROCESSING_MEDIA, Product};
-use crate::config::settings::{
-    DerivativeDimensionBounds, SettingValueError, SettingValueProblem,
-};
+use crate::config::settings::{DerivativeDimensionBounds, SettingValueError, SettingValueProblem};
 
 aster_forge_config::define_config_group! {
     /// The runtime settings of this domain.
     pub group Media: ConfigGroup<Product>;
+    /// Maximum original file size eligible for thumbnail generation in bytes
     pub const THUMBNAIL_MAX_SOURCE_BYTES: Bounded<Positive> = ("thumbnail_max_source_bytes", Bounded::new::<67108864>)
         .i18n("settings_item_thumbnail_max_source_bytes_label", "settings_item_thumbnail_max_source_bytes_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Maximum original file size eligible for thumbnail generation in bytes");
+    /// Maximum generated thumbnail width or height in pixels
     pub const THUMBNAIL_MAX_DIMENSION: Bounded<DerivativeDimensionBounds> = ("thumbnail_max_dimension", Bounded::new::<400>)
         .i18n("settings_item_thumbnail_max_dimension_label", "settings_item_thumbnail_max_dimension_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Maximum generated thumbnail width or height in pixels");
+    /// Maximum generated image preview width or height in pixels
     pub const IMAGE_PREVIEW_MAX_DIMENSION: Bounded<DerivativeDimensionBounds> = ("image_preview_max_dimension", Bounded::new::<1600>)
         .i18n("settings_item_image_preview_max_dimension_label", "settings_item_image_preview_max_dimension_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Maximum generated image preview width or height in pixels");
+    /// Enable backend blob-level media metadata extraction and cache
     pub const MEDIA_METADATA_ENABLED: Switch = ("media_metadata_enabled", || Switch::from(true))
         .i18n("settings_item_media_metadata_enabled_label", "settings_item_media_metadata_enabled_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Enable backend blob-level media metadata extraction and cache");
+    /// Maximum original file size eligible for backend media metadata extraction in bytes
     pub const MEDIA_METADATA_MAX_SOURCE_BYTES: Bounded<Positive> = ("media_metadata_max_source_bytes", Bounded::new::<268435456>)
         .i18n("settings_item_media_metadata_max_source_bytes_label", "settings_item_media_metadata_max_source_bytes_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Maximum original file size eligible for backend media metadata extraction in bytes");
+    /// Unified media processing registry for thumbnail and metadata processors
     pub const MEDIA_PROCESSING_REGISTRY_JSON: MediaProcessingRegistryJson = ("media_processing_registry_json", MediaProcessingRegistryJson::default_value)
         .i18n("settings_item_media_processing_registry_json_label", "settings_item_media_processing_registry_json_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Unified media processing registry for thumbnail and metadata processors");
+    /// Default web frontend image preview strategy: original_first or preview_first
     pub const FRONTEND_IMAGE_PREVIEW_PREFERENCE: PublicImagePreviewPreference = ("frontend_image_preview_preference", || PublicImagePreviewPreference::OriginalFirst)
         .i18n("settings_item_frontend_image_preview_preference_label", "settings_item_frontend_image_preview_preference_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_MEDIA)
         .described("Default web frontend image preview strategy: original_first or preview_first");
 }
 
-
+/// Key of [`THUMBNAIL_MAX_SOURCE_BYTES`].
 pub const THUMBNAIL_MAX_SOURCE_BYTES_KEY: &str = THUMBNAIL_MAX_SOURCE_BYTES.key();
+/// Key of [`THUMBNAIL_MAX_DIMENSION`].
 pub const THUMBNAIL_MAX_DIMENSION_KEY: &str = THUMBNAIL_MAX_DIMENSION.key();
+/// Key of [`IMAGE_PREVIEW_MAX_DIMENSION`].
 pub const IMAGE_PREVIEW_MAX_DIMENSION_KEY: &str = IMAGE_PREVIEW_MAX_DIMENSION.key();
+/// Key of [`MEDIA_METADATA_ENABLED`].
 pub const MEDIA_METADATA_ENABLED_KEY: &str = MEDIA_METADATA_ENABLED.key();
+/// Key of [`MEDIA_METADATA_MAX_SOURCE_BYTES`].
 pub const MEDIA_METADATA_MAX_SOURCE_BYTES_KEY: &str = MEDIA_METADATA_MAX_SOURCE_BYTES.key();
+/// Key of [`MEDIA_PROCESSING_REGISTRY_JSON`].
 pub const MEDIA_PROCESSING_REGISTRY_JSON_KEY: &str = MEDIA_PROCESSING_REGISTRY_JSON.key();
+/// Key of [`FRONTEND_IMAGE_PREVIEW_PREFERENCE`].
 pub const FRONTEND_IMAGE_PREVIEW_PREFERENCE_KEY: &str = FRONTEND_IMAGE_PREVIEW_PREFERENCE.key();
 
 /// The unified media processing registry JSON, stored normalized pretty-printed.
