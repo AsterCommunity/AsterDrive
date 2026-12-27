@@ -189,6 +189,10 @@ impl MockOidcProvider {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the mock OIDC provider must sign id_tokens with exp/iat around the current wall clock"
+    )]
     fn sign_id_token(&self, nonce: &str) -> String {
         let issuer_override = self
             .token_issuer_override

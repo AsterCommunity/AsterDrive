@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn executable_primary_boundary_requires_processing_before_completion() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let flow = new_primary_flow(
             AuthFlowKind::PasskeyLogin,
             "external-login:1",
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn recovery_boundary_is_single_use_and_expiry_aware() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let flow = AuthFlowSnapshot {
             flow_id: "contact-verification:4".to_string(),
             kind: AuthFlowKind::PasswordReset,
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn cancel_and_consume_are_distinct_terminal_commands() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let mut flow = new_primary_flow(
             AuthFlowKind::PasskeyLogin,
             "passkey:1",

@@ -499,7 +499,6 @@ mod tests {
     };
     use aster_forge_utils::net::TrustedProxies;
     use base64::Engine;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::num::{NonZeroU32, NonZeroU64};
     use std::sync::Arc;
@@ -591,7 +590,7 @@ mod tests {
     pub(super) async fn seed_webdav_account(
         state: &PrimaryAppState,
     ) -> (String, String, i64, i64, Option<i64>) {
-        let now = Utc::now();
+        let now = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
         let user = user::ActiveModel {
             username: Set("webdav-auth-user".to_string()),
             email: Set("webdav-auth-user@example.com".to_string()),

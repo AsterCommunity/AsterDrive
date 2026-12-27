@@ -76,6 +76,10 @@ pub fn remember_pending_binding(response_location: &str, state: &str) {
 }
 
 /// Inserts one Forge external identity row for tests that need a pre-linked account.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture stamps a pre-linked Forge external identity row with the current wall clock"
+)]
 pub async fn insert_forge_identity(
     db: &sea_orm::DatabaseConnection,
     account_id: i64,

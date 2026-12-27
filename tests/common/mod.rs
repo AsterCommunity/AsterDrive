@@ -2225,10 +2225,6 @@ pub async fn latest_mail_token(
     extract_verification_token_from_outbox(db, templates).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 /// Configures a public site origin for flows that mail a link (activation, password reset,
 /// email change). Tests that exercise the missing-origin refusal configure nothing.
 pub fn configure_test_public_site_url(state: &PrimaryAppState) {
@@ -2247,6 +2243,10 @@ pub fn clear_test_public_site_url(state: &PrimaryAppState) {
     ));
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub fn system_config_model(
     key: &str,
     value: &str,

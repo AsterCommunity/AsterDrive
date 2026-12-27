@@ -196,8 +196,6 @@ pub(super) async fn delete_upload_objects(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
-
     use super::*;
 
     fn profile_with_key(user_id: i64, version: i32, avatar_key: &str) -> account_profile::Model {
@@ -212,8 +210,8 @@ mod tests {
             avatar_source: AvatarSource::Upload,
             avatar_key: Some(avatar_key.to_string()),
             avatar_version: version,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            updated_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
             config: None,
         }
     }

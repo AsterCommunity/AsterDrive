@@ -793,10 +793,6 @@ mod tests {
         group
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_user(
         state: &crate::runtime::PrimaryAppState,
         username: &str,

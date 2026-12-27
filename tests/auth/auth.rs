@@ -802,6 +802,10 @@ async fn test_failed_setup_releases_initialization_claim() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture resets the default policy group directly with unprepared SQL to exercise both deployment profiles"
+)]
 async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
     use sea_orm::ConnectionTrait;
 
@@ -5234,6 +5238,10 @@ async fn test_avatar_switch_to_none_deletes_uploaded_objects() {
 /// A unique conflict at INSERT time (stood in for by an extra unique index the credential-id
 /// pre-check does not know about) is a client error, not a database error, and stores nothing.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture adds a unique index the credential-id pre-check does not know about to exercise insert-conflict mapping"
+)]
 async fn test_passkey_registration_insert_conflict_is_a_validation_error() {
     use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
