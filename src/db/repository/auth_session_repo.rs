@@ -75,6 +75,10 @@ pub async fn find_by_refresh_jti<C: ConnectionTrait>(
 
 /// Lists the user's unrevoked sessions whose refresh credential has not
 /// expired, newest activity first.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn list_active_for_user(
     db: &DatabaseConnection,
     user_id: i64,
@@ -115,6 +119,10 @@ pub struct RefreshRotation<'a> {
 ///
 /// # Errors
 /// Returns the product database error; `false` means the conditional mutation lost its fence.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn rotate_refresh_fenced<C: ConnectionTrait>(
     db: &C,
     rotation: RefreshRotation<'_>,
@@ -177,6 +185,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: &str) -> Result<bool> {
 }
 
 /// Deletes every session of a user, returning the number of removed rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = AuthSession::delete_many()
         .filter(auth_session::Column::UserId.eq(user_id))
@@ -188,6 +200,10 @@ pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Re
 
 /// Deletes every session of a user except the given one, returning the number
 /// of removed rows; used to drop stale sessions while keeping the current one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user_except_id<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -204,6 +220,10 @@ pub async fn delete_all_for_user_except_id<C: ConnectionTrait>(
 
 /// Marks the user's session as revoked at the given time. Returns `false` when
 /// the session is absent, owned by someone else, or already revoked.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn revoke_by_id_for_user<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -226,6 +246,10 @@ pub async fn revoke_by_id_for_user<C: ConnectionTrait>(
 
 /// Revokes every unrevoked session of a user except the given one, returning
 /// the number of sessions revoked.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn revoke_all_for_user_except_id<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -248,6 +272,10 @@ pub async fn revoke_all_for_user_except_id<C: ConnectionTrait>(
 
 /// Removes sessions whose refresh credential has already expired, returning the
 /// number of removed rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired(db: &DatabaseConnection) -> Result<u64> {
     let result = AuthSession::delete_many()
         .filter(auth_session::Column::RefreshExpiresAt.lt(Utc::now()))

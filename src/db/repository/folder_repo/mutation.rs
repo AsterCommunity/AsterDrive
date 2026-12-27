@@ -208,6 +208,10 @@ pub async fn create_many<C: ConnectionTrait>(
 }
 
 /// 批量移动文件夹到同一父文件夹
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn move_many_to_parent<C: ConnectionTrait>(
     db: &C,
     ids: &[i64],
@@ -239,6 +243,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量硬删除文件夹记录
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -252,6 +260,10 @@ pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> 
 }
 
 /// 清除引用某存储策略的所有 folder.policy_id（策略删除时调用）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn clear_policy_references<C: ConnectionTrait>(db: &C, policy_id: i64) -> Result<u64> {
     let result = Folder::update_many()
         .col_expr(folder::Column::PolicyId, Expr::value(Option::<i64>::None))

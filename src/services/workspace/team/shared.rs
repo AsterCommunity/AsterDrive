@@ -470,6 +470,10 @@ pub(super) async fn resolve_required_policy_group_id(
 }
 
 /// Commit team ownership and membership, then publish its local assignment before notifying peers.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn create_team_record(
     state: &impl SharedRuntimeState,
     created_by_user_id: i64,
@@ -542,6 +546,10 @@ pub(super) async fn create_team_record(
     Ok(created_team)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn update_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,
@@ -592,6 +600,10 @@ pub(super) async fn update_team_record(
     Ok(updated)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn archive_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,
@@ -620,6 +632,10 @@ pub(super) async fn archive_team_record(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn restore_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,

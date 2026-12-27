@@ -67,6 +67,10 @@ pub struct SyncMasterBindingInput {
 /// 时更新并返回 `updated`；不存在时分配唯一 `mb_` 存储命名空间创建并返回
 /// `created`，命名空间冲突在重试预算内重试。同一 access key 携带不同
 /// secret 会被拒绝，防止跨 master 抢占绑定。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn upsert_from_enrollment<C: ConnectionTrait>(
     db: &C,
     input: UpsertMasterBindingInput,
@@ -229,6 +233,10 @@ pub async fn authorize_presigned_get_request<S: FollowerRuntimeState>(
 /// 应用 master 推送的 binding 期望状态（legacy 同步路径）。`desired_revision`
 /// 低于现有值的推送按陈旧忽略，避免修订号回退；其余原样落库并重载驱动
 /// registry，使传输方式切换立即生效。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn sync_from_primary<S: FollowerRuntimeState>(
     state: &S,
     access_key: &str,
@@ -268,6 +276,10 @@ fn declared_body_sha256(req: &actix_web::HttpRequest) -> Result<String> {
         .to_owned())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn authorize_binding_request<S: FollowerRuntimeState>(
     state: &S,
     req: &actix_web::HttpRequest,
@@ -341,6 +353,10 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     Ok(binding)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn authorize_presigned_binding_request<S: FollowerRuntimeState>(
     state: &S,
     req: &actix_web::HttpRequest,
@@ -549,6 +565,10 @@ mod tests {
     use super::*;
     use actix_web::test::TestRequest;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn binding() -> master_binding::Model {
         let now = Utc::now();
         master_binding::Model {

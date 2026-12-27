@@ -290,6 +290,10 @@ async fn build_download_test_state(
     build_download_test_state_with_policy(driver, payload_size, None, "text/plain").await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn build_download_test_state_with_policy<D>(
     driver: D,
     payload_size: i64,
@@ -567,6 +571,10 @@ async fn conditional_download_uses_revision_etag_instead_of_blob_hash() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn download_reloads_content_and_etag_from_one_current_snapshot() {
     let driver = PathStreamDriver::default();
     let driver_handle = driver.clone();

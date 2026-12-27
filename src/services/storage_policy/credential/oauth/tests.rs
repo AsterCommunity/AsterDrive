@@ -75,6 +75,10 @@ fn token_response(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn credential_payload(
     access_token: &str,
     refresh_token: Option<&str>,
@@ -255,6 +259,10 @@ fn authorization_url_rejects_tenants_that_change_endpoint_parsing() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cached_access_token_does_not_refresh_before_expiry() {
     let payload = credential_payload(
         "cached-token",
@@ -277,6 +285,10 @@ async fn cached_access_token_does_not_refresh_before_expiry() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn refresh_success_rotates_tokens_and_revision() {
     let payload = credential_payload(
         "expired",
@@ -319,6 +331,10 @@ async fn refresh_success_rotates_tokens_and_revision() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn missing_refresh_token_marks_reauthorization_required() {
     let payload = credential_payload("expired", None, Some(Utc::now() - Duration::minutes(1)));
     let (db, policy, credential) = setup_credential(&payload).await;
@@ -351,6 +367,10 @@ async fn missing_refresh_token_marks_reauthorization_required() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn transient_refresh_failure_preserves_authorized_status() {
     let payload = credential_payload(
         "expired",

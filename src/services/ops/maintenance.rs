@@ -43,6 +43,10 @@ pub struct BlobMaintenanceStats {
 /// Before a row is removed, its stale temp object (aborting multipart uploads
 /// with bounded retries) and local temp directory are cleaned; sessions whose
 /// cleanup cannot be completed are kept for a later run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired_completed_upload_sessions(
     state: &PrimaryAppState,
 ) -> Result<UploadSessionMaintenanceStats> {

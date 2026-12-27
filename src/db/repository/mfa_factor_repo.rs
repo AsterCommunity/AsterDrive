@@ -63,6 +63,10 @@ pub async fn find_by_id_for_user<C: ConnectionTrait>(
 
 /// Advances a factor's `last_used_at` (and `updated_at`). Returns `false` when
 /// the id does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_last_used<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -80,6 +84,10 @@ pub async fn touch_last_used<C: ConnectionTrait>(
 
 /// Removes the user's factor. Returns `false` when the id does not belong to
 /// the user or does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_for_user<C: ConnectionTrait>(db: &C, id: i64, user_id: i64) -> Result<bool> {
     let result = MfaFactor::delete_many()
         .filter(mfa_factor::Column::Id.eq(id))
@@ -91,6 +99,10 @@ pub async fn delete_for_user<C: ConnectionTrait>(db: &C, id: i64, user_id: i64) 
 }
 
 /// Removes every MFA factor of a user, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = MfaFactor::delete_many()
         .filter(mfa_factor::Column::UserId.eq(user_id))

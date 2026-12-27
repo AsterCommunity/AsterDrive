@@ -231,10 +231,10 @@ where
                         .runtime_config()
                         .reload(state.system_config())
                         .await
-                        .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                     reconcile_storage_topology(state.as_ref())
                         .await
-                        .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                     super::system::invalidate_all_dependent_public_config_caches();
                     Ok(())
                 }
@@ -251,7 +251,7 @@ where
                         .runtime_config()
                         .reload(state.system_config())
                         .await
-                        .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                     if message
                         .keys
                         .iter()
@@ -259,11 +259,11 @@ where
                     {
                         reconcile_storage_topology(state.as_ref())
                             .await
-                            .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
+                            .map_err(aster_forge_config::ConfigCoreError::store)?;
                     }
                     reconcile_user_policy_groups(state.as_ref(), &message.keys)
                         .await
-                        .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                     if message.keys.is_empty() {
                         super::system::invalidate_all_dependent_public_config_caches();
                     } else {

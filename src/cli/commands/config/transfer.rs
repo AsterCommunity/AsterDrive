@@ -279,6 +279,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn export_refuses_oversized_encoded_values_instead_of_producing_an_unreadable_backup() {
         let model = SystemConfigEntry {
             id: 1,

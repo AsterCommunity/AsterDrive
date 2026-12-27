@@ -13,7 +13,7 @@ use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
 use aster_forge_db::transaction::{InTransaction, with_transaction_effects};
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 
 use super::{CommitEffects, StorageCommitEffects};
@@ -82,6 +82,10 @@ impl Ending {
 
 /// Inserts the folder row directly: the REST create path publishes an event
 /// whose asynchronous cache invalidation would race the cached entry below.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_folder(state: &PrimaryAppState, user_id: i64, name: &str) -> folder_entity::Model {
     let now = Utc::now();
     folder_entity::ActiveModel {
@@ -231,6 +235,10 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_user(state: &PrimaryAppState, name: &str) -> user::Model {
     let now = Utc::now();
     user::ActiveModel {
@@ -256,6 +264,10 @@ async fn create_user(state: &PrimaryAppState, name: &str) -> user::Model {
 }
 
 /// A stored blob whose object exists in the local policy root.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_stored_blob(
     state: &PrimaryAppState,
     policy: &aster_drive_model::entities::storage_policy::Model,
@@ -304,6 +316,10 @@ async fn blob_object_exists(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_commit() {
     let (state, _root, policy, _owner) = build_test_state().await;
     state

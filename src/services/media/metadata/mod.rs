@@ -351,6 +351,10 @@ async fn try_extract_storage_native_metadata(
 }
 
 /// Serializes and upserts an extraction result as the blob's cached metadata record.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn persist_extracted(
     state: &PrimaryAppState,
     blob: &file_blob::Model,
@@ -449,6 +453,10 @@ fn info_from_record(record: &blob_media_metadata::Model) -> Result<MediaMetadata
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: f.blob_id,
@@ -463,6 +471,10 @@ fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn unsupported_kind_metadata_info(
     blob: &file_blob::Model,
     kind: MediaMetadataKind,
@@ -481,6 +493,10 @@ fn unsupported_kind_metadata_info(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn unsupported_file_metadata_info(
     blob: &file_blob::Model,
     f: &file::Model,

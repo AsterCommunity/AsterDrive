@@ -50,6 +50,10 @@ pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn convert_with(
     db: &DatabaseConnection,
     key: &str,
@@ -481,6 +485,10 @@ mod tests {
         json!({"format_version":1,"connector_id":CONNECTOR,"schema_version":1,"values":{"endpoint":"https://s3.cn-east-1.qiniucs.com","bucket":bucket,"s3_region":"cn-east-1","base_path":"existing/prefix","object_storage_upload_strategy":"presigned","object_storage_download_strategy":"relay_stream"}})
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn db() -> DatabaseConnection {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
@@ -656,6 +664,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn cleanup_without_snapshot_never_uses_colliding_remote_target_credentials() {
         for colliding_target in [true, false] {
             let db = db().await;
@@ -820,6 +832,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn active_upload_and_invalid_encryption_key_stop_before_network_access() {
         let db = db().await;
         let original = insert(&db, "storage_policies", 1, "first").await;
@@ -852,6 +868,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NativeUpgradeResolver for ConcurrentChange {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+        )]
         async fn resolve(
             &self,
             _old: &LegacyConfig,
@@ -970,6 +990,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NativeUpgradeResolver for CredentialMutation {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+        )]
         async fn resolve(
             &self,
             _: &LegacyConfig,
@@ -1046,6 +1070,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn upgrade_rejects_corrupt_cleanup_envelopes_and_credentials_before_provider_access() {
         for payload in [
             json!({"policy":{"id":8,"connector_id":CONNECTOR}}),

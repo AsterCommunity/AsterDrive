@@ -22,6 +22,10 @@ pub use chunk::{
 };
 
 /// Authorize and claim a live stream session before consuming bytes or publishing its file.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn ingest_stream(
     state: &PrimaryAppState,
     upload_id: &str,

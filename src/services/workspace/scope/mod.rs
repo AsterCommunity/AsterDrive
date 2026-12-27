@@ -573,6 +573,10 @@ mod tests {
         assert_eq!(preserved.raw_message(), "database unavailable");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_user(state: &impl SharedRuntimeState, username: &str) -> user::Model {
         let now = Utc::now();
         user::ActiveModel {
@@ -597,6 +601,10 @@ mod tests {
         .expect("test user should insert")
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_policy_group_with_policy(
         state: &impl SharedRuntimeState,
         name: &str,
@@ -673,6 +681,10 @@ mod tests {
         group
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_team_with_member(
         state: &impl SharedRuntimeState,
         owner: &user::Model,
@@ -778,6 +790,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn folder_path_cache_hit_rebuilds_path_from_database_names() {
         let state = build_cached_state().await;
         let user = create_user(&state, "folder-owner").await;
@@ -845,6 +861,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn team_scope_access_cache_hit_rejects_archived_team() {
         let state = build_cached_state().await;
         let owner = create_user(&state, "archived-owner").await;
@@ -890,6 +910,10 @@ mod tests {
         ));
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn seed_webdav_account_for_scope(
         state: &impl SharedRuntimeState,
         user_id: i64,
@@ -987,6 +1011,10 @@ mod tests {
     /// row says read_only, and a flip back to read_write takes effect on the
     /// next request without any invalidation notice.
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn webdav_access_mode_is_rechecked_from_the_database_row_on_mutation() {
         let state = build_cached_state().await;
         let owner = create_user(&state, "dav-recheck").await;
@@ -1002,8 +1030,7 @@ mod tests {
             &stale_write_snapshot,
         )
         .await
-        .err()
-        .expect("a stale read_write snapshot must not outrank a read_only database row");
+        .expect_err("a stale read_write snapshot must not outrank a read_only database row");
         assert_eq!(
             error.api_error_code(),
             crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly

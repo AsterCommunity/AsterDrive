@@ -32,6 +32,10 @@ pub(super) async fn load_discovery(
     load_discovery_with_runtime_config(state.runtime_config(), discovery_url).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn load_discovery_with_runtime_config(
     runtime_config: &crate::config::RuntimeConfig,
     discovery_url: &str,
@@ -180,6 +184,10 @@ mod tests {
         format!("http://{addr}/hosting/discovery")
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn stale_discovery() -> CachedWopiDiscovery {
         CachedWopiDiscovery {
             discovery: WopiDiscovery {

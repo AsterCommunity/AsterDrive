@@ -382,6 +382,10 @@ fn ensure_active_wopi_lock_matches(
     }))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn load_active_lock(
     state: &impl SharedRuntimeState,
     file_id: i64,
@@ -483,6 +487,10 @@ where
     Err(error)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn refresh_lock_model(
     state: &impl SharedRuntimeState,
     resolved: &super::session::ResolvedWopiAccess,
@@ -500,6 +508,10 @@ async fn refresh_lock_model(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn replace_wopi_lock_model(
     state: &impl SharedRuntimeState,
     resolved: &super::session::ResolvedWopiAccess,

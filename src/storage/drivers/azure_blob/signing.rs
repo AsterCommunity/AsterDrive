@@ -15,6 +15,10 @@ use chrono::{SecondsFormat, Utc};
 use super::{AZURE_STORAGE_VERSION, AzureBlobDriver, AzureBlobResponseHeaders};
 
 impl AzureBlobDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) fn service_sas_query(
         &self,
         blob_name: Option<&str>,

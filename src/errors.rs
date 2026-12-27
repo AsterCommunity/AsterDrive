@@ -1235,14 +1235,6 @@ pub fn display_error(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
-pub(crate) fn encode_task_error_for_storage(error: &AsterError) -> String {
-    error.to_string()
-}
-
-pub(crate) fn task_error_display_message(raw_message: &str) -> &str {
-    raw_message
-}
-
 /// Builds a validation error carrying an explicit API error code override.
 pub fn validation_error_with_code(
     api_code: ApiErrorCode,

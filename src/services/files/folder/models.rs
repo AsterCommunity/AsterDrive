@@ -9,8 +9,8 @@ use crate::services::content::tag::TagSummary;
 use crate::services::files::lock::LockStateMap;
 use crate::services::files::lock::ResourceLockState;
 use aster_drive_model::entities::{file, folder};
-use aster_forge_api::StringIdCursor;
 use aster_drive_model::types::EntityType;
+use aster_forge_api::StringIdCursor;
 
 use super::FolderIcon;
 
@@ -248,6 +248,10 @@ mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_file(
         id: i64,
         name: &str,
@@ -278,6 +282,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_folder(id: i64, name: &str) -> folder::Model {
         folder::Model {
             id,

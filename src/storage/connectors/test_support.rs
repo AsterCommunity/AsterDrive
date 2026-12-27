@@ -74,6 +74,10 @@ pub(crate) fn policy_config<T: Serialize>(
     .expect("typed test storage policy config")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) fn policy<T: Serialize>(
     connector_id: &'static str,
     schema_version: u32,

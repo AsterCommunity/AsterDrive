@@ -112,7 +112,12 @@ pub async fn list_paginated(
         .map(apply_system_config_definition)
         .map(Into::into)
         .collect();
-    Ok(CursorPage::new(items, page.total, page.limit, page.next_cursor))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns one config entry with registry definition metadata applied, or a
@@ -378,7 +383,7 @@ async fn upsert_config_and_apply_dependents(
         if key == auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY
             || key == auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY
         {
-            store
+            let _locked = store
                 .lock_key_in(txn, auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
                 .await
                 .map_err(map_store_error)?;
@@ -567,9 +572,7 @@ mod tests {
     use super::login_method_value;
     use crate::config::auth_runtime;
     use aster_drive_migration::system_clock;
-    use aster_forge_config::system::{
-        SystemConfigStore, SystemConfigStoreConfig,
-    };
+    use aster_forge_config::system::{SystemConfigStore, SystemConfigStoreConfig};
     use aster_forge_db::schema::ForgeStore;
 
     async fn test_store() -> (sea_orm::DatabaseConnection, SystemConfigStore) {

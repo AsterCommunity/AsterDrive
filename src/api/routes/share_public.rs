@@ -1239,6 +1239,10 @@ mod tests {
         aster_forge_crypto::sha256_hex(&tiny_png())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn build_share_image_preview_route_state()
     -> (PrimaryAppState, user::Model, file::Model, folder::Model) {
         let temp_root = std::env::temp_dir().join(format!(

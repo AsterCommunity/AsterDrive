@@ -82,6 +82,10 @@ pub async fn user_handle_exists(db: &DatabaseConnection, user_handle: &str) -> R
 
 /// Renames the user's passkey. Returns `false` when the id does not belong to
 /// the user or does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_name_for_user(
     db: &DatabaseConnection,
     id: i64,
@@ -103,6 +107,10 @@ pub async fn update_name_for_user(
 /// updated credential data, backup flags, signature counter, and last-used time
 /// (also written to `updated_at`). A negative sign count is rejected before any
 /// write. Returns `false` when the passkey no longer exists.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_credential_after_auth(
     db: &DatabaseConnection,
     id: i64,
@@ -137,6 +145,10 @@ pub async fn update_credential_after_auth(
 
 /// Advances a passkey's `last_used_at` (and `updated_at`) without touching
 /// credential data. Returns `false` when the id does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_last_used(
     db: &DatabaseConnection,
     id: i64,
@@ -154,6 +166,10 @@ pub async fn touch_last_used(
 
 /// Removes the user's passkey. Returns `false` when the id does not belong to
 /// the user or does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_for_user(db: &DatabaseConnection, id: i64, user_id: i64) -> Result<bool> {
     let result = Passkey::delete_many()
         .filter(passkey::Column::Id.eq(id))

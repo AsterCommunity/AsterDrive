@@ -82,6 +82,10 @@ fn project_relative_path(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn projected_locks_on<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,

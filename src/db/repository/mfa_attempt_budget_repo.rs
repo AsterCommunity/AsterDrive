@@ -4,6 +4,10 @@ use aster_drive_model::entities::{mfa_attempt_budget, user};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 
 /// Obtain the account writer lock before consistent reads on every supported database.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn lock_account<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<user::Model> {
     user::Entity::update_many()
         .col_expr(
@@ -60,6 +64,10 @@ pub(crate) async fn save<C: ConnectionTrait>(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn delete_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<()> {
     mfa_attempt_budget::Entity::delete_many()
         .filter(mfa_attempt_budget::Column::UserId.eq(user_id))

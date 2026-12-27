@@ -516,6 +516,10 @@ fn element_text(element: &ElementRef<'_, Arc<[u8]>>) -> Option<String> {
     non_empty_xml_text(element.text().as_deref())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn cos_key_time() -> Result<String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

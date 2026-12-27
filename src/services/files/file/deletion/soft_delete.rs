@@ -51,6 +51,10 @@ pub(crate) async fn delete_in_scope(
 ///
 /// 所有入口传递实际锁凭据；协议不能用裸 boolean 绕过产品层锁校验。
 /// 父集合成员移除与目标内容修改是两个独立约束，都在同一个 writer transaction 内验证。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,

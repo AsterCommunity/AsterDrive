@@ -241,6 +241,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn cluster_topology_detects_enabled_reverse_tunnel_nodes() {
         let db = setup_db().await;
         let now = chrono::Utc::now();

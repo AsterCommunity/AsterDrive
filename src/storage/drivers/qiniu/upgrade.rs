@@ -366,6 +366,10 @@ fn discovery_driver(
 }
 
 impl QiniuDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn read_upgrade_probe(&self, path: &str, expected: &[u8]) -> Result<bool> {
         use futures::StreamExt;
         // This tiny bounded GET is control traffic: a total timeout is intentional,

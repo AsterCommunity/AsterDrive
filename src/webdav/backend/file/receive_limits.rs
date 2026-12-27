@@ -124,7 +124,10 @@ mod tests {
         );
         let limits = ReceiveLimits::new(u64::MAX, i64::MAX, 0, 0).unwrap();
         assert_eq!(
-            limits.validate(u64::MAX, None).expect_err("over limit").kind,
+            limits
+                .validate(u64::MAX, None)
+                .expect_err("over limit")
+                .kind,
             DavBackendErrorKind::PayloadTooLarge
         );
     }

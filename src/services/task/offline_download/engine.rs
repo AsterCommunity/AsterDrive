@@ -94,6 +94,10 @@ pub(in crate::services::task) trait OfflineDownloadEngine {
     ) -> Result<OfflineDownloadComplete>;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn download_with_enabled_engines(
     state: &PrimaryAppState,
     context: &TaskContext,

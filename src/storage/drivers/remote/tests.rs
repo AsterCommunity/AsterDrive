@@ -51,6 +51,10 @@ fn build_follower(base_url: &str) -> managed_follower::Model {
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn build_follower_with_capabilities(
     base_url: &str,
     last_capabilities: &str,

@@ -5,7 +5,7 @@ use sea_orm::ConnectionTrait;
 use crate::db::repository::{file_repo, revision_repo};
 
 use super::path_resolver::ResolvedNode;
-use super::{AsterDavFs, AsterDavMeta, path_resolver};
+use super::{AsterDavFs, path_resolver};
 use aster_forge_webdav::ports::backend::DavProp;
 
 #[derive(Debug, Clone)]
@@ -120,8 +120,7 @@ impl AsterDavFs {
             path,
             self.root_folder_id,
         )
-        .await
-        .map_err(DavBackendError::from)?;
+        .await?;
         let ResolvedNode::File(file) = node else {
             return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
         };
@@ -172,19 +171,6 @@ impl AsterDavFs {
             .map_err(backend_error)
     }
 
-    pub(crate) async fn deltav_metadata(
-        &self,
-        path: &aster_forge_webdav::path::DavPath,
-    ) -> Result<AsterDavMeta, DavBackendError> {
-        let crate::webdav::deltav::ReservedDeltavPath::Version(public_id) =
-            crate::webdav::deltav::classify_reserved_path(path)
-        else {
-            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
-        };
-        let target = self.load_deltav_revision(&public_id).await?;
-        Ok(AsterDavMeta::from_revision(&target.file, &target.revision))
-    }
-
     pub(crate) async fn deltav_dead_properties(
         &self,
         path: &aster_forge_webdav::path::DavPath,
@@ -224,8 +210,7 @@ impl AsterDavFs {
             path,
             self.root_folder_id,
         )
-        .await
-        .map_err(DavBackendError::from)?;
+        .await?;
         let ResolvedNode::File(file) = node else {
             return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
         };
