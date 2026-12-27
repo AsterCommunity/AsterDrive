@@ -29,6 +29,16 @@ pub(crate) async fn lock_storage_usage_for_resource_scope<C: InTransaction>(
     Ok(())
 }
 
+/// Locks the storage-usage profile row of an account whose Forge row is
+/// already marked deleted, for the account purge's file batches.
+pub(crate) async fn lock_deleted_account_storage_usage<C: InTransaction>(
+    db: &C,
+    user_id: i64,
+) -> Result<()> {
+    crate::db::repository::account_profile_repo::lock_for_purge(db, user_id).await?;
+    Ok(())
+}
+
 pub(crate) async fn check_quota<C: ConnectionTrait>(
     db: &C,
     scope: WorkspaceStorageScope,
@@ -66,4 +76,16 @@ pub(crate) async fn update_storage_used_for_resource_scope<C: ConnectionTrait>(
             team_repo::update_storage_used(db, team_id, delta).await
         }
     }
+}
+
+/// Updates the storage usage of an account whose Forge row is already marked
+/// deleted, for the account purge's file batches. A vanished profile row is
+/// ignored because the purge is completing anyway.
+pub(crate) async fn update_deleted_account_storage_used<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    delta: i64,
+) -> Result<()> {
+    crate::db::repository::account_profile_repo::update_storage_used_for_purge(db, user_id, delta)
+        .await
 }

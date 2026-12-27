@@ -5,11 +5,13 @@
 use actix_web::HttpRequest;
 use aster_forge_auth::AuthConnection;
 use aster_forge_auth::accounts::AccountLock;
+use aster_forge_auth::accounts::lifecycle::AdminChange;
 use aster_forge_auth::browser::{BrowserAuth, BrowserRefresh, SignOut};
 use aster_forge_auth::cookies::CookieIntent;
+use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::sessions::{
-    IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation, SessionCredential,
-    SessionLock, SessionProof,
+    Actor, AdminLock, IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation,
+    SessionCredential, SessionLock, SessionProof,
 };
 use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
 use aster_forge_auth::{AccountId, SessionId};
@@ -28,7 +30,7 @@ use crate::db::repository::{account_profile_repo, auth_session_extra_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
-use crate::services::ops::audit::{self, AuditContext};
+use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
 /// Which kind of session delivery a freshly issued session takes.
@@ -552,27 +554,59 @@ pub async fn revoke_user_sessions<S: SharedRuntimeState>(
     state: &S,
     user_id: i64,
 ) -> Result<UserAuditInfo> {
+    revoke_user_sessions_with_context(
+        state,
+        user_id,
+        &AuditRequestInfo {
+            ip_address: None,
+            user_agent: None,
+        },
+    )
+    .await
+}
+
+/// Ends every live session of `user_id` through Forge's administration flow,
+/// writing its `AdminRevokeUserSessions` audit entry in the transaction.
+pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
+    state: &S,
+    user_id: i64,
+    context: &AuditRequestInfo,
+) -> Result<UserAuditInfo> {
     let kernel = state.account_kernel();
-    let account = with_transaction(
+    let changes = [AdminChange::EndSessions];
+    let (refused, account) = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<aster_forge_auth::accounts::Account> {
-            let AccountLock::Held(mut held) = kernel
+        async |auth| -> Result<(bool, Option<aster_forge_auth::accounts::Account>)> {
+            let AdminLock::Held(held) = kernel
                 .accounts()
-                .lock(auth, AccountId::new(user_id))
+                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
                 .await
-                .map_err(map_account_store_error)?
+                .map_err(AsterError::from)?
             else {
                 return Err(AsterError::record_not_found(format!("user #{user_id}")));
             };
-            kernel
-                .accounts()
-                .bump_session_version(&mut held)
+            let account = held.target().clone();
+            let administered = kernel
+                .flows()
+                .administer_in(held, &changes, context)
                 .await
-                .map_err(map_account_store_error)?;
-            Ok(held.account().clone())
+                .map_err(map_flow_error)?;
+            match administered.outcome() {
+                AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, Some(account))),
+                AdminOutcome::Refused => Ok((true, None)),
+                other => Err(AsterError::validation_error(format!(
+                    "session revocation refused: {}",
+                    other.as_str()
+                ))),
+            }
         },
     )
     .await?;
+    if refused {
+        return Err(AsterError::validation_error("session revocation refused"));
+    }
+    let account =
+        account.ok_or_else(|| AsterError::internal_error("revoked account was not loaded"))?;
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
         profile.updated_at = state
             .clock()

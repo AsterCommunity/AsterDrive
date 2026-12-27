@@ -1,5 +1,7 @@
 //! 仓储模块：`upload_session_repo`。
 
+use std::num::NonZeroUsize;
+
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -625,6 +627,37 @@ pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Res
         .await
         .map_err(AsterError::from)?;
     Ok(res.rows_affected)
+}
+
+/// Deletes exactly the upload sessions named by `ids`, in bind-limit sized
+/// statements, returning how many rows were removed. The account purge uses it
+/// after locking the rows it listed, so a session that committed meanwhile is
+/// left for the next batch.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the purge deletes only locked upload-session ids in bind-limit sized chunks"
+)]
+pub async fn delete_by_ids<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<u64> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    const ONE_PARAMETER: NonZeroUsize = match NonZeroUsize::new(1) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    };
+    let per_statement =
+        aster_forge_db::bind_limit::items_per_statement(db.get_database_backend(), ONE_PARAMETER)
+            .get();
+    let mut removed = 0_u64;
+    for chunk in ids.chunks(per_statement) {
+        let res = UploadSession::delete_many()
+            .filter(upload_session::Column::Id.is_in(chunk.iter().cloned()))
+            .exec(db)
+            .await
+            .map_err(AsterError::from)?;
+        removed = removed.saturating_add(res.rows_affected);
+    }
+    Ok(removed)
 }
 
 /// Deletes all sessions bound to a team, returning the deleted row count.

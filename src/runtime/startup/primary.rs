@@ -2,6 +2,7 @@ use super::common::prepare_common;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
+use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
 use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
 use aster_forge_utils::time::SystemClock;
@@ -47,6 +48,24 @@ pub async fn prepare_primary(
         .set_remote_protocol(remote_protocol.clone());
 
     let mail_wakeup = mail_outbox.wakeup().clone();
+    let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
+    let hooks_runtime = AccountRuntimeHooks {
+        writer: common.database.clone(),
+        driver_registry: Arc::clone(&common.driver_registry),
+        runtime_config: runtime_config.clone(),
+        config: Arc::clone(&common.cfg),
+        audit_writer: common.stores.audit_writer.clone(),
+        audit_store: common.stores.audit_store.clone(),
+        account_store: common.stores.account_store.clone(),
+        audit_health_checkpoint: Arc::clone(&audit_health_checkpoint),
+        clock: common.stores.clock.clone(),
+        system_config: common.stores.system_config.clone(),
+        policy_snapshot: Arc::clone(&common.policy_snapshot),
+        cache: Arc::clone(&common.cache),
+        config_sync: common.config_sync.clone(),
+        metrics: common.metrics.clone(),
+        storage_change_bus: storage_change_bus.clone(),
+    };
     let (account_kernel, flow_worker) = AccountKernel::connect(AccountKernelInputs {
         db: &common.database,
         runtime_config: runtime_config.clone(),
@@ -59,9 +78,9 @@ pub async fn prepare_primary(
         clock: common.stores.clock.clone(),
         time_source: Arc::new(SystemClock),
         rate_limiter: None,
+        hooks_runtime,
     })
     .await?;
-    let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
     tracing::debug!(
         mode = NodeRuntimeMode::Primary.as_str(),
         "primary runtime state prepared"
@@ -93,5 +112,6 @@ pub async fn prepare_primary(
         storage_event_streams: Default::default(),
         remote_protocol,
     };
+    state.bind_account_runtime();
     Ok((state, flow_worker))
 }

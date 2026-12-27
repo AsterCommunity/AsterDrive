@@ -75,7 +75,7 @@ async fn test_force_delete_user() {
         .runtime_config
         .get(aster_drive::config::avatar::AVATAR_DIR_KEY)
         .expect("avatar_dir should exist");
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     // 注册第一个用户（admin，id=1）
     let (admin_token, _) = register_and_login!(app);
@@ -145,6 +145,10 @@ async fn test_force_delete_user() {
         "force delete should succeed, got {}",
         resp.status()
     );
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["id"].as_i64(), Some(victim_id));
+    assert_eq!(body["data"]["username"], "victim");
+    assert!(body["data"]["deleted_at"].is_string());
 
     // 确认用户不存在了
     let req = test::TestRequest::get()
@@ -154,6 +158,7 @@ async fn test_force_delete_user() {
         .to_request();
     let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 404);
+    common::drain_tasks(&state).await;
     assert!(
         !avatar_512.exists(),
         "avatar 512 should be deleted during force delete"
@@ -241,6 +246,7 @@ async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    common::drain_tasks(&state).await;
 
     assert!(
         aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), victim_id)
@@ -356,7 +362,7 @@ async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
 #[actix_web::test]
 async fn test_force_delete_user_with_gravatar_profile() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
     let victim_id = admin_create_user!(
@@ -386,6 +392,7 @@ async fn test_force_delete_user_with_gravatar_profile() {
         .to_request();
     let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    common::drain_tasks(&state).await;
 }
 
 #[actix_web::test]
@@ -395,7 +402,7 @@ async fn test_force_delete_user_tolerates_missing_avatar_object() {
         .runtime_config
         .get(aster_drive::config::avatar::AVATAR_DIR_KEY)
         .expect("avatar_dir should exist");
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
     let victim_id = admin_create_user!(
@@ -440,6 +447,7 @@ async fn test_force_delete_user_tolerates_missing_avatar_object() {
         .to_request();
     let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    common::drain_tasks(&state).await;
     assert!(!avatar_1024.exists());
     assert!(!avatar_v1_dir.exists());
     assert!(!avatar_user_dir.exists());
@@ -517,37 +525,18 @@ async fn test_cannot_delete_initial_admin() {
 // ── 不能删除 admin 角色用户 ────────────────────────────────
 
 #[actix_web::test]
-async fn test_cannot_delete_admin_role() {
+async fn test_admin_can_delete_another_administrator() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
-    // 注册第二个用户
-    let req = test::TestRequest::post()
-        .uri("/api/v1/auth/register")
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
-        .set_json(serde_json::json!({
-            "username": "admin2",
-            "email": "admin2@example.com",
-            "password": "password123"
-        }))
-        .to_request();
-    let _: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
-
-    // 获取 admin2 的 ID
-    let req = test::TestRequest::get()
-        .uri("/api/v1/admin/users")
-        .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
-        .insert_header(common::csrf_header_for(&admin_token))
-        .to_request();
-    let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
-    let body: Value = test::read_body_json(resp).await;
-    let users = body["data"]["items"].as_array().unwrap();
-    let admin2_id = users.iter().find(|u| u["username"] == "admin2").unwrap()["id"]
-        .as_i64()
-        .unwrap();
-
-    // 提升为 admin
+    let admin2_id = admin_create_user!(
+        app,
+        admin_token,
+        "admin2",
+        "admin2@example.com",
+        "password123"
+    );
     let req = test::TestRequest::patch()
         .uri(&format!("/api/v1/admin/users/{admin2_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
@@ -557,7 +546,7 @@ async fn test_cannot_delete_admin_role() {
     let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 
-    // 尝试删除 admin2 → 应被拒绝
+    // Another administrator may be removed while the first one remains.
     let req = test::TestRequest::delete()
         .uri(&format!("/api/v1/admin/users/{admin2_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
@@ -566,9 +555,19 @@ async fn test_cannot_delete_admin_role() {
     let resp: actix_web::dev::ServiceResponse = test::call_service(&app, req).await;
     assert_eq!(
         resp.status(),
-        400,
-        "should reject deleting admin role user, got {}",
+        200,
+        "deleting another administrator should succeed, got {}",
         resp.status()
+    );
+    common::drain_tasks(&state).await;
+    assert!(
+        aster_drive::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            admin2_id
+        )
+        .await
+        .is_err()
     );
 }
 
@@ -638,12 +637,14 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
     let blob_id = file_repo::find_by_id(&db, file_id).await.unwrap().blob_id;
     let blob = file_repo::find_blob_by_id(&db, blob_id).await.unwrap();
 
-    // The user row is the force-delete transaction's last statement.
+    // The Forge account row's mark-deleted update is the deletion
+    // transaction's last write; its failure must roll back the shares, the
+    // credentials and the queued purge together.
     common::install_failing_trigger(
         &db,
-        "reject_force_delete",
-        "DELETE",
-        "users",
+        "reject_account_delete",
+        "UPDATE",
+        "aster_forge_auth_accounts",
         &format!("OLD.id = {victim_id}"),
     )
     .await;
@@ -673,6 +674,12 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
             .len(),
         1
     );
+    assert!(
+        common::task_support::list_kind_name(&state, "com.astercosm.forge.auth.account_purge", 50,)
+            .await
+            .is_empty(),
+        "a rolled-back deletion must queue no purge task"
+    );
     let kept_blob = file_repo::find_blob_by_id(&db, blob_id).await.unwrap();
     assert_eq!(kept_blob.ref_count, blob.ref_count);
     let policy = state
@@ -688,7 +695,7 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
         "the blob object must survive the failed deletion"
     );
 
-    common::drop_failing_trigger(&db, "reject_force_delete", "users").await;
+    common::drop_failing_trigger(&db, "reject_account_delete", "aster_forge_auth_accounts").await;
     let req = test::TestRequest::delete()
         .uri(&format!("/api/v1/admin/users/{victim_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
@@ -696,8 +703,15 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    assert!(user_repo::find_by_id(&db, state.account_store(), victim_id).await.is_err());
+    common::drain_tasks(&state).await;
+    assert!(
+        user_repo::find_by_id(&db, state.account_store(), victim_id)
+            .await
+            .is_err()
+    );
     assert!(file_repo::find_by_id(&db, file_id).await.is_err());
+    assert!(folder_repo::find_by_id(&db, folder_id).await.is_err());
+    assert!(share_repo::find_by_id(&db, share_id).await.is_err());
     assert!(file_repo::find_blob_by_id(&db, blob_id).await.is_err());
     assert!(
         !driver

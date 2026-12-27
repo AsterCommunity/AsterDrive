@@ -29,6 +29,7 @@ pub(crate) use policy::{
     resolve_verified_folder_policy_hint, resolve_verified_folder_policy_hint_on,
 };
 pub(crate) use quota::{
-    check_quota, lock_storage_usage, lock_storage_usage_for_resource_scope, update_storage_used,
-    update_storage_used_for_resource_scope,
+    check_quota, lock_deleted_account_storage_usage, lock_storage_usage,
+    lock_storage_usage_for_resource_scope, update_deleted_account_storage_used,
+    update_storage_used, update_storage_used_for_resource_scope,
 };

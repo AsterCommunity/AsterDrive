@@ -43,7 +43,7 @@ pub use session::{
     authenticate_access_token, authenticate_live, current_live, finish_access_review_for_request,
     get_current_auth_snapshot, list_auth_sessions, refresh_browser, revoke_auth_session,
     revoke_other_auth_sessions, revoke_other_sessions_for_request, revoke_session_for_request,
-    revoke_user_sessions, sign_out_browser,
+    revoke_user_sessions, revoke_user_sessions_with_context, sign_out_browser,
 };
 pub use sign_in::{
     EmailCodeOutcome, FactorCompletion, MfaVerifyOutcome, PasswordLoginOutcome, PendingMfa,
@@ -372,27 +372,19 @@ pub async fn register(
     register_with_origin(state, username, email, password, &origin, &info).await
 }
 
-/// Administrator revoke-all-sessions plus audit.
+/// Administrator revoke-all-sessions; the Forge administration flow writes
+/// its `AdminRevokeUserSessions` audit entry in the same transaction.
 pub async fn revoke_user_sessions_with_audit(
     state: &impl SharedRuntimeState,
     user_id: i64,
     audit_ctx: &AuditContext,
 ) -> Result<UserAuditInfo> {
-    let user = revoke_user_sessions(state, user_id).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::AdminRevokeUserSessions,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
+    let info = audit_info_from_context(audit_ctx);
+    revoke_user_sessions_with_context(state, user_id, &info).await
 }
 
-/// Administrator password reset plus audit.
+/// Administrator password reset; the Forge administration flow writes its
+/// `AdminResetUserPassword` audit entry in the same transaction.
 pub async fn set_password_with_audit(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -400,18 +392,7 @@ pub async fn set_password_with_audit(
     audit_ctx: &AuditContext,
 ) -> Result<AuthUserInfo> {
     let info = audit_info_from_context(audit_ctx);
-    let user = set_password_with_context(state, user_id, new_password, &info).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::AdminResetUserPassword,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
+    set_password_with_context(state, user_id, new_password, &info).await
 }
 
 #[cfg(test)]

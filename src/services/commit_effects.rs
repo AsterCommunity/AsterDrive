@@ -620,7 +620,7 @@ where
 /// Cloning an empty collector is how retried transactions get a fresh one per
 /// attempt without borrowing the caller's state.
 #[derive(Clone)]
-pub(crate) struct StorageCommitEffects {
+pub struct StorageCommitEffects {
     shared: CommitEffects,
     storage_change_bus: StorageChangeBus,
     storage_changes: Vec<StorageChangeEvent>,
