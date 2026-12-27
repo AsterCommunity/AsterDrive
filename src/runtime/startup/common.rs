@@ -252,7 +252,7 @@ fn migration_context(
     let master_key = cfg
         .auth
         .envelope_master_key(crate::config::MasterKeySetting::Master)
-        .map_err(|error| AsterError::config_error(format!("auth.mfa_secret_key: {error}")))?;
+        .clone();
     Ok(aster_drive_migration::MigrationContext::new(
         master_key,
         cfg.auth.legacy_mfa_secret_key.clone(),
