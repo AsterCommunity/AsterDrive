@@ -6,7 +6,7 @@ use sea_orm::DatabaseConnection;
 use tokio::sync::{Mutex, Notify};
 
 use crate::config::RuntimeConfig;
-use crate::services::ops::audit::{self, AuditContext, AuditLogInput};
+use crate::services::ops::audit::{self, AuditContext};
 use aster_drive_model::entities::managed_follower;
 use aster_drive_model::types::{AuditAction, AuditEntityType};
 use aster_drive_storage::StorageErrorKind;
@@ -119,12 +119,19 @@ pub struct RemoteTunnelRegistry {
     persistence_locks: DashMap<i64, Arc<Mutex<()>>>,
     lifecycle: DashMap<i64, ConnectionLifecycleState>,
     persistence_db: parking_lot::RwLock<Option<DatabaseConnection>>,
-    audit_runtime_config: parking_lot::RwLock<Option<Arc<RuntimeConfig>>>,
+    audit: parking_lot::RwLock<Option<TunnelAuditRuntime>>,
     connection_notify: Notify,
 }
 
+/// The audit writer and action filter a tunnel lifecycle entry is recorded through.
+#[derive(Clone)]
+struct TunnelAuditRuntime {
+    runtime_config: Arc<RuntimeConfig>,
+    writer: Arc<aster_forge_audit::AuditWriter>,
+}
+
 impl RemoteTunnelRegistry {
-    /// Creates an empty registry; wire metrics, persistence, and audit config
+    /// Creates an empty registry; wire metrics, persistence, and audit runtime
     /// through the setters before serving traffic.
     pub fn new() -> Self {
         Self::default()
@@ -140,10 +147,17 @@ impl RemoteTunnelRegistry {
         *self.persistence_db.write() = Some(db);
     }
 
-    /// Installs the runtime config consulted before writing connection
-    /// lifecycle audit entries.
-    pub fn set_audit_runtime_config(&self, runtime_config: Arc<RuntimeConfig>) {
-        *self.audit_runtime_config.write() = Some(runtime_config);
+    /// Installs the audit writer and runtime config the registry records connection
+    /// lifecycle audit entries through.
+    pub fn set_audit_runtime(
+        &self,
+        runtime_config: Arc<RuntimeConfig>,
+        writer: Arc<aster_forge_audit::AuditWriter>,
+    ) {
+        *self.audit.write() = Some(TunnelAuditRuntime {
+            runtime_config,
+            writer,
+        });
     }
 
     /// Reports liveness from the newer of the in-memory handshake timestamp
@@ -302,10 +316,11 @@ impl RemoteTunnelRegistry {
         first_lane_id: Option<&str>,
         observed_at: chrono::DateTime<chrono::Utc>,
     ) {
-        let Some(db) = self.persistence_db.read().clone() else {
-            return;
-        };
-        let Some(runtime_config) = self.audit_runtime_config.read().clone() else {
+        let Some(TunnelAuditRuntime {
+            runtime_config,
+            writer,
+        }) = self.audit.read().clone()
+        else {
             return;
         };
         let details = audit::details(audit::RemoteNodeConnectionAuditDetails {
@@ -327,16 +342,14 @@ impl RemoteTunnelRegistry {
         let entity_name = remote_node.name.clone();
         tokio::spawn(async move {
             let ctx = AuditContext::system();
-            audit::log_with_db_and_config(
-                &db,
+            audit::log_with_writer(
+                &writer,
                 &runtime_config,
-                AuditLogInput {
-                    ctx: &ctx,
-                    action,
-                    entity_type: AuditEntityType::RemoteNode,
-                    entity_id: Some(entity_id),
-                    entity_name: Some(&entity_name),
-                },
+                &ctx,
+                action,
+                AuditEntityType::RemoteNode,
+                Some(entity_id),
+                Some(&entity_name),
                 || details,
             )
             .await;

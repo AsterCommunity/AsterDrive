@@ -1,6 +1,7 @@
 //! 存储策略删除后的临时对象兜底清理任务。
 
-use aster_forge_tasks::TaskExecutionContext;
+use std::num::NonZeroU32;
+
 use chrono::{Duration, Utc};
 
 use crate::constants::HOUR_SECS;
@@ -10,20 +11,23 @@ use crate::storage::connectors::{
     StoragePolicyCleanupSnapshots, build_cleanup_driver, can_create_cleanup_task_with_snapshot,
     cleanup_snapshot_for_policy,
 };
-use aster_drive_model::entities::{background_task, storage_policy};
+use aster_drive_model::entities::storage_policy;
 use aster_drive_model::types::{StoredStoragePolicyAllowedTypes, StoredStoragePolicyConfig};
 use aster_drive_storage::StorageDriver;
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
+use aster_forge_tasks::{
+    TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
+    TaskRun, TaskStepSpec, TaskView, set_task_step_active, set_task_step_succeeded,
+};
 use aster_forge_utils::numbers::u64_to_i64;
 
-use super::spec::{self, StoragePolicyTempCleanupTask, decode_payload_as};
-use super::steps::{TASK_STEP_CLEANUP_OBJECTS, TASK_STEP_PREPARE_SOURCES, parse_task_steps_json};
+use super::enqueue::create_drive_task_with_owner;
+use super::owner::TaskOwner;
+use super::steps::{TASK_STEP_CLEANUP_OBJECTS, TASK_STEP_PREPARE_SOURCES, TASK_STEP_WAITING};
 use super::types::{
     StoragePolicyCleanupPolicySnapshot, StoragePolicyTempCleanupTarget,
     StoragePolicyTempCleanupTaskPayload, StoragePolicyTempCleanupTaskResult,
 };
-use super::{TypedTaskCreate, insert_typed_task_record, mark_task_progress, mark_task_succeeded};
 
 const TEMP_CLEANUP_GRACE_SECS: u64 = HOUR_SECS + 60;
 
@@ -35,12 +39,233 @@ struct CleanupRunStats {
     errors: Vec<String>,
 }
 
+pub(super) const STORAGE_POLICY_TEMP_CLEANUP_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PREPARE_SOURCES,
+        title: "Prepare storage driver",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_CLEANUP_OBJECTS,
+        title: "Clean temporary objects",
+    },
+];
+
+pub(crate) struct StoragePolicyTempCleanupHandler {
+    state: PrimaryAppState,
+}
+
+impl StoragePolicyTempCleanupHandler {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for StoragePolicyTempCleanupHandler {
+    const KIND: TaskKindName = TaskKindName::new("storage_policy_temp_cleanup");
+    const STEPS: &'static [TaskStepSpec] = STORAGE_POLICY_TEMP_CLEANUP_STEPS;
+    type Payload = StoragePolicyTempCleanupTaskPayload;
+    type Output = StoragePolicyTempCleanupTaskResult;
+}
+
+impl TaskHandler for StoragePolicyTempCleanupHandler {
+    const LANE: TaskLaneName = super::LANE_FALLBACK;
+    const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        context: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let payload = task.payload();
+        let view = task.task();
+        let mut steps = view.steps()?;
+        let total_targets = cleanup_target_count(payload)?;
+        // The legacy queue let this task wait in `pending` until the presigned
+        // URLs expired; Forge's queue has no delayed enqueue yet, so the worker
+        // waits for the remaining grace while holding the lease.
+        let not_before = view.created_at()
+            + Duration::seconds(u64_to_i64(
+                TEMP_CLEANUP_GRACE_SECS,
+                "storage policy temp cleanup grace",
+            )?);
+        let now = Utc::now();
+        if not_before > now {
+            let wait = (not_before - now).to_std().map_err(|error| {
+                AsterError::internal_error(format!("storage policy temp cleanup wait: {error}"))
+            })?;
+            context.sleep_or_stop(wait).await?;
+        }
+
+        let at = Utc::now();
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Preparing deleted policy driver snapshot"),
+            None,
+            at,
+        )?;
+        context
+            .progress(TaskProgress {
+                current: 0,
+                total: total_targets,
+                text: Some("Preparing cleanup"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+
+        let policy = policy_model_from_snapshot(&payload.policy);
+        let driver = build_cleanup_driver(
+            state.driver_registry().connectors(),
+            state,
+            &policy,
+            StoragePolicyCleanupSnapshots {
+                driver_snapshot: payload.driver_snapshot.as_ref(),
+            },
+        )
+        .await?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Policy driver snapshot is ready"),
+            None,
+            at,
+        )?;
+        context.ensure_active()?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_CLEANUP_OBJECTS,
+            Some("Deleting temporary upload objects"),
+            Some((0, total_targets)),
+            at,
+        )?;
+        context
+            .progress(TaskProgress {
+                current: 0,
+                total: total_targets,
+                text: Some("Deleting temporary upload objects"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+
+        let mut stats = CleanupRunStats::default();
+        let mut current = 0_i64;
+
+        for temp_key in &payload.temp_keys {
+            context.ensure_active()?;
+            delete_object_if_present(driver.as_ref(), temp_key, &mut stats).await;
+            current += 1;
+            context
+                .progress(TaskProgress {
+                    current,
+                    total: total_targets,
+                    text: Some("Deleting temporary upload objects"),
+                    steps: Some(&steps[..]),
+                })
+                .await?;
+        }
+
+        if let Some(multipart) = driver.extensions().multipart {
+            for target in &payload.multipart_uploads {
+                context.ensure_active()?;
+                match multipart
+                    .abort_multipart_upload(&target.temp_key, &target.multipart_id)
+                    .await
+                {
+                    Ok(()) => stats.deleted_objects += 1,
+                    Err(error) if error.kind() == StorageErrorKind::NotFound => {
+                        stats.missing_objects += 1;
+                    }
+                    Err(error) => {
+                        stats.failed_objects += 1;
+                        stats.errors.push(format!(
+                            "abort multipart {} for {}: {error}",
+                            target.multipart_id, target.temp_key
+                        ));
+                    }
+                }
+                current += 1;
+                context
+                    .progress(TaskProgress {
+                        current,
+                        total: total_targets,
+                        text: Some("Deleting temporary upload objects"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
+            }
+        } else {
+            for target in &payload.multipart_uploads {
+                context.ensure_active()?;
+                stats.failed_objects += 1;
+                stats.errors.push(format!(
+                    "driver does not support multipart cleanup for {} ({})",
+                    target.temp_key, target.multipart_id
+                ));
+                current += 1;
+                context
+                    .progress(TaskProgress {
+                        current,
+                        total: total_targets,
+                        text: Some("Deleting temporary upload objects"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
+            }
+        }
+
+        context.ensure_active()?;
+        if !stats.errors.is_empty() {
+            return Err(AsterError::storage_driver_error(format!(
+                "storage policy temp cleanup failed for {} object(s): {}",
+                stats.failed_objects,
+                stats.errors.join("; ")
+            )));
+        }
+
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_CLEANUP_OBJECTS,
+            Some("Temporary upload cleanup finished"),
+            Some((total_targets, total_targets)),
+            Utc::now(),
+        )?;
+        context
+            .progress(TaskProgress {
+                current: total_targets,
+                total: total_targets,
+                text: Some("Temporary upload cleanup finished"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+        Ok(StoragePolicyTempCleanupTaskResult {
+            deleted_objects: stats.deleted_objects,
+            missing_objects: stats.missing_objects,
+            failed_objects: stats.failed_objects,
+        })
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            super::retry::default_retry_class(error),
+            error.code(),
+            error,
+        )
+    }
+}
+
 pub(crate) async fn create_storage_policy_temp_cleanup_task(
     state: &(impl TaskRuntimeState + Sync),
     policy: &storage_policy::Model,
     temp_keys: &[String],
     multipart_uploads: &[(String, String)],
-) -> Result<Option<background_task::Model>> {
+) -> Result<Option<TaskView>> {
     if temp_keys.is_empty() && multipart_uploads.is_empty() {
         return Ok(None);
     }
@@ -61,196 +286,17 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
         multipart_uploads: dedup_multipart_targets(multipart_uploads.iter().cloned()),
     };
 
-    let cleanup_after = chrono::Utc::now()
-        + Duration::seconds(u64_to_i64(
-            TEMP_CLEANUP_GRACE_SECS,
-            "storage policy temp cleanup grace",
-        )?);
-    let task = insert_typed_task_record(
+    let task = create_drive_task_with_owner::<StoragePolicyTempCleanupHandler>(
         state,
-        state.writer_db(),
-        TypedTaskCreate::<StoragePolicyTempCleanupTask>::new(
-            format!(
-                "Clean deleted storage policy #{} temporary uploads",
-                policy.id
-            ),
-            payload,
-        )
-        .next_run_at(cleanup_after)
-        .status_text("Waiting for presigned URLs to expire".to_string()),
+        TaskOwner::default(),
+        &format!(
+            "Clean deleted storage policy #{} temporary uploads",
+            policy.id
+        ),
+        payload,
     )
     .await?;
-
-    tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
-        event = "enqueue_committed",
-        "background task enqueue committed"
-    );
-    state.task_wakeup().notify();
     Ok(Some(task))
-}
-
-pub(super) async fn process_storage_policy_temp_cleanup_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let payload = decode_payload_as::<StoragePolicyTempCleanupTask>(task)?;
-    let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
-    let total_targets = cleanup_target_count(&payload)?;
-
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Preparing deleted policy driver snapshot"),
-        None,
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        0,
-        total_targets,
-        Some("Preparing cleanup"),
-        &steps,
-    )
-    .await?;
-
-    let policy = policy_model_from_snapshot(&payload.policy);
-    let driver = build_cleanup_driver(
-        state.driver_registry().connectors(),
-        state,
-        &policy,
-        StoragePolicyCleanupSnapshots {
-            driver_snapshot: payload.driver_snapshot.as_ref(),
-        },
-    )
-    .await?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Policy driver snapshot is ready"),
-        None,
-    )?;
-    context.ensure_active()?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_CLEANUP_OBJECTS,
-        Some("Deleting temporary upload objects"),
-        Some((0, total_targets)),
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        0,
-        total_targets,
-        Some("Deleting temporary upload objects"),
-        &steps,
-    )
-    .await?;
-
-    let mut stats = CleanupRunStats::default();
-    let mut current = 0_i64;
-
-    for temp_key in &payload.temp_keys {
-        context.ensure_active()?;
-        delete_object_if_present(driver.as_ref(), temp_key, &mut stats).await;
-        current += 1;
-        mark_task_progress(
-            state,
-            &lease_guard,
-            current,
-            total_targets,
-            Some("Deleting temporary upload objects"),
-            &steps,
-        )
-        .await?;
-    }
-
-    if let Some(multipart) = driver.extensions().multipart {
-        for target in &payload.multipart_uploads {
-            context.ensure_active()?;
-            match multipart
-                .abort_multipart_upload(&target.temp_key, &target.multipart_id)
-                .await
-            {
-                Ok(()) => stats.deleted_objects += 1,
-                Err(error) if error.kind() == StorageErrorKind::NotFound => {
-                    stats.missing_objects += 1;
-                }
-                Err(error) => {
-                    stats.failed_objects += 1;
-                    stats.errors.push(format!(
-                        "abort multipart {} for {}: {error}",
-                        target.multipart_id, target.temp_key
-                    ));
-                }
-            }
-            current += 1;
-            mark_task_progress(
-                state,
-                &lease_guard,
-                current,
-                total_targets,
-                Some("Deleting temporary upload objects"),
-                &steps,
-            )
-            .await?;
-        }
-    } else {
-        for target in &payload.multipart_uploads {
-            context.ensure_active()?;
-            stats.failed_objects += 1;
-            stats.errors.push(format!(
-                "driver does not support multipart cleanup for {} ({})",
-                target.temp_key, target.multipart_id
-            ));
-            current += 1;
-            mark_task_progress(
-                state,
-                &lease_guard,
-                current,
-                total_targets,
-                Some("Deleting temporary upload objects"),
-                &steps,
-            )
-            .await?;
-        }
-    }
-
-    context.ensure_active()?;
-    if !stats.errors.is_empty() {
-        return Err(AsterError::storage_driver_error(format!(
-            "storage policy temp cleanup failed for {} object(s): {}",
-            stats.failed_objects,
-            stats.errors.join("; ")
-        )));
-    }
-
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_CLEANUP_OBJECTS,
-        Some("Temporary upload cleanup finished"),
-        Some((total_targets, total_targets)),
-    )?;
-    let result = spec::serialize_result::<StoragePolicyTempCleanupTask>(
-        &StoragePolicyTempCleanupTaskResult {
-            deleted_objects: stats.deleted_objects,
-            missing_objects: stats.missing_objects,
-            failed_objects: stats.failed_objects,
-        },
-    )?;
-    mark_task_succeeded(
-        state,
-        &lease_guard,
-        Some(&result),
-        total_targets,
-        total_targets,
-        Some("Temporary upload cleanup finished"),
-        &steps,
-    )
-    .await
 }
 
 fn policy_snapshot(policy: &storage_policy::Model) -> StoragePolicyCleanupPolicySnapshot {

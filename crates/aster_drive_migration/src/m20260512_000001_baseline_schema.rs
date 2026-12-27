@@ -1,7 +1,13 @@
 //! 数据库迁移：合并后的当前基线 schema。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend};
+use sea_orm_migration::sea_orm::DbBackend;
 
 use aster_forge_db_migration::{
     SqliteFtsConfig, create_sqlite_fts, drop_sqlite_fts, ensure_postgres_extension,
@@ -2539,7 +2545,7 @@ async fn create_live_name_unique_indexes(manager: &SchemaManager<'_>) -> Result<
     };
 
     for statement in statements {
-        db.execute_unprepared(statement).await?;
+        db.execute_sql(statement).await?;
     }
 
     Ok(())
@@ -2574,10 +2580,7 @@ async fn create_contact_verification_single_active_index(
         }
     };
 
-    manager
-        .get_connection()
-        .execute_unprepared(statement)
-        .await?;
+    manager.get_connection().execute_sql(statement).await?;
     Ok(())
 }
 
@@ -2599,7 +2602,7 @@ async fn create_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), D
             ensure_postgres_extension(manager, "pg_trgm").await?;
             manager
                 .get_connection()
-                .execute_unprepared(
+                .execute_sql(
                     "CREATE INDEX IF NOT EXISTS idx_files_live_name_trgm \
                      ON files USING gin (name gin_trgm_ops) \
                      WHERE deleted_at IS NULL",
@@ -2607,7 +2610,7 @@ async fn create_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), D
                 .await?;
             manager
                 .get_connection()
-                .execute_unprepared(
+                .execute_sql(
                     "CREATE INDEX IF NOT EXISTS idx_folders_live_name_trgm \
                      ON folders USING gin (name gin_trgm_ops) \
                      WHERE deleted_at IS NULL",
@@ -2657,10 +2660,7 @@ async fn create_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), D
                     &["name", "description"],
                 )?,
             ] {
-                manager
-                    .get_connection()
-                    .execute_unprepared(&statement)
-                    .await?;
+                manager.get_connection().execute_sql(&statement).await?;
             }
             Ok(())
         }
@@ -2695,11 +2695,11 @@ async fn drop_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), DbE
             }
             manager
                 .get_connection()
-                .execute_unprepared("DROP INDEX IF EXISTS idx_folders_live_name_trgm")
+                .execute_sql("DROP INDEX IF EXISTS idx_folders_live_name_trgm")
                 .await?;
             manager
                 .get_connection()
-                .execute_unprepared("DROP INDEX IF EXISTS idx_files_live_name_trgm")
+                .execute_sql("DROP INDEX IF EXISTS idx_files_live_name_trgm")
                 .await?;
             Ok(())
         }

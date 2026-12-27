@@ -9,6 +9,7 @@ use crate::services::content::tag::TagSummary;
 use crate::services::files::lock::LockStateMap;
 use crate::services::files::lock::ResourceLockState;
 use aster_drive_model::entities::{file, folder};
+use aster_forge_api::StringIdCursor;
 use aster_drive_model::types::EntityType;
 
 use super::FolderIcon;
@@ -90,16 +91,6 @@ pub struct FolderListItem {
     pub tags: Vec<TagSummary>,
 }
 
-/// Opaque cursor for file pagination: sort key plus tie-breaking id.
-#[derive(Serialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct FileCursor {
-    /// 排序字段值（序列化为字符串）
-    pub value: String,
-    /// File id used to break ties between entries with equal sort keys.
-    pub id: i64,
-}
-
 /// Page of a folder listing, with separate folder and file sections.
 #[derive(Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
@@ -112,8 +103,10 @@ pub struct FolderContents {
     pub folders_total: u64,
     /// Total number of files under the parent.
     pub files_total: u64,
-    /// 下一页 cursor，None 表示已到最后一页
-    pub next_file_cursor: Option<FileCursor>,
+    /// 下一页文件夹 cursor，None 表示已到最后一页
+    pub next_folder_cursor: Option<StringIdCursor>,
+    /// 下一页文件 cursor，None 表示已到最后一页
+    pub next_file_cursor: Option<StringIdCursor>,
 }
 
 /// Maps file entities to listing items without tags or lock states.

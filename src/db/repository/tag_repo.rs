@@ -6,10 +6,12 @@ use sea_orm::{
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
 };
 
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::tag::{self, Entity as Tag};
 use aster_drive_model::types::TagScopeType;
-use aster_forge_db::{pagination::fetch_offset_page, search_query::lower_like_condition};
+use aster_forge_api::{SortOrder, SortOrderNameIdCursor};
+use aster_forge_db::search_query::lower_like_condition;
 
 /// Inserts a new tag with `sort_order` 0; duplicate display names within the
 /// same scope are the caller's concern, not enforced here.
@@ -77,27 +79,20 @@ pub async fn list_personal(db: &DatabaseConnection, owner_user_id: i64) -> Resul
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of a user's personal tags, optionally filtered by a
-/// case-insensitive normalized-name substring, ordered by `sort_order` then
-/// name, together with the total matching count.
+/// Returns one keyset page of a user's personal tags, optionally filtered by a
+/// case-insensitive normalized-name substring, ordered by `(sort_order, name, id)`,
+/// together with the total matching count.
 pub async fn list_personal_page(
     db: &DatabaseConnection,
     owner_user_id: i64,
     limit: u64,
-    offset: u64,
+    cursor: Option<&SortOrderNameIdCursor>,
     search: Option<&str>,
 ) -> Result<(Vec<tag::Model>, u64)> {
-    let mut query = Tag::find()
+    let base = Tag::find()
         .filter(tag::Column::ScopeType.eq(TagScopeType::Personal))
-        .filter(tag::Column::OwnerUserId.eq(owner_user_id))
-        .order_by_asc(tag::Column::SortOrder)
-        .order_by_asc(tag::Column::Name);
-
-    if let Some(search) = search.map(str::trim).filter(|search| !search.is_empty()) {
-        query = query.filter(lower_like_condition(tag::Column::NormalizedName, search));
-    }
-
-    fetch_offset_page(db, query, limit, offset).await
+        .filter(tag::Column::OwnerUserId.eq(owner_user_id));
+    list_page(db, base, limit, cursor, search).await
 }
 
 /// Lists all team-scope tags of a team, ordered by `sort_order` then name.
@@ -112,27 +107,59 @@ pub async fn list_team(db: &DatabaseConnection, team_id: i64) -> Result<Vec<tag:
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of a team's tags, optionally filtered by a
-/// case-insensitive normalized-name substring, ordered by `sort_order` then
-/// name, together with the total matching count.
+/// Returns one keyset page of a team's tags, optionally filtered by a
+/// case-insensitive normalized-name substring, ordered by `(sort_order, name, id)`,
+/// together with the total matching count.
 pub async fn list_team_page(
     db: &DatabaseConnection,
     team_id: i64,
     limit: u64,
-    offset: u64,
+    cursor: Option<&SortOrderNameIdCursor>,
     search: Option<&str>,
 ) -> Result<(Vec<tag::Model>, u64)> {
-    let mut query = Tag::find()
+    let base = Tag::find()
         .filter(tag::Column::ScopeType.eq(TagScopeType::Team))
-        .filter(tag::Column::TeamId.eq(team_id))
-        .order_by_asc(tag::Column::SortOrder)
-        .order_by_asc(tag::Column::Name);
+        .filter(tag::Column::TeamId.eq(team_id));
+    list_page(db, base, limit, cursor, search).await
+}
 
+async fn list_page(
+    db: &DatabaseConnection,
+    mut query: sea_orm::Select<Tag>,
+    limit: u64,
+    after: Option<&SortOrderNameIdCursor>,
+    search: Option<&str>,
+) -> Result<(Vec<tag::Model>, u64)> {
     if let Some(search) = search.map(str::trim).filter(|search| !search.is_empty()) {
         query = query.filter(lower_like_condition(tag::Column::NormalizedName, search));
     }
-
-    fetch_offset_page(db, query, limit, offset).await
+    let total = query.clone().count(db).await.map_err(AsterError::from)?;
+    if let Some(cursor) = after {
+        query = query.filter(
+            sea_orm::Condition::any()
+                .add(tag::Column::SortOrder.gt(cursor.sort_order))
+                .add(
+                    sea_orm::Condition::all()
+                        .add(tag::Column::SortOrder.eq(cursor.sort_order))
+                        .add(cursor::after_value(
+                            tag::Column::Name,
+                            tag::Column::Id,
+                            cursor.name.clone(),
+                            cursor.id,
+                            SortOrder::Asc,
+                        )),
+                ),
+        );
+    }
+    let items = query
+        .order_by_asc(tag::Column::SortOrder)
+        .order_by_asc(tag::Column::Name)
+        .order_by_asc(tag::Column::Id)
+        .limit(limit)
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok((items, total))
 }
 
 /// Finds a user's personal tag by exact normalized name. Returns `None` when

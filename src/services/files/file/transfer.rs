@@ -175,7 +175,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
     })?;
     let now = chrono::Utc::now();
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
         &txn,
         scope,
@@ -290,7 +290,7 @@ pub(crate) async fn duplicate_file_record_in_scope(
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<file::Model> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let new_file =
         duplicate_file_record_in_scope_on(&txn, scope, src, dest_folder_id, dest_name, source)
             .await?;
@@ -478,7 +478,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
 
     storage::check_quota(state.writer_db(), scope, total_size).await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
         &txn,
         scope,

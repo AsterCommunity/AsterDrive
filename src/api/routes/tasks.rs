@@ -1,11 +1,11 @@
 //! API 路由：`tasks`。
 
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
+use crate::api::middleware::rate_limit::RateLimits;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
+use crate::api::pagination::IdCursorQuery;
 use crate::api::routes::team_scope;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{
@@ -14,24 +14,17 @@ use crate::services::{
     task,
     workspace::storage::WorkspaceStorageScope,
 };
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::{IdCursor, LimitQuery};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_api::CursorPage;
 
 /// Builds the personal `/api/v1/tasks` route scope behind JWT auth and the API rate
 /// limiter (background task list, retry, cancel, offline download).
-pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
-
+pub fn routes(limits: &RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/tasks")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limits.api())
         .route("", web::get().to(list_tasks))
         .route("/offline-download", web::post().to(create_offline_download))
         .route("/{id}", web::get().to(get_task))
@@ -59,9 +52,9 @@ pub fn team_routes() -> actix_web::Scope {
     path = "/api/v1/tasks",
     tag = "tasks",
     operation_id = "list_tasks",
-    params(LimitOffsetQuery),
+    params(LimitQuery, IdCursorQuery),
     responses(
-        (status = 200, description = "Background tasks", body = inline(ApiResponse<OffsetPage<task::types::TaskInfo>>)),
+        (status = 200, description = "Background tasks", body = inline(ApiResponse<CursorPage<task::types::TaskEntry, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
     ),
     security(("bearer" = [])),
@@ -69,7 +62,8 @@ pub fn team_routes() -> actix_web::Scope {
 pub async fn list_tasks(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
-    query: web::Query<LimitOffsetQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<IdCursorQuery>,
 ) -> Result<HttpResponse> {
     list_tasks_response(
         state.get_ref(),
@@ -77,6 +71,7 @@ pub async fn list_tasks(
             user_id: claims.user_id,
         },
         &query,
+        &cursor,
     )
     .await
 }
@@ -185,10 +180,11 @@ pub async fn create_offline_download(
     operation_id = "list_team_tasks",
     params(
         ("team_id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery
+        LimitQuery,
+        IdCursorQuery
     ),
     responses(
-        (status = 200, description = "Team tasks", body = inline(ApiResponse<OffsetPage<task::types::TaskInfo>>)),
+        (status = 200, description = "Team tasks", body = inline(ApiResponse<CursorPage<task::types::TaskEntry, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -198,9 +194,16 @@ pub(crate) async fn team_list_tasks(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<i64>,
-    query: web::Query<LimitOffsetQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<IdCursorQuery>,
 ) -> Result<HttpResponse> {
-    list_tasks_response(state.get_ref(), team_scope(*path, claims.user_id), &query).await
+    list_tasks_response(
+        state.get_ref(),
+        team_scope(*path, claims.user_id),
+        &query,
+        &cursor,
+    )
+    .await
 }
 
 /// Returns one background task in a team workspace by ID.
@@ -309,11 +312,12 @@ pub(crate) async fn team_create_offline_download(
 pub(crate) async fn list_tasks_response(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
-    query: &LimitOffsetQuery,
+    query: &LimitQuery,
+    cursor: &IdCursorQuery,
 ) -> Result<HttpResponse> {
+    let after = cursor.cursor("task")?.map(|id| IdCursor { id });
     let page =
-        task::list_tasks_paginated_in_scope(state, scope, query.limit_or(20, 100), query.offset())
-            .await?;
+        task::list_tasks_paginated_in_scope(state, scope, query.limit_or(20, 100), after).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(page)))
 }
 

@@ -184,6 +184,32 @@ pub(crate) fn snapshot_dir_tree(path: &Path) -> std::io::Result<BTreeSet<String>
     Ok(entries)
 }
 
+/// The product reverse-DNS namespace a test runtime id and config sync use.
+pub(crate) fn config_sync_namespace() -> aster_forge_utils::reverse_dns::ReverseDns {
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive")
+}
+
+/// A disabled config-sync runtime for tests: publishing does nothing and the subscription
+/// waits for shutdown. Forge's `ConfigSyncRuntime::disabled` takes the product namespace and a
+/// runtime id instead of a namespace string.
+pub(crate) fn disabled_config_sync() -> aster_forge_config::system::ConfigSyncRuntime {
+    aster_forge_config::system::ConfigSyncRuntime::disabled(
+        config_sync_namespace(),
+        aster_forge_utils::id::RuntimeId::generate(),
+    )
+}
+
+/// An enabled config-sync runtime over `notifier` for tests.
+pub(crate) fn config_sync_with_notifier(
+    notifier: aster_forge_config::system::SharedConfigChangeNotifier,
+) -> aster_forge_config::system::ConfigSyncRuntime {
+    aster_forge_config::system::ConfigSyncRuntime::new(
+        config_sync_namespace(),
+        aster_forge_utils::id::RuntimeId::generate(),
+        notifier,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

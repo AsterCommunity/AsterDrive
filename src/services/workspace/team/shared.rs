@@ -22,7 +22,6 @@ use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::{team, team_member, user};
 use aster_drive_model::types::TeamMemberRole;
-use aster_forge_validation::filename::char_count;
 
 use super::{
     AdminTeamInfo, CreateTeamInput, TeamInfo, TeamMemberInfo, TeamMemberListFilters,
@@ -51,7 +50,7 @@ pub(crate) fn validate_team_name(name: &str) -> Result<String> {
     if normalized.is_empty() {
         return Err(AsterError::validation_error("team name cannot be empty"));
     }
-    if char_count(normalized) > 128 {
+    if normalized.chars().count() > 128 {
         return Err(AsterError::validation_error(
             "team name must be at most 128 characters",
         ));
@@ -241,7 +240,7 @@ fn build_team_member_page(
     items: Vec<TeamMemberInfo>,
     total: u64,
     limit: u64,
-    offset: u64,
+    next_cursor: Option<aster_forge_api::StringIdCursor>,
     owner_count: u64,
     manager_count: u64,
 ) -> TeamMemberPage {
@@ -249,7 +248,7 @@ fn build_team_member_page(
         items,
         total,
         limit,
-        offset,
+        next_cursor,
         owner_count,
         manager_count,
     }
@@ -259,15 +258,14 @@ pub(super) async fn load_team_member_page(
     state: &impl SharedRuntimeState,
     team_id: i64,
     filters: &TeamMemberListFilters,
-    limit: u64,
-    offset: u64,
+    limit: aster_forge_api::PageLimit,
+    after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     // 成员列表页除了 items 之外，还顺手带回 owner/admin 计数，
     // 这样前端改角色时可以直接展示“至少保留一个管理员”的上下文信息。
-    let effective_limit = limit.clamp(
-        1,
-        operations::team_member_list_max_limit(state.runtime_config()),
-    );
+    let effective_limit = limit.at_most(operations::team_member_list_max_limit(
+        state.runtime_config(),
+    ));
     let repo_filters = team_member_repo::TeamMemberPageFilters {
         role: filters.role,
         status: filters.status,
@@ -275,12 +273,12 @@ pub(super) async fn load_team_member_page(
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
     };
-    let ((rows, total), role_counts) = tokio::try_join!(
+    let (page, role_counts) = tokio::try_join!(
         team_member_repo::list_page_by_team_with_user(
             state.reader_db(),
             team_id,
             effective_limit,
-            offset,
+            after,
             &repo_filters,
         ),
         team_member_repo::count_by_team_grouped_by_role(state.reader_db(), team_id),
@@ -295,13 +293,13 @@ pub(super) async fn load_team_member_page(
         }
     }
 
-    let items = build_team_member_infos(state, rows).await?;
+    let items = build_team_member_infos(state, page.items).await?;
 
     Ok(build_team_member_page(
         items,
-        total,
-        effective_limit,
-        offset,
+        page.total,
+        page.limit,
+        page.next_cursor,
         owner_count,
         owner_count + admin_count,
     ))
@@ -488,7 +486,7 @@ pub(super) async fn create_team_record(
     };
     let now = Utc::now();
 
-    let created_team = transaction::with_effects(
+    let created_team = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

@@ -209,7 +209,7 @@ async fn commit_connector_promotion(
     policy_id: i64,
     commit: PromotionCommit<'_>,
 ) -> Result<storage_policy::Model> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let locked = policy_repo::lock_by_id(&txn, policy_id).await?;
     ensure_promotion_policy_unchanged(&commit.existing, &locked)?;
     ensure_no_active_uploads(&txn, policy_id).await?;
@@ -253,7 +253,7 @@ async fn commit_connector_promotion(
     }
     audit::log_with_transaction(
         &txn,
-        state.runtime_config(),
+        state,
         audit::AuditLogInput {
             ctx: commit.audit_context,
             action: audit::AuditAction::AdminUpdatePolicy,
@@ -310,7 +310,10 @@ async fn reload_promoted_policy(
 ) -> Result<StoragePolicy> {
     if let Err(error) = state
         .driver_registry()
-        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .reload_storage_policy_credentials(
+            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state),
+            state.config(),
+        )
         .await
     {
         tracing::warn!(

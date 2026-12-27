@@ -145,7 +145,7 @@ pub async fn list_shared_folder(
     tracing::debug!(
         folder_id,
         folder_limit = params.folder_limit,
-        folder_offset = params.folder_offset,
+        has_folder_cursor = params.folder_cursor.is_some(),
         file_limit = params.file_limit,
         has_file_cursor = params.file_cursor.is_some(),
         sort_by = ?params.sort_by,
@@ -351,7 +351,7 @@ pub async fn list_shared_subfolder(
     tracing::debug!(
         folder_id = target.id,
         folder_limit = params.folder_limit,
-        folder_offset = params.folder_offset,
+        has_folder_cursor = params.folder_cursor.is_some(),
         file_limit = params.file_limit,
         has_file_cursor = params.file_cursor.is_some(),
         sort_by = ?params.sort_by,

@@ -1,5 +1,11 @@
 //! Replace mutable file history with an immutable canonical revision ledger.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use std::collections::HashSet;
 
 use sea_orm_migration::prelude::*;
@@ -102,7 +108,7 @@ async fn reset_postgres_sequences(manager: &SchemaManager<'_>) -> Result<(), DbE
     for table in ["file_revision_histories", "file_revisions"] {
         manager
             .get_connection()
-            .execute_unprepared(&format!(
+            .execute_sql(&format!(
                 "SELECT setval(pg_get_serial_sequence('{table}', 'id'), \
                  COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
             ))
@@ -360,7 +366,7 @@ async fn configure_mysql_case_sensitive_property_namespaces(
     {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  ADD COLUMN namespace_case_key VARCHAR(256) CHARACTER SET utf8mb4 \
                  COLLATE utf8mb4_bin GENERATED ALWAYS AS (namespace) VIRTUAL",
@@ -373,7 +379,7 @@ async fn configure_mysql_case_sensitive_property_namespaces(
     {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  ADD COLUMN name_case_key VARCHAR(255) CHARACTER SET utf8mb4 \
                  COLLATE utf8mb4_bin GENERATED ALWAYS AS (name) VIRTUAL",
@@ -386,7 +392,7 @@ async fn configure_mysql_case_sensitive_property_namespaces(
     {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  DROP INDEX idx_entity_properties_unique, \
                  ADD UNIQUE INDEX idx_entity_properties_unique \
@@ -396,7 +402,7 @@ async fn configure_mysql_case_sensitive_property_namespaces(
     } else {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  ADD UNIQUE INDEX idx_entity_properties_unique \
                  (entity_type, entity_id, namespace_case_key, name_case_key)",
@@ -418,7 +424,7 @@ async fn restore_mysql_property_namespace_index(manager: &SchemaManager<'_>) -> 
     if !manager.has_index("entity_properties", LEGACY_INDEX).await? {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  ADD UNIQUE INDEX idx_entity_properties_legacy_unique \
                  (entity_type, entity_id, namespace, name)",
@@ -431,7 +437,7 @@ async fn restore_mysql_property_namespace_index(manager: &SchemaManager<'_>) -> 
     {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  DROP INDEX idx_entity_properties_unique, \
                  ADD UNIQUE INDEX idx_entity_properties_unique \
@@ -441,7 +447,7 @@ async fn restore_mysql_property_namespace_index(manager: &SchemaManager<'_>) -> 
     } else {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  ADD UNIQUE INDEX idx_entity_properties_unique \
                  (entity_type, entity_id, namespace, name)",
@@ -451,7 +457,7 @@ async fn restore_mysql_property_namespace_index(manager: &SchemaManager<'_>) -> 
     if manager.has_index("entity_properties", LEGACY_INDEX).await? {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "ALTER TABLE entity_properties \
                  DROP INDEX idx_entity_properties_legacy_unique",
             )
@@ -462,7 +468,7 @@ async fn restore_mysql_property_namespace_index(manager: &SchemaManager<'_>) -> 
         if manager.has_column("entity_properties", column).await? {
             manager
                 .get_connection()
-                .execute_unprepared(&format!(
+                .execute_sql(&format!(
                     "ALTER TABLE entity_properties DROP COLUMN {column}"
                 ))
                 .await?;
@@ -1215,7 +1221,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite fixture should connect");
-        db.execute_unprepared(
+        db.execute_unprepared_sql(
             "CREATE TABLE files (\
                 id INTEGER PRIMARY KEY, blob_id INTEGER NOT NULL, size INTEGER NOT NULL, \
                 mime_type TEXT NOT NULL, created_by_user_id INTEGER NULL, \
@@ -1228,6 +1234,7 @@ mod tests {
              ); \
              CREATE INDEX idx_file_versions_backfill_cursor \
                 ON file_versions (file_id, version, id);",
+            None,
         )
         .await
         .expect("pagination fixture schema should apply");
@@ -1241,7 +1248,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(",");
-        db.execute_unprepared(&format!(
+        db.execute_sql(&format!(
             "INSERT INTO files (id, blob_id, size, mime_type, created_by_user_id, \
              created_by_username, created_at, updated_at) VALUES {files}"
         ))
@@ -1255,7 +1262,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(",");
-        db.execute_unprepared(&format!(
+        db.execute_sql(&format!(
             "INSERT INTO file_versions (id, file_id, blob_id, version, size, created_at) \
              VALUES {revisions}"
         ))
@@ -1265,7 +1272,7 @@ mod tests {
     }
 
     async fn install_backfill_ledger_fixture_schema(db: &DatabaseConnection) {
-        db.execute_unprepared(
+        db.execute_unprepared_sql(
             "CREATE TABLE entity_properties (\
                 entity_type TEXT NOT NULL, entity_id INTEGER NOT NULL, namespace TEXT NOT NULL, \
                 name TEXT NOT NULL, value TEXT NULL\
@@ -1273,6 +1280,7 @@ mod tests {
              CREATE TABLE file_blobs (id INTEGER PRIMARY KEY); \
              CREATE TABLE users (id INTEGER PRIMARY KEY); \
              INSERT INTO file_blobs (id) VALUES (1);",
+            None,
         )
         .await
         .expect("backfill fixture prerequisite schema should apply");
@@ -1342,7 +1350,7 @@ mod tests {
     async fn backfill_commits_each_file_batch_and_resumes_without_duplicate_rows() {
         let db = pagination_fixture().await;
         install_backfill_ledger_fixture_schema(&db).await;
-        db.execute_unprepared(
+        db.execute_sql(
             "CREATE TRIGGER fail_second_file_batch \
              BEFORE INSERT ON file_revision_histories \
              WHEN NEW.id = 501 \
@@ -1371,7 +1379,7 @@ mod tests {
             "the committed batch must contain all legacy rows plus 500 current revisions"
         );
 
-        db.execute_unprepared("DROP TRIGGER fail_second_file_batch")
+        db.execute_sql("DROP TRIGGER fail_second_file_batch")
             .await
             .expect("failure trigger should drop");
         migration
@@ -1410,7 +1418,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite fixture should connect");
-        db.execute_unprepared(
+        db.execute_unprepared_sql(
             "CREATE TABLE file_blobs (id INTEGER PRIMARY KEY); \
              CREATE TABLE files (id INTEGER PRIMARY KEY); \
              CREATE TABLE file_revision_histories (id INTEGER PRIMARY KEY, file_id INTEGER, current_revision_id INTEGER); \
@@ -1418,8 +1426,7 @@ mod tests {
              INSERT INTO file_blobs VALUES (11); \
              INSERT INTO files VALUES (7); \
              INSERT INTO file_revision_histories VALUES (7, 7, NULL); \
-             INSERT INTO file_revisions VALUES (21, 7, 11, 1, 5, '2026-08-01T00:00:00Z');",
-        )
+             INSERT INTO file_revisions VALUES (21, 7, 11, 1, 5, '2026-08-01T00:00:00Z');", None)
         .await
         .expect("legacy restore fixture should insert");
         let manager = SchemaManager::new(&db);

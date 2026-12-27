@@ -903,7 +903,7 @@ mod tests {
             row.object_temp_key = Some("files/permanent-provider-object".into());
             row.provider_session_ciphertext = Some("encrypted-protocol-state".into());
             row.into_active_model().insert(&db).await.unwrap();
-            let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+            let txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
             assert!(complete_if_assembling(&txn, &id, 123).await.unwrap());
             assert!(
                 find_by_id(&txn, &id)

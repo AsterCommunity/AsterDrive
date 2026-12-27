@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **主密钥校验与按用途封装的密文** — MFA 和存储凭据加密密钥改用 Forge 的 `MasterKey` 与 `SecretSealer`：32 到 1024 个可打印 ASCII 字符、首尾不能有空白、至少 8 个不同字符，密文按用途区分。不满足规则的密钥会拒绝启动，不会自动修剪。用带空白或过短密钥封存的旧 MFA 密文需要保留旧密钥完成迁移，否则用户需要重新绑定 MFA；旧版本去掉首尾空白加密的存储凭据在删掉配置里的空白后仍可解密；缺失的密钥会生成并以 `0600` 写回 `config.toml`。（#816）
 
+### Fixed
+
+- **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security

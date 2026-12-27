@@ -312,7 +312,7 @@ async fn update_with_audit_diff(
         active.policy_group_id = Set(Some(group_id));
     }
     active.updated_at = Set(Utc::now());
-    let updated = transaction::with_effects(
+    let updated = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -431,7 +431,7 @@ pub async fn force_delete(
         user.id,
         user.username
     );
-    let summary = transaction::with_effects(
+    let summary = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| force_delete_on(txn, effects, target_user_id).await,

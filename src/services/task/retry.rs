@@ -10,6 +10,12 @@ pub(super) trait TaskRetryPolicy {
     }
 }
 
+/// The product's default retry classification, used by kinds without a policy of
+/// their own and by tests asserting the mapping.
+pub(super) struct DefaultRetryPolicy;
+
+impl TaskRetryPolicy for DefaultRetryPolicy {}
+
 pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
     match error {
         AsterError::DatabaseConnection(_)

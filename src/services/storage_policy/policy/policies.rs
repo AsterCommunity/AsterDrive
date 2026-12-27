@@ -1,7 +1,7 @@
 //! 存储策略服务子模块：`policies`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::{AdminPolicySortBy, load_offset_page};
+use crate::api::pagination::AdminPolicySortBy;
 use crate::db::repository::{file_repo, policy_repo, system_initialization_repo};
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
 use crate::runtime::{
@@ -10,7 +10,7 @@ use crate::runtime::{
 use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use aster_drive_model::entities::storage_policy;
 use aster_drive_storage::{ConnectorConfigEnvelope, StoragePolicyConfigEnvelope};
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::transaction;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
@@ -130,32 +130,35 @@ fn ensure_remote_policy_location_unchanged(
     }
 }
 
-/// Lists storage policies with offset pagination, sorting and keyword filtering.
+/// Lists storage policies with keyset pagination, sorting and keyword filtering.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminPolicySortBy,
     sort_order: SortOrder,
     keyword: Option<&str>,
-) -> Result<OffsetPage<StoragePolicy>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = policy_repo::find_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-            keyword,
-        )
-        .await?;
-        let items = items
-            .into_iter()
-            .map(StoragePolicy::try_from)
-            .collect::<Result<Vec<_>>>()?;
-        Ok((items, total))
-    })
-    .await
+) -> Result<CursorPage<StoragePolicy, StringIdCursor>> {
+    let page = policy_repo::find_paginated_cursor(
+        state.reader_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+        keyword,
+    )
+    .await?;
+    let items = page
+        .items
+        .into_iter()
+        .map(StoragePolicy::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Loads one storage policy by id, decoded from its persisted config envelope.
@@ -321,7 +324,7 @@ pub async fn create(
         None
     };
 
-    let result = transaction::with_effects(
+    let result = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -449,7 +452,7 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         );
     }
 
-    let policy = transaction::with_effects(
+    let policy = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -629,7 +632,7 @@ pub async fn update(
         None
     };
 
-    let result = transaction::with_effects(
+    let result = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -866,7 +869,7 @@ mod tests {
     use aster_forge_cache::CacheConfig;
 
     async fn setup_state_with_config_sync(
-        config_sync: aster_forge_config::ConfigSyncRuntime,
+        config_sync: aster_forge_config::system::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
         let db = db::connect_with_metrics(
             &DatabaseConfig {
@@ -880,11 +883,16 @@ mod tests {
         .expect("policy service test DB should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let mut config = Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
@@ -894,8 +902,16 @@ mod tests {
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: forge_stores.audit_writer.clone(),
+            clock: forge_stores.clock.clone(),
+            audit_store: forge_stores.audit_store.clone(),
+            audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            system_config: forge_stores.system_config.clone(),
+            runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+            scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+            mail_outbox_store: forge_stores.mail_outbox_store.clone(),
             db_handles: aster_forge_db::DbHandles::single(db),
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -911,14 +927,13 @@ mod tests {
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            mail_outbox: outbox_dispatcher,
+            task_queue: forge_stores.task_queue.clone(),
         }
     }
 
     async fn setup_state() -> crate::runtime::PrimaryAppState {
-        setup_state_with_config_sync(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
-        ))
-        .await
+        setup_state_with_config_sync(crate::test_support::disabled_config_sync()).await
     }
 
     fn local_policy_input(name: &str) -> CreateStoragePolicyInput {
@@ -1020,10 +1035,10 @@ mod tests {
     }
 
     #[async_trait]
-    impl aster_forge_config::ConfigChangeNotifier for FlakyNotifier {
+    impl aster_forge_config::system::ConfigChangeNotifier for FlakyNotifier {
         async fn publish_reload(
             &self,
-            _message: aster_forge_config::ConfigReloadMessage,
+            _message: aster_forge_config::system::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.attempts.fetch_add(1, Ordering::SeqCst);
             let mut remaining = self.failures_remaining.load(Ordering::SeqCst);
@@ -1050,7 +1065,7 @@ mod tests {
 
         async fn subscribe(
             &self,
-        ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
+        ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
             Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
         }
     }
@@ -1061,14 +1076,11 @@ mod tests {
             attempts: AtomicUsize::new(0),
             failures_remaining: AtomicUsize::new(3),
         });
-        let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
-        let state = setup_state_with_config_sync(
-            aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
-                "policy-notification-test",
-                shared_notifier,
-            ),
-        )
+        let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
+            notifier.clone();
+        let state = setup_state_with_config_sync(crate::test_support::config_sync_with_notifier(
+            shared_notifier,
+        ))
         .await;
 
         let policy = create(&state, local_policy_input("Committed"))

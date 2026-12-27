@@ -189,7 +189,7 @@ async fn batch_purge_in_resource_scope_internal(
         return Ok(BatchPurgeSummary::default());
     }
     let parent_ids: Vec<Option<i64>> = files.iter().map(|file| file.folder_id).collect();
-    transaction::with_effects(
+    transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

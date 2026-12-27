@@ -44,11 +44,15 @@ impl RemoteProtocolRuntime {
         self.tunnel_registry.set_persistence_db(db);
     }
 
-    /// Installs the runtime config consulted before the registry writes
-    /// connection lifecycle audit entries.
-    pub fn set_audit_runtime_config(&self, runtime_config: Arc<crate::config::RuntimeConfig>) {
+    /// Installs the audit writer and runtime config the registry records
+    /// connection lifecycle audit entries through.
+    pub fn set_audit_runtime(
+        &self,
+        runtime_config: Arc<crate::config::RuntimeConfig>,
+        writer: Arc<aster_forge_audit::AuditWriter>,
+    ) {
         self.tunnel_registry
-            .set_audit_runtime_config(runtime_config);
+            .set_audit_runtime(runtime_config, writer);
     }
 
     /// Shared follower connection registry backing both poll and stream transports.

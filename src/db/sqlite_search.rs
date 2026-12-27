@@ -1,6 +1,7 @@
 //! 数据库子模块：`sqlite_search`。
 
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_db::ExecuteSql as _;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::collections::HashSet;
 
@@ -208,21 +209,21 @@ async fn sqlite_existing_objects<C: ConnectionTrait>(db: &C) -> Result<HashSet<S
 }
 
 async fn sqlite_probe_trigram_support<C: ConnectionTrait>(db: &C) -> Result<Option<String>> {
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "DROP TABLE IF EXISTS temp.{SQLITE_SEARCH_PROBE_TABLE}"
     ))
     .await
     .map_err(AsterError::from)?;
 
     let create_result = db
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "CREATE VIRTUAL TABLE temp.{SQLITE_SEARCH_PROBE_TABLE} \
              USING fts5(name, tokenize='trigram')"
         ))
         .await;
 
     let cleanup_result = db
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "DROP TABLE IF EXISTS temp.{SQLITE_SEARCH_PROBE_TABLE}"
         ))
         .await;

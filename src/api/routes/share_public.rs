@@ -13,7 +13,6 @@ use crate::api::response::ApiResponse;
 use crate::api::routes::files;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
@@ -30,9 +29,7 @@ use crate::services::{
 use actix_web::FromRequest;
 use actix_web::dev::Payload;
 use actix_web::http::header;
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 use futures::future::LocalBoxFuture;
 
 const SHARE_COOKIE_PREFIX: &str = "aster_share_";
@@ -54,11 +51,6 @@ fn media_metadata_response(lookup: metadata::MediaMetadataLookup) -> HttpRespons
     }
 }
 
-fn request_origin_parts(req: &HttpRequest) -> (String, String) {
-    let conn = req.connection_info();
-    (conn.scheme().to_string(), conn.host().to_string())
-}
-
 fn share_cookie_name(token: &str) -> String {
     format!("{SHARE_COOKIE_PREFIX}{token}")
 }
@@ -71,21 +63,21 @@ fn build_share_cookie(
     token: &str,
     value: String,
     secure: bool,
-) -> actix_web::cookie::Cookie<'static> {
-    actix_web::cookie::Cookie::build(share_cookie_name(token), value)
+) -> actix_web::cookie_0_18::Cookie<'static> {
+    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
         .path(share_cookie_path(token))
         .http_only(true)
-        .same_site(actix_web::cookie::SameSite::Lax)
+        .same_site(actix_web::cookie_0_18::SameSite::Lax)
         .secure(secure)
         // 服务端 verify_share_cookie 按同一时长校验时效，两处必须一致
-        .max_age(actix_web::cookie::time::Duration::seconds(
+        .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
         .finish()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
-    req.cookie(&share_cookie_name(token))
+    req.cookie_0_18(&share_cookie_name(token))
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -185,18 +177,17 @@ impl DirectLinkQuery {
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
-    let verify_limiter = rate_limit::build_rate_limit(&rl.auth, &network_trust.trusted_proxies);
+    let limiter = limits.public();
+    let verify_limiter = limits.auth();
 
     web::scope("/s")
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&verify_limiter)))
+                .wrap(verify_limiter.clone())
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -270,17 +261,16 @@ pub fn routes(
 /// Builds the short-link download routes `/d/{token}/{filename}` (direct link) and
 /// `/pv/{token}/{filename}` (preview link) with public-tier rate limiting.
 pub fn direct_routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let limiter = limits.public();
 
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_preview)),
     )
 }
@@ -338,7 +328,7 @@ pub async fn verify_password(
     );
 
     Ok(HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie_0_18(cookie)
         .json(crate::api::response::empty_success()))
 }
 
@@ -363,14 +353,11 @@ pub async fn create_preview_link(
 ) -> Result<HttpResponse> {
     let token = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let link = preview_link::create_token_for_shared_file_for_origin(
         state.get_ref(),
         &token,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(link)))
@@ -508,14 +495,11 @@ pub async fn create_stream_session(
 ) -> Result<HttpResponse> {
     let token = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let session = stream::create_session_for_shared_file_for_origin(
         state.get_ref(),
         &token,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(session)))
@@ -751,15 +735,12 @@ pub async fn create_folder_file_preview_link(
 ) -> Result<HttpResponse> {
     let (token, file_id) = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let link = preview_link::create_token_for_shared_folder_file_for_origin(
         state.get_ref(),
         &token,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(link)))
@@ -843,15 +824,12 @@ pub async fn create_folder_file_stream_session(
 ) -> Result<HttpResponse> {
     let (token, file_id) = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let session = stream::create_session_for_shared_folder_file_for_origin(
         state.get_ref(),
         &token,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(session)))
@@ -876,7 +854,7 @@ pub async fn list_shared_content(
     query: web::Query<FolderListQuery>,
     _access: VerifiedShareAccess,
 ) -> Result<HttpResponse> {
-    let params = crate::services::files::folder::FolderListParams::from(&query.0);
+    let params = crate::services::files::folder::FolderListParams::from_query(&query.0)?;
     let contents = share::list_shared_folder(state.get_ref(), &path, &params).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(contents)))
 }
@@ -906,7 +884,7 @@ pub async fn list_shared_subfolder_content(
 ) -> Result<HttpResponse> {
     let (token, folder_id) = path.into_inner();
 
-    let params = crate::services::files::folder::FolderListParams::from(&query.0);
+    let params = crate::services::files::folder::FolderListParams::from_query(&query.0)?;
     let contents =
         share::list_shared_subfolder(state.get_ref(), &token, folder_id, &params).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(contents)))
@@ -1379,10 +1357,15 @@ mod tests {
             .expect("share image preview route policy snapshot should reload");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
         config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -1391,21 +1374,31 @@ mod tests {
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: forge_stores.audit_writer.clone(),
+            clock: forge_stores.clock.clone(),
+            audit_store: forge_stores.audit_store.clone(),
+            audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            system_config: forge_stores.system_config.clone(),
+            runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+            scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+            mail_outbox_store: forge_stores.mail_outbox_store.clone(),
             db_handles: aster_forge_db::DbHandles::single(db),
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,
             config: Arc::new(config),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            mail_outbox: outbox_dispatcher,
+            task_queue: forge_stores.task_queue.clone(),
         };
 
         (state, user, file, folder)

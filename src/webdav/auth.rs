@@ -198,7 +198,8 @@ async fn authenticate_basic(
         .app_data::<actix_web::web::Data<WebdavAuthProtection>>()
         .ok_or_else(|| AsterError::internal_error("WebDAV auth protection is not configured"))?;
     protection
-        .check_ip(request)
+        .check_ip(request, state.cache().clone())
+        .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
     rate_limit::check_username_backoff(state, protection.enabled(), username)
         .await
@@ -299,7 +300,7 @@ mod tests {
     use aster_forge_cache::CacheConfig;
     use aster_forge_crypto::{
         PasswordHashPolicy, PasswordHashVerificationLimits, PasswordHashWorkFactor,
-        hash_password_with_policy,
+        hash_password,
     };
     use base64::Engine;
     use chrono::Utc;
@@ -339,8 +340,20 @@ mod tests {
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+        let outbox_dispatcher = forge_stores.mail_outbox(
+            runtime_config.clone(),
+            sender::runtime_sender(runtime_config.clone()),
+        );
         PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: forge_stores.audit_writer.clone(),
+            clock: forge_stores.clock.clone(),
+            audit_store: forge_stores.audit_store.clone(),
+            audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            system_config: forge_stores.system_config.clone(),
+            runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+            scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+            mail_outbox_store: forge_stores.mail_outbox_store.clone(),
             db_handles: aster_forge_db::DbHandles::single(db),
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -349,13 +362,18 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+                aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+                aster_forge_utils::id::RuntimeId::generate(),
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            mail_outbox: outbox_dispatcher,
+            task_queue: forge_stores.task_queue.clone(),
         }
     }
 
@@ -579,7 +597,7 @@ mod tests {
     async fn basic_auth_upgrades_legacy_password_hash_before_caching() {
         let state = build_auth_test_state().await;
         let (username, password, _, account_id, _) = seed_webdav_account(&state).await;
-        let legacy_hash = hash_password_with_policy(&password, &password_hash_policy(8)).unwrap();
+        let legacy_hash = hash_password(&password, &password_hash_policy(8)).unwrap();
         let account =
             crate::db::repository::webdav_account_repo::find_by_id(state.writer_db(), account_id)
                 .await

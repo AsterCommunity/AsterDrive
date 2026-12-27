@@ -11,8 +11,6 @@ use crate::services::user::account;
 use crate::storage::connectors::StoragePolicyCleanupDriverSnapshot;
 use aster_drive_model::types::{ArchiveFilenameEncoding, BackgroundTaskKind, BackgroundTaskStatus};
 
-use super::runtime::SystemRuntimeTaskKind;
-
 /// Stable wire codes for background-task presentation metadata.
 ///
 /// Clients map each code to localized task titles and status texts; the
@@ -27,41 +25,6 @@ pub enum TaskPresentationCode {
     BlobMaintenanceOrphanCleanupName,
     /// Title code for the blob reference-count reconciliation maintenance task.
     BlobMaintenanceRefCountReconcileName,
-    /// Status detail code carrying the overall status and failing components
-    /// of a system health check.
-    RuntimeSystemHealthIssueDetail,
-    /// Title code for the audit-log and workspace-activity cleanup system task.
-    RuntimeTaskAuditCleanup,
-    /// Title code for the expired local authentication session cleanup system task.
-    RuntimeTaskAuthSessionCleanup,
-    /// Title code for the background task dispatch cycle.
-    RuntimeTaskBackgroundTaskDispatch,
-    /// Title code for the blob reference-count reconciliation system task.
-    RuntimeTaskBlobReconcile,
-    /// Title code for the expired completed-upload purge system task.
-    RuntimeTaskCompletedUploadCleanup,
-    /// Title code for the expired external authentication flow cleanup system task.
-    RuntimeTaskExternalAuthFlowCleanup,
-    /// Title code for the expired file lock cleanup system task.
-    RuntimeTaskLockCleanup,
-    /// Title code for the mail outbox dispatch cycle.
-    RuntimeTaskMailOutboxDispatch,
-    /// Title code for the expired multi-factor authentication flow cleanup system task.
-    RuntimeTaskMfaFlowCleanup,
-    /// Title code for the remote node health probe system task.
-    RuntimeTaskRemoteNodeHealthTest,
-    /// Title code for the system health check cycle.
-    RuntimeTaskSystemHealthCheck,
-    /// Title code for the expired background task artifact cleanup system task.
-    RuntimeTaskTaskCleanup,
-    /// Title code for the archived team cleanup system task.
-    RuntimeTaskTeamArchiveCleanup,
-    /// Title code for the expired trash retention cleanup system task.
-    RuntimeTaskTrashCleanup,
-    /// Title code for the expired upload session cleanup system task.
-    RuntimeTaskUploadCleanup,
-    /// Title code for the expired WOPI session cleanup system task.
-    RuntimeTaskWopiSessionCleanup,
     /// Status text code for a completed archive extraction.
     StatusTextArchiveExtracted,
     /// Status text code for a generated archive preview.
@@ -96,8 +59,6 @@ pub enum TaskPresentationCode {
     StatusTextStorageMigrationCompleted,
     /// Status text code for a finished forced storage policy purge.
     StatusTextStoragePolicyForcedPurgeCompleted,
-    /// Status text code for a healthy system health check result.
-    StatusTextSystemHealthy,
     /// Status text code for a finished temporary upload cleanup.
     StatusTextTemporaryUploadCleanupFinished,
     /// Status text code when an up-to-date thumbnail already exists and is reused.
@@ -321,165 +282,6 @@ pub struct ArchivePreviewTaskResult {
     pub truncated: bool,
 }
 
-/// Name of a system runtime task recorded in the task history.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuntimeTaskName {
-    /// A task kind currently defined by the runtime.
-    Known(SystemRuntimeTaskKind),
-    /// A wire name no longer defined by the runtime, kept so history rows
-    /// written by older deployments still display.
-    Legacy(String),
-}
-
-impl RuntimeTaskName {
-    /// Returns the wire name of the task, for known and legacy names alike.
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Known(kind) => kind.as_str(),
-            Self::Legacy(value) => value.as_str(),
-        }
-    }
-
-    /// Returns a human-readable name; legacy names have hyphens replaced by
-    /// spaces.
-    pub fn display_name(&self) -> String {
-        match self {
-            Self::Known(kind) => kind.display_name().to_string(),
-            Self::Legacy(value) => value.replace('-', " "),
-        }
-    }
-
-    /// Returns the runtime task kind, or `None` for a legacy name.
-    pub fn known(&self) -> Option<SystemRuntimeTaskKind> {
-        match self {
-            Self::Known(kind) => Some(*kind),
-            Self::Legacy(_) => None,
-        }
-    }
-}
-
-impl From<SystemRuntimeTaskKind> for RuntimeTaskName {
-    fn from(value: SystemRuntimeTaskKind) -> Self {
-        Self::Known(value)
-    }
-}
-
-impl From<String> for RuntimeTaskName {
-    fn from(value: String) -> Self {
-        SystemRuntimeTaskKind::from_wire_value(&value)
-            .map(Self::Known)
-            .unwrap_or(Self::Legacy(value))
-    }
-}
-
-impl From<&str> for RuntimeTaskName {
-    fn from(value: &str) -> Self {
-        Self::from(value.to_string())
-    }
-}
-
-impl std::fmt::Display for RuntimeTaskName {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl Serialize for RuntimeTaskName {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for RuntimeTaskName {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        String::deserialize(deserializer).map(Self::from)
-    }
-}
-
-/// Persisted payload of a system runtime task execution record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct RuntimeTaskPayload {
-    /// Name of the runtime task that produced this record.
-    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
-    pub task_name: RuntimeTaskName,
-}
-
-/// Overall outcome of a system health check, mirroring the runtime's health
-/// status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeSystemHealthStatus {
-    /// Every checked component is healthy.
-    Healthy,
-    /// At least one component is degraded but the system still operates.
-    Degraded,
-    /// At least one component failed its check.
-    Unhealthy,
-}
-
-impl From<aster_forge_runtime::HealthStatus> for RuntimeSystemHealthStatus {
-    fn from(value: aster_forge_runtime::HealthStatus) -> Self {
-        match value {
-            aster_forge_runtime::HealthStatus::Healthy => Self::Healthy,
-            aster_forge_runtime::HealthStatus::Degraded => Self::Degraded,
-            aster_forge_runtime::HealthStatus::Unhealthy => Self::Unhealthy,
-        }
-    }
-}
-
-/// Per-component health report from a system health check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct RuntimeSystemHealthComponent {
-    /// Component name, such as `database` or `storage`.
-    pub name: String,
-    /// Health status of this component.
-    pub status: RuntimeSystemHealthStatus,
-    /// Human-readable summary of the component's condition.
-    pub message: String,
-    /// Optional structured details, present only when the component reports them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub details: Vec<aster_forge_runtime::HealthComponentDetail>,
-}
-
-impl From<&aster_forge_runtime::HealthComponentReport> for RuntimeSystemHealthComponent {
-    fn from(value: &aster_forge_runtime::HealthComponentReport) -> Self {
-        Self {
-            name: value.name.to_string(),
-            status: value.status.into(),
-            message: value.message.clone(),
-            details: value.details.clone(),
-        }
-    }
-}
-
-/// Result of a system health check recorded with the runtime task.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct RuntimeSystemHealthResult {
-    /// Aggregated health status across all checked components.
-    pub status: RuntimeSystemHealthStatus,
-    /// One report per checked component.
-    pub components: Vec<RuntimeSystemHealthComponent>,
-}
-
-impl From<&aster_forge_runtime::SystemHealthReport> for RuntimeSystemHealthResult {
-    fn from(value: &aster_forge_runtime::SystemHealthReport) -> Self {
-        Self {
-            status: value.status().into(),
-            components: value.components.iter().map(Into::into).collect(),
-        }
-    }
-}
-
 /// Persisted payload of a thumbnail generation task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
@@ -617,36 +419,6 @@ impl From<StoragePolicyTempCleanupTaskPayload> for StoragePolicyTempCleanupTaskP
             connector_id: value.policy.connector_id,
             temp_key_count: value.temp_keys.len(),
             multipart_upload_count: value.multipart_uploads.len(),
-        }
-    }
-}
-
-/// Result of a system runtime task execution.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct RuntimeTaskResult {
-    /// Wall-clock execution duration in milliseconds; clamped to non-negative.
-    pub duration_ms: i64,
-    /// Optional short outcome summary; `None` for quiet runs worth no text.
-    pub summary: Option<String>,
-    /// Health report attached by system health check runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system_health: Option<RuntimeSystemHealthResult>,
-}
-
-impl RuntimeTaskResult {
-    /// Builds a result from UTC start and finish timestamps; a negative
-    /// duration is clamped to zero.
-    pub fn from_timestamps(
-        started_at: chrono::DateTime<chrono::Utc>,
-        finished_at: chrono::DateTime<chrono::Utc>,
-        summary: Option<String>,
-        system_health: Option<RuntimeSystemHealthResult>,
-    ) -> Self {
-        Self {
-            duration_ms: (finished_at - started_at).num_milliseconds().max(0),
-            summary,
-            system_health,
         }
     }
 }
@@ -1116,8 +888,6 @@ pub enum TaskPayload {
     BlobMaintenance(BlobMaintenanceTaskPayload),
     /// Download a remote URL and import the result into the workspace.
     OfflineDownload(OfflineDownloadTaskPayloadInfo),
-    /// Execution record of a system runtime task.
-    SystemRuntime(RuntimeTaskPayload),
 }
 
 /// Typed result of a finished background task, tagged by `kind` on the wire.
@@ -1151,8 +921,6 @@ pub enum TaskResult {
     BlobMaintenance(BlobMaintenanceTaskResult),
     /// Outcome of an offline download task.
     OfflineDownload(OfflineDownloadTaskResult),
-    /// Outcome of a system runtime task execution.
-    SystemRuntime(RuntimeTaskResult),
 }
 
 /// API view of one background task row.
@@ -1214,15 +982,60 @@ pub struct TaskInfo {
     /// When the task reached a terminal status; `None` while still pending.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// When the finished record becomes eligible for retention cleanup.
-    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
-    pub expires_at: chrono::DateTime<chrono::Utc>,
     /// When the task record was created.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// When the task record was last updated.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl From<aster_forge_tasks::TaskStatus> for BackgroundTaskStatus {
+    fn from(status: aster_forge_tasks::TaskStatus) -> Self {
+        match status {
+            aster_forge_tasks::TaskStatus::Pending => Self::Pending,
+            aster_forge_tasks::TaskStatus::Processing => Self::Processing,
+            aster_forge_tasks::TaskStatus::Canceling => Self::Canceling,
+            aster_forge_tasks::TaskStatus::Retry => Self::Retry,
+            aster_forge_tasks::TaskStatus::Succeeded => Self::Succeeded,
+            aster_forge_tasks::TaskStatus::Failed => Self::Failed,
+            aster_forge_tasks::TaskStatus::Canceled => Self::Canceled,
+        }
+    }
+}
+
+impl From<BackgroundTaskStatus> for aster_forge_tasks::TaskStatus {
+    fn from(status: BackgroundTaskStatus) -> Self {
+        match status {
+            BackgroundTaskStatus::Pending => Self::Pending,
+            BackgroundTaskStatus::Processing => Self::Processing,
+            BackgroundTaskStatus::Canceling => Self::Canceling,
+            BackgroundTaskStatus::Retry => Self::Retry,
+            BackgroundTaskStatus::Succeeded => Self::Succeeded,
+            BackgroundTaskStatus::Failed => Self::Failed,
+            BackgroundTaskStatus::Canceled => Self::Canceled,
+        }
+    }
+}
+
+/// One entry of a task list page, in its place in id order.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+#[serde(tag = "entry", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a page is almost all tasks: boxing them would allocate per task to shrink the rare \
+              undecodable entry"
+)]
+pub enum TaskEntry {
+    /// A task, read.
+    Task(TaskInfo),
+    /// A task whose row or payload does not decode as a kind Drive runs: its id,
+    /// so an operator sees it where it stands instead of losing it.
+    Undecodable {
+        /// The task's id.
+        id: i64,
+    },
 }
 
 #[cfg(test)]

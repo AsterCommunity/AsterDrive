@@ -242,7 +242,7 @@ async fn test_webdav_account_crud() {
 
     // 分页列出账号
     let req = test::TestRequest::get()
-        .uri("/api/v1/webdav-accounts?limit=1&offset=0")
+        .uri("/api/v1/webdav-accounts?limit=1")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -251,7 +251,7 @@ async fn test_webdav_account_crud() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["total"], 1);
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 0);
+    assert!(body["data"]["next_cursor"].is_null());
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
 
     // 禁用账号
@@ -764,7 +764,7 @@ async fn test_webdav_account_list_resolves_nested_paths() {
     }
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/webdav-accounts?limit=10&offset=0")
+        .uri("/api/v1/webdav-accounts?limit=10")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -1201,11 +1201,10 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
         },
         ..RateLimitConfig::default()
     };
-    let network_trust = state.config.network_trust.clone();
+    let limits = common::test_rate_limits(&rate_limit).await;
     let app = test::init_service(App::new().app_data(web::Data::new(state)).service(
         web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(
-            &rate_limit,
-            &network_trust,
+            &limits,
         )),
     ))
     .await;

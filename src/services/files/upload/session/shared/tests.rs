@@ -145,10 +145,12 @@ async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_s
 /// The error a publishing transaction reports when the answer to its `COMMIT` was lost: the
 /// outcome is unknown, and the error is not retryable.
 fn lost_commit_answer() -> AsterError {
-    AsterError::from(aster_forge_db::DbError::CommitOutcomeUnknown {
-        message: "the connection closed while COMMIT ran".to_string(),
-        kind: None,
-    })
+    AsterError::from(aster_forge_db::DbError::CommitOutcomeUnknown(
+        aster_forge_db::DriverError::new(
+            aster_forge_db::DriverStage::Commit,
+            sea_orm::DbErr::Custom("the connection closed while COMMIT ran".to_string()),
+        ),
+    ))
 }
 
 async fn session_status(db: &sea_orm::DatabaseConnection, id: &str) -> UploadSessionStatus {

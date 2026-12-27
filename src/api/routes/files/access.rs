@@ -21,11 +21,6 @@ use crate::services::{
 use actix_web::http::header;
 use actix_web::{HttpRequest, HttpResponse, web};
 
-fn request_origin_parts(req: &HttpRequest) -> (String, String) {
-    let conn = req.connection_info();
-    (conn.scheme().to_string(), conn.host().to_string())
-}
-
 pub(crate) fn download_disposition_from_query(
     query: &DownloadQuery,
 ) -> Result<file::DownloadDisposition> {
@@ -882,15 +877,12 @@ pub(crate) async fn preview_link_response(
     let file =
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
-    let (scheme, host) = request_origin_parts(req);
+    let request_origin = crate::config::site_url::request_origin(req)?;
     let link = preview_link::create_token_for_file_in_scope_for_origin(
         state,
         scope,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     let ctx = AuditContext::from_request(req, claims);
@@ -923,16 +915,13 @@ pub(crate) async fn open_wopi_response(
     let file =
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
-    let (scheme, host) = request_origin_parts(req);
+    let request_origin = crate::config::site_url::request_origin(req)?;
     let session = wopi::create_launch_session_in_scope(
         state,
         scope,
         file_id,
         app_key,
-        Some(wopi::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        }),
+        Some(&request_origin),
     )
     .await?;
     let ctx = AuditContext::from_request(req, claims);
@@ -1147,7 +1136,6 @@ mod tests {
     }
 
     async fn build_image_preview_route_state() -> (PrimaryAppState, user::Model, file::Model) {
-        crate::runtime::test_support::initialize_jwt_crypto_provider();
         let temp_root = std::env::temp_dir().join(format!(
             "asterdrive-image-preview-route-{}",
             uuid::Uuid::new_v4()
@@ -1274,10 +1262,15 @@ mod tests {
             .expect("image preview route policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
         config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -1286,21 +1279,31 @@ mod tests {
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: forge_stores.audit_writer.clone(),
+            clock: forge_stores.clock.clone(),
+            audit_store: forge_stores.audit_store.clone(),
+            audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            system_config: forge_stores.system_config.clone(),
+            runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+            scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+            mail_outbox_store: forge_stores.mail_outbox_store.clone(),
             db_handles: aster_forge_db::DbHandles::single(db),
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,
             config: Arc::new(config),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            mail_outbox: outbox_dispatcher,
+            task_queue: forge_stores.task_queue.clone(),
         };
 
         (state, user, file)

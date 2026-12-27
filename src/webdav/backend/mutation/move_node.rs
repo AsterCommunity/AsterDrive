@@ -1,7 +1,8 @@
 use aster_drive_model::entities::file as file_entity;
 use aster_drive_model::types::EntityType;
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavPath, FsError};
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::services::{
@@ -21,7 +22,7 @@ use super::super::{
 impl AsterDavFs {
     /// Moves one resource, destination overwrite state, rooted locks, and derived lock flags in
     /// one writer commit.
-    pub(crate) async fn move_with_locks(
+    pub async fn move_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,
@@ -38,7 +39,7 @@ impl AsterDavFs {
             },
         }
 
-        let (moved, overwritten, _, _) = transaction::with_effects(
+        let (moved, overwritten, _, _) = transaction::with_transaction_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
@@ -88,14 +89,40 @@ impl AsterDavFs {
                 .await
                 {
                     Ok(node) => Some(node),
-                    Err(FsError::NotFound) => None,
+                    Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
-                let overwritten = destination_node.as_ref().and_then(|node| match node {
-                    ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
-                    ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),
-                    ResolvedNode::Root => None,
-                });
+                let in_place_rename = match (&source_node, &destination_node) {
+                    (ResolvedNode::File(source_file), Some(ResolvedNode::File(destination_file))) => {
+                        source_file.id == destination_file.id
+                    }
+                    _ => false,
+                };
+                if let Some(ResolvedNode::Folder(folder)) = &destination_node
+                    && !matches!(source_node, ResolvedNode::Folder(_))
+                    && super::tree::resource_is_inside_folder(
+                        txn,
+                        self.scope,
+                        &source_node,
+                        folder.id,
+                        true,
+                    )
+                    .await
+                    .map_err(AsterDavMutationError::FileSystem)?
+                {
+                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                        DavBackendErrorKind::Forbidden,
+                    )));
+                }
+                let overwritten = if in_place_rename {
+                    None
+                } else {
+                    destination_node.as_ref().and_then(|node| match node {
+                        ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
+                        ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),
+                        ResolvedNode::Root => None,
+                    })
+                };
 
                 let source_is_collection = matches!(source_node, ResolvedNode::Folder(_));
                 let _source_tree_lock = match &source_node {
@@ -113,7 +140,7 @@ impl AsterDavFs {
                     ),
                     ResolvedNode::File(_) => None,
                     ResolvedNode::Root => {
-                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden)));
                     }
                 };
                 revalidate_atomic_target(
@@ -191,7 +218,7 @@ impl AsterDavFs {
                     .await?;
                 }
 
-                if let Some(node) = destination_node {
+                if !in_place_rename && let Some(node) = destination_node {
                     match (node, prepared_destination_folder) {
                         (ResolvedNode::File(file), None) => {
                             file_ops::delete_in_scope_on(
@@ -214,7 +241,7 @@ impl AsterDavFs {
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
                         }
-                        _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                        _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                     }
                     lock_mutation
                         .delete_descendant_rooted_locks(destination)
@@ -318,7 +345,7 @@ impl AsterDavFs {
                         )
                     }
                     ResolvedNode::Root => {
-                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden)));
                     }
                 };
                 lock_mutation

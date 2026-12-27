@@ -287,7 +287,7 @@ pub(crate) async fn list_page_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
     limit: PageLimit,
-    cursor: Option<SortOrderNameIdCursor>,
+    after: Option<(i32, String, i64)>,
     search: Option<&str>,
 ) -> Result<CursorPage<TagInfo, SortOrderNameIdCursor>> {
     crate::services::workspace::scope::authorize_workspace_on(
@@ -299,49 +299,35 @@ pub(crate) async fn list_page_in_scope(
     .await?;
     let workspace_scope = WorkspaceResourceScope::from(scope);
 
-    let (tags, total) = match workspace_scope {
+    let page = match workspace_scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            tag_repo::list_personal_page(
-                state.reader_db(),
-                user_id,
-                limit.overfetch(),
-                cursor.as_ref(),
-                search,
-            )
-            .await?
+            tag_repo::list_personal_cursor(state.reader_db(), user_id, limit, after, search).await?
         }
         WorkspaceResourceScope::Team { team_id } => {
-            tag_repo::list_team_page(
-                state.reader_db(),
-                team_id,
-                limit.overfetch(),
-                cursor.as_ref(),
-                search,
-            )
-            .await?
+            tag_repo::list_team_cursor(state.reader_db(), team_id, limit, after, search).await?
         }
     };
-    let tag_ids = tags.iter().map(|tag| tag.id).collect::<Vec<_>>();
+    let tag_ids = page.items.iter().map(|tag| tag.id).collect::<Vec<_>>();
     let counts = property_repo::count_entities_by_tag_ids(
         state.reader_db(),
         TAG_PROPERTY_NAMESPACE,
         &tag_ids,
     )
     .await?;
-    let items = tags
+    let items = page
+        .items
         .into_iter()
         .map(|tag| {
             let count = counts.get(&tag.id).copied().unwrap_or_default();
             TagInfo::from_model(tag, count)
         })
-        .collect::<Vec<_>>();
-    Ok(CursorPage::from_overfetch(items, total, limit, |tag| {
-        SortOrderNameIdCursor {
-            sort_order: tag.sort_order,
-            name: tag.name.clone(),
-            id: tag.id,
-        }
-    }))
+        .collect();
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 pub(crate) async fn get_basic_in_scope(

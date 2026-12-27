@@ -1,23 +1,43 @@
 use crate::config;
 use crate::config::auth_runtime::AUTH_COOKIE_SECURE_KEY;
+use crate::config::definitions::{CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS};
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::db;
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
-use aster_drive_migration::Migrator;
+use aster_forge_audit::AuditLogStore;
+use aster_forge_config::system::{ConfigSyncRuntime, SystemConfigStore, SystemConfigStoreConfig};
+use aster_forge_db::DbHandles;
+use aster_forge_db::clock::Clock;
+use aster_forge_db::schema::{ForgeReady, ForgeStore as _};
+use aster_forge_mail::MailOutboxStore;
+use aster_forge_runtime::RuntimeLeaseDbStore;
+use aster_forge_tasks::{ScheduledTaskDbStore, TaskQueue, TaskStore};
 use std::sync::Arc;
+
+/// The process's Forge stores, each connected from the verified migrations.
+pub(super) struct ForgeStores {
+    pub clock: Clock,
+    pub system_config: SystemConfigStore,
+    pub audit_store: AuditLogStore,
+    pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
+    pub mail_outbox_store: MailOutboxStore,
+    pub task_queue: TaskQueue,
+    pub runtime_lease_store: RuntimeLeaseDbStore,
+    pub scheduled_task_store: ScheduledTaskDbStore,
+}
 
 pub(super) struct CommonRuntimeParts {
     pub cfg: Arc<crate::config::Config>,
-    pub db_handles: aster_forge_db::DbHandles,
+    pub db_handles: DbHandles,
     pub database: sea_orm::DatabaseConnection,
-    pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     pub driver_registry: Arc<DriverRegistry>,
     pub policy_snapshot: Arc<crate::storage::PolicySnapshot>,
     pub cache: Arc<dyn aster_forge_cache::CacheBackend>,
-    pub config_sync: aster_forge_config::ConfigSyncRuntime,
+    pub config_sync: ConfigSyncRuntime,
     pub metrics: SharedMetricsRecorder,
+    pub stores: ForgeStores,
 }
 
 pub(super) async fn prepare_common(
@@ -27,13 +47,14 @@ pub(super) async fn prepare_common(
     let cfg = config::get_config();
     // Configs built in memory bypass the loader pipeline, so the runtime entry
     // re-runs the loader's exact sequence: section validation, then the root
-    // cross-section pass.
+    // cross-section check.
     aster_forge_config::ValidatableConfig::validate(cfg.as_ref())
         .map_err(config::map_forge_config_error)?;
     crate::services::mail::template::validate_template_registry()?;
-    let config_sync = aster_forge_config::build_config_sync_runtime(
+    let config_sync = aster_forge_config::system::build_config_sync_runtime(
         &cfg.config_sync,
         crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        aster_forge_utils::id::RuntimeId::generate(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
     let metrics =
@@ -41,12 +62,19 @@ pub(super) async fn prepare_common(
             &cfg.observability,
             mode,
             role,
-            config_sync.runtime_id(),
+            config_sync.runtime_id().as_str(),
         )?)
         .map_err(|error| AsterError::config_error(error.to_string()))?;
-    let database = db::connect_with_metrics(&cfg.database, metrics.clone()).await?;
-    let connector_registry =
-        Arc::new(initialize_database_state(&database, cfg.as_ref(), mode).await?);
+    let clock = aster_drive_migration::system_clock();
+    let database_config = db::resolve_database_config(&cfg.database)?;
+    let prepared = migrate_and_attach(&database_config, &metrics, clock.clone()).await?;
+    let db_handles = prepared.handles;
+    let database = db_handles.writer().clone();
+    let stores = connect_forge_stores(&prepared.ready, &db_handles, &config_sync, clock)?;
+    let connector_registry = Arc::new(
+        initialize_database_state_with(&database, &stores.system_config, cfg.as_ref(), mode)
+            .await?,
+    );
     if matches!(mode, NodeRuntimeMode::Primary) {
         crate::services::ops::deployment::validate_primary_topology(
             &connector_registry,
@@ -55,12 +83,6 @@ pub(super) async fn prepare_common(
         )
         .await?;
     }
-    let db_handles = db::connect_reader_for_writer_with_metrics(
-        &cfg.database,
-        database.clone(),
-        metrics.clone(),
-    )
-    .await?;
 
     let driver_registry = Arc::new(DriverRegistry::with_connectors(
         metrics.clone(),
@@ -79,31 +101,130 @@ pub(super) async fn prepare_common(
         NodeRuntimeMode::Follower => driver_registry.reload_follower_state(&database).await?,
     }
 
-    let cache = create_runtime_cache(cfg.as_ref()).await?;
+    let cache = create_runtime_cache(cfg.as_ref(), &metrics).await?;
 
     Ok(CommonRuntimeParts {
         cfg,
         db_handles,
-        audit_writer: Arc::new(aster_forge_audit::AuditWriter::new(database.clone())),
         database,
         driver_registry,
         policy_snapshot,
         cache,
         config_sync,
         metrics,
+        stores,
     })
+}
+
+/// The migrated writer handles and their proof, before the Forge stores attach.
+struct PreparedDatabase {
+    handles: DbHandles,
+    ready: ForgeReady,
+}
+
+/// Opens the writer, runs the Forge and product migrations under the migration lock, prints the
+/// operator detail of a data refusal to stderr, and attaches the reader.
+async fn migrate_and_attach(
+    config: &aster_forge_db::DatabaseConfig,
+    metrics: &SharedMetricsRecorder,
+    clock: Clock,
+) -> Result<PreparedDatabase> {
+    let writer = db::open(config, metrics).await?;
+    let ready = match aster_drive_migration::Migrator::run(writer.writer(), clock).await {
+        Ok(ready) => ready,
+        Err(failed) => {
+            match failed.kind() {
+                aster_forge_db_migration::ForgeMigrationsErrorKind::RefusedData => {
+                    tracing::error!(
+                        kind = failed.kind().as_str(),
+                        error = %failed,
+                        "startup migrations refused the data; the rows to fix are on stderr"
+                    );
+                    eprintln!("{}", failed.operator_detail());
+                }
+                _ => tracing::error!(
+                    kind = failed.kind().as_str(),
+                    detail = %failed.operator_detail(),
+                    "startup migrations failed"
+                ),
+            }
+            if let Err(close) = writer.close().await {
+                tracing::warn!(error = %close, "closing the writer after failed migrations failed");
+            }
+            return Err(migration_error(&failed));
+        }
+    };
+    let handles = writer.attach_reader().await?;
+    Ok(PreparedDatabase { handles, ready })
+}
+
+fn migration_error(error: &aster_forge_db_migration::ForgeMigrationsError) -> AsterError {
+    use aster_forge_db_migration::ForgeMigrationsErrorKind;
+    match error.kind() {
+        ForgeMigrationsErrorKind::RefusedHistory
+        | ForgeMigrationsErrorKind::RefusedData
+        | ForgeMigrationsErrorKind::Misconfigured => AsterError::config_error(error.to_string()),
+        ForgeMigrationsErrorKind::Failed => AsterError::database_operation(error.to_string()),
+    }
+}
+
+/// Connects the product's Forge stores from the verified migrations.
+fn connect_forge_stores(
+    ready: &ForgeReady,
+    handles: &DbHandles,
+    config_sync: &ConfigSyncRuntime,
+    clock: Clock,
+) -> Result<ForgeStores> {
+    let system_config = SystemConfigStore::connect(
+        ready,
+        SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
+    )
+    .map_err(store_not_ready)?;
+    let audit_store = AuditLogStore::connect(ready, handles.clone()).map_err(store_not_ready)?;
+    let runtime_id = config_sync.runtime_id().clone();
+    let mail_outbox_store =
+        MailOutboxStore::connect(ready, runtime_id.clone()).map_err(store_not_ready)?;
+    let task_queue = TaskQueue::new(
+        TaskStore::connect(ready, runtime_id).map_err(store_not_ready)?,
+        aster_drive_migration::PRODUCT_NAMESPACE,
+    );
+    let runtime_lease_store = RuntimeLeaseDbStore::connect(ready, ()).map_err(store_not_ready)?;
+    let scheduled_task_store = ScheduledTaskDbStore::connect(ready, ()).map_err(store_not_ready)?;
+    let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(audit_store.clone()));
+    Ok(ForgeStores {
+        clock,
+        system_config,
+        audit_store,
+        audit_writer,
+        mail_outbox_store,
+        task_queue,
+        runtime_lease_store,
+        scheduled_task_store,
+    })
+}
+
+fn store_not_ready(error: aster_forge_db::schema::StoreNotReady) -> AsterError {
+    AsterError::internal_error(error.to_string())
 }
 
 async fn create_runtime_cache(
     cfg: &crate::config::Config,
+    metrics: &SharedMetricsRecorder,
 ) -> Result<Arc<dyn aster_forge_cache::CacheBackend>> {
     let failure_policy = if cfg.deployment.requires_shared_runtime() {
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError
     } else {
         aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory
     };
+    let cache_metrics = match metrics.forge_recorder().provider() {
+        Some(provider) => aster_forge_cache::CacheMetrics::new(Arc::new(
+            aster_forge_metrics::CacheClientMetrics::new(&provider)
+                .map_err(|error| AsterError::config_error(error.to_string()))?,
+        )),
+        None => aster_forge_cache::CacheMetrics::disabled(),
+    };
 
-    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy)
+    aster_forge_cache::create_cache(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
             AsterError::config_error(format!(
@@ -112,19 +233,37 @@ async fn create_runtime_cache(
         })
 }
 
-/// Apply schema migrations and initialize product configuration before opening listeners.
-/// Fresh deployments remain in administrator/storage setup instead of creating an implicit storage policy.
+/// Applies pending Forge and product migrations, then initializes product configuration before
+/// opening listeners. Fresh deployments remain in administrator/storage setup instead of creating
+/// an implicit storage policy.
 pub async fn initialize_database_state(
     database: &sea_orm::DatabaseConnection,
+    cfg: &crate::config::Config,
+    mode: NodeRuntimeMode,
+) -> Result<crate::storage::connectors::StorageConnectorRegistry> {
+    let ready =
+        aster_drive_migration::Migrator::run(database, aster_drive_migration::system_clock())
+            .await
+            .map_err(|failed| migration_error(&failed))?;
+    let system_config = SystemConfigStore::connect(
+        &ready,
+        SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
+    )
+    .map_err(store_not_ready)?;
+    initialize_database_state_with(database, &system_config, cfg, mode).await
+}
+
+/// Initializes the product state once the Forge migration set has already been verified and the
+/// system configuration store connected.
+async fn initialize_database_state_with(
+    database: &sea_orm::DatabaseConnection,
+    system_config: &SystemConfigStore,
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
 ) -> Result<crate::storage::connectors::StorageConnectorRegistry> {
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
     crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
-    Migrator::up(database, None)
-        .await
-        .map_aster_err(AsterError::database_operation)?;
     let legacy_mfa_report = crate::services::auth::mfa::legacy::migrate_legacy_mfa_envelopes(
         database,
         cfg.auth
@@ -154,14 +293,16 @@ pub async fn initialize_database_state(
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();
     crate::db::repository::config_repo::ensure_system_value_if_missing(
-        database,
+        system_config,
         AUTH_COOKIE_SECURE_KEY,
         &bootstrap_cookie_secure,
     )
     .await?;
-    crate::db::repository::config_repo::ensure_defaults_with_env(database, &|name| {
-        std::env::var(name).ok()
-    })
+    crate::db::repository::config_repo::ensure_defaults_with_env(
+        system_config,
+        database,
+        &|name| std::env::var(name).ok(),
+    )
     .await?;
     if matches!(mode, NodeRuntimeMode::Follower) {
         handle_optional_follower_bootstrap(
@@ -189,8 +330,8 @@ fn handle_optional_follower_bootstrap<T>(result: Result<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_config::ConfigSource;
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
+    use aster_forge_config::system::ConfigSource;
+    use sea_orm::{ActiveModelTrait, EntityTrait};
     use std::net::TcpListener;
 
     #[test]
@@ -222,7 +363,7 @@ mod tests {
         config.cache.endpoint = unavailable_endpoint.into();
 
         config.deployment.profile = crate::config::DeploymentProfile::Single;
-        let cache = create_runtime_cache(&config)
+        let cache = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("single profile should fall back when Redis is unavailable");
         assert_eq!(cache.backend_name(), "memory");
@@ -232,13 +373,27 @@ mod tests {
             .expect("single profile memory fallback should be healthy");
 
         config.deployment.profile = crate::config::DeploymentProfile::Cluster;
-        let error = create_runtime_cache(&config)
+        let error = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .map(|_| ())
             .expect_err("cluster profile should require the configured Redis backend");
         let message = error.to_string();
         assert!(message.contains("configured cache backend could not be created"));
         assert!(message.contains("redis cache connection"));
+    }
+
+    async fn system_config_store(db: &sea_orm::DatabaseConnection) -> SystemConfigStore {
+        let ready =
+            aster_forge_db::schema::SchemaPreflight::new(db, aster_drive_migration::system_clock())
+                .require::<SystemConfigStore>()
+                .run()
+                .await
+                .expect("system config tables should be verified");
+        SystemConfigStore::connect(
+            &ready,
+            SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
+        )
+        .expect("system config store should connect")
     }
 
     #[tokio::test]
@@ -268,6 +423,7 @@ mod tests {
             initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
                 .await
                 .unwrap();
+            let store = system_config_store(&db).await;
 
             assert!(
                 crate::db::repository::policy_repo::find_all(&db)
@@ -275,22 +431,22 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-            let auth_cookie_secure =
-                crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let auth_cookie_secure = store
+                .find(AUTH_COOKIE_SECURE_KEY)
+                .await
+                .unwrap()
+                .expect("bootstrap cookie setting should exist");
             assert_eq!(auth_cookie_secure.value, "false");
 
             config.auth.bootstrap_insecure_cookies = false;
             initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
                 .await
                 .unwrap();
-            let preserved_auth_cookie_secure =
-                crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let preserved_auth_cookie_secure = store
+                .find(AUTH_COOKIE_SECURE_KEY)
+                .await
+                .unwrap()
+                .expect("bootstrap cookie setting should be preserved");
             assert_eq!(preserved_auth_cookie_secure.value, "false");
 
             let groups = aster_drive_model::entities::storage_policy_group::Entity::find()
@@ -299,12 +455,14 @@ mod tests {
                 .unwrap();
             assert!(groups.is_empty());
 
-            let obsolete = aster_forge_db::system_config::Entity::find()
-                .filter(aster_forge_db::system_config::Column::Source.eq(ConfigSource::Custom))
-                .all(&db)
+            let obsolete = store
+                .list_all()
                 .await
-                .unwrap();
-            assert!(obsolete.is_empty());
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.source == ConfigSource::Custom)
+                .count();
+            assert_eq!(obsolete, 0);
 
             let schema = aster_drive_migration::SchemaManager::new(&db);
             for legacy_column in [
@@ -384,11 +542,12 @@ mod tests {
             .await
             .unwrap();
 
-        let auth_cookie_secure =
-            crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
-                .await
-                .unwrap()
-                .unwrap();
+        let store = system_config_store(&db).await;
+        let auth_cookie_secure = store
+            .find(AUTH_COOKIE_SECURE_KEY)
+            .await
+            .unwrap()
+            .expect("bootstrap cookie setting should exist");
         assert_eq!(auth_cookie_secure.value, "true");
     }
 }

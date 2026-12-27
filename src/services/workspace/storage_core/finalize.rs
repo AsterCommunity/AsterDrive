@@ -123,18 +123,22 @@ async fn finalize_upload_session_file_impl(
     let transaction_file_hash = file_hash.to_owned();
     let transaction_storage_path = storage_path.to_owned();
     let transaction_actor_username = actor_username.map(str::to_owned);
-    let created = aster_forge_db::transaction::with_effects_retry(
+    let created = aster_forge_db::transaction::with_transaction_effects_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
         move || fresh_effects.clone(),
-        async move |txn, effects| {
-            // Boxed like the other publication transactions: the body is a large
-            // future that would otherwise be inlined into every caller's stack.
-            Box::pin(async {
-                let session = &transaction_session;
-                let file_hash = transaction_file_hash.as_str();
-                let storage_path = transaction_storage_path.as_str();
-                let actor_username = transaction_actor_username.as_deref();
+        |attempt| {
+            let txn = attempt.txn;
+            let effects = attempt.effects;
+            let session = transaction_session.clone();
+            let file_hash = transaction_file_hash.clone();
+            let storage_path = transaction_storage_path.clone();
+            let actor_username = transaction_actor_username.clone();
+            Box::pin(async move {
+                let session = &session;
+                let file_hash = file_hash.as_str();
+                let storage_path = storage_path.as_str();
+                let actor_username = actor_username.as_deref();
                 // Namespace/权限 guard 必须先于 quota/blob 行，所有发布入口顺序一致。
                 authorize_workspace_on(
                     txn,
@@ -167,7 +171,6 @@ async fn finalize_upload_session_file_impl(
                 );
                 Ok::<_, crate::errors::AsterError>(created)
             })
-            .await
         },
         move |error: &crate::errors::AsterError| {
             retry_on_mysql_deadlock

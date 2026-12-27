@@ -1,6 +1,6 @@
 //! 仓储模块：`user_invitation_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
@@ -9,6 +9,8 @@ use sea_orm::{
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user_invitation::{self, Entity as UserInvitation};
 use aster_drive_model::types::UserInvitationStatus;
+use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 /// Inserts a new user invitation from the given active model.
 pub async fn create<C: ConnectionTrait>(
@@ -55,26 +57,48 @@ pub async fn find_pending_by_email<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of all invitations newest-first, together with the
-/// total invitation count.
-pub async fn list(
+/// Returns one cursor page of all invitations newest-first, ordered by
+/// `(created_at, id)` descending.
+pub async fn find_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<user_invitation::Model>, u64)> {
-    let base_query = UserInvitation::find().order_by_desc(user_invitation::Column::CreatedAt);
-    let total = base_query
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+) -> Result<CursorPage<user_invitation::Model, StringIdCursor>> {
+    let base = UserInvitation::find();
+    let total = base
         .clone()
         .count(db)
         .await
         .map_err(AsterError::from)?;
-    let items = base_query
-        .limit(limit)
-        .offset(offset)
+
+    let mut query = base;
+    if let Some((value, id)) = after {
+        let created_at = decode_cursor_value::<DateTime<Utc>>(&value, "user invitation")?;
+        query = query.filter(after_value(
+            user_invitation::Column::CreatedAt,
+            user_invitation::Column::Id,
+            created_at,
+            id,
+            SortOrder::Desc,
+        ));
+    }
+
+    let items = query
+        .order_by_desc(user_invitation::Column::CreatedAt)
+        .order_by_desc(user_invitation::Column::Id)
+        .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok((items, total))
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |invitation| StringIdCursor {
+            value: encode_cursor_value(&invitation.created_at),
+            id: invitation.id,
+        },
+    ))
 }
 
 /// Counts every invitation regardless of status.

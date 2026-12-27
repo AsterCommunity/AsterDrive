@@ -1,4 +1,3 @@
-use aster_forge_tasks::TaskExecutionContext;
 use async_trait::async_trait;
 use base64::Engine as _;
 use chrono::Utc;
@@ -6,7 +5,6 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::AsyncWriteExt;
-use tokio_util::sync::CancellationToken;
 
 use super::cache::{fit_raw_manifest_to_cache_limit, serialize_cached_raw_manifest};
 use super::model::{ArchiveRawEntry, ArchiveRawManifest};
@@ -16,9 +14,8 @@ use crate::config::definitions::CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW;
 use crate::services::files::archive::core::test_utils::create_single_file_zip_with_raw_name;
 use aster_drive_storage::BlobMetadata;
 use aster_drive_storage::StorageDriver;
-use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
-use aster_forge_tasks::TaskLease;
+use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+use aster_forge_tasks::TaskStop;
 
 static COPY_ALLOCATION_MEASUREMENT_INPUT: [u8; 128 * 1024] = [0; 128 * 1024];
 
@@ -203,7 +200,7 @@ fn apply_runtime_config_value(
     key: &str,
     value: &str,
 ) {
-    runtime_config.apply(system_config::Model {
+    runtime_config.apply(SystemConfigEntry {
         id: 1,
         key: key.to_string(),
         value: value.to_string(),
@@ -211,7 +208,7 @@ fn apply_runtime_config_value(
         requires_restart: false,
         is_sensitive: false,
         source: ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        visibility: ConfigVisibility::Private,
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW.to_string(),
         description: "test".to_string(),
@@ -606,7 +603,6 @@ fn map_failed_task_error_falls_back_to_unavailable_when_unknown() {
 #[tokio::test]
 async fn bounded_copy_accepts_exact_size_and_preserves_bytes() {
     let (mut writer, mut reader) = tokio::io::duplex(16);
-    let context = test_execution_context();
     let producer = tokio::spawn(async move {
         writer
             .write_all(b"zip")
@@ -615,8 +611,7 @@ async fn bounded_copy_accepts_exact_size_and_preserves_bytes() {
     });
     let mut output = Vec::new();
 
-    let copied = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
+    let copied = copy_async_reader_to_writer_with_expected_size(
         &mut reader,
         &mut output,
         3,
@@ -638,11 +633,9 @@ async fn bounded_copy_accepts_exact_size_and_preserves_bytes() {
 
 #[tokio::test]
 async fn bounded_copy_rejects_short_and_long_streams() {
-    let context = test_execution_context();
     let mut short_reader = tokio::io::empty();
     let mut short_output = Vec::new();
-    let short_error = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
+    let short_error = copy_async_reader_to_writer_with_expected_size(
         &mut short_reader,
         &mut short_output,
         1,
@@ -670,8 +663,7 @@ async fn bounded_copy_rejects_short_and_long_streams() {
             .expect("write should succeed");
     });
     let mut long_output = Vec::new();
-    let long_error = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
+    let long_error = copy_async_reader_to_writer_with_expected_size(
         &mut reader,
         &mut long_output,
         3,
@@ -700,28 +692,23 @@ async fn bounded_copy_rejects_short_and_long_streams() {
 
 #[tokio::test]
 async fn bounded_copy_stops_before_reading_when_shutdown_requested() {
-    let shutdown_token = CancellationToken::new();
-    let context = TaskExecutionContext::new(
-        TaskLease::new(42, 7),
-        std::time::Duration::from_secs(60),
-        shutdown_token.clone(),
-    );
-    shutdown_token.cancel();
     let mut reader = tokio::io::empty();
     let mut output = Vec::new();
 
-    let error = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
-        &mut reader,
-        &mut output,
-        0,
-        "source archive",
-        |message| {
-            archive_preview_validation_error(
-                ApiErrorCode::ArchivePreviewSourceSizeMismatch,
-                message,
-            )
-        },
+    let error = run_until_task_stops(
+        std::future::ready(TaskStop::Shutdown),
+        copy_async_reader_to_writer_with_expected_size(
+            &mut reader,
+            &mut output,
+            0,
+            "source archive",
+            |message| {
+                archive_preview_validation_error(
+                    ApiErrorCode::ArchivePreviewSourceSizeMismatch,
+                    message,
+                )
+            },
+        ),
     )
     .await
     .expect_err("shutdown should stop copy before reading");
@@ -731,12 +718,10 @@ async fn bounded_copy_stops_before_reading_when_shutdown_requested() {
 
 #[tokio::test]
 async fn bounded_copy_propagates_write_failure() {
-    let context = test_execution_context();
     let mut reader = &b"zip"[..];
     let mut output = crate::test_support::FailingAsyncWriter;
 
-    let error = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
+    let error = copy_async_reader_to_writer_with_expected_size(
         &mut reader,
         &mut output,
         3,
@@ -760,11 +745,9 @@ async fn bounded_copy_propagates_write_failure() {
 
 #[tokio::test]
 async fn bounded_copy_future_size_and_allocations_are_bounded() {
-    let context = test_execution_context();
     let mut reader = COPY_ALLOCATION_MEASUREMENT_INPUT.as_slice();
     let mut output = tokio::io::sink();
-    let future = copy_async_reader_to_writer_with_execution_and_expected_size(
-        &context,
+    let future = copy_async_reader_to_writer_with_expected_size(
         &mut reader,
         &mut output,
         COPY_ALLOCATION_MEASUREMENT_INPUT.len() as u64,
@@ -805,14 +788,6 @@ async fn bounded_copy_future_size_and_allocations_are_bounded() {
         "archive preview copy allocated {} bytes; control-plane overhead is not bounded",
         allocations.bytes
     );
-}
-
-fn test_execution_context() -> TaskExecutionContext {
-    TaskExecutionContext::new(
-        TaskLease::new(42, 7),
-        std::time::Duration::from_secs(60),
-        CancellationToken::new(),
-    )
 }
 
 #[tokio::test(flavor = "multi_thread")]

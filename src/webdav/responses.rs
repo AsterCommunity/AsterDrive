@@ -3,7 +3,7 @@
 use actix_web::http::{StatusCode, header};
 use actix_web::{HttpResponse, HttpResponseBuilder};
 
-use aster_forge_webdav::FsError;
+use aster_forge_webdav::ports::backend::DavBackendError;
 
 pub(crate) const TEXT_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
 const NO_STORE: &str = "no-store";
@@ -73,10 +73,10 @@ pub(crate) fn unsupported_root_proppatch() -> HttpResponse {
     forbidden_text("PROPPATCH on the WebDAV mount root is not supported")
 }
 
-pub(crate) fn fs_error_response(err: FsError) -> HttpResponse {
-    aster_forge_webdav::actix::into_response(aster_forge_webdav::backend_error_response(
-        &err.into(),
-    ))
+pub(crate) fn fs_error_response(err: DavBackendError) -> HttpResponse {
+    aster_forge_webdav::transport::actix::into_response(
+        aster_forge_webdav::wire::response::backend_error_response(&err),
+    )
 }
 
 #[cfg(test)]
@@ -88,7 +88,7 @@ mod tests {
         fs_error_response, request_body_read_error, system_file_name_blocked, unauthorized,
         unauthorized_retry_after, unsupported_root_proppatch,
     };
-    use aster_forge_webdav::FsError;
+    use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 
     fn assert_no_store(response: &actix_web::HttpResponse) {
         assert_eq!(
@@ -107,16 +107,16 @@ mod tests {
     #[test]
     fn fs_errors_map_to_webdav_statuses_and_are_not_cacheable() {
         let cases = [
-            (FsError::NotFound, StatusCode::NOT_FOUND),
-            (FsError::Forbidden, StatusCode::FORBIDDEN),
-            (FsError::Exists, StatusCode::CONFLICT),
+            (DavBackendError::new(DavBackendErrorKind::NotFound), StatusCode::NOT_FOUND),
+            (DavBackendError::new(DavBackendErrorKind::Forbidden), StatusCode::FORBIDDEN),
+            (DavBackendError::new(DavBackendErrorKind::AlreadyExists), StatusCode::CONFLICT),
             (
-                FsError::InsufficientStorage,
+                DavBackendError::new(DavBackendErrorKind::QuotaExceeded),
                 StatusCode::INSUFFICIENT_STORAGE,
             ),
-            (FsError::TooLarge, StatusCode::PAYLOAD_TOO_LARGE),
-            (FsError::BadRequest, StatusCode::BAD_REQUEST),
-            (FsError::GeneralFailure, StatusCode::INTERNAL_SERVER_ERROR),
+            (DavBackendError::new(DavBackendErrorKind::PayloadTooLarge), StatusCode::PAYLOAD_TOO_LARGE),
+            (DavBackendError::new(DavBackendErrorKind::InvalidInput), StatusCode::BAD_REQUEST),
+            (DavBackendError::new(DavBackendErrorKind::Internal), StatusCode::INTERNAL_SERVER_ERROR),
         ];
 
         for (err, expected) in cases {

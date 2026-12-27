@@ -1,20 +1,28 @@
 //! WebDAV GET/HEAD/PUT transfer handlers.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_webdav::{
-    DavCapabilitySnapshot, DavDownloadOpenError, DavDownloadPlanError, DavMetaData,
-    DavMultiRangeLimits, DavMultiRangePolicy, DavPutResourceState, DavPutWritePlan,
-    DavRangeLimitBehavior, DavRequestHead, DavResponseBody, DavWriteHandle, DavWriteOptions,
-    open_download, plan_download_response_with_multi_range, plan_put_request,
-    put_plan_error_response, put_success_response,
-};
 use futures::StreamExt;
-
-use crate::webdav::{
-    backend, ensure_system_file_name_allowed, fs_error_response, responses, system_file,
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavIfResourceState,
+    DavIfStateResolver, DavLockSystem, DavRepresentation, DavRequestResource, DavResolve,
+    DavResolveError, DavTarget,
 };
-use aster_forge_webdav::{DavLockSystem, FsError};
+use aster_forge_webdav::wire::headers::{DavIfEvaluationError, enforce_if_header};
+use aster_forge_webdav::wire::request::DavRequestHead;
+use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
+use aster_forge_webdav::ports::credential::DavPrincipal;
+use aster_forge_webdav::wire::response::{
+    DavDownloadMethod, DavMultiRangeLimits, DavMultiRangePolicy, DavRangeLimitBehavior,
+    DavResponseBody, if_evaluation_error_response, plan_download_response_with_multi_range,
+};
+
+use crate::webdav::backend::{AsterDavFs, AsterDavRepresentation, DriveDavTarget};
+use crate::webdav::responses;
 
 const MULTI_RANGE_MAXIMUM_HEADER_BYTES: usize = 8 * 1024;
 const MULTI_RANGE_MAXIMUM_RAW_RANGES: usize = 16;
@@ -40,7 +48,7 @@ pub(crate) const MULTI_RANGE_POLICY: DavMultiRangePolicy = DavMultiRangePolicy::
 /// validators and dispositions stay intact for WebDAV clients. This does not sandbox configured
 /// embed/WOPI applications: their host pages and protocol JSON use separate response paths.
 pub(crate) fn apply_browser_content_isolation(
-    response: &mut aster_forge_webdav::DavResponse,
+    response: &mut aster_forge_webdav::wire::response::DavResponse,
     content_type: &str,
 ) {
     response.headers.insert(
@@ -55,321 +63,345 @@ pub(crate) fn apply_browser_content_isolation(
     }
 }
 
-pub(crate) async fn handle_get_head(
-    req: &HttpRequest,
+/// Evaluates a WebDAV `If` header against the representation GET/HEAD already selected, so the
+/// entity tag and the bytes of the response come from one lookup (RFC 4918 §10.4.3, RFC 9110
+/// §8.8.1).
+pub(crate) struct RepresentationIfResolver<'a, L> {
+    filesystem: &'a AsterDavFs,
+    lock_system: &'a L,
+    representation: &'a AsterDavRepresentation,
+    target_path: &'a DavPath,
+}
+
+impl<'a, L> RepresentationIfResolver<'a, L> {
+    pub(crate) const fn new(
+        filesystem: &'a AsterDavFs,
+        lock_system: &'a L,
+        representation: &'a AsterDavRepresentation,
+        target_path: &'a DavPath,
+    ) -> Self {
+        Self {
+            filesystem,
+            lock_system,
+            representation,
+            target_path,
+        }
+    }
+}
+
+impl<L> DavResolve for RepresentationIfResolver<'_, L> {
+    type Target = DriveDavTarget;
+
+    async fn resolve(&self, path: &DavPath) -> Result<DriveDavTarget, DavResolveError> {
+        self.filesystem.resolve(path).await
+    }
+}
+
+impl<L: DavLockSystem<Target = DriveDavTarget>> DavIfStateResolver for RepresentationIfResolver<'_, L> {
+    async fn resolve_if_state(
+        &self,
+        target: &DriveDavTarget,
+    ) -> Result<DavIfResourceState, DavBackendError> {
+        let etag = if target.path() == self.target_path {
+            self.representation.etag()
+        } else {
+            match self.filesystem.metadata(target).await {
+                Ok(metadata) => metadata.etag(),
+                Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            }
+        };
+        let now = self.lock_system.now()?;
+        let lock_tokens = self
+            .lock_system
+            .discover(target)
+            .await?
+            .into_iter()
+            .filter(|lock| lock.timeout_at.is_none_or(|timeout_at| timeout_at > now))
+            .map(|lock| lock.token)
+            .collect();
+        Ok(DavIfResourceState { etag, lock_tokens })
+    }
+}
+
+pub(crate) async fn enforce_get_if<L: DavLockSystem<Target = DriveDavTarget>>(
     request_head: &DavRequestHead,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    representation: &AsterDavRepresentation,
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
     prefix: &str,
-    head_only: bool,
-    _capabilities: &DavCapabilitySnapshot,
-) -> HttpResponse {
-    let path = request_head.target.clone();
-    let relative = path.as_str().to_owned();
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+) -> Result<(), DavIfEvaluationError> {
+    let resolver = RepresentationIfResolver::new(
         dav_fs,
         lock_system,
-        &path,
+        representation,
+        resource.target().path(),
+    );
+    enforce_if_header(&resolver, resource, prefix).await
+}
+
+enum DownloadAttempt {
+    Response(aster_forge_webdav::wire::response::DavResponse),
+    Retry,
+    Failed(HttpResponse),
+}
+
+pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
+    req: &HttpRequest,
+    request_head: &DavRequestHead,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
+    prefix: &str,
+    head_only: bool,
+) -> HttpResponse {
+    let headers = match aster_forge_webdav::transport::actix::convert_header_map(req.headers()) {
+        Ok(headers) => headers,
+        Err(error) => {
+            return aster_forge_webdav::transport::actix::protocol_error_response(&error);
+        }
+    };
+    let method = if head_only {
+        DavDownloadMethod::Head
+    } else {
+        DavDownloadMethod::Get
+    };
+    let response = match open_planned_download(
+        dav_fs,
+        lock_system,
+        request_head,
+        resource,
         prefix,
-        request_scheme,
-        request_host,
+        &headers,
+        method,
+        head_only,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
-
-    let meta = match aster_forge_webdav::DavDownloadSource::metadata(dav_fs, &path).await {
-        Ok(meta) => meta,
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
-            );
+        DownloadAttempt::Response(response) => response,
+        DownloadAttempt::Retry => {
+            // The selected version disappeared before its bytes could be opened;
+            // resolve and plan once more against the resource that is current now.
+            let target = match dav_fs.resolve(request_head.target()).await {
+                Ok(target) => target,
+                Err(error) => {
+                    return aster_forge_webdav::transport::actix::into_response(
+                        aster_forge_webdav::wire::response::backend_error_response(&error.into()),
+                    );
+                }
+            };
+            let resource = match DavRequestResource::bind(request_head, target) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            };
+            match open_planned_download(
+                dav_fs,
+                lock_system,
+                request_head,
+                &resource,
+                prefix,
+                &headers,
+                method,
+                head_only,
+            )
+            .await
+            {
+                DownloadAttempt::Response(response) => response,
+                DownloadAttempt::Retry | DownloadAttempt::Failed(_) => {
+                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            }
         }
+        DownloadAttempt::Failed(response) => return response,
     };
-    crate::webdav::observation::add_backend_call();
-    crate::webdav::observation::add_resource();
-    let last_modified = match meta.modified() {
-        Ok(modified) => modified,
-        Err(err) => return fs_error_response(err),
-    };
-    let etag = meta.etag();
-    let content_type = meta
-        .content_type()
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            mime_guess::from_path(relative.trim_end_matches('/'))
-                .first_or_octet_stream()
-                .essence_str()
-                .to_string()
-        });
-    let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
-        Ok(headers) => headers,
-        Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
-    };
-    let plan = match plan_download_response_with_multi_range(
-        &headers,
-        head_only,
-        meta.len(),
-        &content_type,
-        etag.as_deref(),
-        last_modified,
-        MULTI_RANGE_POLICY,
-    ) {
-        Ok(plan) => plan,
-        Err(DavDownloadPlanError::Protocol(error)) => {
-            return aster_forge_webdav::actix::protocol_error_response(error);
-        }
-        Err(DavDownloadPlanError::InvalidRepresentation) => {
-            tracing::warn!(path = %relative, "invalid WebDAV download response metadata");
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let mut response = plan.response;
+    let mut response = response;
+    let content_type = response
+        .headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
     apply_browser_content_isolation(&mut response, &content_type);
-    let requested_ranges = requested_range_count(req);
-    let served_ranges = match &plan.body {
-        aster_forge_webdav::DavDownloadBody::Empty
-        | aster_forge_webdav::DavDownloadBody::Full { .. } => 0,
-        aster_forge_webdav::DavDownloadBody::Range(_) => 1,
-        aster_forge_webdav::DavDownloadBody::Multipart(plan) => plan.segments().len(),
-    };
-    crate::webdav::observation::set_ranges(requested_ranges, served_ranges);
-    let opened = match open_download(dav_fs, &path, plan.body).await {
-        Ok(opened) => opened,
-        Err(DavDownloadOpenError::Backend(error)) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
-            );
-        }
-        Err(DavDownloadOpenError::LengthMismatch { planned, opened }) => {
-            tracing::warn!(path = %relative, planned, opened, "WebDAV download length contract drift");
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    if let Some(opened) = opened {
-        let stream: aster_forge_webdav::DavContentStream = if dav_fs.metrics().enabled() {
-            Box::pin(crate::storage::transfer_metrics::stream(
-                opened.stream,
-                dav_fs.metrics().clone(),
-                aster_drive_metrics::TransferLabels {
-                    direction: aster_drive_metrics::TransferDirection::Egress,
-                    source: aster_drive_metrics::TransferSource::Webdav,
-                    mode: if served_ranges == 0 {
-                        aster_drive_metrics::TransferMode::Stream
-                    } else {
-                        aster_drive_metrics::TransferMode::Range
-                    },
-                },
-                Some(opened.expected_length),
-            ))
-        } else {
-            opened.stream
-        };
-        response.body = DavResponseBody::Stream(stream);
-    }
-    aster_forge_webdav::actix::into_response(response)
+    aster_forge_webdav::transport::actix::into_response(response)
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The WebDAV PUT adapter receives the parsed protocol context and product-owned write dependencies explicitly."
+    reason = "Download planning takes the parsed request, resource, adapters, mount prefix and HTTP headers."
 )]
-pub(crate) async fn handle_put(
-    req: &HttpRequest,
+async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
     request_head: &DavRequestHead,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
     prefix: &str,
-    system_file_policy: &system_file::SystemFileBlockPolicy,
-    payload: &mut web::Payload,
-    capabilities: &DavCapabilitySnapshot,
-) -> HttpResponse {
-    let path = request_head.target.clone();
-    let relative = path.as_str().to_owned();
-    if let Err(error) = ensure_system_file_name_allowed(system_file_policy, &relative) {
-        return error.into_response();
-    }
-    let target_meta = match dav_fs.metadata_for_write(&path).await {
-        Ok(meta) => Some(meta),
-        Err(FsError::NotFound) => None,
-        Err(err) => return fs_error_response(err),
-    };
-    let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
-        Ok(headers) => headers,
-        Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
-    };
-    let target_is_collection = target_meta.as_ref().is_some_and(|meta| meta.is_dir());
-    let target_etag = target_meta.as_ref().and_then(|meta| meta.etag());
-    let target_last_modified = match target_meta.as_ref() {
-        Some(meta) => match meta.modified() {
-            Ok(modified) => Some(modified),
-            Err(error) => return fs_error_response(error),
-        },
-        None => None,
-    };
-    let resource_state = if target_is_collection {
-        DavPutResourceState::Collection
-    } else if target_meta.is_some() {
-        DavPutResourceState::File {
-            etag: target_etag.as_deref(),
-            last_modified: target_last_modified,
-        }
-    } else {
-        DavPutResourceState::Missing
-    };
-    let plan = match plan_put_request(capabilities, &headers, resource_state) {
-        Ok(plan) => plan,
+    headers: &http::HeaderMap,
+    method: DavDownloadMethod,
+    head_only: bool,
+) -> DownloadAttempt {
+    let target = resource.target();
+    let representation = match dav_fs.representation_for_target(target).await {
+        Ok(representation) => representation,
         Err(error) => {
-            return aster_forge_webdav::actix::into_response(put_plan_error_response(
-                capabilities,
-                &error,
+            return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
+                aster_forge_webdav::wire::response::backend_error_response(&error),
             ));
         }
     };
-    let has_write_precondition = headers.contains_key(http::header::IF_MATCH)
-        || headers.contains_key(http::header::IF_UNMODIFIED_SINCE)
-        || headers.contains_key(http::header::IF_NONE_MATCH);
-    let file_precondition = has_write_precondition.then(|| {
-        target_meta
-            .as_ref()
-            .and_then(|metadata| metadata.file_model())
-            .map_or(
-                crate::services::workspace::storage::FileWritePrecondition::Missing,
-                crate::services::workspace::storage::FileWritePrecondition::existing,
-            )
-    });
-
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
-        dav_fs,
-        lock_system,
-        &path,
-        prefix,
-        request_scheme,
-        request_host,
-    )
-    .await
+    crate::webdav::observation::add_backend_call();
+    crate::webdav::observation::add_resource();
+    if let Err(error) =
+        enforce_get_if(request_head, resource, &representation, dav_fs, lock_system, prefix)
+            .await
     {
-        return crate::webdav::if_evaluation_error_response(resp);
+        return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
+            if_evaluation_error_response(&error),
+        ));
     }
-    let mut credentials = match aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        Ok(credentials) => credentials,
-        Err(error) => return crate::webdav::lock_enforcement_error_response(error, prefix),
-    };
-    if !plan.resource_existed {
-        let parent_credentials = match aster_forge_webdav::actix::enforce_parent_unlocked(
-            lock_system,
-            &path,
-            prefix,
-            request_head.if_header.as_ref(),
-            request_scheme,
-            request_host,
-        )
-        .await
-        {
-            Ok(credentials) => credentials,
-            Err(error) => {
-                return crate::webdav::lock_enforcement_error_response(error, prefix);
-            }
-        };
-        credentials.merge(parent_credentials);
-    }
-
-    if !matches!(&plan.write, DavPutWritePlan::Replace) {
-        return responses::bad_request_text("Partial WebDAV writes are disabled");
-    }
-    let mut writer = match dav_fs
-        .open_write_with_precondition(
-            &path,
-            DavWriteOptions {
-                truncate: true,
-                create: plan.create,
-                create_new: plan.create_new,
-                expected_length: plan.content_length_hint,
-                checksum: None,
-                credentials,
-            },
-            file_precondition,
-        )
-        .await
-    {
-        Ok(writer) => writer,
-        Err(error) => {
-            tracing::warn!(path = %relative, error = %error, "WebDAV PUT open failed");
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
+    let downloaded = match plan_download_response_with_multi_range(
+        headers,
+        method,
+        representation,
+        MULTI_RANGE_POLICY,
+    ) {
+        Ok(plan) => plan,
+        Err(aster_forge_webdav::wire::response::DavDownloadPlanError::Protocol(error)) => {
+            return DownloadAttempt::Failed(
+                aster_forge_webdav::transport::actix::protocol_error_response(&error),
             );
         }
-    };
-
-    let mut transfer = aster_drive_metrics::TransferGuard::new(
-        dav_fs.metrics().clone(),
-        aster_drive_metrics::TransferLabels {
-            direction: aster_drive_metrics::TransferDirection::Ingress,
-            source: aster_drive_metrics::TransferSource::Webdav,
-            mode: aster_drive_metrics::TransferMode::Stream,
-        },
-    );
-    while let Some(chunk) = payload.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(_) => {
-                transfer.finish(aster_drive_metrics::TransferOutcome::Failure);
-                if let Err(error) = writer.abort().await {
-                    tracing::warn!(path = %relative, error = %error, "WebDAV PUT abort after body read failure failed");
-                }
-                return responses::request_body_read_error();
-            }
-        };
-        crate::webdav::observation::add_bytes_received(chunk.len());
-        transfer.bytes(chunk.len() as u64);
-        if let Err(error) = writer.write_bytes(chunk).await {
-            transfer.finish(aster_drive_metrics::TransferOutcome::Failure);
-            tracing::warn!(path = %relative, error = %error, "WebDAV PUT write failed");
-            if let Err(abort_error) = writer.abort().await {
-                tracing::warn!(path = %relative, error = %abort_error, "WebDAV PUT abort after write failure failed");
-            }
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
-            );
+        Err(aster_forge_webdav::wire::response::DavDownloadPlanError::InvalidRepresentation) => {
+            tracing::warn!(path = %target.path(), "invalid WebDAV download response metadata");
+            return DownloadAttempt::Failed(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
         }
-    }
+    };
+    let served_ranges = match downloaded.download.body() {
+        aster_forge_webdav::wire::response::DavDownloadBody::Empty
+        | aster_forge_webdav::wire::response::DavDownloadBody::Full { .. } => 0,
+        aster_forge_webdav::wire::response::DavDownloadBody::Range(_) => 1,
+        aster_forge_webdav::wire::response::DavDownloadBody::Multipart(plan) => {
+            plan.segments().len()
+        }
+    };
+    let requested_ranges = requested_range_count(headers);
+    crate::webdav::observation::set_ranges(requested_ranges, served_ranges);
 
-    if let Err(error) = writer.finish().await {
-        transfer.finish(aster_drive_metrics::TransferOutcome::Failure);
-        tracing::warn!(path = %relative, error = %error, "WebDAV PUT finish failed");
-        return aster_forge_webdav::actix::into_response(
-            aster_forge_webdav::backend_error_response(&error),
-        );
+    let opened = match downloaded.download.open().await {
+        Ok(opened) => opened,
+        Err(DavDownloadOpenError::RepresentationGone) => {
+            tracing::warn!(path = %target.path(), "WebDAV representation disappeared before open");
+            return DownloadAttempt::Retry;
+        }
+        Err(DavDownloadOpenError::Backend(error)) => {
+            return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
+                aster_forge_webdav::wire::response::backend_error_response(&error),
+            ));
+        }
+        Err(DavDownloadOpenError::LengthMismatch { planned, opened }) => {
+            tracing::warn!(
+                path = %target.path(),
+                planned,
+                opened,
+                "WebDAV download length contract drift"
+            );
+            return DownloadAttempt::Failed(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
+        }
+    };
+    let mut response = downloaded.response;
+    if let Some(opened) = opened {
+        let stream: aster_forge_webdav::ports::backend::DavContentStream =
+            if dav_fs.metrics().enabled() {
+                Box::pin(crate::storage::transfer_metrics::stream(
+                    opened.stream,
+                    dav_fs.metrics().clone(),
+                    aster_drive_metrics::TransferLabels {
+                        direction: aster_drive_metrics::TransferDirection::Egress,
+                        source: aster_drive_metrics::TransferSource::Webdav,
+                        mode: if served_ranges == 0 {
+                            aster_drive_metrics::TransferMode::Stream
+                        } else {
+                            aster_drive_metrics::TransferMode::Range
+                        },
+                    },
+                    Some(opened.expected_length),
+                ))
+            } else {
+                opened.stream
+            };
+        response.body = DavResponseBody::Stream(stream);
+    } else if head_only {
+        response.body = DavResponseBody::Empty;
     }
-
-    transfer.finish(aster_drive_metrics::TransferOutcome::Success);
-    match put_success_response(&plan, prefix, &path) {
-        Ok(response) => aster_forge_webdav::actix::into_response(response),
-        Err(_) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),
-    }
+    DownloadAttempt::Response(response)
 }
 
-fn requested_range_count(req: &HttpRequest) -> usize {
-    req.headers()
-        .get(actix_web::http::header::RANGE)
+/// Runs a PUT through Forge's method runner and observes the request body as it streams.
+///
+/// The ingress transfer metric starts on the first body chunk and completes with the status
+/// Forge's runner produced: a write whose body reached the store still counts the bytes it
+/// carried, even when the finalization refuses them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "PUT planning takes the resolved resource, adapters, principal, capability snapshot and mount prefix."
+)]
+pub(crate) async fn handle_put<L: DavLockSystem<Target = DriveDavTarget>>(
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
+    principal: DavPrincipal,
+    capability_snapshot: &DavCapabilitySnapshot,
+    payload: &mut web::Payload,
+    prefix: &str,
+) -> HttpResponse {
+    let metrics = dav_fs.metrics().clone();
+    let metrics_enabled = metrics.enabled();
+    let labels = aster_drive_metrics::TransferLabels {
+        direction: aster_drive_metrics::TransferDirection::Ingress,
+        source: aster_drive_metrics::TransferSource::Webdav,
+        mode: aster_drive_metrics::TransferMode::Stream,
+    };
+    let guard = Rc::new(RefCell::new(None::<aster_drive_metrics::TransferGuard>));
+    let observed = Rc::clone(&guard);
+    let body = aster_forge_webdav::transport::actix::body_stream(payload).map(move |chunk| {
+        if let Ok(bytes) = &chunk {
+            crate::webdav::observation::add_bytes_received(bytes.len());
+            if metrics_enabled {
+                let mut slot = observed.borrow_mut();
+                let guard = slot.get_or_insert_with(|| {
+                    aster_drive_metrics::TransferGuard::new(metrics.clone(), labels)
+                });
+                guard.bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            }
+        }
+        chunk
+    });
+    let response = aster_forge_webdav::methods::put::put(
+        dav_fs,
+        lock_system,
+        resource,
+        principal,
+        capability_snapshot,
+        body,
+        prefix,
+    )
+    .await;
+    if let Some(guard) = guard.borrow_mut().as_mut() {
+        let outcome = if response.status.as_u16() < 400 {
+            aster_drive_metrics::TransferOutcome::Success
+        } else {
+            aster_drive_metrics::TransferOutcome::Failure
+        };
+        guard.finish(outcome);
+    }
+    aster_forge_webdav::transport::actix::into_response(response)
+}
+
+fn requested_range_count(headers: &http::HeaderMap) -> usize {
+    headers
+        .get(http::header::RANGE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split_once('=').map(|(_, ranges)| ranges))
         .map(|ranges| {

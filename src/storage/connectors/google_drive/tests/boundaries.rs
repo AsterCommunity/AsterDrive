@@ -15,7 +15,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
         json!({"client_id":"client","client_secret":""}),
         json!({"client_id":" client ","client_secret":"   "}),
     ] {
-        let txn = aster_forge_db::transaction::begin(&context.db)
+        let txn = aster_forge_db::transaction::begin_write(&context.db)
             .await
             .unwrap();
         crate::storage::connectors::persist_credential(
@@ -50,7 +50,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
             .await
             .unwrap()
             .unwrap();
-        let txn = aster_forge_db::transaction::begin(&context.db)
+        let txn = aster_forge_db::transaction::begin_write(&context.db)
             .await
             .unwrap();
         assert!(
@@ -75,7 +75,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
             before.ciphertext
         );
     }
-    let txn = aster_forge_db::transaction::begin(&context.db)
+    let txn = aster_forge_db::transaction::begin_write(&context.db)
         .await
         .unwrap();
     crate::storage::connectors::persist_credential(
@@ -101,7 +101,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
     assert_eq!(stored.application.client_secret.as_str(), "new-secret");
 
     let context = TestContext::new(json!({}), None).await;
-    let txn = aster_forge_db::transaction::begin(&context.db)
+    let txn = aster_forge_db::transaction::begin_write(&context.db)
         .await
         .unwrap();
     assert!(
@@ -276,7 +276,7 @@ async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_pe
         ] {
             assert_eq!(form[key], value);
         }
-        let txn = aster_forge_db::transaction::begin(&context.db)
+        let txn = aster_forge_db::transaction::begin_write(&context.db)
             .await
             .unwrap();
         let saved = crate::storage::connectors::persist_authorization_callback(
@@ -541,7 +541,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
                 .await
                 .unwrap();
             edit.await;
-            let txn = aster_forge_db::transaction::begin(&context.db)
+            let txn = aster_forge_db::transaction::begin_write(&context.db)
                 .await
                 .unwrap();
             assert!(
@@ -636,7 +636,7 @@ async fn final_authorization_persistence_rejects_pool_changes_and_deleted_creden
                 .await
                 .unwrap();
         }
-        let txn = aster_forge_db::transaction::begin(&context.db)
+        let txn = aster_forge_db::transaction::begin_write(&context.db)
             .await
             .unwrap();
         assert!(
@@ -684,7 +684,7 @@ async fn authorization_result_rolls_back_with_the_callers_transaction() {
         .await
         .unwrap()
         .unwrap();
-    let txn = aster_forge_db::transaction::begin(&context.db)
+    let txn = aster_forge_db::transaction::begin_write(&context.db)
         .await
         .unwrap();
     crate::storage::connectors::persist_authorization_callback(

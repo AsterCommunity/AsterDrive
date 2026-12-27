@@ -12,4 +12,5 @@ mod file;
 mod litmus_compliance;
 mod lock_system;
 mod path_resolver;
+mod property_names;
 mod protocol;

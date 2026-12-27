@@ -1,21 +1,21 @@
 //! 仓储模块：`team_repo`。
 
 use crate::api::pagination::AdminTeamSortBy;
-use aster_forge_api::SortOrder;
+use crate::db::repository::cursor;
+use crate::errors::{AsterError, Result};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
     sea_query::{Expr, extension::postgres::PgExpr},
 };
 
-use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::team::{self, Entity as Team};
 
 const SQLITE_TEAMS_FTS_TABLE: &str = "teams_search_fts";
@@ -158,58 +158,141 @@ pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<team::Model>> {
         .map_err(AsterError::from)
 }
 
-/// Returns one admin page of non-archived teams and the total count.
+/// Returns one admin keyset page of non-archived teams and the total count.
 ///
 /// The keyword is matched against team name and description.
-pub async fn find_active_paginated(
+pub async fn find_active_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
-    find_paginated_by_archived_state(db, limit, offset, keyword, false, sort_by, sort_order).await
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
+    find_paginated_by_archived_state(db, limit, after, keyword, false, sort_by, sort_order).await
 }
 
-/// Returns one admin page of archived teams and the total count.
+/// Returns one admin keyset page of archived teams and the total count.
 ///
 /// The keyword is matched against team name and description.
-pub async fn find_archived_paginated(
+pub async fn find_archived_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
-    find_paginated_by_archived_state(db, limit, offset, keyword, true, sort_by, sort_order).await
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
+    find_paginated_by_archived_state(db, limit, after, keyword, true, sort_by, sort_order).await
 }
 
 async fn find_paginated_by_archived_state(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     archived: bool,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
     let backend = db.get_database_backend();
     let keyword = keyword.map(str::trim).filter(|keyword| !keyword.is_empty());
-    let mut q = apply_admin_team_sort(Team::find(), sort_by, sort_order);
-
-    q = if archived {
-        q.filter(team::Column::ArchivedAt.is_not_null())
+    let mut base = Team::find();
+    base = if archived {
+        base.filter(team::Column::ArchivedAt.is_not_null())
     } else {
-        q.filter(team::Column::ArchivedAt.is_null())
+        base.filter(team::Column::ArchivedAt.is_null())
     };
-
     if let Some(keyword) = keyword {
-        q = q.filter(team_keyword_condition(backend, keyword));
+        base = base.filter(team_keyword_condition(backend, keyword));
     }
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut q = base;
+    if let Some((value, id)) = after {
+        q = q.filter(team_cursor_condition(&value, id, sort_by, sort_order)?);
+    }
+    let items = apply_admin_team_sort(q, sort_by, sort_order)
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: team_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
+}
 
-    fetch_offset_page(db, q, limit, offset).await
+fn team_cursor_value(team: &team::Model, sort_by: AdminTeamSortBy) -> String {
+    match sort_by {
+        AdminTeamSortBy::Id => cursor::encode_cursor_value(&team.id),
+        AdminTeamSortBy::Name => cursor::encode_cursor_value(&team.name),
+        AdminTeamSortBy::StorageUsed => cursor::encode_cursor_value(&team.storage_used),
+        AdminTeamSortBy::StorageQuota => cursor::encode_cursor_value(&team.storage_quota),
+        AdminTeamSortBy::CreatedAt => cursor::encode_cursor_value(&team.created_at),
+        AdminTeamSortBy::UpdatedAt => cursor::encode_cursor_value(&team.updated_at),
+        AdminTeamSortBy::ArchivedAt => cursor::encode_cursor_value(&team.archived_at),
+    }
+}
+
+fn team_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminTeamSortBy,
+    sort_order: SortOrder,
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
+        AdminTeamSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "team")?;
+            cursor::after_id(team::Column::Id, id, sort_order)
+        }
+        AdminTeamSortBy::Name => cursor::after_value(
+            team::Column::Name,
+            team::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamSortBy::StorageUsed => cursor::after_value(
+            team::Column::StorageUsed,
+            team::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamSortBy::StorageQuota => cursor::after_value(
+            team::Column::StorageQuota,
+            team::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamSortBy::CreatedAt => cursor::after_value(
+            team::Column::CreatedAt,
+            team::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamSortBy::UpdatedAt => cursor::after_value(
+            team::Column::UpdatedAt,
+            team::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamSortBy::ArchivedAt => cursor::after_optional_value(
+            team::Column::ArchivedAt,
+            team::Column::Id,
+            cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "team")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_team_sort(
@@ -218,7 +301,7 @@ fn apply_admin_team_sort(
     sort_order: SortOrder,
 ) -> Select<Team> {
     match sort_by {
-        AdminTeamSortBy::Id => order_by_id(query, team::Column::Id, sort_order),
+        AdminTeamSortBy::Id => order_by_column(query, team::Column::Id, sort_order),
         AdminTeamSortBy::Name => {
             order_by_column_with_id(query, team::Column::Name, sort_order, team::Column::Id)
         }
@@ -240,7 +323,7 @@ fn apply_admin_team_sort(
         AdminTeamSortBy::UpdatedAt => {
             order_by_column_with_id(query, team::Column::UpdatedAt, sort_order, team::Column::Id)
         }
-        AdminTeamSortBy::ArchivedAt => order_by_column_with_id(
+        AdminTeamSortBy::ArchivedAt => cursor::order_by_optional_value(
             query,
             team::Column::ArchivedAt,
             sort_order,

@@ -965,10 +965,15 @@ pub(crate) async fn build_test_state() -> (
     .unwrap();
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -977,8 +982,16 @@ pub(crate) async fn build_test_state() -> (
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: forge_stores.audit_writer.clone(),
+        clock: forge_stores.clock.clone(),
+        audit_store: forge_stores.audit_store.clone(),
+        audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+        system_config: forge_stores.system_config.clone(),
+        runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+        scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+        mail_outbox_store: forge_stores.mail_outbox_store.clone(),
         db_handles: aster_forge_db::DbHandles::single(db),
         driver_registry: Arc::new(
             DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -987,13 +1000,15 @@ pub(crate) async fn build_test_state() -> (
         policy_snapshot: Arc::new(PolicySnapshot::new()),
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: crate::test_support::disabled_config_sync(),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+        mail_outbox: outbox_dispatcher,
+        task_queue: forge_stores.task_queue.clone(),
     };
 
     (

@@ -184,7 +184,13 @@ fn follower_view_with_server_port(
     aster_drive::runtime::FollowerAppState {
         binding_health: Default::default(),
         db_handles: state.db_handles.clone(),
+        clock: state.clock.clone(),
         audit_writer: state.audit_writer.clone(),
+        audit_store: state.audit_store.clone(),
+        audit_health_checkpoint: state.audit_health_checkpoint.clone(),
+        system_config: state.system_config.clone(),
+        runtime_lease_store: state.runtime_lease_store.clone(),
+        scheduled_task_store: state.scheduled_task_store.clone(),
         driver_registry: state.driver_registry.clone(),
         runtime_config: state.runtime_config.clone(),
         policy_snapshot: state.policy_snapshot.clone(),

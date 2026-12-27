@@ -1,8 +1,9 @@
 //! Database authority shared by trash admission and fenced purge mutations.
 
 use crate::db::repository::background_task_repo;
-use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-use aster_forge_tasks::TaskLease;
+use aster_drive_model::types::BackgroundTaskKind;
+use aster_forge_db::transaction::InTransaction;
+use aster_forge_tasks::TaskContext;
 use sea_orm::ConnectionTrait;
 
 use crate::{
@@ -56,31 +57,22 @@ pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
 }
 
 /// Fence every destructive transaction, including an old worker after lease takeover.
-pub(crate) async fn fence_purge_on<C: ConnectionTrait>(
-    db: &C,
+///
+/// The task row is fenced before the workspace namespace, matching Forge's task-fence order
+/// (`TaskContext::fence_in` takes the task row first) and the lock order documented next to
+/// [`crate::services::workspace::scope::authorize_workspace_on`].
+pub(crate) async fn fence_purge_on(
+    txn: &impl InTransaction,
     scope: WorkspaceResourceScope,
-    lease: TaskLease,
+    context: &TaskContext,
 ) -> Result<()> {
-    lock_scope_on(db, scope).await?;
-    let task = background_task_repo::find_by_id_for_update(db, lease.task_id).await?;
-    if task.as_ref().is_some_and(|task| {
-        task.processing_token == lease.processing_token
-            && task.status == BackgroundTaskStatus::Canceling
-    }) {
-        return Err(AsterError::conflict("Trash purge cancellation requested")
-            .with_api_error_code(ApiErrorCode::TaskCancellationRequested));
-    }
-    let Some(task) = task.filter(|task| {
-        task.processing_token == lease.processing_token
-            && task.status == BackgroundTaskStatus::Processing
-            && task
-                .lease_expires_at
-                .is_some_and(|until| until > chrono::Utc::now())
-    }) else {
-        return Err(
-            AsterError::conflict("Trash purge task lease is no longer active")
-                .with_api_error_code(ApiErrorCode::TaskLeaseLost),
-        );
+    context.fence_in(txn).await?;
+    lock_scope_on(txn, scope).await?;
+    let task = background_task_repo::find_by_id_for_update(txn, context.task_id()).await?;
+    let Some(task) = task else {
+        return Err(AsterError::internal_error(
+            "Trash purge task disappeared while fenced",
+        ));
     };
     let matches_scope = match scope {
         WorkspaceResourceScope::Personal { user_id } => {
@@ -98,22 +90,22 @@ pub(crate) async fn fence_purge_on<C: ConnectionTrait>(
 
 /// Destructive purge callers must state whether they are ordinary mutations, a
 /// fenced empty-trash worker, or internal maintenance outside this workflow.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum PurgeGuard {
     Mutation,
-    Task(TaskLease),
+    Task(TaskContext),
     Maintenance,
 }
 
 impl PurgeGuard {
-    pub(crate) async fn enforce_on<C: ConnectionTrait>(
+    pub(crate) async fn enforce_on<C: InTransaction>(
         self,
         db: &C,
         scope: WorkspaceResourceScope,
     ) -> Result<()> {
         match self {
             Self::Mutation => admit_mutation_on(db, scope).await,
-            Self::Task(lease) => fence_purge_on(db, scope, lease).await,
+            Self::Task(context) => fence_purge_on(db, scope, &context).await,
             Self::Maintenance => lock_scope_on(db, scope).await,
         }
     }

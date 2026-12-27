@@ -4,13 +4,14 @@ use aster_forge_db::lock::LockingSelect;
 use std::collections::HashMap;
 
 use crate::api::pagination::AdminTeamMemberSortBy;
+use crate::db::repository::cursor;
 use crate::db::repository::team_repo::team_keyword_condition;
-use aster_forge_api::SortOrder;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::order_by_column_with_id;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -236,21 +237,7 @@ pub async fn list_by_user_with_team(
     db: &DatabaseConnection,
     user_id: i64,
 ) -> Result<Vec<(team_member::Model, team::Model)>> {
-    list_by_user_with_team_filtered(db, user_id, None, None, None, None).await
-}
-
-/// Lists the user's memberships in non-archived teams with optional team keyword
-/// filtering, paging, and ordering.
-pub async fn list_by_user_with_team_filtered(
-    db: &DatabaseConnection,
-    user_id: i64,
-    keyword: Option<&str>,
-    limit: Option<u64>,
-    offset: Option<u64>,
-    order: Option<UserTeamMembershipOrder>,
-) -> Result<Vec<(team_member::Model, team::Model)>> {
-    list_by_user_with_team_for_archived_state(db, user_id, false, keyword, limit, offset, order)
-        .await
+    list_by_user_with_team_for_archived_state(db, user_id, false, None, None).await
 }
 
 /// Lists the user's memberships in archived teams together with the team rows.
@@ -258,21 +245,167 @@ pub async fn list_by_user_with_archived_team(
     db: &DatabaseConnection,
     user_id: i64,
 ) -> Result<Vec<(team_member::Model, team::Model)>> {
-    list_by_user_with_archived_team_filtered(db, user_id, None, None, None, None).await
+    list_by_user_with_team_for_archived_state(db, user_id, true, None, None).await
 }
 
-/// Lists the user's memberships in archived teams with optional team keyword filtering,
-/// paging, and ordering.
-pub async fn list_by_user_with_archived_team_filtered(
+/// Returns one keyset page of the user's non-archived team memberships, ordered by
+/// the requested membership column (default `updated_at` descending) and team id.
+pub async fn list_by_user_with_team_cursor(
     db: &DatabaseConnection,
     user_id: i64,
     keyword: Option<&str>,
-    limit: Option<u64>,
-    offset: Option<u64>,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     order: Option<UserTeamMembershipOrder>,
-) -> Result<Vec<(team_member::Model, team::Model)>> {
-    list_by_user_with_team_for_archived_state(db, user_id, true, keyword, limit, offset, order)
+) -> Result<CursorPage<(team_member::Model, team::Model), StringIdCursor>> {
+    list_by_user_with_team_cursor_for_archived_state(
+        db, user_id, false, keyword, limit, after, order,
+    )
+    .await
+}
+
+/// Returns one keyset page of the user's archived team memberships.
+pub async fn list_by_user_with_archived_team_cursor(
+    db: &DatabaseConnection,
+    user_id: i64,
+    keyword: Option<&str>,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+    order: Option<UserTeamMembershipOrder>,
+) -> Result<CursorPage<(team_member::Model, team::Model), StringIdCursor>> {
+    list_by_user_with_team_cursor_for_archived_state(
+        db, user_id, true, keyword, limit, after, order,
+    )
+    .await
+}
+
+async fn list_by_user_with_team_cursor_for_archived_state(
+    db: &DatabaseConnection,
+    user_id: i64,
+    archived: bool,
+    keyword: Option<&str>,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+    order: Option<UserTeamMembershipOrder>,
+) -> Result<CursorPage<(team_member::Model, team::Model), StringIdCursor>> {
+    let backend = db.get_database_backend();
+    let base = {
+        let mut query = TeamMember::find()
+            .inner_join(team::Entity)
+            .select_also(team::Entity)
+            .filter(team_member::Column::UserId.eq(user_id));
+        query = if archived {
+            query.filter(team::Column::ArchivedAt.is_not_null())
+        } else {
+            query.filter(team::Column::ArchivedAt.is_null())
+        };
+        if let Some(keyword) = keyword.map(str::trim).filter(|keyword| !keyword.is_empty()) {
+            query = query.filter(team_keyword_condition(backend, keyword));
+        }
+        query
+    };
+    let (order_column, order_direction) =
+        order.unwrap_or((team_member::Column::UpdatedAt, Order::Desc));
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(team_membership_cursor_condition(
+            &value,
+            id,
+            order_column,
+            order_direction,
+        )?);
+    }
+    let rows = query
+        .order_by(order_column, order_direction)
+        .order_by(team::Column::Id, order_direction)
+        .limit(limit.overfetch())
+        .all(db)
         .await
+        .map_err(AsterError::from)?;
+    let items = rows
+        .into_iter()
+        .filter_map(|(membership, team)| team.map(|team| (membership, team)))
+        .collect();
+    Ok(CursorPage::from_overfetch(items, total, limit, |(membership, team)| {
+        StringIdCursor {
+            value: team_membership_cursor_value(membership, order_column),
+            id: team.id,
+        }
+    }))
+}
+
+fn team_membership_cursor_value(
+    membership: &team_member::Model,
+    order_column: team_member::Column,
+) -> String {
+    match order_column {
+        team_member::Column::Id => cursor::encode_cursor_value(&membership.id),
+        team_member::Column::TeamId => cursor::encode_cursor_value(&membership.team_id),
+        team_member::Column::UserId => cursor::encode_cursor_value(&membership.user_id),
+        team_member::Column::Role => cursor::encode_cursor_value(&membership.role),
+        team_member::Column::CreatedAt => cursor::encode_cursor_value(&membership.created_at),
+        team_member::Column::UpdatedAt => cursor::encode_cursor_value(&membership.updated_at),
+    }
+}
+
+fn team_membership_cursor_condition(
+    value: &str,
+    id: i64,
+    order_column: team_member::Column,
+    order_direction: Order,
+) -> Result<Condition> {
+    let sort_order = match order_direction {
+        Order::Asc => SortOrder::Asc,
+        Order::Desc => SortOrder::Desc,
+    };
+    Ok(match order_column {
+        team_member::Column::Id => cursor::after_value(
+            team_member::Column::Id,
+            team::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        team_member::Column::TeamId => cursor::after_value(
+            team_member::Column::TeamId,
+            team::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        team_member::Column::UserId => cursor::after_value(
+            team_member::Column::UserId,
+            team::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        team_member::Column::Role => cursor::after_value(
+            team_member::Column::Role,
+            team::Column::Id,
+            cursor::decode_cursor_value::<TeamMemberRole>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        team_member::Column::CreatedAt => cursor::after_value(
+            team_member::Column::CreatedAt,
+            team::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
+            id,
+            sort_order,
+        ),
+        team_member::Column::UpdatedAt => cursor::after_value(
+            team_member::Column::UpdatedAt,
+            team::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 async fn list_by_user_with_team_for_archived_state(
@@ -280,8 +413,6 @@ async fn list_by_user_with_team_for_archived_state(
     user_id: i64,
     archived: bool,
     keyword: Option<&str>,
-    limit: Option<u64>,
-    offset: Option<u64>,
     order: Option<UserTeamMembershipOrder>,
 ) -> Result<Vec<(team_member::Model, team::Model)>> {
     let backend = db.get_database_backend();
@@ -292,7 +423,9 @@ async fn list_by_user_with_team_for_archived_state(
 
     let (order_column, order_direction) =
         order.unwrap_or((team_member::Column::UpdatedAt, Order::Desc));
-    query = query.order_by(order_column, order_direction);
+    query = query
+        .order_by(order_column, order_direction)
+        .order_by(team::Column::Id, order_direction);
 
     query = if archived {
         query.filter(team::Column::ArchivedAt.is_not_null())
@@ -302,14 +435,6 @@ async fn list_by_user_with_team_for_archived_state(
 
     if let Some(keyword) = keyword.map(str::trim).filter(|keyword| !keyword.is_empty()) {
         query = query.filter(team_keyword_condition(backend, keyword));
-    }
-
-    if let Some(offset) = offset {
-        query = query.offset(offset);
-    }
-
-    if let Some(limit) = limit {
-        query = query.limit(limit);
     }
 
     Ok(query
@@ -361,52 +486,163 @@ pub async fn list_by_team_with_user<C: ConnectionTrait>(
         .collect())
 }
 
-/// Returns one admin page of a team's memberships with user rows and the filtered total.
+/// Returns one admin keyset page of a team's memberships with user rows, the
+/// filtered total and the next `(sort value, id)` cursor.
 pub async fn list_page_by_team_with_user(
     db: &DatabaseConnection,
     team_id: i64,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     filters: &TeamMemberPageFilters<'_>,
-) -> Result<(Vec<(team_member::Model, user::Model)>, u64)> {
+) -> Result<CursorPage<(team_member::Model, user::Model), StringIdCursor>> {
     let backend = db.get_database_backend();
-    let mut query = TeamMember::find()
+    let mut base = TeamMember::find()
         .inner_join(user::Entity)
         .select_also(user::Entity)
         .filter(team_member::Column::TeamId.eq(team_id));
 
     if let Some(role) = filters.role {
-        query = query.filter(team_member::Column::Role.eq(role));
+        base = base.filter(team_member::Column::Role.eq(role));
     }
     if let Some(status) = filters.status {
-        query = query.filter(user::Column::Status.eq(status));
+        base = base.filter(user::Column::Status.eq(status));
     }
     if let Some(keyword) = filters
         .keyword
         .map(str::trim)
         .filter(|keyword| !keyword.is_empty())
     {
-        query = query.filter(team_member_keyword_condition(backend, keyword));
+        base = base.filter(team_member_keyword_condition(backend, keyword));
     }
 
-    query = apply_admin_team_member_sort(query, filters.sort_by, filters.sort_order);
-
-    let total = query.clone().count(db).await.map_err(AsterError::from)?;
-    if total == 0 || limit == 0 {
-        return Ok((vec![], total));
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
     }
-
-    let items = query
-        .offset(offset)
-        .limit(limit)
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(team_member_page_cursor_condition(
+            &value,
+            id,
+            filters.sort_by,
+            filters.sort_order,
+        )?);
+    }
+    let rows = apply_admin_team_member_sort(query, filters.sort_by, filters.sort_order)
+        .limit(limit.overfetch())
         .all(db)
         .await
-        .map_err(AsterError::from)?
+        .map_err(AsterError::from)?;
+    let items = rows
         .into_iter()
         .filter_map(|(membership, user)| user.map(|user| (membership, user)))
         .collect();
+    Ok(CursorPage::from_overfetch(items, total, limit, |(membership, user)| {
+        StringIdCursor {
+            value: team_member_page_cursor_value(membership, user, filters.sort_by),
+            id: user.id,
+        }
+    }))
+}
 
-    Ok((items, total))
+fn team_member_page_cursor_value(
+    membership: &team_member::Model,
+    user: &user::Model,
+    sort_by: AdminTeamMemberSortBy,
+) -> String {
+    match sort_by {
+        AdminTeamMemberSortBy::Username => cursor::encode_cursor_value(&user.username),
+        AdminTeamMemberSortBy::Email => cursor::encode_cursor_value(&user.email),
+        AdminTeamMemberSortBy::Role => cursor::encode_cursor_value(&membership.role),
+        AdminTeamMemberSortBy::Status => cursor::encode_cursor_value(&user.status),
+        AdminTeamMemberSortBy::CreatedAt => cursor::encode_cursor_value(&membership.created_at),
+        AdminTeamMemberSortBy::UpdatedAt => cursor::encode_cursor_value(&membership.updated_at),
+    }
+}
+
+fn team_member_page_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminTeamMemberSortBy,
+    sort_order: SortOrder,
+) -> Result<Condition> {
+    Ok(match sort_by {
+        AdminTeamMemberSortBy::Username => cursor::after_value(
+            user::Column::Username,
+            user::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "team member")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamMemberSortBy::Email => cursor::after_value(
+            user::Column::Email,
+            user::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "team member")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamMemberSortBy::Status => cursor::after_value(
+            user::Column::Status,
+            user::Column::Id,
+            cursor::decode_cursor_value::<UserStatus>(value, "team member")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamMemberSortBy::CreatedAt => cursor::after_value(
+            team_member::Column::CreatedAt,
+            user::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team member")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamMemberSortBy::UpdatedAt => cursor::after_value(
+            team_member::Column::UpdatedAt,
+            user::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team member")?,
+            id,
+            sort_order,
+        ),
+        AdminTeamMemberSortBy::Role => {
+            let role = cursor::decode_cursor_value::<TeamMemberRole>(value, "team member")?;
+            let rank = |role: TeamMemberRole| match role {
+                TeamMemberRole::Owner => 0_u8,
+                TeamMemberRole::Admin => 1_u8,
+                TeamMemberRole::Member => 2_u8,
+            };
+            let roles = [
+                TeamMemberRole::Owner,
+                TeamMemberRole::Admin,
+                TeamMemberRole::Member,
+            ];
+            let cursor_rank = rank(role);
+            let (roles_after, id_condition): (Vec<TeamMemberRole>, Condition) = match sort_order {
+                SortOrder::Asc => (
+                    roles
+                        .into_iter()
+                        .filter(|candidate| rank(*candidate) > cursor_rank)
+                        .collect(),
+                    Condition::all().add(user::Column::Id.gt(id)),
+                ),
+                SortOrder::Desc => (
+                    roles
+                        .into_iter()
+                        .filter(|candidate| rank(*candidate) < cursor_rank)
+                        .collect(),
+                    Condition::all().add(user::Column::Id.lt(id)),
+                ),
+            };
+            let same_role = Condition::all()
+                .add(team_member::Column::Role.eq(role))
+                .add(id_condition);
+            if roles_after.is_empty() {
+                same_role
+            } else {
+                Condition::any()
+                    .add(team_member::Column::Role.is_in(roles_after))
+                    .add(same_role)
+            }
+        }
+    })
 }
 
 fn apply_admin_team_member_sort(
@@ -438,14 +674,10 @@ fn apply_admin_team_member_sort(
         ),
         AdminTeamMemberSortBy::Role => {
             let ordered = match sort_order {
-                aster_forge_db::sort::SortOrder::Asc => {
-                    query.order_by(team_member_role_rank_expr(), Order::Asc)
-                }
-                aster_forge_db::sort::SortOrder::Desc => {
-                    query.order_by(team_member_role_rank_expr(), Order::Desc)
-                }
+                SortOrder::Asc => query.order_by(team_member_role_rank_expr(), Order::Asc),
+                SortOrder::Desc => query.order_by(team_member_role_rank_expr(), Order::Desc),
             };
-            order_by_id(ordered, user::Column::Id, sort_order)
+            ordered.order_by(user::Column::Id, sort_order)
         }
     }
 }

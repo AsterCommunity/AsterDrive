@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use sea_orm::{DatabaseConnection, Set};
 
-use crate::api::pagination::{AdminShareSortBy, load_offset_page};
+use crate::api::pagination::AdminShareSortBy;
 use crate::db::repository::{file_repo, folder_repo, share_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
@@ -18,7 +18,7 @@ use crate::services::{
     workspace::storage::WorkspaceStorageScope,
 };
 use aster_drive_model::entities::share;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_utils::id;
 
 use super::cache::{
@@ -73,56 +73,73 @@ pub(crate) async fn create_share_in_scope(
         _ => None,
     };
 
-    let created = transaction::with_effects(db, CommitEffects::new(state), async |txn, effects| {
-        let result: Result<share::Model> = async {
-            lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
+    let created = transaction::with_transaction_effects(
+        db,
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<share::Model> = async {
+                // Authorize inside the writer transaction: the mutating grant locks the workspace
+                // namespace and the user/team row before the target file/folder row is locked, so a
+                // concurrent folder move (which takes the same rows in the same order) cannot deadlock
+                // the insert's foreign-key check against the target row lock (#862).
+                crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::CreateShare,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                )
+                .await?;
+                lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
+                aster_forge_db::pause_point!("share.create.after_resource_lock");
 
-            // share 对同一资源只允许保留一条活跃记录。
-            // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。
-            let existing = match scope {
-                WorkspaceStorageScope::Personal { user_id } => {
-                    share_repo::find_active_by_resource(txn, user_id, file_id, folder_id).await?
-                }
-                WorkspaceStorageScope::Team { team_id, .. } => {
-                    share_repo::find_active_by_team_resource(txn, team_id, file_id, folder_id)
-                        .await?
-                }
-            };
+                // share 对同一资源只允许保留一条活跃记录。
+                // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。
+                let existing = match scope {
+                    WorkspaceStorageScope::Personal { user_id } => {
+                        share_repo::find_active_by_resource(txn, user_id, file_id, folder_id)
+                            .await?
+                    }
+                    WorkspaceStorageScope::Team { team_id, .. } => {
+                        share_repo::find_active_by_team_resource(txn, team_id, file_id, folder_id)
+                            .await?
+                    }
+                };
 
-            if let Some(existing) = existing {
-                let is_expired = existing.expires_at.is_some_and(|exp| exp < Utc::now());
-                if !is_expired {
-                    return Err(AsterError::validation_error(
-                        "an active share already exists for this resource",
-                    ));
+                if let Some(existing) = existing {
+                    let is_expired = existing.expires_at.is_some_and(|exp| exp < Utc::now());
+                    if !is_expired {
+                        return Err(AsterError::validation_error(
+                            "an active share already exists for this resource",
+                        ));
+                    }
+                    share_repo::delete(txn, existing.id).await?;
                 }
-                share_repo::delete(txn, existing.id).await?;
+
+                let now = Utc::now();
+                let model = share::ActiveModel {
+                    token: Set(id::new_short_token()),
+                    user_id: Set(scope.actor_user_id()),
+                    team_id: Set(scope.team_id()),
+                    file_id: Set(file_id),
+                    folder_id: Set(folder_id),
+                    password: Set(password_hash),
+                    expires_at: Set(expires_at),
+                    max_downloads: Set(max_downloads),
+                    download_count: Set(0),
+                    view_count: Set(0),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                    ..Default::default()
+                };
+                let created = share_repo::create(txn, model).await?;
+                Ok(created)
             }
-
-            let now = Utc::now();
-            let model = share::ActiveModel {
-                token: Set(id::new_short_token()),
-                user_id: Set(scope.actor_user_id()),
-                team_id: Set(scope.team_id()),
-                file_id: Set(file_id),
-                folder_id: Set(folder_id),
-                password: Set(password_hash),
-                expires_at: Set(expires_at),
-                max_downloads: Set(max_downloads),
-                download_count: Set(0),
-                view_count: Set(0),
-                created_at: Set(now),
-                updated_at: Set(now),
-                ..Default::default()
-            };
-            let created = share_repo::create(txn, model).await?;
-            Ok(created)
-        }
-        .await;
-        let created = result?;
-        effects.invalidate_share_targets(scope);
-        Ok::<_, AsterError>(created)
-    })
+            .await;
+            let created = result?;
+            effects.invalidate_share_targets(scope);
+            Ok::<_, AsterError>(created)
+        },
+    )
     .await?;
     tracing::debug!(
         scope = ?scope,
@@ -160,13 +177,13 @@ pub async fn create_share(
 pub(crate) async fn list_shares_paginated_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<MyShareInfo>> {
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     tracing::debug!(
         scope = ?scope,
-        limit,
-        offset,
+        limit = limit.get(),
+        has_cursor = after.is_some(),
         "listing paginated shares"
     );
     crate::services::workspace::scope::authorize_workspace_on(
@@ -176,27 +193,22 @@ pub(crate) async fn list_shares_paginated_in_scope(
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await?;
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (shares, total) = match scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                share_repo::find_by_user_paginated(state.reader_db(), user_id, limit, offset)
-                    .await?
-            }
-            WorkspaceStorageScope::Team { team_id, .. } => {
-                share_repo::find_by_team_paginated(state.reader_db(), team_id, limit, offset)
-                    .await?
-            }
-        };
-        let items = build_my_share_infos(state.reader_db(), shares).await?;
-        Ok((items, total))
-    })
-    .await?;
+    let page = match scope {
+        WorkspaceStorageScope::Personal { user_id } => {
+            share_repo::find_by_user_cursor(state.reader_db(), user_id, limit, after).await?
+        }
+        WorkspaceStorageScope::Team { team_id, .. } => {
+            share_repo::find_by_team_cursor(state.reader_db(), team_id, limit, after).await?
+        }
+    };
+    let items = build_my_share_infos(state.reader_db(), page.items).await?;
+    let page = CursorPage::new(items, page.total, page.limit, page.next_cursor);
     tracing::debug!(
         scope = ?scope,
         total = page.total,
         returned = page.items.len(),
         limit = page.limit,
-        offset = page.offset,
+        has_next_cursor = page.next_cursor.is_some(),
         "listed paginated shares"
     );
     Ok(page)
@@ -337,7 +349,7 @@ pub(crate) async fn batch_delete_shares_in_scope(
             .iter()
             .filter_map(|share_id| share_map.get(share_id).map(|share| share.token.clone()))
             .collect();
-        transaction::with_effects(
+        transaction::with_transaction_effects(
             state.writer_db(),
             CommitEffects::new(state),
             async |txn, effects| {
@@ -359,26 +371,26 @@ pub(crate) async fn batch_delete_shares_in_scope(
     Ok(result)
 }
 
-/// Lists the shares in a user's personal workspace with offset pagination.
+/// Lists the shares in a user's personal workspace with cursor pagination.
 ///
 /// Includes shares in every status (active, expired, exhausted, or with a
 /// deleted target); each item carries the resolved resource summary.
 pub async fn list_my_shares_paginated(
     state: &impl SharedRuntimeState,
     user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<MyShareInfo>> {
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     list_shares_paginated_in_scope(
         state,
         WorkspaceStorageScope::Personal { user_id },
         limit,
-        offset,
+        after,
     )
     .await
 }
 
-/// Lists all shares in a team workspace with offset pagination.
+/// Lists all shares in a team workspace with cursor pagination.
 ///
 /// `user_id` is the acting user for workspace authorization, not an owner
 /// filter: shares of every team member are included.
@@ -386,9 +398,9 @@ pub async fn list_team_shares_paginated(
     state: &impl SharedRuntimeState,
     team_id: i64,
     user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<MyShareInfo>> {
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     list_shares_paginated_in_scope(
         state,
         WorkspaceStorageScope::Team {
@@ -396,7 +408,7 @@ pub async fn list_team_shares_paginated(
             actor_user_id: user_id,
         },
         limit,
-        offset,
+        after,
     )
     .await
 }
@@ -548,32 +560,34 @@ pub async fn batch_delete_team_shares(
 
 /// Lists every share in the deployment for the admin console.
 ///
-/// Offset-paginated, with sorting, target-type filtering, and per-user
+/// Cursor-paginated, with sorting, target-type filtering, and per-user
 /// filtering; intended for administration, not for owner-facing listings.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminShareSortBy,
     sort_order: SortOrder,
     target_type: Option<aster_drive_model::types::EntityType>,
     user_id: Option<i64>,
-) -> Result<OffsetPage<ShareInfo>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = share_repo::find_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-            target_type,
-            user_id,
-        )
-        .await?;
-        let items = share_infos_from_models(state, items).await?;
-        Ok((items, total))
-    })
-    .await
+) -> Result<CursorPage<ShareInfo, StringIdCursor>> {
+    let page = share_repo::find_paginated_cursor(
+        state.reader_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+        target_type,
+        user_id,
+    )
+    .await?;
+    let items = share_infos_from_models(state, page.items).await?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Deletes any share regardless of its owning workspace.

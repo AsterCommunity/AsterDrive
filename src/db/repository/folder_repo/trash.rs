@@ -35,31 +35,6 @@ fn top_level_deleted_condition(scope: FolderScope) -> Condition {
         )
 }
 
-async fn find_top_level_deleted_paginated_in_scope<C: ConnectionTrait>(
-    db: &C,
-    scope: FolderScope,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<folder::Model>, u64)> {
-    let base = Folder::find().filter(top_level_deleted_condition(scope));
-
-    let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    if total == 0 || limit == 0 {
-        return Ok((vec![], total));
-    }
-
-    let items = base
-        .order_by_desc(folder::Column::DeletedAt)
-        .order_by_desc(folder::Column::Id)
-        .offset(offset)
-        .limit(limit)
-        .all(db)
-        .await
-        .map_err(AsterError::from)?;
-
-    Ok((items, total))
-}
-
 async fn find_top_level_deleted_cursor_in_scope<C: ConnectionTrait>(
     db: &C,
     scope: FolderScope,
@@ -109,31 +84,7 @@ pub(crate) async fn find_top_level_deleted_batch<C: ConnectionTrait>(
     Ok(items)
 }
 
-/// 个人回收站顶层已删除文件夹的 offset/limit 分页（按删除时间倒序）：只含“顶层”删除
-/// 条目（自身被删除且其父文件夹未被一并删除）；返回当前页和匹配总数。
-pub async fn find_top_level_deleted_paginated<C: ConnectionTrait>(
-    db: &C,
-    user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<folder::Model>, u64)> {
-    find_top_level_deleted_paginated_in_scope(db, FolderScope::Personal { user_id }, limit, offset)
-        .await
-}
-
-/// 团队空间版本的 [`find_top_level_deleted_paginated`]。
-pub async fn find_top_level_deleted_by_team_paginated<C: ConnectionTrait>(
-    db: &C,
-    team_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<folder::Model>, u64)> {
-    find_top_level_deleted_paginated_in_scope(db, FolderScope::Team { team_id }, limit, offset)
-        .await
-}
-
-/// 个人回收站顶层已删除文件夹的 cursor 分页（cursor 为 (deleted_at, id) 倒序），语义
-/// 同 [`find_top_level_deleted_paginated`]；返回当前页和匹配总数。
+/// 个人回收站顶层已删除文件夹的 cursor 分页（cursor 为 (deleted_at, id) 倒序）；返回当前页和匹配总数。
 pub async fn find_top_level_deleted_cursor<C: ConnectionTrait>(
     db: &C,
     user_id: i64,

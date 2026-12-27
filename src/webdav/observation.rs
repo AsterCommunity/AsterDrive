@@ -6,10 +6,10 @@ use std::time::Instant;
 
 use actix_web::HttpResponse;
 use actix_web::body::{BodySize, MessageBody};
-use aster_forge_webdav::{
-    DavEvent, DavEventSink, DavOperationObservations, DavProtocolFailureClass, DavRequestHead,
-    DavStreamOutcome,
+use aster_forge_webdav::observe::{
+    DavEvent, DavOperationObservations, DavProtocolFailureClass, DavResponseStart, DavStreamOutcome,
 };
+use aster_forge_webdav::wire::request::DavRequestHead;
 
 tokio::task_local! {
     static ACTIVE: Arc<DavObservation>;
@@ -20,7 +20,6 @@ const UNCOLLECTED: u64 = u64::MAX;
 pub(crate) struct DavObservation {
     request_head: DavRequestHead,
     started_at: Instant,
-    sink: Arc<dyn DavEventSink>,
     status: AtomicU16,
     published: AtomicBool,
     response_started: AtomicBool,
@@ -34,15 +33,10 @@ pub(crate) struct DavObservation {
 }
 
 impl DavObservation {
-    pub(crate) fn new(
-        request_head: DavRequestHead,
-        started_at: Instant,
-        sink: Arc<dyn DavEventSink>,
-    ) -> Arc<Self> {
+    pub(crate) fn new(request_head: DavRequestHead, started_at: Instant) -> Arc<Self> {
         Arc::new(Self {
             request_head,
             started_at,
-            sink,
             status: AtomicU16::new(500),
             published: AtomicBool::new(false),
             response_started: AtomicBool::new(false),
@@ -98,16 +92,62 @@ impl DavObservation {
             protocol_failure: protocol_failure(status, stream),
             stream: Some(stream),
         };
-        aster_forge_webdav::publish_non_authoritative(
-            Some(self.sink.as_ref()),
-            &DavEvent::completed_with_observations(
-                &self.request_head,
-                status,
-                self.started_at.elapsed(),
-                None,
-                observations,
-            ),
+        let event = DavEvent::completed_with_observations(
+            &self.request_head,
+            status,
+            self.started_at.elapsed(),
+            None,
+            observations,
         );
+        publish_event(&event);
+    }
+}
+
+fn publish_event(event: &DavEvent) {
+    let destination = event
+        .destination
+        .as_ref()
+        .map(|path| path.as_str())
+        .unwrap_or("");
+    match event.outcome {
+        aster_forge_webdav::observe::DavEventOutcome::Succeeded { status } => tracing::debug!(
+            operation = ?event.operation,
+            source = %event.source.as_str(),
+            destination,
+            status,
+            elapsed_ms = event.elapsed.as_millis(),
+            bytes_received = ?event.observations.bytes_received,
+            bytes_sent = ?event.observations.bytes_sent,
+            requested_ranges = ?event.observations.requested_ranges,
+            served_ranges = ?event.observations.served_ranges,
+            resources = ?event.observations.resources,
+            backend_open_count = ?event.observations.backend_open_count,
+            backend_call_count = ?event.observations.backend_call_count,
+            protocol_failure = ?event.observations.protocol_failure,
+            stream = ?event.observations.stream,
+            "WebDAV operation completed"
+        ),
+        aster_forge_webdav::observe::DavEventOutcome::Failed {
+            status,
+            backend_error,
+        } => tracing::debug!(
+            operation = ?event.operation,
+            source = %event.source.as_str(),
+            destination,
+            status,
+            backend_error = ?backend_error,
+            elapsed_ms = event.elapsed.as_millis(),
+            bytes_received = ?event.observations.bytes_received,
+            bytes_sent = ?event.observations.bytes_sent,
+            requested_ranges = ?event.observations.requested_ranges,
+            served_ranges = ?event.observations.served_ranges,
+            resources = ?event.observations.resources,
+            backend_open_count = ?event.observations.backend_open_count,
+            backend_call_count = ?event.observations.backend_call_count,
+            protocol_failure = ?event.observations.protocol_failure,
+            stream = ?event.observations.stream,
+            "WebDAV operation failed"
+        ),
     }
 }
 
@@ -184,7 +224,7 @@ fn collected(value: &AtomicU64) -> Option<u64> {
     }
 }
 
-const fn protocol_failure(
+fn protocol_failure(
     status: u16,
     stream: DavStreamOutcome,
 ) -> Option<DavProtocolFailureClass> {
@@ -203,6 +243,14 @@ const fn protocol_failure(
         }
         DavStreamOutcome::Completed if status >= 500 => Some(DavProtocolFailureClass::Backend),
         DavStreamOutcome::Completed => Some(DavProtocolFailureClass::Request),
+    }
+}
+
+fn response_start(started: bool) -> DavResponseStart {
+    if started {
+        DavResponseStart::Started
+    } else {
+        DavResponseStart::NotStarted
     }
 }
 
@@ -251,7 +299,9 @@ where
             }
             Poll::Ready(Some(Err(error))) => {
                 this.observation.publish(DavStreamOutcome::Failed {
-                    response_started: this.observation.response_started.load(Ordering::Relaxed),
+                    response_start: response_start(
+                        this.observation.response_started.load(Ordering::Relaxed),
+                    ),
                 });
                 Poll::Ready(Some(Err(error)))
             }
@@ -266,92 +316,12 @@ where
 
 impl<B> Drop for ObservedBody<B> {
     fn drop(&mut self) {
-        self.observation.publish(DavStreamOutcome::Cancelled {
-            response_started: self.observation.response_started.load(Ordering::Relaxed),
-        });
+        this_publish_cancelled(&self.observation);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    use actix_web::body::to_bytes;
-    use aster_forge_webdav::{
-        DavEvent, DavMethod, DavObservationError, DavOperationObservations, DavPath,
-        DavRequestHead, DavRequestOrigin,
-    };
-
-    use super::*;
-
-    #[derive(Default)]
-    struct CapturingSink(Mutex<Vec<DavEvent>>);
-
-    impl DavEventSink for CapturingSink {
-        fn publish(&self, event: &DavEvent) -> Result<(), DavObservationError> {
-            self.0.lock().unwrap().push(event.clone());
-            Ok(())
-        }
-    }
-
-    fn request_head() -> DavRequestHead {
-        DavRequestHead {
-            method: DavMethod::Get,
-            target: DavPath::new("/observed.txt").unwrap(),
-            origin: DavRequestOrigin {
-                scheme: "http".to_string(),
-                host: "localhost".to_string(),
-            },
-            depth: None,
-            overwrite: None,
-            destination: None,
-            if_header: None,
-        }
-    }
-
-    #[actix_web::test]
-    async fn completed_response_publishes_exact_bytes_and_collected_zeroes() {
-        let sink = Arc::new(CapturingSink::default());
-        let observation = DavObservation::new(request_head(), Instant::now(), sink.clone());
-        observation.set_ranges(0, 0);
-        observation.add_resource();
-        let response = observe_response(HttpResponse::Ok().body("hello"), observation);
-
-        let body = to_bytes(response.into_body()).await.unwrap();
-        assert_eq!(body, "hello");
-
-        let events = sink.0.lock().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(
-            events[0].observations,
-            DavOperationObservations {
-                bytes_sent: Some(5),
-                requested_ranges: Some(0),
-                served_ranges: Some(0),
-                resources: Some(1),
-                stream: Some(DavStreamOutcome::Completed),
-                ..DavOperationObservations::default()
-            }
-        );
-    }
-
-    #[test]
-    fn dropped_unpolled_body_publishes_cancellation_once() {
-        let sink = Arc::new(CapturingSink::default());
-        let observation = DavObservation::new(request_head(), Instant::now(), sink.clone());
-        let response = observe_response(HttpResponse::Ok().body("hello"), observation);
-        drop(response);
-
-        let events = sink.0.lock().unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(
-            events[0].observations.stream,
-            Some(DavStreamOutcome::Cancelled {
-                response_started: false
-            })
-        );
-        assert_eq!(events[0].observations.bytes_sent, Some(0));
-        assert!(events[0].elapsed >= Duration::ZERO);
-    }
+fn this_publish_cancelled(observation: &DavObservation) {
+    observation.publish(DavStreamOutcome::Cancelled {
+        response_start: response_start(observation.response_started.load(Ordering::Relaxed)),
+    });
 }

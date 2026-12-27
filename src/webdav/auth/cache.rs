@@ -1,13 +1,15 @@
 //! WebDAV 认证缓存。
 
 use crate::runtime::SharedRuntimeState;
-use aster_forge_cache::CacheExt;
+use aster_forge_cache::{CacheExt, CacheGroup};
 use aster_forge_crypto as hash;
 use sha2::{Digest, Sha256, Sha512};
 
 use super::CachedWebdavAuth;
 
 const WEBDAV_AUTH_CACHE_TTL: u64 = 60;
+/// Root group name for cached WebDAV basic-auth verifications.
+pub(crate) const WEBDAV_AUTH_CACHE_ROOT: &str = "webdav_auth";
 
 pub(super) fn username_cache_component(username: &str) -> String {
     hash::sha256_hex(username.as_bytes())
@@ -36,16 +38,14 @@ fn credential_cache_component(
     Ok(hash::bytes_to_hex(tag.as_bytes()))
 }
 
-fn auth_cache_prefix(username: &str) -> String {
-    format!("webdav_auth:{}:", username_cache_component(username))
+/// Group holding every cached credential verification of one username; invalidating it
+/// forgets every password form of that account.
+pub(crate) fn auth_cache_username_group(username: &str) -> CacheGroup {
+    CacheGroup::new(WEBDAV_AUTH_CACHE_ROOT).child(username_cache_component(username))
 }
 
-fn auth_cache_key(cache_secret: &str, username: &str, password: &str) -> hash::Result<String> {
-    Ok(format!(
-        "{}{}",
-        auth_cache_prefix(username),
-        credential_cache_component(cache_secret, username, password)?
-    ))
+fn auth_cache_leaf(cache_secret: &str, username: &str, password: &str) -> hash::Result<String> {
+    credential_cache_component(cache_secret, username, password)
 }
 
 pub(super) async fn load_auth(
@@ -53,14 +53,13 @@ pub(super) async fn load_auth(
     username: &str,
     password: &str,
 ) -> hash::Result<Option<CachedWebdavAuth>> {
-    Ok(state
-        .cache()
-        .get::<CachedWebdavAuth>(&auth_cache_key(
-            &state.config().auth.webdav_auth_cache_secret,
-            username,
-            password,
-        )?)
-        .await)
+    let group = auth_cache_username_group(username);
+    let leaf = auth_cache_leaf(
+        &state.config().auth.webdav_auth_cache_secret,
+        username,
+        password,
+    )?;
+    Ok(state.cache().lookup::<CachedWebdavAuth>(&group, &leaf).await.value)
 }
 
 pub(super) async fn store_auth(
@@ -69,17 +68,17 @@ pub(super) async fn store_auth(
     password: &str,
     cached: &CachedWebdavAuth,
 ) -> hash::Result<()> {
-    state
+    let group = auth_cache_username_group(username);
+    let leaf = auth_cache_leaf(
+        &state.config().auth.webdav_auth_cache_secret,
+        username,
+        password,
+    )?;
+    let lookup = state.cache().lookup::<CachedWebdavAuth>(&group, &leaf).await;
+    // A fill that loses a race with an invalidation stays uncached; the next lookup re-verifies.
+    let _stored = state
         .cache()
-        .set(
-            &auth_cache_key(
-                &state.config().auth.webdav_auth_cache_secret,
-                username,
-                password,
-            )?,
-            cached,
-            Some(WEBDAV_AUTH_CACHE_TTL),
-        )
+        .fill(lookup.fill, cached, Some(WEBDAV_AUTH_CACHE_TTL))
         .await;
     Ok(())
 }
@@ -87,7 +86,7 @@ pub(super) async fn store_auth(
 pub(super) async fn invalidate_for_username(state: &impl SharedRuntimeState, username: &str) {
     state
         .cache()
-        .invalidate_prefix(&auth_cache_prefix(username))
+        .invalidate_group(&auth_cache_username_group(username))
         .await;
 }
 
@@ -105,18 +104,13 @@ mod tests {
 
     #[test]
     fn auth_cache_key_hides_credentials_behind_server_secret() {
-        let key = auth_cache_key("cache-secret", "webdav-user", "secret-password")
+        let leaf = auth_cache_leaf("cache-secret", "webdav-user", "secret-password")
             .expect("WebDAV auth cache key should be generated");
-        let leaked_sha256_design = format!(
-            "{}{}",
-            auth_cache_prefix("webdav-user"),
-            hash::sha256_hex(b"secret-password")
-        );
+        let leaked_sha256_design = hash::sha256_hex(b"secret-password");
 
-        assert!(key.starts_with("webdav_auth:"));
-        assert!(!key.contains("webdav-user"));
-        assert!(!key.contains("secret-password"));
-        assert_ne!(key, leaked_sha256_design);
+        assert!(!leaf.contains("webdav-user"));
+        assert!(!leaf.contains("secret-password"));
+        assert_ne!(leaf, leaked_sha256_design);
     }
 
     #[test]
@@ -130,17 +124,17 @@ mod tests {
 
     #[test]
     fn auth_cache_key_is_scoped_by_secret_and_username() {
-        let key = auth_cache_key("cache-secret-a", "alice", "password")
+        let key = auth_cache_leaf("cache-secret-a", "alice", "password")
             .expect("WebDAV auth cache key should be generated");
 
         assert_ne!(
             key,
-            auth_cache_key("cache-secret-b", "alice", "password")
+            auth_cache_leaf("cache-secret-b", "alice", "password")
                 .expect("WebDAV auth cache key should be generated")
         );
         assert_ne!(
             key,
-            auth_cache_key("cache-secret-a", "bob", "password")
+            auth_cache_leaf("cache-secret-a", "bob", "password")
                 .expect("WebDAV auth cache key should be generated")
         );
     }

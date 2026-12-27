@@ -66,6 +66,8 @@ pub async fn execute_doctor_command(
         return DoctorReport::new(args, redacted_database_url, backend, deep, scopes, checks);
     };
 
+    checks.push(doctor_database_server_check(&db, db_backend).await);
+
     let migration_inspection = inspect_doctor_migrations(&db, &mut checks).await;
 
     if db_backend == DbBackend::Sqlite {
@@ -247,6 +249,50 @@ async fn connect_doctor_database(
     }
 }
 
+/// The MySQL server checks Forge refuses a connection for at startup: minimum version,
+/// supported server, readable version and `binlog_format` under binary logging. Other
+/// backends have no server check.
+async fn doctor_database_server_check(db: &DatabaseConnection, backend: DbBackend) -> DoctorCheck {
+    if backend != DbBackend::MySql {
+        return doctor_check(
+            "database_server",
+            "Database server",
+            DoctorStatus::Ok,
+            "not applicable",
+            Vec::new(),
+            None,
+        );
+    }
+    match aster_forge_db::check_server(db).await {
+        Ok(()) => doctor_check(
+            "database_server",
+            "Database server",
+            DoctorStatus::Ok,
+            "MySQL version, server type and binlog_format satisfy Forge",
+            Vec::new(),
+            None,
+        ),
+        Err(error) => {
+            let kind = error.kind();
+            doctor_check(
+                "database_server",
+                "Database server",
+                if kind == aster_forge_db::DbOpenErrorKind::Unreachable {
+                    DoctorStatus::Warn
+                } else {
+                    DoctorStatus::Fail
+                },
+                "MySQL server does not satisfy Forge's connection checks",
+                vec![error.to_string()],
+                Some(
+                    "Use MySQL 8.0.19 or later (MariaDB and TiDB are unsupported); with binary logging on, set binlog_format=ROW or MIXED."
+                        .to_string(),
+                ),
+            )
+        }
+    }
+}
+
 async fn inspect_doctor_migrations(
     db: &DatabaseConnection,
     checks: &mut Vec<DoctorCheck>,
@@ -360,8 +406,54 @@ async fn load_runtime_config_checks(
     db: &DatabaseConnection,
     checks: &mut Vec<DoctorCheck>,
 ) -> Option<crate::config::RuntimeConfig> {
+    let ready = match aster_forge_db::schema::SchemaPreflight::new(
+        db,
+        aster_drive_migration::system_clock(),
+    )
+    .require::<aster_forge_config::system::SystemConfigStore>()
+    .run()
+    .await
+    {
+        Ok(ready) => ready,
+        Err(error) => {
+            checks.push(doctor_check(
+                "runtime_config",
+                "Runtime configuration",
+                DoctorStatus::Fail,
+                "failed to verify the system_config tables",
+                vec![error.to_string()],
+                Some(
+                    "Apply the latest migrations before loading the runtime configuration."
+                        .to_string(),
+                ),
+            ));
+            return None;
+        }
+    };
+    let store = match aster_forge_config::system::SystemConfigStore::connect(
+        &ready,
+        aster_forge_config::system::SystemConfigStoreConfig::new(
+            &crate::config::definitions::CONFIG_REGISTRY,
+            crate::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+        ),
+    ) {
+        Ok(store) => store,
+        Err(error) => {
+            checks.push(doctor_check(
+                "runtime_config",
+                "Runtime configuration",
+                DoctorStatus::Fail,
+                "failed to connect the system_config store",
+                vec![error.to_string()],
+                Some(
+                    "Check whether the system_config tables are complete and readable.".to_string(),
+                ),
+            ));
+            return None;
+        }
+    };
     let runtime_config = crate::config::RuntimeConfig::new();
-    match runtime_config.reload(db).await {
+    match runtime_config.reload(&store).await {
         Ok(()) => {
             checks.push(doctor_check(
                 "runtime_config",

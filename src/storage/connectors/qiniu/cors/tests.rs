@@ -6,15 +6,15 @@ use serde_json::json;
 
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
     let runtime = crate::config::RuntimeConfig::new();
-    runtime.apply(aster_forge_db::system_config::Model {
+    runtime.apply(aster_forge_config::system::SystemConfigEntry {
         id: 1,
         key: site_url::PUBLIC_SITE_URL_KEY.into(),
         value: value.into(),
-        value_type: aster_forge_config::ConfigValueType::String,
+        value_type: aster_forge_config::system::ConfigValueType::String,
         requires_restart: false,
         is_sensitive: false,
-        source: aster_forge_config::ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        source: aster_forge_config::system::ConfigSource::System,
+        visibility: aster_forge_config::system::ConfigVisibility::Private,
         namespace: String::new(),
         category: String::new(),
         description: String::new(),

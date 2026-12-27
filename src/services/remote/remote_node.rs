@@ -1,7 +1,7 @@
 //! 服务模块：`remote::remote_node`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::{AdminRemoteNodeSortBy, load_offset_page};
+use crate::api::pagination::AdminRemoteNodeSortBy;
 use crate::db::repository::{follower_enrollment_session_repo, managed_follower_repo, policy_repo};
 use crate::errors::{
     AsterError, Result, precondition_failed_with_code, validation_error_with_code,
@@ -17,7 +17,7 @@ use aster_drive_model::types::{
     RemoteDownloadStrategy, RemoteNodeTransportMode, RemoteUploadStrategy,
 };
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use chrono::Utc;
 use futures::{StreamExt, stream};
 use sea_orm::{ActiveModelTrait, DbErr, Set};
@@ -178,26 +178,22 @@ enum RemoteNodeHealthTestOutcome {
     Failed,
 }
 
-/// Lists remote nodes offset-paginated with enrollment status attached to
+/// Lists remote nodes keyset-paginated with enrollment status attached to
 /// each entry, for the admin remote-node table.
 pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
     state: &S,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminRemoteNodeSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<RemoteNodeInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = managed_follower_repo::find_paginated(
-            state.writer_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-        )
-        .await?;
-        Ok((items, total))
-    })
+) -> Result<CursorPage<RemoteNodeInfo, StringIdCursor>> {
+    let page = managed_follower_repo::find_paginated_cursor(
+        state.writer_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+    )
     .await?;
     let node_ids: Vec<i64> = page.items.iter().map(|model| model.id).collect();
     let enrollment_statuses = enrollment_statuses_for_nodes(state, &node_ids).await?;
@@ -212,7 +208,12 @@ pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
             RemoteNodeInfo::from_model(state, model, enrollment_status)
         })
         .collect();
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns one remote node with its current enrollment status and telemetry.
@@ -936,10 +937,10 @@ mod tests {
     }
 
     #[async_trait]
-    impl aster_forge_config::ConfigChangeNotifier for FailingConfigNotifier {
+    impl aster_forge_config::system::ConfigChangeNotifier for FailingConfigNotifier {
         async fn publish_reload(
             &self,
-            _message: aster_forge_config::ConfigReloadMessage,
+            _message: aster_forge_config::system::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.publish_attempts.fetch_add(1, Ordering::SeqCst);
             Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
@@ -947,13 +948,13 @@ mod tests {
 
         async fn subscribe(
             &self,
-        ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
+        ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
             Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
         }
     }
 
     async fn setup_state(
-        config_sync: aster_forge_config::ConfigSyncRuntime,
+        config_sync: aster_forge_config::system::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
         let database = db::connect_with_metrics(
             &DatabaseConfig {
@@ -969,17 +970,29 @@ mod tests {
             .await
             .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(), ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&database).await;
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&database).await,
+            audit_writer: forge_stores.audit_writer.clone(),
+            clock: forge_stores.clock.clone(),
+            audit_store: forge_stores.audit_store.clone(),
+            audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            system_config: forge_stores.system_config.clone(),
+            runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+            scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+            mail_outbox_store: forge_stores.mail_outbox_store.clone(),
             db_handles: aster_forge_db::DbHandles::single(database),
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -995,6 +1008,8 @@ mod tests {
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            mail_outbox: outbox_dispatcher,
+            task_queue: forge_stores.task_queue.clone(),
         }
     }
 
@@ -1069,15 +1084,10 @@ mod tests {
         let notifier = Arc::new(FailingConfigNotifier {
             publish_attempts: AtomicUsize::new(0),
         });
-        let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
-        let state = setup_state(
-            aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
-                "remote-node-notification-failure",
-                shared_notifier,
-            ),
-        )
-        .await;
+        let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
+            notifier.clone();
+        let state =
+            setup_state(crate::test_support::config_sync_with_notifier(shared_notifier)).await;
 
         let created = create(
             &state,
@@ -1122,10 +1132,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_transport_falls_back_to_new_reverse_path_when_old_direct_path_is_unavailable() {
-        let state = setup_state(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
-        ))
-        .await;
+        let state = setup_state(crate::test_support::disabled_config_sync()).await;
         let created = create(
             &state,
             CreateRemoteNodeInput {

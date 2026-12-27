@@ -26,25 +26,6 @@ pub struct ListTeamsQuery {
     pub archived: Option<bool>,
     /// Optional team name search keyword.
     pub keyword: Option<String>,
-    /// Requested page size; clamped by `Self::limit`.
-    pub limit: Option<u64>,
-    /// Number of teams to skip.
-    pub offset: Option<u64>,
-}
-
-impl ListTeamsQuery {
-    /// Effective page size: `limit` clamped to `1..=MAX_TEAM_LIST_LIMIT`,
-    /// falling back to `DEFAULT_TEAM_LIST_LIMIT`.
-    pub fn limit(&self) -> u64 {
-        self.limit
-            .map(|limit| limit.clamp(1, MAX_TEAM_LIST_LIMIT))
-            .unwrap_or(DEFAULT_TEAM_LIST_LIMIT)
-    }
-
-    /// Effective offset; defaults to 0.
-    pub fn offset(&self) -> u64 {
-        self.offset.unwrap_or(0)
-    }
 }
 
 /// Create a new team.
@@ -147,31 +128,5 @@ fn validate_add_team_member(value: &AddTeamMemberReq) -> std::result::Result<(),
             "user_id or identifier is required",
         )),
         _ => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DEFAULT_TEAM_LIST_LIMIT, ListTeamsQuery, MAX_TEAM_LIST_LIMIT};
-
-    #[test]
-    fn list_teams_query_applies_default_and_max_limit() {
-        let default_query = ListTeamsQuery {
-            archived: None,
-            keyword: None,
-            limit: None,
-            offset: None,
-        };
-        assert_eq!(default_query.limit(), DEFAULT_TEAM_LIST_LIMIT);
-        assert_eq!(default_query.offset(), 0);
-
-        let oversized_query = ListTeamsQuery {
-            archived: None,
-            keyword: None,
-            limit: Some(MAX_TEAM_LIST_LIMIT + 1),
-            offset: Some(25),
-        };
-        assert_eq!(oversized_query.limit(), MAX_TEAM_LIST_LIMIT);
-        assert_eq!(oversized_query.offset(), 25);
     }
 }

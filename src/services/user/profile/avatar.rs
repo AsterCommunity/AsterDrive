@@ -260,13 +260,13 @@ async fn publish_staged_avatar(
     let transaction_base_profile = base_profile.cloned();
     let transaction_avatar_root_dir = avatar_root_dir.to_path_buf();
     let transaction_rendered_dir = rendered_dir.clone();
-    let transaction_result: Result<PublishOutcome> = transaction::with_transaction_retry(
+    let transaction_result: Result<PublishOutcome> = transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig {
             max_retries: 0,
             ..aster_forge_db::retry::RetryConfig::deadlock()
         },
-        move |txn| {
+        |aster_forge_db::transaction::Attempt { txn, .. }| {
             let callback_published_prefix = callback_published_prefix.clone();
             let metrics = callback_metrics.clone();
             let base_profile = transaction_base_profile.clone();
@@ -330,7 +330,7 @@ async fn publish_staged_avatar(
                 })
             })
         },
-        |_| false,
+        |_: &AsterError| false,
     )
     .await;
 

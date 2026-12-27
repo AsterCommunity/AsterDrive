@@ -158,10 +158,11 @@ async fn publish_temp_store(
     let transaction_complete_upload_id = complete_upload_id;
     let transaction_now = now;
     let transaction_policy_snapshot = state.policy_snapshot.clone();
-    let create_result = aster_forge_db::transaction::with_transaction_retry(
+    let create_result = aster_forge_db::transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
+        move |attempt| {
+            let txn = attempt.txn;
             let access_constraints = transaction_access_constraints.clone();
             let operation_context = transaction_operation_context.clone();
             let publication_source = transaction_source.clone();

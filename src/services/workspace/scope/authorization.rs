@@ -29,6 +29,7 @@ pub(crate) enum WorkspaceOperation {
     Restore,
     ManageLock,
     ManageWorkspace,
+    CreateShare,
     RetryTask,
     CancelTask,
 }
@@ -399,8 +400,31 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
     }
 }
 
-/// Check current product authority. Mutation callers use their writer transaction. Namespace
-/// serialization precedes owner/actor/credential rows, matching file publication lock order.
+/// Check current product authority. Mutation callers use their writer transaction.
+///
+/// # Lock order
+///
+/// Every write transaction that touches a workspace follows one row-lock order so concurrent
+/// operations cannot take the same rows in opposite orders (#862). On PostgreSQL and MySQL
+/// (SQLite has a single writer) they acquire, in order:
+///
+/// 1. the workspace lock namespace (`lock_workspace_for_mutation_on`),
+/// 2. the team row, then the actor's membership row (team workspaces only),
+/// 3. the actor's user row,
+/// 4. the WebDAV account or WOPI session row, when the request carries one,
+/// 5. the storage usage row of the user or team (`lock_storage_usage`),
+/// 6. the target folder or file rows, in id order when several are locked
+///    (`lock_folder_ids_in_order`).
+///
+/// Rows that refer to a user or team through a foreign key — shares, upload sessions, files,
+/// folders, file revisions — are inserted only after that user or team row is already locked, so
+/// the foreign-key check never upgrades a shared lock. Authorize a mutation inside its own
+/// write transaction before locking a file or folder row; authorizing in a separate statement
+/// takes no row lock, and locking the resource first would put the file/folder row ahead of the
+/// user/team row this function locks.
+///
+/// The trash purge fence is the documented exception: a fence takes the task row, then the
+/// namespace (`fence_purge_on`).
 pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
     db: &'db C,
     scope: WorkspaceStorageScope,

@@ -252,7 +252,7 @@ pub(in crate::cli) async fn connect_existing_database(
 ) -> Result<sea_orm::DatabaseConnection> {
     let read_only = access == DatabaseAccess::ReadOnly;
     let mut database = database.clone();
-    if let aster_forge_db::DatabaseUrl::Url(url) = &mut database.url
+    if let aster_forge_utils::url::CredentialedUrl::Url(url) = &mut database.url
         && let Some(rest) = url
             .strip_prefix("sqlite://")
             .or_else(|| url.strip_prefix("sqlite:"))

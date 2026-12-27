@@ -74,10 +74,13 @@ where
         input.file.id,
         input.request_kind,
     );
-    state
-        .cache()
-        .set_bytes_if_absent(&key, Vec::new(), Some(ttl_secs))
-        .await
+    matches!(
+        state
+            .cache()
+            .set_bytes_if_absent(&key, Vec::new(), Some(ttl_secs))
+            .await,
+        aster_forge_cache::SetIfAbsent::Claimed
+    )
 }
 
 fn coalesce_window_secs(state: &impl SharedRuntimeState) -> u64 {

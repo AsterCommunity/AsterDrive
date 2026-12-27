@@ -8,6 +8,7 @@ use crate::{
     errors::{AsterError, Result},
     runtime::PrimaryAppState,
 };
+use aster_forge_utils::csv::{CsvCell, write_record};
 use bytes::Bytes;
 use futures::Stream;
 use std::pin::Pin;
@@ -23,22 +24,12 @@ pub struct ActivityCsvExport {
     pub stream: ActivityCsvStream,
 }
 
-fn chunk(rows: Vec<Vec<String>>) -> Result<Bytes> {
-    let mut writer = csv::WriterBuilder::new()
-        .has_headers(false)
-        .from_writer(Vec::new());
+fn chunk(rows: Vec<Vec<CsvCell<'static>>>) -> Bytes {
+    let mut out = Vec::new();
     for row in rows {
-        writer
-            .write_record(
-                row.into_iter()
-                    .map(crate::services::ops::audit::neutralize_csv_formula),
-            )
-            .map_err(|e| AsterError::internal_error(format!("write activity CSV: {e}")))?;
+        write_record(&mut out, row);
     }
-    writer
-        .into_inner()
-        .map(Bytes::from)
-        .map_err(|e| AsterError::internal_error(format!("finish activity CSV: {e}")))
+    Bytes::from(out)
 }
 
 pub(crate) async fn prepare(
@@ -94,8 +85,24 @@ async fn prepare_authorized_team(
         ));
     }
     let state = state.clone();
+    let header: Vec<CsvCell<'static>> = [
+        "event_id",
+        "operation_id",
+        "created_at",
+        "entity_type",
+        "entity_id",
+        "entity_name",
+        "actor_user_id",
+        "actor_name",
+        "action",
+        "source",
+        "details",
+    ]
+    .into_iter()
+    .map(|name| CsvCell::Text(name.into()))
+    .collect();
     let stream = Box::pin(async_stream::try_stream! {
-        yield chunk(vec![vec!["event_id","operation_id","created_at","entity_type","entity_id","entity_name","actor_user_id","actor_name","action","source","details"].into_iter().map(str::to_owned).collect()])?;
+        yield chunk(vec![header]);
         let mut sent=0u64;
         if let Some((max_id,_))=snapshot {
             let mut before_id=None;
@@ -104,7 +111,19 @@ async fn prepare_authorized_team(
                 if records.is_empty() { break; }
                 before_id=records.last().map(|r|r.id);
                 sent=sent.checked_add(u64::try_from(records.len()).map_err(|_|AsterError::internal_error("activity export count overflow"))?).ok_or_else(||AsterError::internal_error("activity export count overflow"))?;
-                yield chunk(records.into_iter().map(|r|vec![r.event_id,r.operation_id,r.created_at.to_rfc3339(),r.entity_type,r.entity_id.to_string(),r.entity_name,r.actor_user_id.map(|id|id.to_string()).unwrap_or_default(),r.actor_name,r.action,r.source,r.details]).collect())?;
+                yield chunk(records.into_iter().map(|r|vec![
+                    CsvCell::Text(r.event_id.into()),
+                    CsvCell::Text(r.operation_id.into()),
+                    CsvCell::Text(r.created_at.to_rfc3339().into()),
+                    CsvCell::Text(r.entity_type.into()),
+                    CsvCell::Integer(r.entity_id),
+                    CsvCell::Text(r.entity_name.into()),
+                    CsvCell::from(r.actor_user_id),
+                    CsvCell::Text(r.actor_name.into()),
+                    CsvCell::Text(r.action.into()),
+                    CsvCell::Text(r.source.into()),
+                    CsvCell::Text(r.details.into()),
+                ]).collect())?;
             }
         }
         if sent!=total { Err(AsterError::internal_error("activity export incomplete; retention changed its snapshot"))?; }

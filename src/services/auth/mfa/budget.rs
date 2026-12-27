@@ -97,9 +97,16 @@ pub(super) async fn ensure_email_send_available<C: ConnectionTrait>(
     now: DateTime<Utc>,
 ) -> Result<()> {
     match mfa_attempt_budget_repo::find(db, user_id, "email_send").await? {
-        Some(model) if model.blocked_until.is_some_and(|until| until > now) => Err(
-            AsterError::rate_limited("please wait before requesting another email code"),
-        ),
+        Some(model) if model.blocked_until.is_some_and(|until| until > now) => {
+            let wait = model
+                .blocked_until
+                .map(|until| (until - now).num_seconds().max(1))
+                .unwrap_or(1);
+            Err(
+                AsterError::rate_limited("please wait before requesting another email code")
+                    .with_retry_after(u64::try_from(wait).unwrap_or(1).max(1)),
+            )
+        }
         _ => Ok(()),
     }
 }

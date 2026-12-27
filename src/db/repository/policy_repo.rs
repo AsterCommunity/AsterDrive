@@ -1,12 +1,12 @@
 //! 仓储模块：`policy_repo`。
 
 use crate::api::pagination::AdminPolicySortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_policy::{self, Entity as StoragePolicy};
-use aster_forge_api::SortOrder;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
@@ -53,31 +53,103 @@ pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<storage_policy::
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of policies, optionally filtered by a
+/// Returns one keyset page of policies, optionally filtered by a
 /// case-insensitive name substring, ordered by the requested admin sort key
 /// (tie-broken by id), together with the total matching count.
-pub async fn find_paginated(
+pub async fn find_paginated_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminPolicySortBy,
     sort_order: SortOrder,
     keyword: Option<&str>,
-) -> Result<(Vec<storage_policy::Model>, u64)> {
-    let mut query = StoragePolicy::find();
+) -> Result<CursorPage<storage_policy::Model, StringIdCursor>> {
+    let mut base = StoragePolicy::find();
     if let Some(keyword) = keyword.map(str::trim).filter(|value| !value.is_empty()) {
-        query = query.filter(aster_forge_db::search_query::lower_like_condition(
+        base = base.filter(aster_forge_db::search_query::lower_like_condition(
             storage_policy::Column::Name,
             keyword,
         ));
     }
-    fetch_offset_page(
-        db,
-        apply_admin_policy_sort(query, sort_by, sort_order),
-        limit,
-        offset,
-    )
-    .await
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(policy_cursor_condition(&value, id, sort_by, sort_order)?);
+    }
+    let items = apply_admin_policy_sort(query, sort_by, sort_order)
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: policy_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
+}
+
+fn policy_cursor_value(policy: &storage_policy::Model, sort_by: AdminPolicySortBy) -> String {
+    match sort_by {
+        AdminPolicySortBy::Id => cursor::encode_cursor_value(&policy.id),
+        AdminPolicySortBy::Name => cursor::encode_cursor_value(&policy.name),
+        AdminPolicySortBy::ConnectorId => cursor::encode_cursor_value(&policy.connector_id),
+        AdminPolicySortBy::IsDefault => cursor::encode_cursor_value(&policy.is_default),
+        AdminPolicySortBy::CreatedAt => cursor::encode_cursor_value(&policy.created_at),
+        AdminPolicySortBy::UpdatedAt => cursor::encode_cursor_value(&policy.updated_at),
+    }
+}
+
+fn policy_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminPolicySortBy,
+    sort_order: SortOrder,
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
+        AdminPolicySortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "policy")?;
+            cursor::after_id(storage_policy::Column::Id, id, sort_order)
+        }
+        AdminPolicySortBy::Name => cursor::after_value(
+            storage_policy::Column::Name,
+            storage_policy::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "policy")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicySortBy::ConnectorId => cursor::after_value(
+            storage_policy::Column::ConnectorId,
+            storage_policy::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "policy")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicySortBy::IsDefault => cursor::after_value(
+            storage_policy::Column::IsDefault,
+            storage_policy::Column::Id,
+            cursor::decode_cursor_value::<bool>(value, "policy")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicySortBy::CreatedAt => cursor::after_value(
+            storage_policy::Column::CreatedAt,
+            storage_policy::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicySortBy::UpdatedAt => cursor::after_value(
+            storage_policy::Column::UpdatedAt,
+            storage_policy::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_policy_sort(
@@ -86,7 +158,7 @@ fn apply_admin_policy_sort(
     sort_order: SortOrder,
 ) -> Select<StoragePolicy> {
     match sort_by {
-        AdminPolicySortBy::Id => order_by_id(query, storage_policy::Column::Id, sort_order),
+        AdminPolicySortBy::Id => order_by_column(query, storage_policy::Column::Id, sort_order),
         AdminPolicySortBy::Name => order_by_column_with_id(
             query,
             storage_policy::Column::Name,

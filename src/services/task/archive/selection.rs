@@ -931,7 +931,7 @@ fn normalize_archive_zip_name(base: &str) -> Result<String> {
         .checked_sub(".zip".len())
         .ok_or_else(|| AsterError::internal_error("archive name length limit is too small"))?;
     let stem = aster_forge_validation::filename::normalize_name(base);
-    let stem = aster_forge_validation::filename::truncate_utf8_to_max_bytes(&stem, max_stem_len);
+    let stem = aster_forge_utils::text::FreeText::bytes(&stem, max_stem_len).into_string();
     let stem = stem.trim_end_matches([' ', '.']);
     if stem.is_empty() {
         return Err(AsterError::validation_error("name cannot be empty"));

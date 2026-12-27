@@ -1,11 +1,15 @@
 //! Confirmed destruction of file histories that still reference a lost storage policy.
 
-use aster_drive_model::entities::{background_task, file, storage_policy};
+use std::num::NonZeroU32;
+
+use aster_drive_model::entities::{file, storage_policy};
 use aster_forge_crypto::sha256_hex;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
-    TaskDedupeKey, TaskExecutionContext, set_task_step_active, set_task_step_succeeded,
+    NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
+    TaskProgress, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -17,20 +21,282 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState, TaskRuntimeState};
 use crate::services::workspace::storage::WorkspaceResourceScope;
 
-use super::spec::{StoragePolicyForcedPurgeTask, decode_payload_as};
+use super::enqueue::enqueue_drive_task_in_txn;
+use super::owner::TaskOwner;
 use super::steps::{
     TASK_STEP_CLEANUP_OBJECTS, TASK_STEP_FINISH, TASK_STEP_PREPARE_SOURCES, TASK_STEP_PURGE_FILES,
-    TASK_STEP_WAITING, parse_task_steps_json,
+    TASK_STEP_WAITING,
 };
 use super::types::{
     StoragePolicyForcedPurgeTaskPayload, StoragePolicyForcedPurgeTaskResult, TaskInfo,
 };
-use super::{
-    TypedTaskCreate, insert_typed_task_record, mark_task_progress, mark_task_succeeded,
-    set_task_runtime_json, task_scope,
-};
 
 const FORCED_PURGE_FILE_BATCH_SIZE: u64 = 100;
+
+pub(super) const STORAGE_POLICY_FORCED_PURGE_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PREPARE_SOURCES,
+        title: "Validate destructive purge plan",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PURGE_FILES,
+        title: "Purge affected file histories",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_CLEANUP_OBJECTS,
+        title: "Remove unreferenced blob records",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_FINISH,
+        title: "Delete storage policy",
+    },
+];
+
+pub(crate) struct StoragePolicyForcedPurgeHandler {
+    state: PrimaryAppState,
+}
+
+impl StoragePolicyForcedPurgeHandler {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for StoragePolicyForcedPurgeHandler {
+    const KIND: TaskKindName = TaskKindName::new("storage_policy_forced_purge");
+    const STEPS: &'static [TaskStepSpec] = STORAGE_POLICY_FORCED_PURGE_STEPS;
+    type Payload = StoragePolicyForcedPurgeTaskPayload;
+    type Output = StoragePolicyForcedPurgeTaskResult;
+}
+
+impl TaskHandler for StoragePolicyForcedPurgeHandler {
+    const LANE: TaskLaneName = super::LANE_STORAGE_MIGRATION;
+    const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        context: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let payload = task.payload();
+        let view = task.task();
+        let mut runtime = view
+            .saved_state::<StoragePolicyForcedPurgeRuntime>()?
+            .unwrap_or_default();
+        if runtime.schema_version == 0 {
+            runtime.schema_version = 1;
+        }
+        let mut steps = view.steps()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_WAITING,
+            Some("Worker claimed task"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Validating forced purge plan"),
+            None,
+            at,
+        )?;
+        context
+            .progress(TaskProgress {
+                current: runtime.purged_files,
+                total: runtime.purged_files,
+                text: Some("Validating forced purge plan"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+
+        let policy = policy_repo::find_by_id(state.writer_db(), payload.policy_id).await?;
+        if policy.updated_at != payload.policy_updated_at {
+            return Err(AsterError::validation_error(
+                "storage policy changed after forced purge task was created",
+            ));
+        }
+        if runtime.last_processed_file_id == 0 {
+            let preview = preview_storage_policy_forced_purge(state, payload.policy_id).await?;
+            if preview.impact_digest != payload.impact_digest {
+                return Err(AsterError::validation_error(
+                    "forced purge impact changed before execution; create a new task",
+                ));
+            }
+            if !preview.can_start {
+                return Err(AsterError::validation_error(
+                    "storage policy gained placement targets before purge",
+                ));
+            }
+            crate::services::files::upload::abandon_for_disaster_policy_purge(
+                state,
+                payload.policy_id,
+            )
+            .await?;
+        }
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Forced purge plan validated"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PURGE_FILES,
+            Some("Purging affected file histories"),
+            None,
+            at,
+        )?;
+
+        loop {
+            context.ensure_active()?;
+            let files = file_repo::find_files_referencing_policy_blobs_paginated(
+                state.writer_db(),
+                payload.policy_id,
+                runtime.last_processed_file_id,
+                FORCED_PURGE_FILE_BATCH_SIZE,
+            )
+            .await?;
+            if files.is_empty() {
+                break;
+            }
+            for batch in contiguous_scope_batches(files)? {
+                context.ensure_active()?;
+                let last_file_id = batch.files.last().map(|file| file.id).unwrap_or_default();
+                let summary = crate::services::files::file::batch_purge_in_resource_scope_silent(
+                    state,
+                    batch.scope,
+                    batch.files,
+                    crate::services::files::trash::coordination::PurgeGuard::Maintenance,
+                )
+                .await?;
+                runtime.last_processed_file_id = last_file_id;
+                runtime.purged_files = runtime
+                    .purged_files
+                    .saturating_add(i64::from(summary.purged));
+                runtime.freed_logical_bytes = runtime
+                    .freed_logical_bytes
+                    .saturating_add(summary.freed_bytes);
+                context.save_state(&runtime).await?;
+                context
+                    .progress(TaskProgress {
+                        current: runtime.purged_files,
+                        total: runtime.purged_files,
+                        text: Some("Purging affected file histories"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
+            }
+        }
+
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PURGE_FILES,
+            Some("Affected file histories purged"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_CLEANUP_OBJECTS,
+            Some("Removing unreferenced blob records"),
+            None,
+            at,
+        )?;
+        loop {
+            let blobs = file_repo::find_blobs_by_policy_paginated(
+                state.writer_db(),
+                payload.policy_id,
+                0,
+                FORCED_PURGE_FILE_BATCH_SIZE,
+            )
+            .await?;
+            if blobs.is_empty() {
+                break;
+            }
+            for blob in blobs {
+                context.ensure_active()?;
+                let current_refs =
+                    file_repo::count_blob_refs_from_files_for_blob(state.writer_db(), blob.id)
+                        .await?;
+                let historical_refs =
+                    revision_repo::count_non_current_blob_refs_for_blob(state.writer_db(), blob.id)
+                        .await?;
+                if current_refs > 0 || historical_refs > 0 {
+                    return Err(AsterError::internal_error(format!(
+                        "forced purge blob #{} still has {current_refs} current and {historical_refs} historical reference(s)",
+                        blob.id
+                    )));
+                }
+                if file_repo::delete_blob_by_id(state.writer_db(), blob.id).await? {
+                    runtime.deleted_blob_records = runtime.deleted_blob_records.saturating_add(1);
+                }
+            }
+            context.save_state(&runtime).await?;
+        }
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_CLEANUP_OBJECTS,
+            Some("Unreferenced blob records removed"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_FINISH,
+            Some("Deleting storage policy"),
+            None,
+            at,
+        )?;
+        // Upload sessions were abandoned locally above, but retain ordinary policy-delete
+        // guards so a newly-created reference can never be silently bypassed.
+        let force_delete = false;
+        crate::services::storage_policy::policy::delete(state, payload.policy_id, force_delete)
+            .await?;
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_FINISH,
+            Some("Storage policy permanently deleted"),
+            None,
+            Utc::now(),
+        )?;
+        let result = StoragePolicyForcedPurgeTaskResult {
+            policy_id: payload.policy_id,
+            purged_files: runtime.purged_files,
+            deleted_blob_records: runtime.deleted_blob_records,
+            freed_logical_bytes: runtime.freed_logical_bytes,
+            policy_deleted: true,
+        };
+        context
+            .progress(TaskProgress {
+                current: runtime.purged_files,
+                total: runtime.purged_files,
+                text: Some("Storage policy forced purge completed"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+        Ok(result)
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            super::retry::default_retry_class(error),
+            error.code(),
+            error,
+        )
+    }
+}
 
 /// Complete impact preview that must be confirmed before destructive task creation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,27 +420,28 @@ pub async fn create_storage_policy_forced_purge_task(
     };
     let audit_context = input.audit_context.clone();
     let impact_digest = preview.impact_digest.clone();
-    let task = transaction::with_transaction(state.writer_db(), async |txn| {
+    let creator_user_id = input.creator_user_id;
+    let owner = TaskOwner {
+        creator_user_id: Some(creator_user_id),
+        team_id: None,
+        share_id: None,
+    };
+    let view = transaction::with_transaction(state.writer_db(), async |txn| {
         let locked = policy_repo::lock_by_id(txn, input.policy_id).await?;
         if locked.updated_at != preview.policy_updated_at {
             return Err(AsterError::validation_error(
                 "storage policy changed after forced purge preview",
             ));
         }
-        let task = insert_typed_task_record(
-            state,
-            txn,
-            TypedTaskCreate::<StoragePolicyForcedPurgeTask>::new(
-                format!("Permanently purge storage policy #{}", input.policy_id),
-                payload,
-            )
-            .dedupe_key(TaskDedupeKey::new(format!(
-                "storage-policy-forced-purge:{}:{}",
-                input.policy_id, preview.impact_digest
-            ))?)
-            .creator_user_id(Some(input.creator_user_id)),
+        let task = NewTask::<StoragePolicyForcedPurgeHandler>::new(
+            format!("Permanently purge storage policy #{}", input.policy_id),
+            payload.clone(),
         )
-        .await?;
+        .dedupe(format!(
+            "storage-policy-forced-purge:{}:{}",
+            input.policy_id, preview.impact_digest
+        ));
+        let (view, _) = enqueue_drive_task_in_txn(state, txn, owner, task).await?;
         crate::services::ops::audit::log_with_transaction(
             txn,
             state.runtime_config(),
@@ -187,214 +454,29 @@ pub async fn create_storage_policy_forced_purge_task(
             },
             || {
                 crate::services::ops::audit::details(serde_json::json!({
-                    "task_id": task.id,
+                    "task_id": view.id(),
                     "impact_digest": impact_digest,
                 }))
             },
         )
         .await
         .map_err(|error| AsterError::database_operation(format!("write forced purge audit: {error}")))?;
-        Ok(task)
+        Ok(view)
     })
     .await?;
     tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
+        task_id = view.id(),
+        kind = view.kind(),
         event = "enqueue_committed",
         "background task enqueue committed"
     );
-    state.task_wakeup().notify();
-    super::get_task_in_scope(state, task_scope(&task)?, task.id).await
-}
-
-/// Executes a confirmed forced purge with a durable per-file cursor and lease fencing.
-pub(super) async fn process_storage_policy_forced_purge_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let payload = decode_payload_as::<StoragePolicyForcedPurgeTask>(task)?;
-    let mut runtime = decode_runtime(task.runtime_json.as_ref().map(AsRef::as_ref))?;
-    let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(AsRef::as_ref))?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_WAITING,
-        Some("Worker claimed task"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Validating forced purge plan"),
-        None,
-    )?;
-    mark_task_progress(
+    state.task_queue().wake();
+    super::get_task_in_scope(
         state,
-        &lease_guard,
-        runtime.purged_files,
-        runtime.purged_files,
-        Some("Validating forced purge plan"),
-        &steps,
-    )
-    .await?;
-
-    let policy = policy_repo::find_by_id(state.writer_db(), payload.policy_id).await?;
-    if policy.updated_at != payload.policy_updated_at {
-        return Err(AsterError::validation_error(
-            "storage policy changed after forced purge task was created",
-        ));
-    }
-    if runtime.last_processed_file_id == 0 {
-        let preview = preview_storage_policy_forced_purge(state, payload.policy_id).await?;
-        if preview.impact_digest != payload.impact_digest {
-            return Err(AsterError::validation_error(
-                "forced purge impact changed before execution; create a new task",
-            ));
-        }
-        if !preview.can_start {
-            return Err(AsterError::validation_error(
-                "storage policy gained placement targets before purge",
-            ));
-        }
-        crate::services::files::upload::abandon_for_disaster_policy_purge(state, payload.policy_id)
-            .await?;
-    }
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Forced purge plan validated"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PURGE_FILES,
-        Some("Purging affected file histories"),
-        None,
-    )?;
-
-    loop {
-        context.ensure_active()?;
-        let files = file_repo::find_files_referencing_policy_blobs_paginated(
-            state.writer_db(),
-            payload.policy_id,
-            runtime.last_processed_file_id,
-            FORCED_PURGE_FILE_BATCH_SIZE,
-        )
-        .await?;
-        if files.is_empty() {
-            break;
-        }
-        for batch in contiguous_scope_batches(files)? {
-            context.ensure_active()?;
-            let last_file_id = batch.files.last().map(|file| file.id).unwrap_or_default();
-            let summary = crate::services::files::file::batch_purge_in_resource_scope_silent(
-                state,
-                batch.scope,
-                batch.files,
-                crate::services::files::trash::coordination::PurgeGuard::Maintenance,
-            )
-            .await?;
-            runtime.last_processed_file_id = last_file_id;
-            runtime.purged_files = runtime
-                .purged_files
-                .saturating_add(i64::from(summary.purged));
-            runtime.freed_logical_bytes = runtime
-                .freed_logical_bytes
-                .saturating_add(summary.freed_bytes);
-            persist_runtime(state, &lease_guard, &runtime).await?;
-            mark_task_progress(
-                state,
-                &lease_guard,
-                runtime.purged_files,
-                runtime.purged_files,
-                Some("Purging affected file histories"),
-                &steps,
-            )
-            .await?;
-        }
-    }
-
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PURGE_FILES,
-        Some("Affected file histories purged"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_CLEANUP_OBJECTS,
-        Some("Removing unreferenced blob records"),
-        None,
-    )?;
-    loop {
-        let blobs = file_repo::find_blobs_by_policy_paginated(
-            state.writer_db(),
-            payload.policy_id,
-            0,
-            FORCED_PURGE_FILE_BATCH_SIZE,
-        )
-        .await?;
-        if blobs.is_empty() {
-            break;
-        }
-        for blob in blobs {
-            context.ensure_active()?;
-            let current_refs =
-                file_repo::count_blob_refs_from_files_for_blob(state.writer_db(), blob.id).await?;
-            let historical_refs =
-                revision_repo::count_non_current_blob_refs_for_blob(state.writer_db(), blob.id)
-                    .await?;
-            if current_refs > 0 || historical_refs > 0 {
-                return Err(AsterError::internal_error(format!(
-                    "forced purge blob #{} still has {current_refs} current and {historical_refs} historical reference(s)",
-                    blob.id
-                )));
-            }
-            if file_repo::delete_blob_by_id(state.writer_db(), blob.id).await? {
-                runtime.deleted_blob_records = runtime.deleted_blob_records.saturating_add(1);
-            }
-        }
-        persist_runtime(state, &lease_guard, &runtime).await?;
-    }
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_CLEANUP_OBJECTS,
-        Some("Unreferenced blob records removed"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_FINISH,
-        Some("Deleting storage policy"),
-        None,
-    )?;
-    // Upload sessions were abandoned locally above, but retain ordinary policy-delete
-    // guards so a newly-created reference can never be silently bypassed.
-    let force_delete = false;
-    crate::services::storage_policy::policy::delete(state, payload.policy_id, force_delete).await?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_FINISH,
-        Some("Storage policy permanently deleted"),
-        None,
-    )?;
-    let result = StoragePolicyForcedPurgeTaskResult {
-        policy_id: payload.policy_id,
-        purged_files: runtime.purged_files,
-        deleted_blob_records: runtime.deleted_blob_records,
-        freed_logical_bytes: runtime.freed_logical_bytes,
-        policy_deleted: true,
-    };
-    let result_json = super::spec::serialize_result::<StoragePolicyForcedPurgeTask>(&result)?;
-    mark_task_succeeded(
-        state,
-        &lease_guard,
-        Some(&result_json),
-        runtime.purged_files,
-        runtime.purged_files,
-        Some("Storage policy forced purge completed"),
-        &steps,
+        crate::services::workspace::storage::WorkspaceStorageScope::Personal {
+            user_id: creator_user_id,
+        },
+        view.id(),
     )
     .await
 }
@@ -443,31 +525,6 @@ fn resource_scope_for_file(file: &file::Model) -> Result<((u8, i64), WorkspaceRe
             "forced purge file #{} has no resource owner",
             file.id
         ))),
-    }
-}
-
-/// Serializes and persists the forced-purge cursor under the current fencing token.
-async fn persist_runtime(
-    state: &PrimaryAppState,
-    lease_guard: &aster_forge_tasks::TaskLeaseGuard,
-    runtime: &StoragePolicyForcedPurgeRuntime,
-) -> Result<()> {
-    let encoded = serde_json::to_string(runtime).map_err(|error| {
-        AsterError::internal_error(format!("serialize forced purge runtime: {error}"))
-    })?;
-    set_task_runtime_json(state, lease_guard, Some(&encoded)).await
-}
-
-/// Decodes persisted runtime state and supplies the current schema version for a new task.
-fn decode_runtime(raw: Option<&str>) -> Result<StoragePolicyForcedPurgeRuntime> {
-    match raw {
-        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw).map_err(|error| {
-            AsterError::internal_error(format!("decode forced purge runtime: {error}"))
-        }),
-        _ => Ok(StoragePolicyForcedPurgeRuntime {
-            schema_version: 1,
-            ..Default::default()
-        }),
     }
 }
 
@@ -593,9 +650,15 @@ mod tests {
     }
 
     #[test]
-    fn runtime_decoder_rejects_corrupt_json_and_defaults_new_tasks() {
-        assert_eq!(decode_runtime(None).unwrap().schema_version, 1);
-        assert!(decode_runtime(Some("not-json")).is_err());
+    fn runtime_state_codec_round_trips_and_rejects_corrupt_json() {
+        let runtime = StoragePolicyForcedPurgeRuntime {
+            schema_version: 1,
+            ..Default::default()
+        };
+        let encoded = serde_json::to_string(&runtime).unwrap();
+        let decoded: StoragePolicyForcedPurgeRuntime = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.schema_version, 1);
+        assert!(serde_json::from_str::<StoragePolicyForcedPurgeRuntime>("not-json").is_err());
     }
 
     /// Builds a minimal owned file row for stable batching tests.

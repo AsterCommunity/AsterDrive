@@ -1,5 +1,10 @@
 //! 数据库迁移：为上传会话增加前端实例可见性字段。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

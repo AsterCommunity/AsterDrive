@@ -388,10 +388,11 @@ async fn publish_chunked_upload(
     let transaction_source = publication_source.clone();
     let transaction_actor_username = actor_username.map(str::to_owned);
     let transaction_now = now;
-    let create_result = aster_forge_db::transaction::with_transaction_retry(
+    let create_result = aster_forge_db::transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
+        move |attempt| {
+            let txn = attempt.txn;
             let session = transaction_session.clone();
             let publication_source = transaction_source.clone();
             let actor_username = transaction_actor_username.clone();

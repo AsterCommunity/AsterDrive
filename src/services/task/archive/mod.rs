@@ -6,18 +6,15 @@ mod extract;
 mod preview;
 mod selection;
 
-pub(crate) use compress::create_archive_compress_task_in_scope;
-pub(crate) use extract::create_archive_extract_task_in_scope;
-pub(crate) use preview::ensure_archive_preview_task;
+pub(crate) use compress::{ArchiveCompressHandler, create_archive_compress_task_in_scope};
+pub(crate) use extract::{ArchiveExtractHandler, create_archive_extract_task_in_scope};
+pub(crate) use preview::{ArchivePreviewHandler, ensure_archive_preview_task};
 pub(crate) use selection::{
     prepare_archive_download_in_scope, prepare_shared_archive_download,
     stream_archive_download_in_scope, stream_shared_archive_download,
 };
 
-use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
-use aster_drive_model::entities::background_task;
-use aster_forge_tasks::TaskExecutionContext;
+use crate::errors::AsterError;
 use aster_forge_tasks::TaskRetryClass;
 
 use super::retry::{TaskRetryPolicy, default_retry_class};
@@ -61,28 +58,4 @@ impl TaskRetryPolicy for ArchivePreviewRetryPolicy {
             _ => default_retry_class(error),
         }
     }
-}
-
-pub(super) async fn process_archive_compress_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    compress::process_archive_compress_task(state, task, context).await
-}
-
-pub(super) async fn process_archive_extract_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    extract::process_archive_extract_task(state, task, context).await
-}
-
-pub(super) async fn process_archive_preview_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    preview::process_archive_preview_task(state, task, context).await
 }

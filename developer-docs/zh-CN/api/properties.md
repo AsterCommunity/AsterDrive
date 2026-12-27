@@ -35,6 +35,8 @@
 
 `value` 可以为 `null`。
 
+`namespace` 和 `name` 还会按 XML 1.0 名称规则校验（WebDAV 会把自定义属性写成 XML 元素）：`name` 必须是合法的 XML local name（不能含空格，也不能以数字开头），非空 `namespace` 必须是合法的 XML namespace name；不合法时返回 `400`，错误消息分别指出是 `namespace` 还是 `name` 的问题。空 `namespace` 保持允许（WebDAV 允许没有命名空间的属性）。
+
 ## `DELETE /properties/{entity_type}/{entity_id}/{namespace}/{name}`
 
 删除指定属性。

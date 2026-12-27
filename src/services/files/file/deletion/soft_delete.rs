@@ -16,7 +16,7 @@ pub(crate) async fn delete_in_scope(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<()> {
     tracing::debug!(scope = ?scope, file_id = id, "soft deleting file");
-    let file = transaction::with_effects(
+    let file = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

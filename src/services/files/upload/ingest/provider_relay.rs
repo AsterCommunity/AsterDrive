@@ -392,7 +392,7 @@ async fn claim_or_reconcile(
     context: &ProviderRelayContext,
 ) -> Result<ClaimOutcome> {
     loop {
-        let txn = transaction::begin(state.writer_db()).await?;
+        let txn = transaction::begin_write(state.writer_db()).await?;
         let current = upload_session_repo::lock_by_id(&txn, &session.id).await?;
         if current.status != UploadSessionStatus::Uploading {
             return Err(upload_session_chunk_unavailable_error(&current));
@@ -527,7 +527,7 @@ async fn finalize_receipt(
     chunk_number: i32,
     expected_size: i64,
 ) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let current = upload_session_repo::lock_by_id(&txn, &session.id).await?;
     if current.received_count > chunk_number {
         validate_completed_receipt(&txn, &session.id, chunk_number, expected_size).await?;

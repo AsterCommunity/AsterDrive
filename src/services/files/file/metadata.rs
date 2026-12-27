@@ -100,7 +100,7 @@ pub(crate) async fn update_in_scope(
         "updating file metadata"
     );
     let snapshot = storage::verify_file_access(state, scope, id).await?;
-    let (updated, moved_from) = transaction::with_effects(
+    let (updated, moved_from) = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

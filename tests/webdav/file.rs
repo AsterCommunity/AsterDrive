@@ -2,8 +2,19 @@
 
 use crate::common;
 
-use aster_forge_webdav::{DavDownloadSource, DavWriteHandle, FsError};
+use aster_forge_webdav::ports::backend::{DavBackendErrorKind, DavRepresentation, DavResolve, DavWriteHandle};
+use aster_forge_webdav::path::DavPath;
 use bytes::Bytes;
+
+async fn resolve_target(
+    dav_fs: &aster_drive::webdav::backend::AsterDavFs,
+    path: &DavPath,
+) -> aster_drive::webdav::backend::DriveDavTarget {
+    dav_fs
+        .resolve(path)
+        .await
+        .expect("test target should resolve")
+}
 
 fn write_temp_fixture(name: &str, contents: &str) -> String {
     let dir = format!("/tmp/asterdrive-webdav-file-test-{}", uuid::Uuid::new_v4());
@@ -123,7 +134,7 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::AsterDavFs;
     use aster_drive_model::types::EntityType;
-    use aster_forge_webdav::{DavFileSystem, DavPath, DavProp};
+    use aster_forge_webdav::ports::backend::DavProp;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
@@ -145,7 +156,12 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let file_path = DavPath::new("/quota-props.txt").unwrap();
 
-    assert!(!dav_fs.have_props(&file_path).await);
+    assert!(dav_fs
+        .get_props_many(std::slice::from_ref(&file_path), false)
+        .await
+        .unwrap()
+        .get(&file_path)
+        .is_none_or(Vec::is_empty));
 
     let (used, total) = dav_fs.get_quota().await.unwrap();
     assert_eq!(used, content.len() as u64);
@@ -164,7 +180,7 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     assert_eq!(total, Some(128));
 
     let set_results = dav_fs
-        .patch_props(
+        .patch_properties(
             &file_path,
             vec![(
                 true,
@@ -175,12 +191,18 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
                     xml: Some(b"<A:color xmlns:A=\"urn:aster:test\">blue</A:color>".to_vec()),
                 },
             )],
+            None,
         )
         .await
         .unwrap();
     assert_eq!(set_results.len(), 1);
     assert_eq!(set_results[0].0, http::StatusCode::OK);
-    assert!(dav_fs.have_props(&file_path).await);
+    assert!(dav_fs
+        .get_props_many(std::slice::from_ref(&file_path), false)
+        .await
+        .unwrap()
+        .get(&file_path)
+        .is_some_and(|props| !props.is_empty()));
 
     let stored_file = aster_drive::db::repository::file_repo::find_by_name_in_folder(
         state.writer_db(),
@@ -212,7 +234,12 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     .await
     .unwrap();
 
-    let props_without_content = dav_fs.get_props(&file_path, false).await.unwrap();
+    let props_without_content = dav_fs
+        .get_props_many(std::slice::from_ref(&file_path), false)
+        .await
+        .unwrap()
+        .remove(&file_path)
+        .unwrap_or_default();
     assert_eq!(props_without_content.len(), 1);
     assert_eq!(
         props_without_content[0].namespace.as_deref(),
@@ -220,20 +247,25 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     );
     assert!(props_without_content[0].xml.is_none());
 
-    let props_with_content = dav_fs.get_props(&file_path, true).await.unwrap();
+    let props_with_content = dav_fs
+        .get_props_many(std::slice::from_ref(&file_path), true)
+        .await
+        .unwrap()
+        .remove(&file_path)
+        .unwrap_or_default();
     assert_eq!(props_with_content.len(), 1);
     let xml = props_with_content[0]
         .xml
         .as_deref()
         .expect("stored property should include XML content");
-    let color_prop =
-        aster_forge_webdav::DavXmlElement::parse(xml).expect("stored property XML should parse");
-    assert_eq!(color_prop.name, "color");
-    assert_eq!(color_prop.namespace.as_deref(), Some("urn:aster:test"));
-    assert_eq!(color_prop.text().as_deref(), Some("blue"));
+    let color_prop = aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(xml)
+        .expect("stored property XML should parse");
+    assert_eq!(color_prop.name(), "color");
+    assert_eq!(color_prop.namespace(), Some("urn:aster:test"));
+    assert_eq!(color_prop.as_str(), "<A:color xmlns:A=\"urn:aster:test\">blue</A:color>");
 
     let remove_results = dav_fs
-        .patch_props(
+        .patch_properties(
             &file_path,
             vec![(
                 false,
@@ -244,17 +276,23 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
                     xml: None,
                 },
             )],
+            None,
         )
         .await
         .unwrap();
     assert_eq!(remove_results.len(), 1);
     assert_eq!(remove_results[0].0, http::StatusCode::OK);
-    assert!(!dav_fs.have_props(&file_path).await);
+    assert!(dav_fs
+        .get_props_many(std::slice::from_ref(&file_path), false)
+        .await
+        .unwrap()
+        .get(&file_path)
+        .is_none_or(Vec::is_empty));
 
     let missing_path = DavPath::new("/missing.txt").unwrap();
     assert!(matches!(
-        dav_fs.get_props(&missing_path, false).await,
-        Err(FsError::NotFound)
+        dav_fs.patch_properties(&missing_path, vec![], None).await,
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 }
 
@@ -262,7 +300,6 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
 async fn test_aster_dav_fs_download_port_opens_without_temp_files() {
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::AsterDavFs;
-    use aster_forge_webdav::DavPath;
 
     let state = common::setup().await;
     let user =
@@ -291,10 +328,9 @@ async fn test_aster_dav_fs_download_port_opens_without_temp_files() {
     let snapshot_before = snapshot_dir_tree(runtime_path).unwrap();
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let opened = dav_fs
-        .open_full(&DavPath::new("/read-fallback.txt").unwrap())
-        .await
-        .unwrap();
+    let target = resolve_target(&dav_fs, &DavPath::new("/read-fallback.txt").unwrap()).await;
+    let representation = dav_fs.representation_for_target(&target).await.unwrap();
+    let opened = representation.open(None).await.unwrap();
     drop(opened);
 
     let snapshot_after = snapshot_dir_tree(runtime_path).unwrap();

@@ -32,7 +32,7 @@ async fn restore_file_in_scope(
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await?;
-    let restored = transaction::with_effects(
+    let restored = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -141,7 +141,7 @@ async fn restore_folder_in_scope(
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await?;
-    let restored_parent_id = transaction::with_effects(
+    let restored_parent_id = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

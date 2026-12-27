@@ -20,17 +20,10 @@ use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use aster_drive_model::types::VerificationPurpose;
 
 fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
-    if let Some(origin) = req
-        .headers()
+    req.headers()
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
         .and_then(|origin| cors::normalize_origin(origin, false).ok())
-    {
-        return Some(origin);
-    }
-
-    let conn = req.connection_info();
-    cors::normalize_origin(&format!("{}://{}", conn.scheme(), conn.host()), false).ok()
 }
 
 async fn promote_secure_auth_cookies_for_https_setup(

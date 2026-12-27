@@ -32,8 +32,11 @@ pub(crate) fn ensure_personal_file_scope(file: &file::Model) -> Result<()> {
 }
 
 pub(crate) fn if_none_match_matches_value(if_none_match: &str, etag_value: &str) -> bool {
-    http_validators::if_none_match_header_matches(if_none_match, true, Some(etag_value))
-        .unwrap_or(false)
+    http_validators::if_none_match_header_matches(
+        if_none_match,
+        http_validators::Existence::Exists,
+        Some(etag_value),
+    ) == Ok(http_validators::EtagMatch::Matched)
         || if_none_match.split(',').any(|candidate| {
             candidate
                 .trim()

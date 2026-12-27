@@ -1,8 +1,7 @@
 //! 目录列表查询。
 //!
-//! 这里的一个关键取舍是：文件夹和文件分别分页。
-//! 文件夹用 offset，文件用 cursor，这样目录页可以稳定展示大量文件而不要求
-//! 文件夹列表也跟着使用 cursor。
+//! 文件夹和文件各自使用独立的 keyset cursor 分页，二者都按 `(sort_value, id)`
+//! 稳定排序后返回下一页 cursor。
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::Result;
@@ -16,32 +15,33 @@ use crate::services::{
 use aster_forge_utils::numbers::usize_to_u64;
 
 use super::{
-    FileCursor, FolderContents, build_file_list_items_with_tags_and_lock_states,
+    FolderContents, build_file_list_items_with_tags_and_lock_states,
     build_folder_list_items_with_tags_and_lock_states, ensure_personal_folder_scope,
 };
 
-/// Pagination and ordering parameters for a folder listing: folders page
-/// by offset, files by cursor.
+/// Pagination and ordering parameters for a folder listing: folders and files
+/// each page by their own `(sort_value, id)` cursor.
 #[derive(Debug, Clone)]
 pub struct FolderListParams {
     pub(crate) folder_limit: u64,
-    pub(crate) folder_offset: u64,
+    pub(crate) folder_cursor: Option<(String, i64)>,
     pub(crate) file_limit: u64,
     pub(crate) file_cursor: Option<(String, i64)>,
     pub(crate) sort_by: crate::api::pagination::SortBy,
     pub(crate) sort_order: aster_forge_api::SortOrder,
 }
 
-impl From<&crate::api::pagination::FolderListQuery> for FolderListParams {
-    fn from(query: &crate::api::pagination::FolderListQuery) -> Self {
-        Self {
+impl FolderListParams {
+    /// Builds listing parameters from the query, rejecting malformed cursors.
+    pub fn from_query(query: &crate::api::pagination::FolderListQuery) -> Result<Self> {
+        Ok(Self {
             folder_limit: query.folder_limit(),
-            folder_offset: query.folder_offset(),
+            folder_cursor: query.folder_cursor()?,
             file_limit: query.file_limit(),
-            file_cursor: query.file_cursor(),
+            file_cursor: query.file_cursor()?,
             sort_by: query.sort_by(),
             sort_order: query.sort_order(),
-        }
+        })
     }
 }
 
@@ -68,8 +68,17 @@ pub(crate) async fn build_folder_contents(
     // 列表接口除了返回文件/目录本身，还要顺手标注“是否已有活跃分享”。
     // 这里一次性批量查 share 状态，避免前端列表页出现 N+1。
     let file_count = usize_to_u64(files.len(), "folder listing file count")?;
+    let folder_count = usize_to_u64(folders.len(), "folder listing folder count")?;
+    let next_folder_cursor = if folder_count == params.folder_limit && params.folder_limit > 0 {
+        folders.last().map(|folder| aster_forge_api::StringIdCursor {
+            value: crate::api::pagination::folder_cursor_value(folder, params.sort_by),
+            id: folder.id,
+        })
+    } else {
+        None
+    };
     let next_file_cursor = if file_count == params.file_limit && params.file_limit > 0 {
-        files.last().map(|f| FileCursor {
+        files.last().map(|f| aster_forge_api::StringIdCursor {
             value: crate::api::pagination::file_cursor_value(f, params.sort_by),
             id: f.id,
         })
@@ -101,6 +110,7 @@ pub(crate) async fn build_folder_contents(
         ),
         folders_total,
         files_total,
+        next_folder_cursor,
         next_file_cursor,
     };
     if include_identity {
@@ -151,7 +161,7 @@ pub(crate) async fn list_in_scope(
         scope = ?scope,
         parent_id,
         folder_limit = params.folder_limit,
-        folder_offset = params.folder_offset,
+        has_folder_cursor = params.folder_cursor.is_some(),
         file_limit = params.file_limit,
         has_file_cursor = params.file_cursor.is_some(),
         sort_by = ?params.sort_by,
@@ -172,8 +182,7 @@ pub(crate) async fn list_in_scope(
         storage::verify_folder_access_for_read(state, scope, parent_id).await?;
     }
 
-    // 目录和文件分开查询，是因为它们的分页策略不同：
-    // folders 走 offset，files 走 cursor；最终再拼成同一个 FolderContents。
+    // 目录和文件各自按自己的 cursor 分页，最终再拼成同一个 FolderContents。
     let (folders, folders_total, files, files_total) = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
             let folder_task = async {
@@ -185,7 +194,7 @@ pub(crate) async fn list_in_scope(
                             user_id,
                             parent_id,
                             0,
-                            0,
+                            None,
                             params.sort_by,
                             params.sort_order,
                         )
@@ -198,7 +207,7 @@ pub(crate) async fn list_in_scope(
                         user_id,
                         parent_id,
                         params.folder_limit,
-                        params.folder_offset,
+                        params.folder_cursor.clone(),
                         params.sort_by,
                         params.sort_order,
                     )
@@ -249,7 +258,7 @@ pub(crate) async fn list_in_scope(
                             team_id,
                             parent_id,
                             0,
-                            0,
+                            None,
                             params.sort_by,
                             params.sort_order,
                         )
@@ -262,7 +271,7 @@ pub(crate) async fn list_in_scope(
                         team_id,
                         parent_id,
                         params.folder_limit,
-                        params.folder_offset,
+                        params.folder_cursor.clone(),
                         params.sort_by,
                         params.sort_order,
                     )
@@ -325,6 +334,7 @@ pub(crate) async fn list_in_scope(
         files_total = contents.files_total,
         returned_folders = contents.folders.len(),
         returned_files = contents.files.len(),
+        has_next_folder_cursor = contents.next_folder_cursor.is_some(),
         has_next_file_cursor = contents.next_file_cursor.is_some(),
         "listed folder contents"
     );
@@ -356,7 +366,7 @@ pub async fn list_shared(
     tracing::debug!(
         folder_id,
         folder_limit = params.folder_limit,
-        folder_offset = params.folder_offset,
+        has_folder_cursor = params.folder_cursor.is_some(),
         file_limit = params.file_limit,
         has_file_cursor = params.file_cursor.is_some(),
         sort_by = ?params.sort_by,
@@ -371,7 +381,7 @@ pub async fn list_shared(
             team_id,
             Some(folder_id),
             params.folder_limit,
-            params.folder_offset,
+            params.folder_cursor.clone(),
             params.sort_by,
             params.sort_order,
         )
@@ -410,7 +420,7 @@ pub async fn list_shared(
             owner_user_id,
             Some(folder_id),
             params.folder_limit,
-            params.folder_offset,
+            params.folder_cursor.clone(),
             params.sort_by,
             params.sort_order,
         )
@@ -448,6 +458,7 @@ pub async fn list_shared(
         files_total = contents.files_total,
         returned_folders = contents.folders.len(),
         returned_files = contents.files.len(),
+        has_next_folder_cursor = contents.next_folder_cursor.is_some(),
         has_next_file_cursor = contents.next_file_cursor.is_some(),
         "listed shared folder contents"
     );

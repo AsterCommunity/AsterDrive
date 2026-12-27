@@ -8,25 +8,19 @@ use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, content::property, ops::audit};
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 /// Builds the `/api/v1/properties` route scope behind JWT auth and the API rate
 /// limiter (WebDAV-style entity properties).
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
-
     web::scope("/properties")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limits.api())
         .route("/{entity_type}/{entity_id}", web::get().to(list_props))
         .route("/{entity_type}/{entity_id}", web::put().to(set_prop))
         .route(

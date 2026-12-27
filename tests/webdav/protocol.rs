@@ -9,16 +9,17 @@ use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, property_re
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::{audit_log, folder, user, webdav_account};
 use aster_drive_model::types::{AuditAction, EntityType, UserRole, UserStatus};
-use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
-use aster_forge_db::system_config;
-use aster_forge_webdav::{DavEventOutcome, DavXmlElement as Element};
+use aster_forge_config::system::{
+    ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+};
+use aster_forge_webdav::observe::DavEventOutcome;
+use aster_forge_xml::{BorrowedDocument, ElementRef};
 use base64::Engine;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     PaginatorTrait, QueryFilter, Set,
 };
-use std::io::Cursor;
 use std::num::{NonZeroU32, NonZeroU64};
 use tokio::task::JoinHandle;
 
@@ -181,8 +182,8 @@ async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &s
         .expect("file download audit count should query successfully")
 }
 
-fn runtime_number_config(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
@@ -199,8 +200,8 @@ fn runtime_number_config(key: &str, value: &str) -> system_config::Model {
     }
 }
 
-fn runtime_bool_config(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
@@ -217,32 +218,39 @@ fn runtime_bool_config(key: &str, value: &str) -> system_config::Model {
     }
 }
 
+fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
+    BorrowedDocument::parse(xml.as_bytes()).expect("WebDAV XML should parse")
+}
+
+fn child<'a, S: AsRef<[u8]>>(element: ElementRef<'a, S>, name: &'static str) -> Option<ElementRef<'a, S>> {
+    element.child_elements().find(|child| child.name() == name)
+}
+
+fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &str) -> Option<String> {
+    child(element, name).and_then(|child| child.text()).map(|text| text.into_owned())
+}
+
 fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
-    let multistatus = Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("PROPPATCH Multi-Status XML should parse");
+    let document = parse_xml(xml);
     let mut statuses = Vec::new();
 
-    for response in multistatus
+    for response in document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
     {
         for propstat in response
             .child_elements()
-            .filter(|element| element.name == "propstat")
+            .filter(|element| element.name() == "propstat")
         {
-            let status = propstat
-                .child_elements()
-                .find(|element| element.name == "status")
-                .and_then(Element::text)
+            let status = child_text(propstat, "status")
                 .expect("every PROPPATCH propstat should contain a status");
-            let properties = propstat
-                .child_elements()
-                .find(|element| element.name == "prop")
-                .expect("every PROPPATCH propstat should contain properties");
+            let properties =
+                child(propstat, "prop").expect("every PROPPATCH propstat should contain properties");
             statuses.extend(
                 properties
                     .child_elements()
-                    .map(|property| (property.name.clone(), status.clone())),
+                    .map(|property| (property.name().to_owned(), status.clone())),
             );
         }
     }
@@ -259,36 +267,27 @@ fn propfind_status_for_href_property(
     expected_href: &str,
     property_name: &str,
 ) -> Option<String> {
-    let multistatus = Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("PROPFIND Multi-Status XML should parse");
-    for response in multistatus
+    let document = parse_xml(xml);
+    for response in document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
     {
-        let href = response
-            .child_elements()
-            .find(|element| element.name == "href")
-            .and_then(Element::text);
+        let href = child_text(response, "href");
         if href.as_deref() != Some(expected_href) {
             continue;
         }
         for propstat in response
             .child_elements()
-            .filter(|element| element.name == "propstat")
+            .filter(|element| element.name() == "propstat")
         {
-            let contains_property = propstat
-                .child_elements()
-                .find(|element| element.name == "prop")
-                .is_some_and(|properties| {
-                    properties
-                        .child_elements()
-                        .any(|property| property.name == property_name)
-                });
-            if contains_property {
-                return propstat
+            let contains_property = child(propstat, "prop").is_some_and(|properties| {
+                properties
                     .child_elements()
-                    .find(|element| element.name == "status")
-                    .and_then(Element::text);
+                    .any(|property| property.name() == property_name)
+            });
+            if contains_property {
+                return child_text(propstat, "status");
             }
         }
     }
@@ -296,49 +295,34 @@ fn propfind_status_for_href_property(
 }
 
 fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> {
-    let multistatus = Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("PROPFIND Multi-Status XML should parse");
-
-    multistatus
-        .child_elements()
-        .filter(|element| element.name == "response")
+    let document = parse_xml(xml);
+    let root = document.root();
+    root.child_elements()
+        .filter(|element| element.name() == "response")
         .flat_map(|response| {
             response
                 .child_elements()
-                .filter(|element| element.name == "propstat")
+                .filter(|element| element.name() == "propstat")
         })
         .filter(|propstat| {
-            propstat
-                .child_elements()
-                .find(|element| element.name == "status")
-                .and_then(Element::text)
-                .as_deref()
-                == Some("HTTP/1.1 200 OK")
+            child_text(*propstat, "status").as_deref() == Some("HTTP/1.1 200 OK")
         })
-        .filter_map(|propstat| {
-            propstat
-                .child_elements()
-                .find(|element| element.name == "prop")
-        })
-        .flat_map(Element::child_elements)
+        .filter_map(|propstat| child(propstat, "prop"))
+        .flat_map(|properties| properties.child_elements())
         .find(|property| {
-            property.name == property_name && property.namespace.as_deref() == Some("DAV:")
+            property.name() == property_name && property.namespace() == Some("DAV:")
         })
-        .and_then(Element::text)
+        .and_then(|property| property.text())
+        .map(|text| text.into_owned())
 }
 
 fn multistatus_hrefs(xml: &str) -> Vec<String> {
-    let multistatus = Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("WebDAV Multi-Status XML should parse");
-    multistatus
+    let document = parse_xml(xml);
+    document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
-        .filter_map(|response| {
-            response
-                .child_elements()
-                .find(|element| element.name == "href")
-                .and_then(Element::text)
-        })
+        .filter(|element| element.name() == "response")
+        .filter_map(|response| child_text(response, "href"))
         .collect()
 }
 
@@ -610,8 +594,7 @@ async fn setup_with_custom_webdav_config(
 > {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let rl = RateLimitConfig::default();
-    let network_trust = state.config.network_trust.clone();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
 
     test::init_service(
         App::new()
@@ -621,20 +604,13 @@ async fn setup_with_custom_webdav_config(
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db);
-                cfg.service(
-                    web::scope("/api/v1")
-                        .service(aster_drive::api::routes::auth::routes(
-                            &rl,
-                            &aster_drive::api::middleware::rate_limit::AuthRouteLimiters::new(
-                                &rl,
-                                &network_trust,
-                            ),
-                        ))
-                        .service(aster_drive::api::routes::webdav_accounts::routes(
-                            &rl,
-                            &network_trust,
-                        )),
+                aster_drive::api::configure_primary(
+                    cfg,
+                    &db,
+                    &Default::default(),
+                    &Default::default(),
                 );
+                let _ = &limits;
             }),
     )
     .await
@@ -902,8 +878,7 @@ async fn test_webdav_propfind_root_custom_dead_property_is_missing() {
         xml.contains("color") && xml.contains("HTTP/1.1 404 Not Found"),
         "root custom dead properties should be reported missing, not persisted: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("PROPFIND root custom prop XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -929,7 +904,7 @@ async fn test_webdav_propfind_missing_depth_uses_infinity_semantics() {
         xml.contains("propfind-finite-depth"),
         "collection Depth: infinity rejection should include RFC 4918 propfind-finite-depth precondition: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND error XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -2031,8 +2006,7 @@ async fn test_webdav_real_http_rclone_propfind_reports_uploaded_size_with_declar
         body.contains("<d:getcontentlength xmlns:d=\"DAV:\">129106</d:getcontentlength>"),
         "PROPFIND response should report uploaded size under the requested DAV prefix: {body}"
     );
-    Element::parse_reader(Cursor::new(body.as_bytes()))
-        .expect("PROPFIND response XML should parse");
+    parse_xml(body);
 
     server.stop().await;
 }
@@ -4292,7 +4266,7 @@ async fn test_webdav_custom_property_preserves_xml_subtree() {
             && xml.contains("beta"),
         "complex dead property XML subtree should roundtrip: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -4345,7 +4319,7 @@ async fn test_webdav_dead_property_preserves_xml_lang_on_property_name() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"zh-CN\""), "{xml}");
     assert!(xml.contains("标题"), "{xml}");
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -4398,7 +4372,7 @@ async fn test_webdav_dead_property_inherits_xml_lang_from_prop_container() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"fr\""), "{xml}");
     assert!(xml.contains("Bonjour"), "{xml}");
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -4501,11 +4475,11 @@ async fn test_webdav_copy_file_preserves_dead_properties() {
     assert_eq!(snapshot[0].namespace, "urn:aster:");
     assert_eq!(snapshot[0].name, "color");
     let xml_value = snapshot[0].xml_value.as_deref().unwrap();
-    let property =
-        Element::parse(xml_value.as_bytes()).expect("snapshot property XML should parse");
-    assert_eq!(property.name, "color");
-    assert_eq!(property.namespace.as_deref(), Some("urn:aster:"));
-    assert_eq!(property.text().as_deref(), Some("blue"));
+    let property = aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(xml_value.as_bytes())
+        .expect("snapshot property XML should parse");
+    assert_eq!(property.name(), "color");
+    assert_eq!(property.namespace(), Some("urn:aster:"));
+    assert!(property.as_str().contains(">blue<"));
 }
 
 #[actix_web::test]
@@ -4714,11 +4688,11 @@ async fn test_webdav_copy_folder_recursively_preserves_descendant_dead_propertie
     assert_eq!(snapshot[0].namespace, "urn:aster:");
     assert_eq!(snapshot[0].name, "marker");
     let xml_value = snapshot[0].xml_value.as_deref().unwrap();
-    let property =
-        Element::parse(xml_value.as_bytes()).expect("snapshot property XML should parse");
-    assert_eq!(property.name, "marker");
-    assert_eq!(property.namespace.as_deref(), Some("urn:aster:"));
-    assert_eq!(property.text().as_deref(), Some("file-prop"));
+    let property = aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(xml_value.as_bytes())
+        .expect("snapshot property XML should parse");
+    assert_eq!(property.name(), "marker");
+    assert_eq!(property.namespace(), Some("urn:aster:"));
+    assert!(property.as_str().contains(">file-prop<"));
 }
 
 #[actix_web::test]
@@ -4831,10 +4805,13 @@ async fn test_webdav_copy_folder_batches_initial_revisions_and_property_snapshot
             assert_eq!(snapshot[0].namespace, "urn:aster:");
             assert_eq!(snapshot[0].name, "marker");
             let property =
-                Element::parse(snapshot[0].xml_value.as_deref().unwrap().as_bytes()).unwrap();
-            assert_eq!(property.name, "marker");
-            assert_eq!(property.namespace.as_deref(), Some("urn:aster:"));
-            assert_eq!(property.text().as_deref(), Some(copied.name.as_str()));
+                aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(
+                    snapshot[0].xml_value.as_deref().unwrap().as_bytes(),
+                )
+                .unwrap();
+            assert_eq!(property.name(), "marker");
+            assert_eq!(property.namespace(), Some("urn:aster:"));
+            assert!(property.as_str().contains(&copied.name));
         }
     }
 }
@@ -4885,7 +4862,7 @@ async fn test_webdav_propfind_allprop_honors_include() {
         2,
         "include should not duplicate properties already returned by allprop: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -5158,7 +5135,7 @@ async fn test_webdav_propfind_collection_does_not_report_getcontentlength() {
         xml.contains("getcontentlength") && xml.contains("HTTP/1.1 404 Not Found"),
         "named getcontentlength on a collection should be reported missing: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -5226,7 +5203,7 @@ async fn test_webdav_propfind_depth_one_large_directory_live_props() {
         xml.contains("getlastmodified") && xml.contains("getetag"),
         "live prop response should include requested live metadata: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("PROPFIND response XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -5321,8 +5298,7 @@ async fn test_webdav_propfind_ignores_unknown_xml_extensions() {
             xml.contains("<D:multistatus") && xml.contains("<D:displayname"),
             "recognized allprop selector should remain active for case {label}: {xml}"
         );
-        Element::parse_reader(Cursor::new(xml.as_bytes()))
-            .unwrap_or_else(|error| panic!("PROPFIND XML should parse for {label}: {error}"));
+        parse_xml(xml);
     }
 }
 
@@ -5359,8 +5335,7 @@ async fn test_webdav_propfind_validates_unknown_subtrees_before_ignoring_them() 
         xml.contains("no-external-entities"),
         "external entity rejection should retain the DAV error condition: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes()))
-        .expect("external entity rejection should return valid XML");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -5953,7 +5928,7 @@ async fn test_webdav_lock_unlock() {
         xml.contains("lockroot") && xml.contains("/webdav/lockme.txt"),
         "LOCK response should include RFC 4918 lockroot for the locked resource: {xml}"
     );
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("LOCK response XML should parse");
+    parse_xml(xml);
 
     // 删除应该失败（被锁了，没提交 token）
     let req = test::TestRequest::delete()
@@ -9687,7 +9662,7 @@ async fn test_webdav_locked_response_includes_lock_token_submitted_error() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-submitted"), "{xml}");
     assert!(xml.contains("/webdav/locked-error-body.txt"), "{xml}");
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("locked error XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]
@@ -9735,7 +9710,7 @@ async fn test_webdav_unlock_wrong_uri_includes_lock_token_matches_request_uri_er
     let body = test::read_body(resp).await;
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-matches-request-uri"), "{xml}");
-    Element::parse_reader(Cursor::new(xml.as_bytes())).expect("unlock error XML should parse");
+    parse_xml(xml);
 }
 
 #[actix_web::test]

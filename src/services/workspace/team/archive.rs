@@ -263,7 +263,7 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
     }
 
     purge_archived_team_files(state, &team).await?;
-    let deleted_shares = transaction::with_effects(
+    let deleted_shares = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

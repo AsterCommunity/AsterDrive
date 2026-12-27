@@ -88,7 +88,7 @@ pub async fn list_workspace(
         });
     }
     ancestors.reverse();
-    let params = FolderListParams::from(&query.pagination);
+    let params = FolderListParams::from_query(&query.pagination)?;
     let (file_scope, folder_scope) = match scope {
         WorkspaceResourceScope::Personal { user_id } => (
             file_repo::FileScope::Personal { user_id },
@@ -106,7 +106,7 @@ pub async fn list_workspace(
             folder_repo::FolderChildrenQuery {
                 parent_id: query.folder_id,
                 limit: params.folder_limit,
-                offset: params.folder_offset,
+                after: params.folder_cursor.clone(),
                 sort_by: params.sort_by,
                 sort_order: params.sort_order,
                 deleted: query.deleted
@@ -190,22 +190,17 @@ pub async fn list_trash(
         authorize_admin_content_access(state, claims, access_id, AdminContentOperation::Inspect)
             .await?;
     grant.workspace()?;
-    let has_cursor = query.file_after_expires_at.is_some() || query.file_after_id.is_some();
-    if query.file_after_id.is_some_and(|id| id <= 0)
-        || (has_cursor && query.file_cursor().is_none())
-    {
-        return Err(crate::errors::AsterError::validation_error(
-            "invalid recycle bin cursor",
-        ));
-    }
-    let cursor = query.file_cursor().map(|(expiry, id)| {
+    let folder_cursor = query.folder_cursor()?.map(|(expiry, id)| {
+        crate::services::files::trash::expires_cursor_to_deleted_cursor(state, expiry, id)
+    });
+    let cursor = query.file_cursor()?.map(|(expiry, id)| {
         crate::services::files::trash::expires_cursor_to_deleted_cursor(state, expiry, id)
     });
     crate::services::files::trash::list_authorized_trash(
         state,
         &grant.read,
         query.folder_limit(),
-        query.folder_offset(),
+        folder_cursor,
         query.file_limit(),
         cursor,
     )

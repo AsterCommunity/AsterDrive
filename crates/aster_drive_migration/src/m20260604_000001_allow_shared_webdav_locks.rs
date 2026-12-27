@@ -1,5 +1,6 @@
 //! Allow multiple shared WebDAV locks on the same resource.
 
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{DbBackend, Statement};
 
@@ -63,7 +64,7 @@ async fn drop_resource_locks_entity_index(manager: &SchemaManager<'_>) -> Result
             if exists {
                 manager
                     .get_connection()
-                    .execute_unprepared("DROP INDEX idx_resource_locks_entity ON resource_locks")
+                    .execute_sql("DROP INDEX idx_resource_locks_entity ON resource_locks")
                     .await?;
             }
             Ok(())

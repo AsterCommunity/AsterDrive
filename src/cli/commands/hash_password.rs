@@ -37,11 +37,13 @@ pub(in crate::cli) async fn execute() -> CliResult<String> {
     if !valid_password(password) {
         return Err(AsterError::validation_error(INVALID_PASSWORD).into());
     }
-    let hash = aster_forge_auth::PasswordHashRuntime::default()
-        .hash_password(password)
-        .await
-        .map_err(|_| AsterError::internal_error("cannot generate authentication verifier"))?;
-    Ok(hash)
+    let hash = aster_forge_auth::credentials::PasswordHashRuntime::new(
+        aster_forge_auth::credentials::DEFAULT_PASSWORD_HASH_MAX_CONCURRENCY,
+    )
+    .hash_password(password)
+    .await
+    .map_err(|_| AsterError::internal_error("cannot generate authentication verifier"))?;
+    Ok(hash.into_string())
 }
 
 #[cfg(test)]

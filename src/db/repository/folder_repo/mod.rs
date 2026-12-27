@@ -31,8 +31,7 @@ pub(crate) use query::{find_child_ids_after_id_in_scope, find_child_ids_in_paren
 pub use trash::{
     find_all_by_team, find_all_by_team_paginated, find_all_by_user, find_all_by_user_paginated,
     find_deleted_by_user, find_deleted_children, find_expired_deleted,
-    find_top_level_deleted_by_team_cursor, find_top_level_deleted_by_team_paginated,
-    find_top_level_deleted_cursor, find_top_level_deleted_paginated, restore, restore_many,
+    find_top_level_deleted_by_team_cursor, find_top_level_deleted_cursor, restore, restore_many,
     soft_delete, soft_delete_many,
 };
 

@@ -1,5 +1,10 @@
 //! Align the historical product system-config table with Forge's shared schema contract.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DatabaseBackend;
 
@@ -17,7 +22,9 @@ impl MigrationTrait for Migration {
             DatabaseBackend::MySql | DatabaseBackend::Postgres => {
                 align_variable_width_columns(manager).await?;
                 manager
-                    .create_index(aster_forge_config::system::legacy::create_system_config_key_unique_index())
+                    .create_index(
+                        aster_forge_config::system::legacy::create_system_config_key_unique_index(),
+                    )
                     .await
             }
             backend => Err(DbErr::Migration(format!(
@@ -122,9 +129,9 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_table(aster_forge_config::system::legacy::create_system_config_table(
-            DatabaseBackend::Sqlite,
-        ))
+        .create_table(
+            aster_forge_config::system::legacy::create_system_config_table(DatabaseBackend::Sqlite),
+        )
         .await?;
 
     let columns = [

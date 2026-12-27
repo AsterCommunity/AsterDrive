@@ -2,6 +2,11 @@
 //! Includes remote targets and deleted-policy cleanup snapshots, so deferred
 //! cleanup continues to address the same bucket after upgrade or downgrade.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;
