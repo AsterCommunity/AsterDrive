@@ -4,7 +4,7 @@ use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_api::{CursorPage, IdCursor, PageLimit};
 use aster_forge_config::system::{
     ConfigAudience, ConfigRegistry, ConfigSensitivity, ConfigVisibility, StorageValue,
-    SystemConfigEntry, SystemConfigStore, SystemConfigStoreError, SystemConfigUpsert, ValueRewrite,
+    SystemConfigEntry, SystemConfigStore, SystemConfigUpsert, ValueRewrite,
 };
 use sea_orm::DatabaseConnection;
 
@@ -30,65 +30,13 @@ const BOOTSTRAP_MEDIA_PROCESSOR_ENV_FLAGS: &[(MediaProcessorKind, &str)] = &[
     ),
 ];
 
-/// Maps a structured Forge config-store error onto AsterDrive's error model.
-fn map_store_error(error: SystemConfigStoreError) -> AsterError {
-    match error {
-        SystemConfigStoreError::KeyNotFound { key } => {
-            AsterError::record_not_found(format!("config key '{key}'"))
-        }
-        SystemConfigStoreError::SystemKeyDeletionForbidden { .. } => {
-            AsterError::auth_forbidden("cannot delete system configuration")
-        }
-        SystemConfigStoreError::UnregisteredSystemKey { key } => AsterError::internal_error(
-            format!("config key '{key}' is not registered in the system configuration registry"),
-        ),
-        SystemConfigStoreError::ForeignCheckedValue { key } => AsterError::internal_error(format!(
-            "config key '{key}' was checked by another configuration registry"
-        )),
-        SystemConfigStoreError::RegisteredKeyAsCustom { key } => AsterError::validation_error(
-            format!("config key '{key}' is registered and cannot be written as a custom key"),
-        ),
-        SystemConfigStoreError::SensitivityOnSystemKey { key } => AsterError::validation_error(
-            format!("the sensitivity of system config '{key}' comes from the registry"),
-        ),
-        SystemConfigStoreError::SensitivityRemoval { .. } => {
-            AsterError::validation_error("cannot remove sensitivity from an existing configuration")
-        }
-        SystemConfigStoreError::ValueTooLarge { key, max_bytes } => AsterError::validation_error(
-            format!("config key '{key}' exceeds the maximum value size of {max_bytes} bytes"),
-        ),
-        SystemConfigStoreError::InvalidRegistry(source) => AsterError::internal_error(format!(
-            "the system configuration registry defaults are invalid: {source}"
-        )),
-        SystemConfigStoreError::RefusedValue(source) => {
-            AsterError::validation_error(source.to_string())
-        }
-        SystemConfigStoreError::Clock(problem) => AsterError::internal_error(format!(
-            "the system clock is outside the range configuration rows can store: {problem}"
-        )),
-        SystemConfigStoreError::AfterInsert(problem) => AsterError::internal_error(format!(
-            "setting the configuration row timestamp failed: {problem}"
-        )),
-        SystemConfigStoreError::Database(error) => AsterError::from(error),
-    }
-}
-
-fn map_store_result<T>(result: std::result::Result<T, SystemConfigStoreError>) -> Result<T> {
-    result.map_err(map_store_error)
-}
-
 fn audit_store_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
     AsterError::validation_error(error.to_string())
 }
 
-/// Public wrapper around the store-error mapping for services that only hold the store.
-pub fn map_public_store_error(error: SystemConfigStoreError) -> AsterError {
-    map_store_error(error)
-}
-
 /// Lists every system configuration row through the registry-backed store.
 pub async fn find_all(store: &SystemConfigStore) -> Result<Vec<SystemConfigEntry>> {
-    map_store_result(store.list_all().await)
+    Ok(store.list_all().await?)
 }
 
 /// Lists every system configuration row inside the caller's transaction.
@@ -96,7 +44,7 @@ pub async fn find_all_in(
     store: &SystemConfigStore,
     txn: &impl aster_forge_db::transaction::InTransaction,
 ) -> Result<Vec<SystemConfigEntry>> {
-    map_store_result(store.list_all_in(txn).await)
+    Ok(store.list_all_in(txn).await?)
 }
 
 /// Returns one keyset page of configuration rows ordered by id with the total row count.
@@ -106,7 +54,7 @@ pub async fn find_paginated(
     after_id: Option<i64>,
 ) -> Result<CursorPage<SystemConfigEntry, IdCursor>> {
     let cursor = after_id.map(|id| IdCursor { id });
-    map_store_result(store.list_page(limit, cursor.as_ref()).await)
+    Ok(store.list_page(limit, cursor.as_ref()).await?)
 }
 
 /// Loads one configuration row by key. Returns `None` when the key is unknown.
@@ -114,7 +62,7 @@ pub async fn find_by_key(
     store: &SystemConfigStore,
     key: &str,
 ) -> Result<Option<SystemConfigEntry>> {
-    map_store_result(store.find(key).await)
+    Ok(store.find(key).await?)
 }
 
 /// Loads one configuration row by key inside the caller's transaction.
@@ -123,7 +71,7 @@ pub async fn find_by_key_in(
     txn: &impl aster_forge_db::transaction::InTransaction,
     key: &str,
 ) -> Result<Option<SystemConfigEntry>> {
-    map_store_result(store.find_in(txn, key).await)
+    Ok(store.find_in(txn, key).await?)
 }
 
 /// Lists custom (non-system) configuration rows whose visibility allows reads for `audience`.
@@ -136,7 +84,7 @@ pub async fn find_visible_custom(
     } else {
         ConfigAudience::Public
     };
-    map_store_result(store.list_visible_custom(audience).await)
+    Ok(store.list_visible_custom(audience).await?)
 }
 
 /// Serializes configuration mutations by locking the row for `key` inside the caller's
@@ -146,12 +94,10 @@ pub async fn lock_key_in(
     txn: &impl aster_forge_db::transaction::InTransaction,
     key: &str,
 ) -> Result<SystemConfigEntry> {
-    map_store_result(
-        store
-            .lock_key_in(txn, key)
-            .await
-            .map(|locked| (*locked).clone()),
-    )
+    Ok(store
+        .lock_key_in(txn, key)
+        .await
+        .map(|locked| (*locked).clone())?)
 }
 
 /// Serializes configuration mutations by taking a row lock on the given key inside the caller's
@@ -199,16 +145,14 @@ pub async fn upsert_with_options(
         find_all(store).await?,
     );
     let value = normalized_storage_value(&CONFIG_REGISTRY, &lookup, key, value)?;
-    map_store_result(
-        store
-            .upsert(SystemConfigUpsert {
-                value,
-                visibility,
-                sensitivity,
-                updated_by,
-            })
-            .await,
-    )
+    Ok(store
+        .upsert(SystemConfigUpsert {
+            value,
+            visibility,
+            sensitivity,
+            updated_by,
+        })
+        .await?)
 }
 
 /// Writes a configuration value inside the caller's transaction.
@@ -222,22 +166,20 @@ pub async fn upsert_in(
     updated_by: Option<i64>,
 ) -> Result<SystemConfigEntry> {
     let lookup = aster_forge_config::system::SyncConfigSnapshot::<Product>::from_configs(
-        map_store_result(store.list_all_in(txn).await)?,
+        store.list_all_in(txn).await?,
     );
     let value = normalized_storage_value(&CONFIG_REGISTRY, &lookup, key, value)?;
-    map_store_result(
-        store
-            .upsert_in(
-                txn,
-                SystemConfigUpsert {
-                    value,
-                    visibility,
-                    sensitivity,
-                    updated_by,
-                },
-            )
-            .await,
-    )
+    Ok(store
+        .upsert_in(
+            txn,
+            SystemConfigUpsert {
+                value,
+                visibility,
+                sensitivity,
+                updated_by,
+            },
+        )
+        .await?)
 }
 
 /// Writes an API-facing config value, converting it through the registry first.
@@ -255,16 +197,14 @@ pub async fn upsert_value(
     let storage = CONFIG_REGISTRY
         .value_to_storage_for_key(&lookup, key, value)
         .map_err(audit_store_error)?;
-    map_store_result(
-        store
-            .upsert(SystemConfigUpsert {
-                value: storage,
-                visibility,
-                sensitivity,
-                updated_by,
-            })
-            .await,
-    )
+    Ok(store
+        .upsert(SystemConfigUpsert {
+            value: storage,
+            visibility,
+            sensitivity,
+            updated_by,
+        })
+        .await?)
 }
 
 /// Writes an API-facing config value inside the caller's transaction.
@@ -278,24 +218,22 @@ pub async fn upsert_value_in(
     updated_by: Option<i64>,
 ) -> Result<SystemConfigEntry> {
     let lookup = aster_forge_config::system::SyncConfigSnapshot::<Product>::from_configs(
-        map_store_result(store.list_all_in(txn).await)?,
+        store.list_all_in(txn).await?,
     );
     let storage = CONFIG_REGISTRY
         .value_to_storage_for_key(&lookup, key, value)
         .map_err(audit_store_error)?;
-    map_store_result(
-        store
-            .upsert_in(
-                txn,
-                SystemConfigUpsert {
-                    value: storage,
-                    visibility,
-                    sensitivity,
-                    updated_by,
-                },
-            )
-            .await,
-    )
+    Ok(store
+        .upsert_in(
+            txn,
+            SystemConfigUpsert {
+                value: storage,
+                visibility,
+                sensitivity,
+                updated_by,
+            },
+        )
+        .await?)
 }
 
 fn normalized_storage_value(
@@ -317,7 +255,10 @@ pub async fn delete_by_key(
     key: &str,
 ) -> Result<()> {
     aster_forge_db::transaction::with_transaction(db, async |txn| {
-        map_store_result(store.delete_custom_in(txn, key).await)
+        store
+            .delete_custom_in(txn, key)
+            .await
+            .map_err(AsterError::from)
     })
     .await
 }
@@ -328,7 +269,10 @@ pub async fn delete_by_key_in(
     txn: &impl aster_forge_db::transaction::InTransaction,
     key: &str,
 ) -> Result<()> {
-    map_store_result(store.delete_custom_in(txn, key).await)
+    store
+        .delete_custom_in(txn, key)
+        .await
+        .map_err(AsterError::from)
 }
 
 /// Inserts a system configuration value only when the key has no row yet;
@@ -339,8 +283,8 @@ pub async fn ensure_system_value_if_missing(
     key: &str,
     value: &str,
 ) -> Result<bool> {
-    map_store_result(store.ensure_system_value_if_missing(key, value).await)
-        .map(|seeded| seeded == aster_forge_config::system::Seeded::Inserted)
+    let seeded = store.ensure_system_value_if_missing(key, value).await?;
+    Ok(seeded == aster_forge_config::system::Seeded::Inserted)
 }
 
 fn bootstrap_media_processing_registry_default_value<F>(get_env: &F) -> String
@@ -413,15 +357,14 @@ async fn ensure_defaults_inner<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    let media_inserted = map_store_result(
-        store
-            .ensure_system_value_if_missing(
-                MEDIA_PROCESSING_REGISTRY_JSON_KEY,
-                &bootstrap_media_processing_registry_default_value(get_env),
-            )
-            .await,
-    )? == aster_forge_config::system::Seeded::Inserted;
-    let report = map_store_result(store.ensure_defaults().await)?;
+    let media_inserted = store
+        .ensure_system_value_if_missing(
+            MEDIA_PROCESSING_REGISTRY_JSON_KEY,
+            &bootstrap_media_processing_registry_default_value(get_env),
+        )
+        .await?
+        == aster_forge_config::system::Seeded::Inserted;
+    let report = store.ensure_defaults().await?;
     if !media_inserted {
         rewrite_registered_value(store, db, MEDIA_PROCESSING_REGISTRY_JSON_KEY, |existing| {
             match media_processing::normalize_existing_media_processing_registry_config_value(
@@ -508,7 +451,7 @@ where
         store
             .rewrite_value_in(txn, &transaction_key, |value| rewrite(value))
             .await
-            .map_err(map_store_error)
+            .map_err(AsterError::from)
     })
     .await
 }
@@ -516,36 +459,105 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_drive_migration::{MigrationContext, Migrator, system_clock};
+    use aster_forge_config::system::{
+        SystemConfigStore, SystemConfigStoreConfig, SystemConfigStoreError,
+    };
+    use aster_forge_db::schema::ForgeStore;
+    use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
+
+    async fn test_store() -> (DatabaseConnection, SystemConfigStore) {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("config repository test db should connect");
+        let ready = Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+            .await
+            .expect("config repository test migrations should run");
+        let store = SystemConfigStore::connect(
+            &ready,
+            SystemConfigStoreConfig::new(
+                &CONFIG_REGISTRY,
+                crate::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+            ),
+        )
+        .expect("system config store should connect");
+        (db, store)
+    }
 
     #[test]
-    fn store_errors_map_to_stable_product_errors_without_message_parsing() {
-        let not_found = map_store_error(SystemConfigStoreError::KeyNotFound {
-            key: "unknown.key".to_string(),
+    fn structured_store_errors_map_without_message_parsing() {
+        let not_found = AsterError::from(SystemConfigStoreError::KeyNotFound {
+            key: "config.'\"\\漢字🔑".to_string(),
         });
         assert_eq!(not_found.code(), "E006");
-        assert!(not_found.message().contains("unknown.key"));
+        assert_eq!(not_found.message(), "config key 'config.'\"\\漢字🔑'");
 
-        let forbidden = map_store_error(SystemConfigStoreError::SystemKeyDeletionForbidden {
+        let forbidden = AsterError::from(SystemConfigStoreError::SystemKeyDeletionForbidden {
             key: "webdav_enabled".to_string(),
         });
         assert_eq!(forbidden.code(), "E013");
-        assert!(
-            forbidden
-                .message()
-                .contains("cannot delete system configuration")
-        );
+        assert_eq!(forbidden.message(), "cannot delete system configuration");
 
-        let unregistered = map_store_error(SystemConfigStoreError::UnregisteredSystemKey {
+        let unregistered = AsterError::from(SystemConfigStoreError::UnregisteredSystemKey {
             key: "missing".to_string(),
         });
         assert_eq!(unregistered.code(), "E004");
     }
 
-    #[test]
-    fn wrapped_message_parsing_is_gone() {
-        let source = include_str!("config_repo.rs");
-        let removed = ["config_key_", "from_message"].concat();
-        assert!(!source.contains(&removed));
+    #[tokio::test]
+    async fn missing_key_reports_not_found_with_the_exact_key() {
+        let (db, store) = test_store().await;
+        for key in ["missing.'\"\\漢字🔑", "custom.spaced key"] {
+            let error = delete_by_key(&store, &db, key).await.unwrap_err();
+            assert_eq!(error.code(), "E006");
+            assert_eq!(error.http_status(), actix_web::http::StatusCode::NOT_FOUND);
+            assert_eq!(error.message(), format!("config key '{key}'"));
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_system_key_is_forbidden_and_unregistered_keys_are_internal() {
+        let (db, store) = test_store().await;
+        ensure_system_value_if_missing(&store, "webdav_enabled", "false")
+            .await
+            .unwrap();
+        let forbidden = delete_by_key(&store, &db, "webdav_enabled")
+            .await
+            .unwrap_err();
+        assert_eq!(forbidden.code(), "E013");
+        assert_eq!(
+            forbidden.http_status(),
+            actix_web::http::StatusCode::FORBIDDEN
+        );
+        assert_eq!(forbidden.message(), "cannot delete system configuration");
+
+        let key = "unregistered.'漢";
+        let unregistered = ensure_system_value_if_missing(&store, key, "true")
+            .await
+            .unwrap_err();
+        assert_eq!(unregistered.code(), "E004");
+        assert_eq!(
+            unregistered.http_status(),
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(unregistered.message().contains(key));
+    }
+
+    #[tokio::test]
+    async fn unrelated_database_failure_stays_an_internal_error() {
+        let (db, store) = test_store().await;
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "DROP TABLE aster_forge_system_config",
+        ))
+        .await
+        .expect("fixture table should drop");
+        let error = delete_by_key(&store, &db, "custom.key").await.unwrap_err();
+        assert_eq!(error.code(), "E002");
+        assert_eq!(
+            error.http_status(),
+            actix_web::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]

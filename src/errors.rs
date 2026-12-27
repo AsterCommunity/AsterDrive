@@ -1695,14 +1695,39 @@ mod tests {
     #[test]
     fn forge_system_config_store_errors_keep_product_kinds() {
         use aster_forge_config::system::SystemConfigStoreError as E;
+        let key = "site.'\"漢字";
         let not_found = AsterError::from(E::KeyNotFound {
-            key: "site_title".to_string(),
+            key: key.to_string(),
         });
         assert_eq!(not_found.code(), "E006");
+        assert_eq!(not_found.http_status(), StatusCode::NOT_FOUND);
+        assert_eq!(not_found.message(), format!("config key '{key}'"));
+
         let forbidden = AsterError::from(E::SystemKeyDeletionForbidden {
             key: "webdav_enabled".to_string(),
         });
         assert_eq!(forbidden.code(), "E013");
+        assert_eq!(forbidden.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            forbidden.client_message(),
+            "cannot delete system configuration"
+        );
+
+        let unregistered = AsterError::from(E::UnregisteredSystemKey {
+            key: "operator.detail.key".to_string(),
+        });
+        assert_eq!(unregistered.code(), "E004");
+        assert_eq!(
+            unregistered.http_status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(unregistered.client_message(), "Internal Server Error");
+        assert!(
+            !unregistered
+                .client_message()
+                .contains("operator.detail.key")
+        );
+
         let too_large = AsterError::from(E::ValueTooLarge {
             key: "site_title".to_string(),
             max_bytes: 65_535,
