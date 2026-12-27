@@ -16,7 +16,8 @@
 //!   `remote_request_nonces` (`m20261227_000005_remote_request_nonces`), and these rows expire
 //!   on their own.
 //! - `user_invitations`: pending invitations are deleted and have to be sent again; accepted,
-//!   revoked and expired rows stay. Invitations are Forge's from the adoption on.
+//!   revoked and expired rows stay here and are dropped by
+//!   `m20261227_000007_drop_user_invitations`. Invitations are Forge's from the adoption on.
 //! - `user_email_claims` is rebuilt from the imported accounts, one `email` claim per account, so
 //!   Drive's remaining code up to the flow adoption compares a single spelling of every address.
 //!

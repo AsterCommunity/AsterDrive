@@ -29,7 +29,7 @@ HTTP route
 | External login | `external_auth_login_flows` | `external-login:<id>` | state plus browser-binding conditional consume | consumed/expired; runtime cleanup |
 | External email recovery | `external_auth_email_verification_flows` | `external-recovery:<id>` | browser binding, pending MFA association, conditional consume | consumed/expired; runtime cleanup |
 | Registration/password reset/email change | `contact_verification_tokens` | `contact-verification:<id>` | transaction plus purpose-scoped single-use token | consumed/expired cleanup |
-| Invitation | `user_invitations` | `invitation:<id>` | status-scoped conditional update | accepted/expired/revoked |
+| Invitation | `aster_forge_auth_invitations` | `invitation:<id>` | status-scoped conditional update (Forge) | accepted/expired/revoked |
 | Session | `auth_sessions` | session UUID | conditional refresh-JTI rotation | revoked/expired cleanup |
 
 Identities use only database primary keys or public flow UUIDs. The request-local identity of a password primary is an explicit exception: it ends with the request and must not enter cross-request shared snapshots, logs, or errors. Raw tokens, provider state, browser bindings, verification codes, refresh JTIs, and their hashes never enter shared snapshots, logs, or errors.

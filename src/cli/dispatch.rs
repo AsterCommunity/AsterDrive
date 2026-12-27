@@ -195,7 +195,9 @@ pub(super) async fn execute(
                 config_location.path(),
                 output_format.resolve() == ResolvedOutputFormat::Human,
             );
-            match database_migration::execute::execute_database_migration(&args).await {
+            match database_migration::execute::execute_database_migration(&args, &config_location)
+                .await
+            {
                 Ok(data) => {
                     println!(
                         "{}",

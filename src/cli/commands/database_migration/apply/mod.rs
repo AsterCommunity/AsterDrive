@@ -7,9 +7,10 @@ mod convert;
 mod copy;
 
 use aster_drive_migration::Migrator;
+use aster_forge_db_migration::{ForgeMigrationsError, ForgeMigrationsErrorKind};
 use sea_orm::DatabaseConnection;
 
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::errors::{AsterError, Result};
 use aster_forge_utils::numbers::usize_to_i64;
 
 use self::copy::{copy_tables_with_resume, load_target_type_hints, reset_sequences};
@@ -28,9 +29,9 @@ use crate::cli::common::database::pending_migrations;
 pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<ApplyExecution> {
     ctx.progress
         .stage("structure_prepare", "preparing target schema");
-    Migrator::up(ctx.target_db, None)
+    Migrator::run(ctx.target_db, ctx.migration_context.clone())
         .await
-        .map_aster_err(AsterError::database_operation)?;
+        .map_err(map_migration_error)?;
     let target_backend = ctx.target_db.get_database_backend();
     let target_pending_after = pending_migrations(ctx.target_db).await?;
     if !target_pending_after.is_empty() {
@@ -186,6 +187,18 @@ pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<Appl
         checkpoint: checkpoint.checkpoint,
         resumed,
     })
+}
+
+fn map_migration_error(error: ForgeMigrationsError) -> AsterError {
+    match error.kind() {
+        ForgeMigrationsErrorKind::RefusedHistory => AsterError::config_error(error.to_string()),
+        ForgeMigrationsErrorKind::RefusedData | ForgeMigrationsErrorKind::Misconfigured => {
+            AsterError::config_error(error.operator_detail().to_string())
+        }
+        ForgeMigrationsErrorKind::Failed => {
+            AsterError::database_operation(error.operator_detail().to_string())
+        }
+    }
 }
 
 async fn mark_checkpoint_failed_best_effort(

@@ -647,26 +647,30 @@ Cross-database migration needs long-lived external connections, progress reporti
 
 So the repository implements it as an offline CLI: the command handles user interaction and reporting, while the migration logic handles deterministic copying and validation.
 
+Before connecting to the target database, apply mode loads the instance configuration through the same path as the server (default `data/config.toml`, the global `--config-file` / `--data-dir`, with `ASTER__*` overrides), reads `auth.mfa_secret_key` and optional `auth.legacy_mfa_secret_key`, and builds the `MigrationContext` passed to `Migrator::run` for target migrations. A legacy `mfa_factors` TOTP import therefore uses the same keys as online startup. Without an existing configuration or key environment variables the run uses a keyless context and keeps the TOTP import fail-closed; `--dry-run` and `--verify-only` do not load configuration or write the target database.
+
 ### Table copy order
 
-Migration is not alphabetical dump order. `COPY_TABLE_ORDER` fixes the sequence so foundational tables are copied before the tables that depend on them, for example:
+Migration is not alphabetical dump order. `copy_table_order()` copies Forge-owned tables first in Forge's migration order, then the product tables in `PRODUCT_TABLE_ORDER`, so foundational tables come before the tables that depend on them:
 
 - `managed_followers`
 - `remote_tunnel_owners`
+- `remote_request_nonces`
 - `storage_policies`
 - `storage_policy_connector_credentials`
 - `storage_policy_groups`
 - `storage_policy_group_rules`
 - `storage_policy_group_rule_targets`
 - `follower_enrollment_sessions`
-- `users`
+- `account_profiles`
+- `user_email_claims`
 - `storage_policy_authorization_flows`
-- `user_profiles`
-- `user_invitations`
-- `auth_sessions`
+- `auth_once_states`
+- `auth_session_extras`
 - `admin_content_accesses`
 - `passkeys`
 - `mfa_factors`
+- `mfa_attempt_budgets`
 - `mfa_totp_used_steps`
 - `mfa_recovery_codes`
 - `mfa_login_flows`
@@ -689,28 +693,20 @@ Migration is not alphabetical dump order. `COPY_TABLE_ORDER` fixes the sequence 
 - `upload_session_parts`
 - `contact_verification_tokens`
 - `external_auth_providers`
-- `external_auth_identities`
-- `external_auth_login_flows`
-- `external_auth_email_verification_flows`
 - `master_bindings`
 - `remote_storage_targets`
 - `remote_storage_target_credentials`
-- `system_config`
-- `audit_logs`
 - `workspace_activities`
-- `mail_outbox`
-- `background_tasks`
+- `background_task_owners`
 - `task_resource_publications`
 - `folder_tree_operation_members`
-- `runtime_leases`
-- `scheduled_tasks`
 - `storage_migration_checkpoints`
 - `entity_properties`
 - `resource_lock_namespaces`
 - `resource_locks`
 - `wopi_sessions`
 
-This order must stay aligned with foreign-key dependencies. When adding a new table, evaluate whether it should be added to `COPY_TABLE_ORDER` and where it belongs.
+This order must stay aligned with foreign-key dependencies. When adding a new table, evaluate whether it should be added to `PRODUCT_TABLE_ORDER` and where it belongs.
 
 ### Intermediate 0.5 storage-upgrade state
 
