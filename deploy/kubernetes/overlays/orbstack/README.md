@@ -4,7 +4,7 @@
 
 - 把头像 PVC 从 `ReadWriteMany` 降为单节点可用的 `ReadWriteOnce`
 - 创建使用 `emptyDir` 的临时 PostgreSQL 18、Redis 7.4 和 RustFS S3-compatible 存储
-- 生成固定测试 Secret
+- 生成固定测试 Secret（这些固定值已列入启动拒绝列表；需要实际启动时请先把 `kustomization.yaml` 里的 secretGenerator 值替换为 `openssl rand -hex 32` 生成的随机值）
 - 使用本地镜像 `asterdrive:issue-399`，并设置 `imagePullPolicy: Never`
 
 先在仓库根目录构建当前分支镜像，再应用 overlay：

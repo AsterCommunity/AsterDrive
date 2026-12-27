@@ -14,12 +14,8 @@ title: "登录与会话"
 
 ```toml
 [auth]
-jwt_secret = "<首次生成的一串随机密钥>"
-share_cookie_secret = "<首次生成的一串随机密钥>"
-direct_link_secret = "<首次生成的一串随机密钥>"
-mfa_secret_key = "<首次生成的一串随机密钥>"
-storage_credential_secret_key = "<首次生成的一串随机密钥>"
-webdav_auth_cache_secret = "<首次生成的一串随机密钥>"
+# jwt_secret、share_cookie_secret、direct_link_secret、mfa_secret_key、
+# storage_credential_secret_key 和 webdav_auth_cache_secret 首次启动时生成并写回
 password_hash_max_concurrency = 2
 ```
 
@@ -103,26 +99,15 @@ password_hash_max_concurrency = 2
 
 ### 正式 HTTPS 部署
 
-```toml
-[auth]
-jwt_secret = "replace-with-a-random-secret-of-at-least-32-bytes"
-share_cookie_secret = "replace-with-share-cookie-secret"
-direct_link_secret = "replace-with-direct-link-secret"
-mfa_secret_key = "replace-with-another-stable-secret"
-storage_credential_secret_key = "replace-with-storage-credential-secret"
-webdav_auth_cache_secret = "replace-with-webdav-auth-cache-secret"
-```
-
-环境变量覆盖：
+首次启动会在 `config.toml` 中随机生成这 6 个密钥并写回（0600）；共享同一数据库的所有 Primary 必须使用同一组值。每个字段都可以省略，由服务生成；需要自行指定或通过 `ASTER__AUTH__*` 环境变量覆盖时，为每个键运行一次 `openssl rand -hex 32` 生成独立的值：
 
 ```bash
-ASTER__AUTH__JWT_SECRET="replace-with-your-own-secret"
-ASTER__AUTH__SHARE_COOKIE_SECRET="replace-with-share-cookie-secret"
-ASTER__AUTH__DIRECT_LINK_SECRET="replace-with-direct-link-secret"
-ASTER__AUTH__MFA_SECRET_KEY="replace-with-another-stable-secret"
-ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY="replace-with-storage-credential-secret"
-ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET="replace-with-webdav-auth-cache-secret"
+for key in jwt_secret share_cookie_secret direct_link_secret mfa_secret_key storage_credential_secret_key webdav_auth_cache_secret; do
+  printf '%s = "%s"\n' "$key" "$(openssl rand -hex 32)"
+done
 ```
+
+`config.example.toml` 和历史文档中出现过的示例值会被启动拒绝，错误会指出对应的键和环境变量名，不回显值。环境变量名由键名派生，例如 `jwt_secret` 对应 `ASTER__AUTH__JWT_SECRET`。
 
 ## 日常真正常改的是后台这些
 

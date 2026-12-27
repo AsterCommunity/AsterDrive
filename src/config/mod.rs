@@ -20,6 +20,7 @@ pub mod offline_download;
 pub mod operations;
 pub(crate) mod paths;
 pub mod preview_apps;
+pub(crate) mod published_samples;
 mod runtime_config;
 mod schema;
 pub mod settings;
