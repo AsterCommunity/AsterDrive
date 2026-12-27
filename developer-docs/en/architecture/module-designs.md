@@ -647,6 +647,8 @@ Cross-database migration needs long-lived external connections, progress reporti
 
 So the repository implements it as an offline CLI: the command handles user interaction and reporting, while the migration logic handles deterministic copying and validation.
 
+Before connecting to the target database, apply mode loads the instance configuration through the same path as the server (default `data/config.toml`, the global `--config-file` / `--data-dir`, with `ASTER__*` overrides), reads `auth.mfa_secret_key` and optional `auth.legacy_mfa_secret_key`, and builds the `MigrationContext` passed to `Migrator::run` for target migrations. A legacy `mfa_factors` TOTP import therefore uses the same keys as online startup. Without an existing configuration or key environment variables the run uses a keyless context and keeps the TOTP import fail-closed; `--dry-run` and `--verify-only` do not load configuration or write the target database.
+
 ### Table copy order
 
 Migration is not alphabetical dump order. `copy_table_order()` copies Forge-owned tables first in Forge's migration order, then the product tables in `PRODUCT_TABLE_ORDER`, so foundational tables come before the tables that depend on them:

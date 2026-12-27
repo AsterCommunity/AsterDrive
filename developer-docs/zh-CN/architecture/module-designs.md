@@ -732,6 +732,8 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 所以当前实现直接做成离线 CLI：命令行负责用户交互和报告，迁移逻辑负责确定性复制与校验。
 
+apply 模式在连接目标库前按服务相同的配置路径（默认 `data/config.toml`，或全局 `--config-file` / `--data-dir`，含 `ASTER__*` 覆盖）加载实例配置，读取 `auth.mfa_secret_key` 和可选的 `auth.legacy_mfa_secret_key` 构造 `MigrationContext`，交给 `Migrator::run` 在目标库迁移中使用，使旧 `mfa_factors` TOTP 导入与在线启动携带同一组密钥。没有现有配置且未设置密钥环境变量时使用无 MFA 密钥的上下文，旧 TOTP 导入保持 fail-closed；`--dry-run` 与 `--verify-only` 不加载配置，也不写入目标库。
+
 ### 表复制顺序
 
 迁移不是简单按字母序 dump 表。`copy_table_order()` 先按 Forge 的迁移顺序复制 Forge 自有表，再按 `PRODUCT_TABLE_ORDER` 复制产品表，先复制被依赖的基础表，再复制引用它们的业务表：

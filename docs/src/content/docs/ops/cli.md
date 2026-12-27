@@ -457,6 +457,8 @@ Docker follower 更推荐用启动环境变量自动 enroll，不需要进容器
 
 预检允许空的 `storage_policy_credentials` 和 `storage_connector_application_configs` 遗留表，但不会复制它们；非空遗留表或旧策略静态凭据会阻断迁移并提示先在 0.5.x 完成凭据导入，其他未知表仍会被拒绝。
 
+实际执行（非 `--dry-run` / `--verify-only`）时，`database-migrate` 按服务相同的配置路径加载实例配置：默认 `data/config.toml`，也可用全局 `--config-file` / `--data-dir` 指定，并支持 `ASTER__*` 环境变量覆盖。迁移使用其中的 `auth.mfa_secret_key` 和可选的 `auth.legacy_mfa_secret_key` 构造目标库的迁移上下文，因此目标库若仍有待导入的旧 `mfa_factors` TOTP 记录，需要提供能解开这些记录的实例配置；预检会列出无法解密的账号并拒绝升级。没有配置文件且未通过环境变量提供密钥时，迁移仍可升级不含旧 TOTP 记录的目标库，但旧 TOTP 导入会直接拒绝而不是静默跳过。`--dry-run` 与 `--verify-only` 不加载配置，也不修改目标库。
+
 ## 什么时候优先看这页
 
 - 部署完成，但还没放心上线

@@ -487,6 +487,11 @@ impl ConfigLocation {
         &self.path
     }
 
+    /// Whether the location came from an explicit `--config-file` or `--data-dir`.
+    pub fn is_explicit(&self) -> bool {
+        self.explicit
+    }
+
     /// The instance root: the parent of the `data` directory for the default layout, or the
     /// config file's directory otherwise.
     pub fn base_dir(&self) -> &Path {

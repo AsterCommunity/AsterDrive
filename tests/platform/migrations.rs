@@ -5055,7 +5055,10 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
     let history = aster_drive_migration::inspect_migration_history(&db)
         .await
         .expect("migrated history should inspect");
-    assert_eq!(history.track, aster_drive_migration::MigrationTrack::Current);
+    assert_eq!(
+        history.track,
+        aster_drive_migration::MigrationTrack::Current
+    );
     assert!(history.pending_current.is_empty());
     assert_eq!(history.applied, names);
 

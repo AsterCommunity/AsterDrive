@@ -1127,3 +1127,376 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
     );
     db.close().await.unwrap();
 }
+
+const TOTP_IMPORT_MIGRATION: &str = "m20261227_000006_import_totp_factors";
+const CLI_MFA_KEY: &str = "cli-mfa-master-key-0123456789abcdef012345";
+const CLI_OTHER_MFA_KEY: &str = "cli-other-master-key-0123456789abcdef012345";
+const CLI_LEGACY_MFA_KEY: &str = " cli-legacy-mfa-key-0123456789abcdef012345 ";
+const LEGACY_MFA_SECRET_CONTEXT: &[u8] = b"asterdrive:mfa-secret:v1";
+
+struct PreAccountAdoptionMigrator;
+
+impl MigratorTrait for PreAccountAdoptionMigrator {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let migrations = CurrentMigrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|migration| migration.name() == "m20261227_000001_import_accounts")
+            .expect("account import migration should be registered");
+        let mut prefix = migrations;
+        prefix.truncate(position);
+        prefix
+    }
+}
+
+fn seal_legacy_totp(key: &str, user_id: i64, secret: &[u8]) -> String {
+    let aad = format!("mfa_factor:{user_id}:totp");
+    aster_forge_crypto::encrypt_secret(
+        key.as_bytes(),
+        LEGACY_MFA_SECRET_CONTEXT,
+        aad.as_bytes(),
+        secret,
+    )
+    .expect("legacy TOTP factor should seal")
+}
+
+/// Builds a pre-adoption target database holding one active legacy user and TOTP factor per
+/// entry `(user_id, username, email, sealed_secret)`.
+async fn legacy_totp_target_database(
+    directory: &std::path::Path,
+    factors: &[(i64, &str, &str, String)],
+) -> String {
+    let path = directory.join(format!("legacy-totp-target-{}.db", uuid::Uuid::new_v4()));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let db = db::connect_with_metrics(
+        &DatabaseConfig {
+            url: url.clone().into(),
+            pool_size: 1,
+            retry_count: 0,
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap();
+    aster_forge_db_migration::run_product_migrations::<PreAccountAdoptionMigrator>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("pre-adoption schema should apply");
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0)
+        .expect("fixture timestamp should be valid");
+    for (user_id, username, email, ciphertext) in factors {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id, username, email, password_hash, role, status, session_version, \
+             email_verified_at, pending_email, storage_used, storage_quota, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                (*user_id).into(),
+                (*username).into(),
+                (*email).into(),
+                format!("hash-{user_id}").into(),
+                "user".into(),
+                "active".into(),
+                3_i64.into(),
+                Some(now).into(),
+                Option::<String>::None.into(),
+                0_i64.into(),
+                0_i64.into(),
+                now.into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .expect("legacy user should insert");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO user_profiles (user_id, display_name, wopi_user_info, avatar_source, \
+             avatar_key, avatar_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                (*user_id).into(),
+                format!("Legacy {username}").into(),
+                Option::<String>::None.into(),
+                "none".into(),
+                Option::<String>::None.into(),
+                0_i32.into(),
+                now.into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .expect("legacy profile should insert");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO mfa_factors (id, user_id, method, name, secret_ciphertext, \
+             secret_version, enabled_at, last_used_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                (*user_id).into(),
+                (*user_id).into(),
+                "totp".into(),
+                "Authenticator app".into(),
+                ciphertext.clone().into(),
+                1_i32.into(),
+                now.into(),
+                Option::<chrono::DateTime<Utc>>::None.into(),
+                now.into(),
+                now.into(),
+            ],
+        ))
+        .await
+        .expect("legacy TOTP factor should insert");
+    }
+    db.close().await.unwrap();
+    url
+}
+
+fn write_migration_config(path: &std::path::Path, current_key: &str, legacy_key: Option<&str>) {
+    let mut config = aster_drive::config::Config::default();
+    config.auth.set_envelope_key(
+        aster_drive::config::MasterKeySetting::Master,
+        aster_forge_crypto::MasterKey::new(current_key).expect("test master key should be valid"),
+    );
+    config.auth.legacy_mfa_secret_key = legacy_key.map(str::to_owned);
+    std::fs::write(
+        path,
+        toml::to_string_pretty(&config).expect("test config should serialize"),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn database_migrate_imports_legacy_totp_with_configured_mfa_keys() {
+    let directory = aster_forge_utils::raii::TempDirGuard::new(
+        std::env::temp_dir().join(format!("aster-cli-totp-context-{}", uuid::Uuid::new_v4())),
+        "CLI migration TOTP context fixture",
+    );
+    std::fs::create_dir_all(directory.path()).unwrap();
+    let source = setup_database_url().await;
+    let current_ciphertext = seal_legacy_totp(CLI_MFA_KEY, 101, b"0123456789abcdef");
+    let legacy_ciphertext = seal_legacy_totp(CLI_LEGACY_MFA_KEY, 102, b"12345678901234567890");
+    let target = legacy_totp_target_database(
+        directory.path(),
+        &[
+            (101, "alice", "alice@legacy.example", current_ciphertext),
+            (102, "bobby", "bob@legacy.example", legacy_ciphertext),
+        ],
+    )
+    .await;
+
+    // The instance config lives at the default location (`data/config.toml`); its current key
+    // is overridden through the service environment and its legacy key stays in the file.
+    let data_dir = directory.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    write_migration_config(
+        &data_dir.join("config.toml"),
+        CLI_OTHER_MFA_KEY,
+        Some(CLI_LEGACY_MFA_KEY),
+    );
+
+    let output = run_aster_drive_with_env_in_dir(
+        &[
+            "database-migrate",
+            "--source-database-url",
+            &source,
+            "--target-database-url",
+            &target,
+        ],
+        &[("ASTER__AUTH__MFA_SECRET_KEY", CLI_MFA_KEY)],
+        directory.path(),
+    );
+    assert!(
+        !output.status.success(),
+        "the target holds legacy rows, so the copy phase must stop at the empty-target check"
+    );
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let message = error["error"]["message"]
+        .as_str()
+        .expect("migration error message should be present");
+    assert!(
+        message.contains("target database must be empty"),
+        "the TOTP import should finish before the target-empty guard: {message}"
+    );
+    assert!(
+        !message.contains("legacy TOTP factor"),
+        "configured MFA keys must import the legacy factors: {message}"
+    );
+
+    let target_db = db::connect_with_metrics(
+        &DatabaseConfig {
+            url: target.into(),
+            pool_size: 1,
+            retry_count: 0,
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        scalar_i64(
+            &target_db,
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) FROM aster_forge_auth_totp_factors",
+        )
+        .await,
+        2,
+        "both factors should be imported with the file legacy key and the environment key"
+    );
+    assert_eq!(
+        scalar_i64(
+            &target_db,
+            DbBackend::Sqlite,
+            &format!(
+                "SELECT COUNT(*) FROM seaql_migrations WHERE version = '{TOTP_IMPORT_MIGRATION}'"
+            ),
+        )
+        .await,
+        1,
+        "the TOTP import migration should be recorded"
+    );
+    target_db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn database_migrate_refuses_legacy_totp_without_configured_mfa_key() {
+    let directory = aster_forge_utils::raii::TempDirGuard::new(
+        std::env::temp_dir().join(format!("aster-cli-totp-no-key-{}", uuid::Uuid::new_v4())),
+        "CLI migration no-key fixture",
+    );
+    std::fs::create_dir_all(directory.path()).unwrap();
+    let source = setup_database_url().await;
+    let ciphertext = seal_legacy_totp(CLI_MFA_KEY, 101, b"0123456789abcdef");
+    let target = legacy_totp_target_database(
+        directory.path(),
+        &[(101, "alice", "alice@legacy.example", ciphertext.clone())],
+    )
+    .await;
+
+    let output = run_aster_drive_with_env_in_dir(
+        &[
+            "database-migrate",
+            "--source-database-url",
+            &source,
+            "--target-database-url",
+            &target,
+        ],
+        &[],
+        directory.path(),
+    );
+    assert!(
+        !output.status.success(),
+        "a legacy TOTP factor without a configured key must refuse the upgrade"
+    );
+    let stderr = String::from_utf8(output.stderr).expect("error stderr should be utf-8");
+    let error: Value = serde_json::from_str(&stderr).unwrap();
+    let message = error["error"]["message"]
+        .as_str()
+        .expect("migration error message should be present");
+    assert!(message.contains("legacy TOTP factor"), "{message}");
+    assert!(message.contains("account 101"), "{message}");
+    assert!(message.contains("mfa_factors row 1"), "{message}");
+    assert!(message.contains("without the MFA key"), "{message}");
+    assert!(
+        !stderr.contains(&ciphertext),
+        "the refusal must never echo the stored ciphertext"
+    );
+
+    let target_db = db::connect_with_metrics(
+        &DatabaseConfig {
+            url: target.into(),
+            pool_size: 1,
+            retry_count: 0,
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        scalar_i64(
+            &target_db,
+            DbBackend::Sqlite,
+            &format!(
+                "SELECT COUNT(*) FROM seaql_migrations WHERE version = '{TOTP_IMPORT_MIGRATION}'"
+            ),
+        )
+        .await,
+        0,
+        "the refused import must not be recorded"
+    );
+    assert_eq!(
+        scalar_i64(
+            &target_db,
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) FROM aster_forge_auth_totp_factors",
+        )
+        .await,
+        0,
+        "no Forge factor should be written without a key"
+    );
+    assert_eq!(
+        scalar_i64(
+            &target_db,
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) FROM mfa_factors",
+        )
+        .await,
+        1,
+        "the legacy factor stays in place for the previous release"
+    );
+    target_db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn database_migrate_rejects_a_missing_explicit_config_file() {
+    let directory = aster_forge_utils::raii::TempDirGuard::new(
+        std::env::temp_dir().join(format!(
+            "aster-cli-migration-config-missing-{}",
+            uuid::Uuid::new_v4()
+        )),
+        "CLI migration missing config fixture",
+    );
+    std::fs::create_dir_all(directory.path()).unwrap();
+    let source = setup_database_url().await;
+    let target = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("target.db").display()
+    );
+    let missing = directory.path().join("missing-config.toml");
+    let output = run_aster_drive_with_env_in_dir(
+        &[
+            "--config-file",
+            missing.to_str().unwrap(),
+            "database-migrate",
+            "--source-database-url",
+            &source,
+            "--target-database-url",
+            &target,
+        ],
+        &[],
+        directory.path(),
+    );
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let message = error["error"]["message"]
+        .as_str()
+        .expect("migration error message should be present");
+    assert!(
+        message.contains("does not exist") && message.contains("configuration file"),
+        "{message}"
+    );
+    assert!(
+        !std::path::Path::new(
+            target
+                .strip_prefix("sqlite://")
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap()
+        )
+        .exists(),
+        "a configuration error should stop before creating the target database"
+    );
+}
