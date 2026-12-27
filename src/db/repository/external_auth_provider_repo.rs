@@ -10,7 +10,7 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::external_auth_provider::{self, Entity as ExternalAuthProvider};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::lock::{Locked, LockingSelect, Shared};
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_external_auth::provider::ExternalAuthProviderKind;
 
@@ -134,6 +134,20 @@ pub async fn lock_by_id<C: InTransaction>(
         .ok_or_else(|| AsterError::record_not_found(format!("external auth provider #{id}")))
 }
 
+/// Locks a provider row shared (`FOR SHARE`) inside the sign-in transaction and returns it, for
+/// [`ExternalHooks::lock_provider_in`](aster_forge_auth::external::sign_in::ExternalHooks).
+/// Shared locks let concurrent sign-ins proceed together while a provider edit waits for them.
+pub async fn lock_shared_by_id<C: InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<Option<external_auth_provider::Model>> {
+    Ok(ExternalAuthProvider::find_by_id(id)
+        .one_for_share(db)
+        .await
+        .map_err(AsterError::from)?
+        .map(Shared::into_row))
+}
+
 /// Finds a provider by its unique (kind, key) identity. Returns `None` when no
 /// provider matches the pair.
 pub async fn find_by_kind_key(
@@ -177,6 +191,16 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Deletes a provider row inside the caller's transaction, answering whether a row was deleted
+/// (the external sign-in's `delete_provider_row_in` hook).
+pub async fn delete_in_txn<C: InTransaction>(db: &C, id: i64) -> Result<bool> {
+    let result = ExternalAuthProvider::delete_by_id(id)
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(result.rows_affected > 0)
 }
 
 /// Overwrites only the provider's `updated_at`. Returns `false` when the id

@@ -2,7 +2,6 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::config::site_url;
 use crate::errors::{Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::local;
 use aster_drive_model::types::external_auth_provider::ExternalAuthCallbackMode;
 use aster_forge_api::NullablePatch;
 use aster_forge_external_auth::provider::ExternalAuthProviderKind;
@@ -35,12 +34,6 @@ pub(super) fn normalize_secret_update(
             }
         }
     }
-}
-
-pub(super) fn normalize_email_for_external_auth(value: &str) -> Result<String> {
-    let email = value.trim().to_string();
-    local::validate_email(&email)?;
-    Ok(email)
 }
 
 pub const UNIFIED_CALLBACK_PATH: &str = "/api/v1/auth/external-auth/callback";

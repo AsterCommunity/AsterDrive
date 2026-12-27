@@ -886,7 +886,12 @@ pub async fn delete_provider(state: &impl SharedRuntimeState, id: i64) -> Result
         {
             ensure_external_provider_remains_available(&txn, Some(id)).await?;
         }
-        external_auth_provider_repo::delete(&txn, id).await
+        external_auth_provider_repo::delete_in_txn(&txn, id).await?;
+        // TODO(#878): call `ExternalFlows::delete_provider_in` once the admin route carries a
+        // Forge `HeldSession`; the external hook deletes the row first and Forge deletes the
+        // provider's identities right after, as this transaction does.
+        super::links::delete_for_provider_in_txn(&txn, id).await?;
+        Ok::<(), AsterError>(())
     }
     .await;
     match result {
@@ -958,12 +963,12 @@ pub async fn test_provider_params(
     input: ExternalAuthProviderTestParamsInput,
 ) -> Result<ExternalAuthProviderTestResult> {
     let provider = external_auth_provider_config_from_test_params(input)?;
-    Ok(registry
+    registry
         .driver_for_provider(&provider)
         .map_err(map_provider_test_error)?
         .test_provider(&provider)
         .await
-        .map_err(map_provider_test_error)?)
+        .map_err(map_provider_test_error)
 }
 
 /// Administrator provider tests report a wrong reply or configuration as a validation error:

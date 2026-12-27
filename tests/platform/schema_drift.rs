@@ -13,12 +13,8 @@
 //! `src/cli/commands/database_migration/plan/tests.rs` pins to `PRODUCT_TABLE_ORDER`; the
 //! Forge tables come from `forge_migrations().tables()`, the same set that feeds the copy
 //! plan. Entities whose tables the Forge adoption migrations drop (`users`, `user_profiles`,
-//! `auth_sessions`, the legacy `external_auth_identity`, `external_auth_login_flow` and
-//! `external_auth_email_verification_flow` tables, `audit_logs`) are not part of the migrated
-//! schema: `aster_forge_db`'s entity modules were retired with their tables. The legacy
-//! `external_auth_email_verification_flow` entity still maps the dropped table for the source
-//! that has not moved to Forge's external auth store yet and is excluded here for the same
-//! reason.
+//! `auth_sessions`, the legacy `external_auth_*` tables, `audit_logs`) are not part of the
+//! migrated schema: the legacy entity modules were retired with their tables.
 
 use crate::common;
 

@@ -1,9 +1,11 @@
 //! 认证 API 路由：`external-auth`。
+//!
+//! External sign-in flows on Forge's external kernel: provider sign-in start and callback, the
+//! mail step, the link page, and account link management. Cookie binding state lives in Forge's
+//! cookie intents and raw `Cookie` headers; this module only renders the request's
+//! `CookieTransport` and copies the answer's `Set-Cookie` headers onto responses.
 
-use super::cookies::{
-    build_access_cookie, build_csrf_cookie, build_external_auth_binding_cookie,
-    build_refresh_cookie, clear_external_auth_binding_cookie, external_auth_binding_cookie_name,
-};
+use crate::api::middleware::csrf::{self, RequestSourceMode};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
@@ -12,25 +14,88 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::auth::external::{
     self as external, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
-    ExternalAuthEmailVerificationConfirmQuery, ExternalAuthEmailVerificationStartRequest,
-    ExternalAuthLoginAuditDetails, ExternalAuthPasswordLinkRequest, ExternalAuthRequestOrigin,
-    ExternalAuthStartLoginRequest,
+    ExternalAuthEmailConfirmOutcome, ExternalAuthEmailVerificationConfirmRequest,
+    ExternalAuthEmailVerificationStartRequest, ExternalAuthLoginAuditDetails,
+    ExternalAuthRequestOrigin, ExternalAuthStartLoginRequest, ExternalAuthStartLoginResponse,
 };
 use crate::services::auth::local::Claims;
 use crate::services::auth::mfa::{self, PrimaryLoginCompletion};
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
-use actix_web::http::header;
-use actix_web::{HttpRequest, HttpResponse, web};
+use actix_web::http::header::{self, HeaderName, HeaderValue};
+use actix_web::{HttpRequest, HttpResponse, ResponseError as _, web};
+use aster_forge_auth::cookies::{
+    Answered, CookieHeaders, CookieIntent, CookiePrefix, CookieTransport,
+};
 use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, default_registry,
 };
-use crate::api::middleware::csrf::{self, RequestSourceMode};
 use aster_forge_utils::numbers::u64_to_i64;
+use serde::Serialize;
+
+/// Drive's cookie name prefix; Forge derives `[__Host-]drive-external-sign-in-*` from it.
+const DRIVE_COOKIE_PREFIX: &str = "drive";
 
 fn parse_provider_kind(value: &str) -> Result<ExternalAuthProviderKind> {
     value.parse().map_err(|()| {
         AsterError::record_not_found(format!("external auth provider kind '{value}'"))
     })
+}
+
+fn drive_cookie_prefix() -> CookiePrefix {
+    #[expect(
+        clippy::expect_used,
+        reason = "the literal cookie prefix is a valid RFC 6265 token"
+    )]
+    CookiePrefix::new(DRIVE_COOKIE_PREFIX).expect("valid cookie prefix")
+}
+
+fn flow_transport(state: &PrimaryAppState, req: &HttpRequest) -> Result<CookieTransport> {
+    let request_origin = site_url::request_origin(req)?;
+    let public_origins = site_url::public_site_origins(state.runtime_config());
+    Ok(CookieTransport::for_request(
+        &request_origin,
+        &public_origins,
+        drive_cookie_prefix(),
+    ))
+}
+
+fn cookie_header_values(req: &HttpRequest) -> Vec<&str> {
+    req.headers()
+        .get_all(header::COOKIE)
+        .map(|value| value.to_str().unwrap_or("\u{fffd}"))
+        .collect()
+}
+
+fn attach_cookie_intents(
+    mut response: HttpResponse,
+    transport: CookieTransport,
+    cookies: &[CookieIntent],
+) -> Result<HttpResponse> {
+    for (name, value) in transport.response_headers(cookies) {
+        let header_name = HeaderName::from_lowercase(name.as_bytes())
+            .map_err(|_| AsterError::internal_error("invalid cookie response header name"))?;
+        let header_value = HeaderValue::from_str(&value)
+            .map_err(|_| AsterError::internal_error("invalid cookie response header value"))?;
+        response.headers_mut().append(header_name, header_value);
+    }
+    Ok(response)
+}
+
+fn respond_flow_result<T: Serialize>(
+    answer: Result<T>,
+    transport: CookieTransport,
+    cookies: &[CookieIntent],
+) -> Result<HttpResponse> {
+    match answer {
+        Ok(body) => {
+            let response = HttpResponse::Ok().json(crate::api::response::success(body));
+            attach_cookie_intents(response, transport, cookies)
+        }
+        Err(error) => {
+            let response = error.error_response();
+            attach_cookie_intents(response, transport, cookies)
+        }
+    }
 }
 
 /// Lists the external auth providers enabled for public login.
@@ -48,8 +113,9 @@ pub async fn list_providers(state: web::Data<PrimaryAppState>) -> Result<HttpRes
     Ok(HttpResponse::Ok().json(crate::api::response::success(providers)))
 }
 
-/// Starts an external auth login: validates the CSRF source, creates the browser
-/// binding cookie, and returns the provider authorization URL.
+/// Starts an external auth login: validates the CSRF source, starts the flow on Forge (which
+/// answers the cookie intent binding it to this browser), and returns the provider authorization
+/// URL.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/external-auth/{kind}/{provider}/start",
@@ -61,7 +127,7 @@ pub async fn list_providers(state: web::Data<PrimaryAppState>) -> Result<HttpRes
     ),
     request_body = ExternalAuthStartLoginRequest,
     responses(
-        (status = 200, description = "External auth authorization URL", body = inline(ApiResponse<external::ExternalAuthStartLoginResponse>)),
+        (status = 200, description = "External auth authorization URL; the response sets Forge's sign-in cookie", body = inline(ApiResponse<external::ExternalAuthStartLoginResponse>)),
         (status = 400, description = "Invalid request"),
         (status = 404, description = "Provider not found"),
     ),
@@ -77,15 +143,15 @@ pub async fn start_login(
         &site_url::public_site_urls(state.get_ref().runtime_config()),
         RequestSourceMode::Required,
     )?;
-    let origin =
-        ExternalAuthRequestOrigin::from_request(state.get_ref().runtime_config(), &req)?;
+    let origin = ExternalAuthRequestOrigin::from_request(state.get_ref().runtime_config(), &req)?;
     let (kind, provider) = path.into_inner();
     let provider_kind = parse_provider_kind(&kind)?;
     let registry = req
         .app_data::<web::Data<ExternalAuthProviderRegistry>>()
         .map(|data| data.get_ref())
         .unwrap_or_else(|| default_registry());
-    let result = external::start_login(
+    let transport = flow_transport(state.get_ref(), &req)?;
+    let started = external::start_login(
         state.get_ref(),
         registry,
         origin,
@@ -94,19 +160,15 @@ pub async fn start_login(
         body.return_path.as_deref(),
     )
     .await?;
-    let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
-    Ok(HttpResponse::Ok()
-        .cookie(build_external_auth_binding_cookie(
-            &result.browser_binding.state,
-            &result.browser_binding.secret,
-            result.browser_binding.max_age_secs,
-            auth_policy.cookie_secure,
-        ))
-        .json(crate::api::response::success(result.response)))
+    let response = HttpResponse::Ok().json(crate::api::response::success(
+        ExternalAuthStartLoginResponse {
+            authorization_url: started.answer.authorization_url,
+        },
+    ));
+    attach_cookie_intents(response, transport, &started.cookies)
 }
 
-/// OAuth callback endpoint for external auth login: exchanges the provider code,
-/// completes or starts the login flow, and redirects the browser to the app.
+/// OAuth callback endpoint for external auth login.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/auth/external-auth/callback",
@@ -127,8 +189,9 @@ pub async fn finish_login(
 }
 
 // TODO(v1.0.0): Remove this route after administrators have migrated provider registrations.
-/// Legacy per-provider OAuth callback endpoint kept for old provider registrations;
-/// behaves like the unified callback.
+/// Legacy per-provider OAuth callback endpoint kept for old provider registrations; it checks
+/// the callback's flow provider against the path segments and otherwise behaves like the unified
+/// callback.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/auth/external-auth/{kind}/{provider}/callback",
@@ -159,55 +222,15 @@ async fn finish_login_for_route(
     query: web::Query<ExternalAuthCallbackQuery>,
     legacy_path: Option<(String, String)>,
 ) -> Result<HttpResponse> {
-    let browser_binding_cookie_name = query
-        .state
-        .as_deref()
-        .map(external_auth_binding_cookie_name);
-    let browser_binding_secret = browser_binding_cookie_name
-        .as_deref()
-        .and_then(|name| req.cookie(name))
-        .map(|cookie| cookie.value().to_string());
-    let response = finish_login_inner(
-        state.clone(),
-        req,
-        query,
-        legacy_path,
-        browser_binding_secret.as_deref(),
-    )
-    .await?;
-
-    let Some(cookie_name) = browser_binding_cookie_name else {
-        return Ok(response);
-    };
-    let secure = RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure;
-    let mut response = response;
-    response
-        .add_cookie(&clear_external_auth_binding_cookie(&cookie_name, secure))
-        .map_err(|error| {
-            AsterError::internal_error(format!(
-                "failed to clear external auth browser binding cookie: {error}"
-            ))
-        })?;
-    Ok(response)
-}
-
-async fn finish_login_inner(
-    state: web::Data<PrimaryAppState>,
-    req: HttpRequest,
-    query: web::Query<ExternalAuthCallbackQuery>,
-    legacy_path: Option<(String, String)>,
-    browser_binding_secret: Option<&str>,
-) -> Result<HttpResponse> {
     let audit_info = AuditRequestInfo::from_request(&req);
+    let transport = flow_transport(state.get_ref(), &req)?;
     let callback_route = match legacy_path {
         Some((kind, provider_key)) => {
             let provider_kind = match parse_provider_kind(&kind) {
                 Ok(provider_kind) => provider_kind,
                 Err(error) => {
-                    return Ok(external_auth_error_redirect_response(
-                        state.get_ref(),
-                        &error,
-                    ));
+                    let response = error_redirect_response(state.get_ref(), &error);
+                    return attach_cookie_intents(response, transport, &[]);
                 }
             };
             external::ExternalAuthCallbackRoute::Legacy {
@@ -217,50 +240,104 @@ async fn finish_login_inner(
         }
         None => external::ExternalAuthCallbackRoute::Unified,
     };
-    let result = match external::finish_callback(
+    let registry = req
+        .app_data::<web::Data<ExternalAuthProviderRegistry>>()
+        .map(|data| data.get_ref())
+        .unwrap_or_else(|| default_registry());
+    let cookie_values = cookie_header_values(&req);
+    let cookies = CookieHeaders::new(&cookie_values, transport);
+    let finished = external::finish_callback(
         state.get_ref(),
-        req.app_data::<web::Data<ExternalAuthProviderRegistry>>()
-            .map(|data| data.get_ref())
-            .unwrap_or_else(|| default_registry()),
+        registry,
         callback_route,
         &query,
-        browser_binding_secret,
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
+        cookies,
+        &audit_info,
     )
-    .await
-    {
-        Ok(ExternalAuthCallbackOutcome::Login(result)) => result,
-        Ok(ExternalAuthCallbackOutcome::EmailVerificationRequired(pending)) => {
-            let mut response = external_auth_email_required_redirect_response(
-                state.get_ref(),
-                &pending.flow_token,
-                &pending.return_path,
-            );
-            response
-                .add_cookie(&super::cookies::build_recovery_binding_cookie(
-                    &pending.flow_token,
-                    &pending.browser_pfoxum,
-                    RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
-                ))
-                .map_err(|_| {
-                    AsterError::internal_error("failed to set recovery browser binding")
-                })?;
-            return Ok(response);
-        }
+    .await;
+    let Answered { answer, cookies } = match finished {
+        Ok(finished) => finished,
         Err(error) => {
-            return Ok(external_auth_error_redirect_response(
-                state.get_ref(),
-                &error,
-            ));
+            let response = error_redirect_response(state.get_ref(), &error);
+            return attach_cookie_intents(response, transport, &[]);
         }
     };
-
-    external_auth_login_redirect_response(state.get_ref(), &audit_info, result).await
+    let response = match answer {
+        Ok(ExternalAuthCallbackOutcome::SignedIn(signed_in)) => {
+            let audit_ctx = audit_info.to_context(signed_in.user.id);
+            audit_external_login(
+                state.get_ref(),
+                &audit_ctx,
+                &signed_in.provider_key,
+                &signed_in.issuer,
+                &signed_in.subject,
+                signed_in.created,
+            )
+            .await;
+            let return_path = signed_in.return_path.clone();
+            let user = signed_in.user.clone();
+            // Forge proves this browser started the sign-in and brought back its state once;
+            // TODO(#878): hand `signed_in.checked` to `BrowserSessions::issue` once Drive's
+            // session transport is Forge's. A second factor drops the proof (its own step checks
+            // its source).
+            drop(signed_in.checked);
+            let completion =
+                complete_external_primary_login(state.get_ref(), &audit_info, &user, &return_path)
+                    .await?;
+            external_auth_redirect_completion_response(state.get_ref(), completion, &return_path)?
+        }
+        Ok(ExternalAuthCallbackOutcome::SignInToLink {
+            pending,
+            return_path,
+        }) => page_redirect_response(
+            state.get_ref(),
+            "link_required",
+            Some(pending.as_str()),
+            &return_path,
+        ),
+        Ok(ExternalAuthCallbackOutcome::VerificationRequired {
+            pending,
+            return_path,
+        }) => page_redirect_response(
+            state.get_ref(),
+            "email_required",
+            Some(pending.as_str()),
+            &return_path,
+        ),
+        Err(error) => error_redirect_response(state.get_ref(), &error),
+    };
+    attach_cookie_intents(response, transport, &cookies)
 }
 
-/// Queues the email verification mail for a pending external auth registration or
-/// linking flow.
+async fn audit_external_login(
+    state: &PrimaryAppState,
+    audit_ctx: &AuditContext,
+    provider_key: &str,
+    issuer: &str,
+    subject: &str,
+    created: bool,
+) {
+    audit::log_with_details(
+        state,
+        audit_ctx,
+        audit::AuditAction::UserExternalAuthLogin,
+        audit::AuditEntityType::ExternalAuthIdentity,
+        None,
+        Some(provider_key),
+        || {
+            audit::details(ExternalAuthLoginAuditDetails {
+                provider_key,
+                issuer,
+                subject,
+                linked: created,
+                auto_provisioned: created,
+            })
+        },
+    )
+    .await;
+}
+
+/// Queues the email verification mail for a pending external auth sign-in.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/external-auth/email-verification/start",
@@ -283,35 +360,63 @@ pub async fn start_email_verification(
         &site_url::public_site_urls(state.get_ref().runtime_config()),
         RequestSourceMode::Required,
     )?;
-    let proof = req
-        .cookie(&super::cookies::recovery_binding_cookie_name(
-            &body.flow_token,
-        ))
-        .map(|c| c.value().to_string());
-    let response =
-        external::start_email_verification(state.get_ref(), body.into_inner(), proof.as_deref())
-            .await?;
-    Ok(HttpResponse::Ok().json(crate::api::response::success(response)))
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let transport = flow_transport(state.get_ref(), &req)?;
+    let request_origin = site_url::request_origin(&req)?;
+    let cookie_values = cookie_header_values(&req);
+    let cookies = CookieHeaders::new(&cookie_values, transport);
+    let Answered {
+        answer,
+        cookies: intents,
+    } = external::start_email_verification(
+        state.get_ref(),
+        body.into_inner(),
+        cookies,
+        &request_origin,
+        &audit_info,
+    )
+    .await?;
+    respond_flow_result(answer, transport, &intents)
 }
 
-/// Links a pending external auth identity to an existing account by verifying the
-/// local password; returns a login response or an MFA challenge.
+#[derive(Debug, Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+/// How the mail step's confirmation ended.
+pub enum ExternalMailStepStatus {
+    /// An account has the address: sign in, then link on the link page.
+    SignInToLink,
+    /// The link was opened elsewhere: paste it in the window where the sign-in started.
+    PasteInStartingWindow,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
+/// The mail step's confirmation when no session was issued by the response body.
+pub struct ExternalMailStepConfirmResponse {
+    /// How it ended.
+    pub status: ExternalMailStepStatus,
+    /// Where the app goes after a sign-in.
+    pub return_path: Option<String>,
+}
+
+/// Confirms the emailed verification link in the browser that started the sign-in.
 #[aster_forge_api_docs_macros::path(
     post,
-    path = "/api/v1/auth/external-auth/password-link",
+    path = "/api/v1/auth/external-auth/email-verification/confirm",
     tag = "auth",
-    operation_id = "link_external_auth_with_password",
-    request_body = ExternalAuthPasswordLinkRequest,
+    operation_id = "confirm_external_auth_email_verification",
+    request_body = ExternalAuthEmailVerificationConfirmRequest,
     responses(
-        (status = 200, description = "External auth identity linked; login completed or MFA challenge required", body = inline(ApiResponse<super::LoginResponse>)),
-        (status = 400, description = "Invalid flow or request"),
-        (status = 401, description = "Invalid credentials"),
+        (status = 200, description = "Login completed, or the browser must sign in and link, or paste the link in the starting window"),
+        (status = 400, description = "Invalid link or flow"),
+        (status = 403, description = "Provider disabled or policy refused"),
     ),
 )]
-pub async fn link_with_password(
+pub async fn confirm_email_verification(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
-    body: web::Json<ExternalAuthPasswordLinkRequest>,
+    body: web::Json<ExternalAuthEmailVerificationConfirmRequest>,
 ) -> Result<HttpResponse> {
     csrf::ensure_request_source_allowed(
         &req,
@@ -319,296 +424,61 @@ pub async fn link_with_password(
         RequestSourceMode::Required,
     )?;
     let audit_info = AuditRequestInfo::from_request(&req);
-    let proof = req
-        .cookie(&super::cookies::recovery_binding_cookie_name(
-            &body.flow_token,
-        ))
-        .map(|c| c.value().to_string());
-    let result = external::link_with_password(
+    let transport = flow_transport(state.get_ref(), &req)?;
+    let cookie_values = cookie_header_values(&req);
+    let cookies = CookieHeaders::new(&cookie_values, transport);
+    let Answered {
+        answer,
+        cookies: intents,
+    } = external::confirm_email_verification(
         state.get_ref(),
         body.into_inner(),
-        proof.as_deref(),
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
+        cookies,
+        &audit_info,
     )
     .await?;
-    external_auth_login_json_response(state.get_ref(), &audit_info, result).await
-}
-
-/// Email link landing endpoint that confirms an external auth email verification and
-/// redirects the browser to the app.
-#[aster_forge_api_docs_macros::path(
-    get,
-    path = "/api/v1/auth/external-auth/email-verification/confirm",
-    tag = "auth",
-    operation_id = "confirm_external_auth_email_verification",
-    params(ExternalAuthEmailVerificationConfirmQuery),
-    responses(
-        (status = 302, description = "External auth email verification completed and redirected"),
-    ),
-)]
-pub async fn confirm_email_verification(
-    state: web::Data<PrimaryAppState>,
-    req: HttpRequest,
-    query: web::Query<ExternalAuthEmailVerificationConfirmQuery>,
-) -> Result<HttpResponse> {
-    let Some(token) = query
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-    else {
-        return Ok(external_auth_status_redirect_response(
-            state.get_ref(),
-            "email_verification_missing",
-        ));
-    };
-
-    let audit_info = AuditRequestInfo::from_request(&req);
-    let result = match external::confirm_email_verification(
-        state.get_ref(),
-        token,
-        &req.cookies()
-            .map(|cs| {
-                cs.iter()
-                    .filter_map(|c| {
-                        c.name()
-                            .strip_prefix(super::cookies::RECOVERY_BINDING_COOKIE_PREFIX)
-                            .map(|flow_hash| (flow_hash.to_string(), c.value().to_string()))
-                    })
-                    .collect::<std::collections::HashMap<_, _>>()
-            })
-            .unwrap_or_default(),
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(AsterError::ContactVerificationExpired(_)) => {
-            return Ok(external_auth_status_redirect_response(
+    match answer {
+        Ok(ExternalAuthEmailConfirmOutcome::SignedIn(signed_in)) => {
+            let audit_ctx = audit_info.to_context(signed_in.user.id);
+            audit_external_login(
                 state.get_ref(),
-                "email_verification_expired",
-            ));
-        }
-        Err(AsterError::ContactVerificationInvalid(_)) => {
-            return Ok(external_auth_status_redirect_response(
+                &audit_ctx,
+                &signed_in.provider_key,
+                &signed_in.issuer,
+                &signed_in.subject,
+                signed_in.created,
+            )
+            .await;
+            let return_path = signed_in.return_path.clone();
+            let completion = complete_external_primary_login(
                 state.get_ref(),
-                "email_verification_invalid",
-            ));
+                &audit_info,
+                &signed_in.user,
+                &return_path,
+            )
+            .await?;
+            let response = super::session::login_completion_response(state.get_ref(), completion)?;
+            attach_cookie_intents(response, transport, &intents)
         }
-        Err(error) => {
-            return Ok(external_auth_error_redirect_response(
-                state.get_ref(),
-                &error,
-            ));
-        }
-    };
-
-    external_auth_login_redirect_response(state.get_ref(), &audit_info, result).await
-}
-
-async fn external_auth_login_json_response(
-    state: &PrimaryAppState,
-    audit_info: &AuditRequestInfo,
-    result: impl Into<ExternalAuthLoginRedirectResult>,
-) -> Result<HttpResponse> {
-    let result = result.into();
-    let audit_ctx = audit_info.to_context(result.primary_login.user.id);
-    audit::log_with_details(
-        state,
-        &audit_ctx,
-        audit::AuditAction::UserExternalAuthLogin,
-        crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
-        None,
-        Some(&result.primary_login.provider_key),
-        || {
-            audit::details(ExternalAuthLoginAuditDetails {
-                provider_key: &result.primary_login.provider_key,
-                issuer: &result.primary_login.issuer,
-                subject: &result.primary_login.subject,
-                linked: result.primary_login.linked,
-                auto_provisioned: result.primary_login.auto_provisioned,
-            })
-        },
-    )
-    .await;
-    log_external_auth_link_if_needed(state, &audit_ctx, &result).await;
-
-    let completion = complete_external_primary_login(state, audit_info, &result).await?;
-    super::session::login_completion_response(state, completion)
-}
-
-async fn external_auth_login_redirect_response(
-    state: &PrimaryAppState,
-    audit_info: &AuditRequestInfo,
-    result: impl Into<ExternalAuthLoginRedirectResult>,
-) -> Result<HttpResponse> {
-    let result = result.into();
-    let audit_ctx = audit_info.to_context(result.primary_login.user.id);
-    audit::log_with_details(
-        state,
-        &audit_ctx,
-        audit::AuditAction::UserExternalAuthLogin,
-        crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
-        None,
-        Some(&result.primary_login.provider_key),
-        || {
-            audit::details(ExternalAuthLoginAuditDetails {
-                provider_key: &result.primary_login.provider_key,
-                issuer: &result.primary_login.issuer,
-                subject: &result.primary_login.subject,
-                linked: result.primary_login.linked,
-                auto_provisioned: result.primary_login.auto_provisioned,
-            })
-        },
-    )
-    .await;
-    log_external_auth_link_if_needed(state, &audit_ctx, &result).await;
-
-    let return_path = result.primary_login.return_path.clone();
-    let completion = complete_external_primary_login(state, audit_info, &result).await?;
-    external_auth_redirect_completion_response(state, completion, &return_path)
-}
-
-async fn log_external_auth_link_if_needed(
-    state: &PrimaryAppState,
-    audit_ctx: &AuditContext,
-    result: &ExternalAuthLoginRedirectResult,
-) {
-    if !result.primary_login.linked {
-        return;
-    }
-
-    audit::log_with_details(
-        state,
-        audit_ctx,
-        audit::AuditAction::UserExternalAuthLink,
-        crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
-        None,
-        Some(&result.primary_login.provider_key),
-        || {
-            audit::details(ExternalAuthLoginAuditDetails {
-                provider_key: &result.primary_login.provider_key,
-                issuer: &result.primary_login.issuer,
-                subject: &result.primary_login.subject,
-                linked: result.primary_login.linked,
-                auto_provisioned: result.primary_login.auto_provisioned,
-            })
-        },
-    )
-    .await;
-}
-
-struct ExternalAuthLoginRedirectResult {
-    primary_login: external::ExternalAuthPrimaryLogin,
-}
-
-async fn complete_external_primary_login(
-    state: &PrimaryAppState,
-    audit_info: &AuditRequestInfo,
-    result: &ExternalAuthLoginRedirectResult,
-) -> Result<PrimaryLoginCompletion> {
-    mfa::complete_primary_login_or_start_mfa(
-        state,
-        &result.primary_login.user,
-        aster_drive_model::types::MfaFirstFactor::ExternalAuth,
-        Some(&result.primary_login.return_path),
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
-        result.primary_login.pending_link.as_ref(),
-    )
-    .await
-}
-
-fn external_auth_redirect_completion_response(
-    state: &PrimaryAppState,
-    completion: PrimaryLoginCompletion,
-    return_path: &str,
-) -> Result<HttpResponse> {
-    match completion {
-        PrimaryLoginCompletion::Authenticated(result) => {
-            let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
-            let secure = auth_policy.cookie_secure;
-            let csrf_token = csrf::build_csrf_token();
-            let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-            let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
-            let redirect_url = site_url::public_app_url_or_path(
-                state.runtime_config(),
-                if result.password_change_required {
-                    "/force-password-change"
-                } else {
-                    return_path
+        Ok(ExternalAuthEmailConfirmOutcome::SignInToLink { return_path }) => {
+            let response = HttpResponse::Ok().json(crate::api::response::success(
+                ExternalMailStepConfirmResponse {
+                    status: ExternalMailStepStatus::SignInToLink,
+                    return_path: Some(return_path),
                 },
-            );
-
-            Ok(HttpResponse::Found()
-                .append_header((header::LOCATION, redirect_url))
-                .cookie(build_access_cookie(
-                    &result.access_token,
-                    access_ttl,
-                    secure,
-                ))
-                .cookie(build_refresh_cookie(
-                    &result.refresh_token,
-                    refresh_ttl,
-                    secure,
-                ))
-                .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
-                .finish())
+            ));
+            attach_cookie_intents(response, transport, &intents)
         }
-        PrimaryLoginCompletion::MfaRequired(challenge) => {
-            let methods = challenge
-                .methods
-                .iter()
-                .map(|method| method.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            let path = format!(
-                "/login?mfa=required&flow={}&expires_in={}&methods={}&return_path={}",
-                urlencoding::encode(&challenge.flow_token),
-                challenge.expires_in,
-                urlencoding::encode(&methods),
-                urlencoding::encode(return_path)
-            );
-            let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
-            let mut response = HttpResponse::Found();
-            response.append_header((header::LOCATION, redirect_url));
-            if let Some(binding) = challenge.browser_binding {
-                response.cookie(super::cookies::build_mfa_binding_cookie(
-                    &challenge.flow_token,
-                    &binding.secret,
-                    RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
-                ));
-            }
-            Ok(response.finish())
+        Ok(ExternalAuthEmailConfirmOutcome::PasteInStartingWindow) => {
+            let response = HttpResponse::Ok().json(crate::api::response::success(
+                ExternalMailStepConfirmResponse {
+                    status: ExternalMailStepStatus::PasteInStartingWindow,
+                    return_path: None,
+                },
+            ));
+            attach_cookie_intents(response, transport, &intents)
         }
-    }
-}
-
-impl From<external::ExternalAuthCallbackResult> for ExternalAuthLoginRedirectResult {
-    fn from(value: external::ExternalAuthCallbackResult) -> Self {
-        Self {
-            primary_login: value.primary_login,
-        }
-    }
-}
-
-impl From<external::ExternalAuthEmailVerificationConfirmResult>
-    for ExternalAuthLoginRedirectResult
-{
-    fn from(value: external::ExternalAuthEmailVerificationConfirmResult) -> Self {
-        Self {
-            primary_login: value.primary_login,
-        }
-    }
-}
-
-impl From<external::ExternalAuthPasswordLinkResult> for ExternalAuthLoginRedirectResult {
-    fn from(value: external::ExternalAuthPasswordLinkResult) -> Self {
-        Self {
-            primary_login: value.primary_login,
-        }
+        Err(error) => respond_flow_result::<()>(Err(error), transport, &intents),
     }
 }
 
@@ -632,8 +502,8 @@ pub async fn list_links(
     Ok(HttpResponse::Ok().json(crate::api::response::success(links)))
 }
 
-/// Unlinks an external auth identity from the current account and records the
-/// change in the audit log.
+/// Unlinks an external auth identity from the current account and records the change in the
+/// audit log.
 #[aster_forge_api_docs_macros::path(
     delete,
     path = "/api/v1/auth/external-auth/links/{id}",
@@ -668,7 +538,7 @@ pub async fn delete_link(
         state.get_ref(),
         &ctx,
         audit::AuditAction::UserExternalAuthUnlink,
-        crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
+        audit::AuditEntityType::ExternalAuthIdentity,
         Some(id),
         link.as_ref().map(|link| link.provider_key.as_str()),
         || {
@@ -685,10 +555,110 @@ pub async fn delete_link(
     Ok(HttpResponse::Ok().json(crate::api::response::empty_success()))
 }
 
-fn external_auth_error_redirect_response(
+async fn complete_external_primary_login(
     state: &PrimaryAppState,
-    error: &AsterError,
+    audit_info: &AuditRequestInfo,
+    user: &aster_drive_model::entities::user::Model,
+    return_path: &str,
+) -> Result<PrimaryLoginCompletion> {
+    mfa::complete_primary_login_or_start_mfa(
+        state,
+        user,
+        aster_drive_model::types::MfaFirstFactor::ExternalAuth,
+        Some(return_path),
+        audit_info.ip_address.as_deref(),
+        audit_info.user_agent.as_deref(),
+    )
+    .await
+}
+
+fn external_auth_redirect_completion_response(
+    state: &PrimaryAppState,
+    completion: PrimaryLoginCompletion,
+    return_path: &str,
+) -> Result<HttpResponse> {
+    match completion {
+        PrimaryLoginCompletion::Authenticated(result) => {
+            let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
+            let secure = auth_policy.cookie_secure;
+            let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
+            let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
+            let redirect_url = site_url::public_app_url_or_path(
+                state.runtime_config(),
+                if result.password_change_required {
+                    "/force-password-change"
+                } else {
+                    return_path
+                },
+            );
+            Ok(HttpResponse::Found()
+                .append_header((header::LOCATION, redirect_url))
+                .cookie(super::cookies::build_access_cookie(
+                    &result.access_token,
+                    access_ttl,
+                    secure,
+                ))
+                .cookie(super::cookies::build_refresh_cookie(
+                    &result.refresh_token,
+                    refresh_ttl,
+                    secure,
+                ))
+                .cookie(super::cookies::build_csrf_cookie(
+                    &csrf::build_csrf_token(),
+                    refresh_ttl,
+                    secure,
+                ))
+                .finish())
+        }
+        PrimaryLoginCompletion::MfaRequired(challenge) => {
+            let methods = challenge
+                .methods
+                .iter()
+                .map(|method| method.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let path = format!(
+                "/login?mfa=required&flow={}&expires_in={}&methods={}&return_path={}",
+                urlencoding::encode(&challenge.flow_token),
+                challenge.expires_in,
+                urlencoding::encode(&methods),
+                urlencoding::encode(return_path)
+            );
+            let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
+            let mut response = HttpResponse::Found();
+            response.append_header((header::LOCATION, redirect_url));
+            if let Some(binding) = challenge.browser_binding {
+                response.cookie(super::cookies::build_mfa_binding_cookie(
+                    &challenge.flow_token,
+                    &binding.secret,
+                    RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
+                ));
+            }
+            Ok(response.finish())
+        }
+    }
+}
+
+fn page_redirect_response(
+    state: &PrimaryAppState,
+    status: &str,
+    pending: Option<&str>,
+    return_path: &str,
 ) -> HttpResponse {
+    let mut path = format!("/login?external_auth={}", urlencoding::encode(status));
+    if let Some(pending) = pending {
+        path.push_str("&pending=");
+        path.push_str(&urlencoding::encode(pending));
+    }
+    path.push_str("&return_path=");
+    path.push_str(&urlencoding::encode(return_path));
+    let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
+    HttpResponse::Found()
+        .append_header((header::LOCATION, redirect_url))
+        .finish()
+}
+
+fn error_redirect_response(state: &PrimaryAppState, error: &AsterError) -> HttpResponse {
     tracing::warn!(error = ?error.to_string(), "external auth callback failed");
     let path = if error.http_status().is_server_error() {
         "/login?external_auth=error".to_string()
@@ -698,30 +668,6 @@ fn external_auth_error_redirect_response(
             error.client_api_error_code().as_str()
         )
     };
-    let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
-    HttpResponse::Found()
-        .append_header((header::LOCATION, redirect_url))
-        .finish()
-}
-
-fn external_auth_email_required_redirect_response(
-    state: &PrimaryAppState,
-    flow_token: &str,
-    return_path: &str,
-) -> HttpResponse {
-    let path = format!(
-        "/login?external_auth=email_required&flow={}&return_path={}",
-        urlencoding::encode(flow_token),
-        urlencoding::encode(return_path)
-    );
-    let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
-    HttpResponse::Found()
-        .append_header((header::LOCATION, redirect_url))
-        .finish()
-}
-
-fn external_auth_status_redirect_response(state: &PrimaryAppState, status: &str) -> HttpResponse {
-    let path = format!("/login?external_auth={}", urlencoding::encode(status));
     let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);
     HttpResponse::Found()
         .append_header((header::LOCATION, redirect_url))
