@@ -20,7 +20,7 @@ use aster_forge_auth::cookies::CookiePrefix;
 use aster_forge_auth::credentials::{
     AttemptBucket, CredentialVerifier, DEFAULT_LOGIN_BACKOFF_INITIAL_DELAY,
     DEFAULT_LOGIN_BACKOFF_MAX_DELAY, DEFAULT_LOGIN_BACKOFF_THRESHOLD, DEFAULT_LOGIN_BACKOFF_WINDOW,
-    LoginBackoff, LoginBackoffPolicy, PasswordHashRuntime,
+    LoginBackoff, LoginBackoffPolicy,
 };
 use aster_forge_auth::external::sign_in::{ExternalFlows, ExternalStores};
 use aster_forge_auth::external::store::ExternalIdentityStore;
@@ -218,7 +218,7 @@ impl AccountKernel {
             })?,
         };
         let credentials = CredentialVerifier::new(
-            PasswordHashRuntime::new(password_hash_concurrency(&config.auth)?),
+            runtime_config.password_hash_runtime().clone(),
             login_backoff(&config.rate_limit, &cache, &limiter, &time_source)?,
             USERNAME_POLICY,
         )
@@ -227,7 +227,7 @@ impl AccountKernel {
             AsterError::config_error(format!("the password verifier refused to start: {error}"))
         })?;
         let webdav_credentials = CredentialVerifier::new(
-            PasswordHashRuntime::new(password_hash_concurrency(&config.auth)?),
+            runtime_config.password_hash_runtime().clone(),
             LoginBackoff::disabled(),
             crate::webdav::auth::WebdavAccounts,
         )
@@ -410,18 +410,6 @@ impl AccountKernel {
             ),
         }
     }
-}
-
-/// The saved password hash concurrency as a Forge setting.
-fn password_hash_concurrency(
-    auth: &crate::config::AuthConfig,
-) -> Result<aster_forge_auth::credentials::PasswordHashConcurrency> {
-    aster_forge_auth::credentials::PasswordHashConcurrency::try_from(
-        u64::try_from(auth.password_hash_max_concurrency).unwrap_or(u64::MAX),
-    )
-    .map_err(|error| {
-        AsterError::config_error(format!("auth.password_hash_max_concurrency: {error}"))
-    })
 }
 
 /// The login backoff over the shared cache, or disabled when the auth rate-limit tier is off.
