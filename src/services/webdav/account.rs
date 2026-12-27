@@ -516,10 +516,13 @@ pub(crate) async fn update(
             "at least one of root_folder_id, access_mode, is_active must be provided",
         ));
     }
+    // The cached credential path reloads the account row and its authorization on every request,
+    // so scope, access-mode and enabled changes take effect without dropping the password
+    // verification cache (and without spending another login-backoff attempt).
     transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
-        async |txn, effects| {
+        async |txn, _effects| {
             // Match the workspace → actor → credential lock order used by WebDAV writes.
             let access = authorize_workspace_mutation_on(
                 txn,
@@ -568,7 +571,6 @@ pub(crate) async fn update(
             let old_root_folder_id = account.root_folder_id;
             let old_access_mode = account.access_mode;
             let old_is_active = account.is_active;
-            let username = account.username.clone();
             let mut active: webdav_account::ActiveModel = account.into();
             // Leave omitted fields Unchanged so they never appear in the SQL SET list.
             if let Some(root_folder_id) = root_folder_id.into_option() {
@@ -597,7 +599,6 @@ pub(crate) async fn update(
             let folder_ids = existing_root_folder_ids(txn, scope.into(), &folder_ids).await?;
             let paths =
                 crate::services::files::folder::build_folder_paths(txn, &folder_ids).await?;
-            effects.invalidate_webdav_auth_for_usernames(vec![username]);
             Ok(WebdavAccountUpdateResult {
                 old_root_folder_id,
                 old_root_folder_path: old_root_folder_id.and_then(|fid| paths.get(&fid).cloned()),
