@@ -14,6 +14,7 @@ mod forge;
 mod gravatar_config;
 mod identity_conflicts;
 mod mfa;
+mod notice_mails;
 mod oauth2;
 mod oidc;
 mod oidc_claims;

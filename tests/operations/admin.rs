@@ -5372,6 +5372,10 @@ async fn test_admin_batch_update_user() {
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
         r#"["http://localhost"]"#,
     ));
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
+        "false",
+    ));
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -5392,7 +5396,7 @@ async fn test_admin_batch_update_user() {
     assert_eq!(body["data"]["role"], "user");
     assert_eq!(body["data"]["status"], "active");
     assert_eq!(body["data"]["storage_quota"], 0);
-    assert_eq!(body["data"]["email_verified"], false);
+    assert_eq!(body["data"]["email_verified"], true);
 
     // 单次 PATCH 同时更新 email_verified + role + status + storage_quota
     let req = test::TestRequest::patch()
