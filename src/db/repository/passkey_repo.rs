@@ -7,10 +7,10 @@ use sea_orm::{
 };
 
 use crate::errors::{AsterError, Result};
-use aster_forge_db::lock::KeyOrdered;
-use aster_forge_db::transaction::InTransaction;
 use aster_drive_model::entities::passkey::{self, Entity as Passkey};
 use aster_drive_model::types::StoredPasskeyCredential;
+use aster_forge_db::lock::KeyOrdered;
+use aster_forge_db::transaction::InTransaction;
 
 /// Lists the user's registered passkeys, most recently used first, then newest
 /// created for never-used credentials.
@@ -185,11 +185,9 @@ pub async fn delete_for_user(db: &DatabaseConnection, id: i64, user_id: i64) -> 
 /// Removes every passkey of one account inside the caller's transaction (an account reset or
 /// deletion removes the ways in that sign in without a password).
 pub async fn delete_all_for_user_in<C: InTransaction>(db: &C, user_id: i64) -> Result<u64> {
-    let removed = KeyOrdered::rows(
-        Passkey::find().filter(passkey::Column::UserId.eq(user_id)),
-    )
-    .delete(db)
-    .await
-    .map_err(AsterError::from)?;
+    let removed = KeyOrdered::rows(Passkey::find().filter(passkey::Column::UserId.eq(user_id)))
+        .delete(db)
+        .await
+        .map_err(AsterError::from)?;
     Ok(removed)
 }

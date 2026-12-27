@@ -15,7 +15,8 @@ pub(crate) async fn load_storage_limits(
 ) -> Result<(i64, i64)> {
     match scope {
         WorkspaceStorageScope::Personal { user_id } => {
-            let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
+            let user =
+                user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
             Ok((user.storage_used, user.storage_quota))
         }
         WorkspaceStorageScope::Team { team_id, .. } => {

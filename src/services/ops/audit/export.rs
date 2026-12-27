@@ -120,10 +120,7 @@ pub struct AuditCsvColumns {
 
 impl AuditCsvColumns {
     /// Creates the product column loader over the writer connection and account store.
-    pub fn new(
-        db: DatabaseConnection,
-        accounts: aster_forge_auth::accounts::AccountStore,
-    ) -> Self {
+    pub fn new(db: DatabaseConnection, accounts: aster_forge_auth::accounts::AccountStore) -> Self {
         Self { db, accounts }
     }
 }
@@ -145,11 +142,12 @@ impl AuditCsvProductColumns for AuditCsvColumns {
             parsed.push(details);
         }
         let ids: Vec<i64> = ids.into_iter().filter(|id| *id > 0).collect();
-        let usernames: HashMap<i64, String> = user_repo::find_by_ids(&self.db, &self.accounts, &ids)
-            .await?
-            .into_iter()
-            .map(|user| (user.id, user.username))
-            .collect();
+        let usernames: HashMap<i64, String> =
+            user_repo::find_by_ids(&self.db, &self.accounts, &ids)
+                .await?
+                .into_iter()
+                .map(|user| (user.id, user.username))
+                .collect();
 
         let mut rows = HashMap::with_capacity(entries.len());
         for (entry, details) in entries.iter().zip(parsed.iter()) {
@@ -380,8 +378,7 @@ pub async fn prepare_csv_export(
     sort_order: SortOrder,
 ) -> Result<PreparedAuditCsvExport> {
     super::flush(&state).await?;
-    let product =
-        AuditCsvColumns::new(state.writer_db().clone(), state.account_store().clone());
+    let product = AuditCsvColumns::new(state.writer_db().clone(), state.account_store().clone());
     let export = state
         .audit_store()
         .export_csv(

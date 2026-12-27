@@ -6,6 +6,7 @@ use crate::api::dto::webdav::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
+use crate::api::pagination::IdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::site_url;
@@ -15,7 +16,6 @@ use crate::services::{
     auth::local::Claims, ops::audit, webdav::account, workspace::scope::WorkspaceStorageScope,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::IdCursorQuery;
 use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, IdCursor};
@@ -23,9 +23,7 @@ use serde_json::json;
 
 /// Builds the `/api/v1/webdav-accounts` route scope behind JWT auth; credential
 /// testing uses the stricter auth-tier rate limit.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/webdav-accounts")
         .wrap(JwtAuth)
         .service(

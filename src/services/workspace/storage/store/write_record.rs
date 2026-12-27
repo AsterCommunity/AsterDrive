@@ -101,7 +101,8 @@ pub(super) async fn write_file_record_from_temp<C: InTransaction>(
         let actor_username = match actor_username {
             Some(username) => username.to_owned(),
             None => {
-                crate::services::workspace::storage::load_scope_actor_username(txn, accounts, scope).await?
+                crate::services::workspace::storage::load_scope_actor_username(txn, accounts, scope)
+                    .await?
             }
         };
 

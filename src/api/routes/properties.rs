@@ -15,9 +15,7 @@ use actix_web::{HttpRequest, HttpResponse, web};
 
 /// Builds the `/api/v1/properties` route scope behind JWT auth and the API rate
 /// limiter (WebDAV-style entity properties).
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/properties")
         .wrap(JwtAuth)
         .wrap(limits.api())

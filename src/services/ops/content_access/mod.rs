@@ -185,7 +185,11 @@ pub(super) async fn record<S: SharedRuntimeState>(
     };
     // Snapshot target identity with the evidence; later account renames must not rewrite history.
     let entity_name = match scope.scope_kind {
-        AdminScopeKind::Personal => user_repo::find_by_id(txn, state.account_store(), scope.target_id).await?.username,
+        AdminScopeKind::Personal => {
+            user_repo::find_by_id(txn, state.account_store(), scope.target_id)
+                .await?
+                .username
+        }
         AdminScopeKind::Team => team_repo::find_by_id(txn, scope.target_id).await?.name,
     };
     let mut details = serde_json::json!({

@@ -57,7 +57,8 @@ pub async fn user_summaries_by_ids(
         return Ok(HashMap::new());
     }
 
-    let users = user_repo::find_by_ids(state.reader_db(), state.account_store(), &unique_ids).await?;
+    let users =
+        user_repo::find_by_ids(state.reader_db(), state.account_store(), &unique_ids).await?;
     let profile_map = profile::get_profile_info_map(state, &users, audience).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
 

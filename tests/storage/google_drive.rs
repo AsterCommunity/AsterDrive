@@ -399,9 +399,13 @@ async fn google_drive_browser_completion_cannot_publish_missing_or_wrong_sized_o
         *driver.object_size.lock().unwrap() = size;
         driver.offset.store(4, std::sync::atomic::Ordering::SeqCst);
         let result = upload::complete_upload(&state, &id, user, None).await;
-        let saved = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user)
-            .await
-            .unwrap();
+        let saved = aster_drive::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user,
+        )
+        .await
+        .unwrap();
         if size == Some(4) {
             let file = result.unwrap();
             assert_eq!(file.size, 4);

@@ -157,10 +157,9 @@ async fn main() -> std::io::Result<()> {
 
     match runtime_mode {
         aster_drive::config::node_mode::NodeRuntimeMode::Primary => {
-            let (state, flow_worker) =
-                aster_drive::runtime::startup::prepare_primary(serve_role)
-                    .await
-                    .map_err(io_other)?;
+            let (state, flow_worker) = aster_drive::runtime::startup::prepare_primary(serve_role)
+                .await
+                .map_err(io_other)?;
             aster_drive::runtime::assembly::run_primary(state, flow_worker, serve_role).await
         }
         aster_drive::config::node_mode::NodeRuntimeMode::Follower => {

@@ -289,7 +289,9 @@ async fn execute_mail_action(
 ) -> Result<ConfigActionResult> {
     match action {
         ConfigActionType::SendTestEmail => {
-            let actor = user_repo::find_by_id(state.writer_db(), state.account_store(), actor_user_id).await?;
+            let actor =
+                user_repo::find_by_id(state.writer_db(), state.account_store(), actor_user_id)
+                    .await?;
             let requested_target = target_email.unwrap_or(&actor.email);
             let normalized_target = requested_target
                 .parse::<aster_forge_mail::MailFromAddress>()
