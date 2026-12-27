@@ -15,13 +15,18 @@ const MockApiError = vi.hoisted(
 
 const mockState = vi.hoisted(() => ({
 	confirmPasswordReset: vi.fn(),
+	finishAccessReview: vi.fn(),
 	handleApiError: vi.fn(),
 	location: {
 		hash: "",
 		pathname: "/reset-password",
 		search: "",
 	},
+	me: vi.fn(),
 	navigate: vi.fn(),
+	refreshUser: vi.fn(),
+	syncSession: vi.fn(),
+	toastSuccess: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -41,9 +46,26 @@ vi.mock("@/services/http", () => ({
 
 vi.mock("@/types/api-helpers", () => ({
 	ApiErrorCode: {
-		ContactVerificationInvalid: "auth.contact_verification_invalid",
+		AuthAccessReviewNotDue: "auth.access_review_not_due",
+		AuthPasswordChangeRequired: "auth.password_change_required",
 		ContactVerificationExpired: "auth.contact_verification_expired",
+		ContactVerificationInvalid: "auth.contact_verification_invalid",
+		RefreshTokenReuseDetected: "auth.refresh_token_reuse_detected",
+		TokenExpired: "auth.token_expired",
+		TokenInvalid: "auth.token_invalid",
+		TokenMissing: "auth.token_missing",
 	},
+	isApiErrorCode: (value: string) =>
+		[
+			"auth.access_review_not_due",
+			"auth.password_change_required",
+			"auth.contact_verification_expired",
+			"auth.contact_verification_invalid",
+			"auth.refresh_token_reuse_detected",
+			"auth.token_expired",
+			"auth.token_invalid",
+			"auth.token_missing",
+		].includes(value),
 }));
 
 vi.mock("@/hooks/useApiError", () => ({
@@ -125,20 +147,53 @@ vi.mock("@/services/authService", () => ({
 	authService: {
 		confirmPasswordReset: (...args: unknown[]) =>
 			mockState.confirmPasswordReset(...args),
+		finishAccessReview: (...args: unknown[]) =>
+			mockState.finishAccessReview(...args),
+		me: (...args: unknown[]) => mockState.me(...args),
+	},
+}));
+
+vi.mock("@/stores/authStore", () => ({
+	useAuthStore: (
+		selector: (state: {
+			refreshUser: typeof mockState.refreshUser;
+			syncSession: typeof mockState.syncSession;
+		}) => unknown,
+	) =>
+		selector({
+			refreshUser: mockState.refreshUser,
+			syncSession: mockState.syncSession,
+		}),
+}));
+
+vi.mock("sonner", () => ({
+	toast: {
+		success: (...args: unknown[]) => mockState.toastSuccess(...args),
 	},
 }));
 
 describe("ResetPasswordPage", () => {
 	beforeEach(() => {
 		mockState.confirmPasswordReset.mockReset();
-		mockState.confirmPasswordReset.mockResolvedValue(undefined);
+		mockState.confirmPasswordReset.mockResolvedValue({
+			status: "password_change_required",
+			expiresIn: 900,
+		});
+		mockState.finishAccessReview.mockReset();
+		mockState.finishAccessReview.mockResolvedValue({ expiresIn: 900 });
 		mockState.handleApiError.mockReset();
 		mockState.location = {
 			hash: "",
 			pathname: "/reset-password",
 			search: "",
 		};
+		mockState.me.mockReset();
+		mockState.me.mockResolvedValue({ must_change_password: false });
 		mockState.navigate.mockReset();
+		mockState.refreshUser.mockReset();
+		mockState.refreshUser.mockResolvedValue(undefined);
+		mockState.syncSession.mockReset();
+		mockState.toastSuccess.mockReset();
 	});
 
 	it("shows a missing-token state when no token is present", () => {
@@ -183,7 +238,7 @@ describe("ResetPasswordPage", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("submits a new password and redirects back to login", async () => {
+	it("submits a new password and enters the access review", async () => {
 		mockState.location = {
 			hash: "#token=reset-token",
 			pathname: "/reset-password",
@@ -205,10 +260,271 @@ describe("ResetPasswordPage", () => {
 				new_password: "newsecret456",
 			});
 		});
-		expect(mockState.navigate).toHaveBeenCalledWith(
-			"/login?password_reset=success",
-			{ replace: true },
+		await waitFor(() => {
+			expect(mockState.me).toHaveBeenCalledTimes(1);
+		});
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+		expect(mockState.refreshUser).not.toHaveBeenCalled();
+		expect(mockState.navigate).not.toHaveBeenCalled();
+		expect(
+			await screen.findByText("reset_password_review_title"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		).toBeInTheDocument();
+	});
+
+	it("routes a reset session that still needs a password change to forced change", async () => {
+		mockState.location = {
+			hash: "#token=reset-token",
+			pathname: "/reset-password",
+			search: "",
+		};
+		mockState.me.mockResolvedValueOnce({ must_change_password: true });
+
+		render(<ResetPasswordPage />);
+
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_submit" }),
 		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/force-password-change",
+				{ replace: true },
+			);
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+	});
+
+	it("routes an unrestricted reset login directly into the app", async () => {
+		mockState.location = {
+			hash: "#token=reset-token",
+			pathname: "/reset-password",
+			search: "",
+		};
+		mockState.confirmPasswordReset.mockResolvedValueOnce({
+			status: "authenticated",
+			expiresIn: 900,
+		});
+
+		render(<ResetPasswordPage />);
+
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"reset_password_success_signed_in",
+		);
+	});
+
+	it("continues a reset that requires MFA through the login challenge", async () => {
+		mockState.location = {
+			hash: "#token=reset-token",
+			pathname: "/reset-password",
+			search: "",
+		};
+		mockState.confirmPasswordReset.mockResolvedValueOnce({
+			status: "mfa_required",
+			expiresIn: 300,
+			flowToken: "mfa-flow",
+			methods: ["totp", "recovery_code"],
+		});
+
+		render(<ResetPasswordPage />);
+
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				{
+					pathname: "/login",
+					search:
+						"?expires_in=300&flow=mfa-flow&methods=totp%2Crecovery_code&mfa=required&return_path=%2Freset-password%3Freview%3Drequired",
+				},
+				{ replace: true },
+			);
+		});
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+	});
+
+	it("opens the access review directly from the review-required query", () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+
+		render(<ResetPasswordPage />);
+
+		expect(screen.getByText("reset_password_review_title")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		).toBeInTheDocument();
+		expect(screen.queryByLabelText("password")).not.toBeInTheDocument();
+	});
+
+	it("finishes the access review and enters the app", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.finishAccessReview).toHaveBeenCalledTimes(1);
+		});
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.me).toHaveBeenCalledTimes(1);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"reset_password_review_success",
+		);
+	});
+
+	it("routes access review completion to forced change while still due", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+		mockState.me.mockResolvedValueOnce({ must_change_password: true });
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/force-password-change",
+				{ replace: true },
+			);
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+	});
+
+	it("treats an already-finished access review as signed in", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+		mockState.finishAccessReview.mockRejectedValueOnce(
+			new MockApiError("auth.access_review_not_due", "not due"),
+		);
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+		});
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+		expect(mockState.me).toHaveBeenCalledTimes(1);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+		expect(mockState.toastSuccess).not.toHaveBeenCalled();
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
+	it("shows an expired state when the reset session is gone", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+		mockState.finishAccessReview.mockRejectedValueOnce(
+			new MockApiError("auth.token_invalid", "invalid"),
+		);
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		expect(
+			await screen.findByText("reset_password_review_expired_title"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "go_to_login" }),
+		).toBeInTheDocument();
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
+	it("routes a finish refusal for forced password change to that screen", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+		mockState.finishAccessReview.mockRejectedValueOnce(
+			new MockApiError("auth.password_change_required", "password change due"),
+		);
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/force-password-change",
+				{ replace: true },
+			);
+		});
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports unexpected access review failures", async () => {
+		mockState.location = {
+			hash: "",
+			pathname: "/reset-password",
+			search: "?review=required",
+		};
+		const failure = new MockApiError(
+			"validation.request_origin_invalid",
+			"untrusted",
+		);
+		mockState.finishAccessReview.mockRejectedValueOnce(failure);
+
+		render(<ResetPasswordPage />);
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_review_submit" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.handleApiError).toHaveBeenCalledWith(failure);
+		});
+		expect(mockState.navigate).not.toHaveBeenCalled();
 	});
 
 	it("switches to an invalid state for used or bad tokens", async () => {
