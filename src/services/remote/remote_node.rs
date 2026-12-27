@@ -948,30 +948,7 @@ mod tests {
     use aster_drive_migration::Migrator;
     use aster_drive_model::types::RemoteNodeTransportMode;
     use aster_forge_cache::CacheConfig;
-    use async_trait::async_trait;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct FailingConfigNotifier {
-        publish_attempts: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl aster_forge_config::system::ConfigChangeNotifier for FailingConfigNotifier {
-        async fn publish_reload(
-            &self,
-            _message: aster_forge_config::system::ConfigReloadMessage,
-        ) -> aster_forge_config::Result<()> {
-            self.publish_attempts.fetch_add(1, Ordering::SeqCst);
-            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
-        }
-
-        async fn subscribe(
-            &self,
-        ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
-            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
-        }
-    }
 
     async fn setup_state(
         config_sync: aster_forge_config::system::ConfigSyncRuntime,
@@ -1115,11 +1092,10 @@ mod tests {
 
     #[tokio::test]
     async fn remote_node_crud_returns_committed_results_when_reload_notification_fails() {
-        let notifier = Arc::new(FailingConfigNotifier {
-            publish_attempts: AtomicUsize::new(0),
-        });
+        let notifier = aster_forge_config::testing::ScriptedConfigNotifier::default();
+        notifier.fail_all_publishes();
         let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
-            notifier.clone();
+            Arc::new(notifier.clone());
         let state = setup_state(crate::test_support::config_sync_with_notifier(
             shared_notifier,
         ))
@@ -1137,9 +1113,8 @@ mod tests {
         .await
         .expect("notification failure must not change a committed create result");
         assert_eq!(created.name, "Committed remote");
-        assert_eq!(notifier.publish_attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(notifier.publish_attempts(), 3);
 
-        notifier.publish_attempts.store(0, Ordering::SeqCst);
         let updated = update(
             &state,
             created.id,
@@ -1151,13 +1126,12 @@ mod tests {
         .await
         .expect("notification failure must not change a committed update result");
         assert_eq!(updated.name, "Updated remote");
-        assert_eq!(notifier.publish_attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(notifier.publish_attempts(), 6);
 
-        notifier.publish_attempts.store(0, Ordering::SeqCst);
         delete(&state, created.id)
             .await
             .expect("notification failure must not change a committed delete result");
-        assert_eq!(notifier.publish_attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(notifier.publish_attempts(), 9);
         assert!(
             crate::db::repository::managed_follower_repo::find_by_id(state.writer_db(), created.id)
                 .await

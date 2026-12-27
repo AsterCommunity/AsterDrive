@@ -48,7 +48,7 @@ fn write_temp_fixture(name: &str, contents: &str) -> String {
 
 fn write_mode(
     create_new: bool,
-) -> DavWriteMode<'static, aster_drive::webdav::backend::AsterDavMeta> {
+) -> DavWriteMode<'static, aster_drive::webdav::backend::AsterDavVersion> {
     if create_new {
         DavWriteMode::CreateOnly
     } else {

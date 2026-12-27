@@ -46,7 +46,7 @@ impl Ending {
     /// The endings this database backend can reproduce.
     fn applicable(backend: sea_orm::DbBackend) -> Vec<Self> {
         let mut endings = vec![Self::CallbackError];
-        if backend == sea_orm::DbBackend::Postgres {
+        if aster_forge_db::testing::commit_failure::fail_commit_supported(backend) {
             endings.push(Self::UnknownCommitOutcome);
         }
         endings.push(Self::Commit);
@@ -236,42 +236,17 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
     }
 }
 
-/// Records the keys of every published reload notification.
-#[derive(Default)]
-struct RecordingNotifier {
-    keys: parking_lot::Mutex<Vec<String>>,
-}
-
-impl RecordingNotifier {
-    fn published(&self, key: &str) -> bool {
-        self.keys.lock().iter().any(|published| published == key)
-    }
-}
-
-#[async_trait::async_trait]
-impl aster_forge_config::system::ConfigChangeNotifier for RecordingNotifier {
-    async fn publish_reload(
-        &self,
-        message: aster_forge_config::system::ConfigReloadMessage,
-    ) -> aster_forge_config::Result<()> {
-        self.keys.lock().extend(message.keys);
-        Ok(())
-    }
-
-    async fn subscribe(
-        &self,
-    ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
-        Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
-    }
-}
-
 /// A copy of `state` (sharing its database, caches and policy snapshot) whose
 /// reload notifications are recorded.
-fn with_recording_notifier(
+fn with_scripted_notifier(
     state: &PrimaryAppState,
-) -> (PrimaryAppState, std::sync::Arc<RecordingNotifier>) {
-    let notifier = std::sync::Arc::new(RecordingNotifier::default());
-    let shared: aster_forge_config::system::SharedConfigChangeNotifier = notifier.clone();
+) -> (
+    PrimaryAppState,
+    aster_forge_config::testing::ScriptedConfigNotifier,
+) {
+    let notifier = aster_forge_config::testing::ScriptedConfigNotifier::default();
+    let shared: aster_forge_config::system::SharedConfigChangeNotifier =
+        std::sync::Arc::new(notifier.clone());
     let mut observed = state.clone();
     observed.config_sync = crate::test_support::config_sync_with_notifier(shared);
     (observed, notifier)
@@ -302,7 +277,7 @@ async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outco
         state
             .policy_snapshot()
             .set_user_policy_group(missing_id, STALE_GROUP);
-        let (observed, notifier) = with_recording_notifier(&state);
+        let (observed, notifier) = with_scripted_notifier(&state);
 
         let result = with_transaction_effects(
             state.writer_db(),
@@ -332,8 +307,12 @@ async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outco
             team_group,
             "{ending:?}: team policy group"
         );
+        let expected_key = user_policy_group_reload_key(missing_id);
         assert_eq!(
-            notifier.published(&user_policy_group_reload_key(missing_id)),
+            notifier
+                .published()
+                .iter()
+                .any(|message| message.keys.contains(&expected_key)),
             ending.may_have_committed(),
             "{ending:?}: user policy group reload notification"
         );

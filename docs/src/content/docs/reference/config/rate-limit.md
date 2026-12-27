@@ -5,12 +5,12 @@ title: "访问限流"
 
 :::tip[这一篇覆盖 `[rate_limit]` 和 `[network_trust]`]
 默认只开启 `auth` 档，其余档位默认关闭。打开后按访问来源 IP 对登录、公开访问、API、写操作分别限流。
-**反向代理后面可以用，但要配 `network_trust.trusted_proxies`**——不配的话，应用只能看到代理 IP，很容易把所有用户当成同一个来源。放在 CDN 后面时要把整条代理链都列进去，见 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
+**`network_trust.trusted_proxies` 缺省为 `["private"]`**，私网反向代理、Docker 网桥和平台转发面默认即可；预设不含 loopback（`127.0.0.1`、`::1`），宿主机代理经 loopback 连接时请显式补上。放在 CDN 后面时要把 CDN 网段和代理地址都列进去，见 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
 :::
 
 ```toml
 [network_trust]
-trusted_proxies = []
+trusted_proxies = ["private"]
 
 [rate_limit]
 redis_eviction = "require_no_eviction"
@@ -79,7 +79,7 @@ burst_size = 5
 
 ## 反向代理后面怎么配
 
-默认 `[network_trust].trusted_proxies = []` 是最安全的配置：AsterDrive 会忽略 `X-Forwarded-For`，直接按实际连接来源 IP 限流，避免被伪造 XFF 绕过；但在反向代理后面，服务端通常只能看到代理地址。反向代理部署的完整说明见 [反向代理](/deploy/reverse-proxy/#上线前先对齐这几个值) 和 [trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
+缺省 `[network_trust].trusted_proxies = ["private"]` 会展开为 RFC 1918（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）、RFC 6598 共享地址（`100.64.0.0/10`）和 RFC 4193 唯一本地地址（`fc00::/7`），所以私网反向代理、Docker 网桥和平台转发面默认即可从 `X-Forwarded-For` 取出客户端 IP。预设不含 loopback（`127.0.0.0/8`、`::1`），宿主机代理经 loopback 连接时请显式写 `["private", "127.0.0.1", "::1"]`；服务直接暴露在公网时默认即可（公网对端不在预设里），想显式表达可写 `[]`。显式 `trusted_proxies = []` 表示谁都不信，所有转发头都会被忽略。反向代理部署的完整说明见 [反向代理](/deploy/reverse-proxy/#上线前先对齐这几个值) 和 [trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
 
 如果你的部署是：
 
@@ -87,14 +87,11 @@ burst_size = 5
 - Docker 网桥
 - 任何让所有请求都从同一个代理地址进入的网络拓扑
 
-那就把代理链上**每一跳你自己控制的代理 IP / CIDR** 放进 `trusted_proxies`：
+私网场景默认即可；需要补充 loopback 或收紧范围时，把代理链上**每一跳你自己控制的代理 IP / CIDR** 放进 `trusted_proxies`：
 
 ```toml
 [network_trust]
-trusted_proxies = ["127.0.0.1", "172.16.0.0/12"]
-
-[rate_limit]
-enabled = true
+trusted_proxies = ["private", "127.0.0.1", "::1"]
 ```
 
 规则很简单：
@@ -102,8 +99,9 @@ enabled = true
 - 只有连接来源 IP 命中 `trusted_proxies` 时，AsterDrive 才会读取 `X-Forwarded-For`：从右往左跳过可信地址，第一个不可信地址就是客户端 IP
 - 连接来源不可信时，`X-Forwarded-For` 会被忽略，继续按实际连接 IP 限流；此时请求带着转发头会记录一条 `WARN`（每个进程每份配置一次），提示检查是否漏了代理跳
 - 只认 `X-Forwarded-For`；`Forwarded`、`CF-Connecting-IP` 和 `X-Real-IP` 都不读
-- `trusted_proxies` 支持单 IP 和 CIDR，例如 `127.0.0.1`、`10.0.0.0/8`、`172.16.0.0/12`；无效条目（包括前后带空白）会拒绝启动并指出第几条
+- `trusted_proxies` 支持单 IP、CIDR 和 `private` 关键字，例如 `127.0.0.1`、`10.0.0.0/8`、`172.16.0.0/12`；无效条目（包括前后带空白）会拒绝启动并指出第几条；`["private", "10.0.0.0/8"]` 这类与预设范围重复的写法会以 `CoveredByPreset` 拒绝启动
 - 不要把不受你控制的公网段放进去，这等于相信别人帮你报真实 IP。CDN 回源场景要同时列出 CDN 公布的网段和反向代理地址，按 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn) 配置
+- 私网预设信任所有私网对端，共享内网或容器网络里的其他机器也能写 `X-Forwarded-For`；如果监听端口所在网络存在不可信对端，建议写 `[]` 或只列自己的代理地址
 - 这组 `trusted_proxies` 也会影响认证会话里按客户端 IP 做的复用判断和审计记录，所以它必须和你的真实反向代理拓扑一致，不能只顾限流不顾登录安全
 
 如果你不想在应用层处理这件事，也可以继续关掉 AsterDrive 限流，把限流交给反向代理（Nginx `limit_req`、Caddy `rate_limit`、Traefik `RateLimit` 中间件）。但不建议两边都配置得很紧，否则排障时容易混淆。

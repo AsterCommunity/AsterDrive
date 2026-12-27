@@ -12,7 +12,7 @@ use aster_forge_middleware::rate_limit::{
 };
 use aster_forge_utils::net::TrustedProxies;
 use aster_forge_utils::reverse_dns::ReverseDns;
-use aster_forge_utils::time::{SystemClock, TimeSource};
+use aster_forge_utils::time::TimeSource;
 use tokio::sync::OnceCell;
 
 use crate::config::RateLimitTier as DriveRateLimitTier;
@@ -72,6 +72,7 @@ impl WebdavAuthProtection {
         &self,
         request: &HttpRequest,
         cache: Arc<dyn CacheBackend>,
+        time_source: Arc<dyn TimeSource>,
     ) -> Result<(), u64> {
         if !self.enabled {
             return Ok(());
@@ -82,15 +83,12 @@ impl WebdavAuthProtection {
         let limiter = match self
             .ip_limiter
             .get_or_try_init(|| async {
-                let gcra = GcraLimiter::new(
-                    cache,
-                    RedisEvictionPolicy::RequireNoEviction,
-                    Arc::new(SystemClock) as Arc<dyn TimeSource>,
-                )
-                .await
-                .map_err(|error| {
-                    tracing::error!(error = %error, "WebDAV auth limiter could not start");
-                })?;
+                let gcra =
+                    GcraLimiter::new(cache, RedisEvictionPolicy::RequireNoEviction, time_source)
+                        .await
+                        .map_err(|error| {
+                            tracing::error!(error = %error, "WebDAV auth limiter could not start");
+                        })?;
                 Ok::<_, ()>(NormalizedStringRateLimiter::new(
                     RateLimitEnforcement::Enforced,
                     &gcra,

@@ -1269,7 +1269,7 @@ async fn assert_single_live_runtime_lease(forge: &TestForgeStores) -> RuntimeLea
 async fn wait_for_new_runtime_owner(
     forge: &TestForgeStores,
     server: &mut ServerProcess,
-    previous_owner: &str,
+    previous_owner: &aster_forge_utils::id::RuntimeId,
     timeout: Duration,
 ) -> RuntimeLeaseSnapshot {
     let deadline = tokio::time::Instant::now() + timeout;
@@ -1280,7 +1280,7 @@ async fn wait_for_new_runtime_owner(
             .find(&RUNTIME_LEASE_ID)
             .await
             .expect("query runtime lease during takeover")
-            && lease.owner.owner_id != previous_owner
+            && lease.owner.owner_id != *previous_owner
         {
             assert!(
                 lease.owner.expires_at > Utc::now(),

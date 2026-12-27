@@ -23,7 +23,9 @@ use aster_forge_webdav::ports::backend::{
     DavRequestResource,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
-use aster_forge_webdav::wire::headers::{DavTreeDepth, enforce_if_header_with_backends};
+use aster_forge_webdav::wire::headers::{
+    DavTreeDepth, enforce_if_header_with_backends, enforce_if_header_with_representation,
+};
 use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
 use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_webdav::wire::response::{
@@ -631,11 +633,11 @@ pub(crate) async fn handle_version_get_head<L: DavLockSystem<Target = backend::D
         Ok(representation) => representation,
         Err(error) => return forge_response(backend_error_response(&error)),
     };
-    if let Err(error) = crate::webdav::handlers::transfer::enforce_get_if(
-        resource,
-        &representation,
+    if let Err(error) = enforce_if_header_with_representation(
         filesystem,
         lock_system,
+        resource,
+        &representation,
         prefix,
     )
     .await

@@ -29,7 +29,7 @@ The examples on this page proxy to one Primary. Before distributing one public e
 - The proxy must not block WebDAV methods such as `PROPFIND`, `MOVE`, `COPY`, `LOCK`, and `UNLOCK`.
 - The proxy must not overwrite `ETag` / `Cache-Control` returned by thumbnail endpoints.
 - The proxy must preserve the real `Host` and correctly pass the public protocol. AsterDrive uses the request Host to perform exact matching against the `Public Site URL` list, then generates sharing, WebDAV, and WOPI URLs for the corresponding domain.
-- If you want AsterDrive to identify the real client IP, list **every hop** in the reverse proxy chain in `network_trust.trusted_proxies`. AsterDrive reads `X-Forwarded-For` only when the connection source matches `trusted_proxies`, walking right to left past trusted addresses; the first untrusted address is the client. Otherwise it ignores forwarded headers and uses the actual connection source. Behind a CDN such as Cloudflare, fill the complete chain as shown in [trusted proxies and CDNs](#trusted-proxies-and-cdns) instead of listing only the last hop.
+- `network_trust.trusted_proxies` defaults to `["private"]`, covering private-network reverse proxies, Docker bridges and platform forwarding planes; the preset does not include loopback (`127.0.0.0/8`, `::1`), so add it explicitly as `["private", "127.0.0.1", "::1"]` when a host proxy connects over loopback. AsterDrive reads `X-Forwarded-For` only when the connection source matches `trusted_proxies`, walking right to left past trusted addresses; the first untrusted address is the client. Otherwise it ignores forwarded headers and uses the actual connection source. Behind a CDN such as Cloudflare, fill the complete chain as shown in [trusted proxies and CDNs](#trusted-proxies-and-cdns) instead of listing only the last hop.
 - Only `X-Forwarded-For` is read. `Forwarded`, `CF-Connecting-IP`, and `X-Real-IP` are ignored and must not be treated as user identity credentials.
 - This address list also decides the client IP used by rate limits, audit entries, and session context. See [trusted proxies and CDNs](#trusted-proxies-and-cdns) below and [Rate Limiting](/en/reference/config/rate-limit/).
 
@@ -381,9 +381,13 @@ Do not:
 
 ## trusted proxies and CDNs
 
-AsterDrive uses the client IP for rate limits, audit entries, and session origin checks. When the service faces the internet directly, the client IP is the peer of the TCP connection, and `trusted_proxies` stays empty. Behind a reverse proxy or a CDN the peer is the proxy, so every proxy hop in the chain must be listed in `network_trust.trusted_proxies` for the service to read the client's address from `X-Forwarded-For`.
+AsterDrive uses the client IP for rate limits, audit entries, and session origin checks. `network_trust.trusted_proxies` defaults to `["private"]`, expanding to RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), RFC 6598 shared address space (`100.64.0.0/10`) and RFC 4193 unique local addresses (`fc00::/7`), so a reverse proxy on a private network, a Docker bridge gateway or a platform forwarding plane resolves the client from `X-Forwarded-For` by default. The preset does not include loopback (`127.0.0.0/8`, `::1`); a host proxy connecting over loopback needs `["private", "127.0.0.1", "::1"]`. When the service faces the internet directly, public peers are outside the preset, so behavior is unchanged: keep the default or write `[]` to be explicit. Behind a CDN, list the CDN ranges and proxy addresses in `trusted_proxies` just as before.
 
-:::caution[What happens when it is not configured correctly]
+:::tip[Shared LAN or container networks]
+The private preset trusts every private peer, so other machines on the same network can write `X-Forwarded-For`; that shares rate-limit buckets and records inaccurate audit IPs. This is rare in ordinary NAT or LAN setups; when untrusted peers can reach the listening port, prefer `[]` or list only your own proxy addresses. Entries that duplicate what the preset covers, such as `["private", "10.0.0.0/8"]`, are refused at startup by Forge's `CoveredByPreset`; use one form or the other.
+:::
+
+:::caution[When the proxy is not in trusted_proxies]
 Every client is seen as the proxy's exit address (one or a few of them) and shares one rate-limit bucket, and audit entries record the proxy's address for everyone. An admin page that loads several lists at once may also hit the rate limit quickly.
 :::
 
@@ -404,19 +408,20 @@ Each proxy hop appends the peer address it saw to the end of `X-Forwarded-For`. 
 
 ### The forwarding-header warning in the log
 
-When the peer is not in `trusted_proxies` but the request carries `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host`, the service logs one `WARN`: the headers are ignored, the client address is the peer address, and the line names which headers were present and the peer's class (loopback, private, or public, never the address). Each process logs it once per `trusted_proxies` list, not once per request.
+When the peer is not in `trusted_proxies` but the request carries `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host`, the service logs one `WARN`: the headers are ignored, both the client address and request origin resolve to the peer address, and the line names which headers were present and the peer's class (loopback, private, or public, never the address); it also points at the `private` keyword for a proxy on a private network. Each process logs it once per `trusted_proxies` list, not once per request.
 
-When you see this warning, check for a missing proxy hop: if the peer really is your own proxy, gateway, or CDN, add its address or network to `trusted_proxies`; if the peer is an ordinary client, it should not send these headers and ignoring them is correct.
+When you see this warning, check for a missing proxy hop: if the peer really is your own proxy, gateway, or CDN, add its address or network to `trusted_proxies` (`private` covers private peers; write `127.0.0.1` / `::1` for loopback); if the peer is an ordinary client, it should not send these headers and ignoring them is correct.
 
 ### What to list, by deployment
 
 | Deployment | Peer the service sees | `trusted_proxies` |
 | --- | --- | --- |
-| Directly on the internet, no proxy | The client | `[]` |
-| Reverse proxy and service both on the host, talking over loopback | `127.0.0.1` or `::1` | `["127.0.0.1", "::1"]` |
-| Service in a Docker container, reverse proxy on the host | The Docker network's gateway, such as `172.17.0.1` | The gateway address |
-| Reverse proxy also in a container, on the same Docker network as the service | The proxy container's address (changes when it is recreated) | The network's subnet |
-| Cloudflare forwards to a reverse proxy, which forwards to the service | The reverse proxy | The reverse proxy's address plus all Cloudflare ranges |
+| Directly on the internet, no proxy | The client (public) | Keep the default (`["private"]` excludes public peers), or write `[]` to be explicit |
+| Reverse proxy and service both on the host, talking over loopback | `127.0.0.1` or `::1` | `["private", "127.0.0.1", "::1"]` (the preset excludes loopback), or just `["127.0.0.1", "::1"]` |
+| Service in a Docker container, reverse proxy on the host | The Docker network's gateway, such as `172.17.0.1` | Keep the default, or list the gateway address |
+| Reverse proxy also in a container, on the same Docker network as the service | The proxy container's address (changes when it is recreated) | Keep the default, or list the network's subnet |
+| Shared LAN, VPC, or cluster network where untrusted peers can reach the listening port | Private addresses | Prefer `[]` or only your own proxy addresses |
+| Cloudflare forwards to a reverse proxy, which forwards to the service | The reverse proxy | The reverse proxy's address plus all Cloudflare ranges (the default excludes public CDN ranges) |
 | Cloudflare forwards to the service directly | A Cloudflare node | All Cloudflare ranges |
 
 `127.0.0.1` fits only the loopback case. When the service runs on a Docker bridge network, a proxy on the host connects through the gateway, and the container sees the gateway address, not `127.0.0.1`.
@@ -430,7 +435,7 @@ docker inspect <container> --format '{{range $name, $net := .NetworkSettings.Net
 docker network inspect <network> --format '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}'
 ```
 
-For a proxy on the host that connects to the published port, list the gateway address, for example:
+The default `private` preset already covers Docker gateways; to be explicit or narrower, list the gateway address, for example:
 
 ```toml
 [network_trust]

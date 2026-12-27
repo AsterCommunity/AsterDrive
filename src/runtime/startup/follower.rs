@@ -4,7 +4,6 @@ use crate::errors::Result;
 use crate::runtime::FollowerAppState;
 use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
-use aster_forge_utils::time::SystemClock;
 use std::sync::{Arc, Mutex};
 
 /// Follower runtime assembled by [`prepare_follower`], ready to be handed to
@@ -61,7 +60,7 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
         tasks: common.stores.task_queue.clone(),
         runtime_id: common.config_sync.runtime_id().clone(),
         clock: common.stores.clock.clone(),
-        time_source: Arc::new(SystemClock),
+        time_source: common.stores.clock.time_source(),
         rate_limiter: None,
         hooks_runtime,
     })

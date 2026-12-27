@@ -158,7 +158,7 @@ pub(crate) async fn primary_rate_limits(
     let limiter = start_rate_limiter(
         state.cache.clone(),
         state.config.rate_limit.redis_eviction,
-        Arc::new(aster_forge_utils::time::SystemClock),
+        state.clock.time_source(),
     )
     .await?;
     let metrics = rate_limit_metrics(&state.metrics)?;
