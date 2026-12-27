@@ -4,6 +4,7 @@ pub use crate::api::dto::teams::*;
 use crate::api::dto::validate_request;
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::{batch, folders, search, shares, tags, tasks, trash, webdav_accounts};
@@ -12,7 +13,6 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::TeamMemberRole;
-use crate::api::pagination::StringIdCursorQuery;
 use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
@@ -20,14 +20,10 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 /// Builds the `/api/v1/teams` route scope behind JWT auth and the API rate limiter,
 /// aggregating the team-scoped subroutes (batch, search, shares, tags, trash,
 /// tasks, folders).
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/teams")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.api())
         .route("", web::get().to(list_teams))
         .route("", web::post().to(create_team))
         .route("/{id}", web::get().to(get_team))

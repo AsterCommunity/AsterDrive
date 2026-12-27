@@ -24,7 +24,7 @@ use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, default_registry,
 };
-use aster_forge_middleware::actix::csrf::{self, RequestSourceMode};
+use crate::api::middleware::csrf::{self, RequestSourceMode};
 use aster_forge_utils::numbers::u64_to_i64;
 
 fn parse_provider_kind(value: &str) -> Result<ExternalAuthProviderKind> {

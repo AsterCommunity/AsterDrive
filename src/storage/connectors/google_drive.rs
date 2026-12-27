@@ -549,7 +549,10 @@ impl StorageConnector for GoogleDriveConnector {
             GoogleDriveRuntimeCredential {
                 token_provider: GoogleTokenProvider::new(
                     Some(persistence.clone()),
-                    config.auth.storage_credential_secret_key.clone(),
+                    config
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                        .to_owned(),
                     credential.policy_id,
                     payload,
                     CredentialUse::Runtime,
@@ -650,7 +653,10 @@ impl StorageConnector for GoogleDriveConnector {
             .and_then(|auth| auth.authorized_at);
         let token_provider = GoogleTokenProvider::new(
             Some(persistence.clone()),
-            _config.auth.storage_credential_secret_key.clone(),
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                .to_owned(),
             _policy.id,
             payload,
             CredentialUse::Validation,
@@ -794,7 +800,7 @@ impl StorageConnector for GoogleDriveConnector {
         Ok(Arc::new(GoogleDriveDriver::new(
             GoogleTokenProvider::new(
                 None,
-                key.clone(),
+                key.to_owned(),
                 policy.id,
                 payload,
                 CredentialUse::Runtime,

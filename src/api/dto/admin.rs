@@ -415,9 +415,9 @@ fn default_true() -> bool {
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 pub struct SetConfigReq {
     /// New configuration value; validated against the config key's schema.
-    pub value: aster_forge_config::ConfigValue,
+    pub value: aster_forge_config::system::ConfigValue,
     /// Overrides the value's visibility level; omit to keep the current one.
-    pub visibility: Option<aster_forge_config::ConfigVisibility>,
+    pub visibility: Option<aster_forge_config::system::ConfigVisibility>,
 }
 
 /// Execute a config action (e.g., send test email).

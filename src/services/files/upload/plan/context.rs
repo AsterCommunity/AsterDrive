@@ -631,7 +631,7 @@ pub(super) async fn try_persist_upload_session(
     // takes the workspace namespace and the user/team row first, in the same order as a folder
     // move, so the insert's foreign-key check on the user/team row can never deadlock against a
     // concurrent move holding the folder row (#862).
-    crate::services::workspace::scope::authorize_workspace_on(
+    crate::services::workspace::scope::authorize_workspace_mutation_on(
         &txn,
         params.scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFile,
@@ -765,7 +765,7 @@ pub(super) async fn reserve_provider_upload_session(
     let txn = aster_forge_db::transaction::begin_write(db).await?;
     // Same order as try_persist_upload_session (#862): authorize before the policy and folder
     // rows, so the user/team row precedes every target row in the insert's foreign-key path.
-    crate::services::workspace::scope::authorize_workspace_on(
+    crate::services::workspace::scope::authorize_workspace_mutation_on(
         &txn,
         params.scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFile,

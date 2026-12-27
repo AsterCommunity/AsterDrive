@@ -59,7 +59,7 @@ fn ensure_share_scope(share: &share::Model, scope: WorkspaceStorageScope) -> Res
     Ok(())
 }
 
-pub(super) async fn lock_share_resource_in_scope<C: sea_orm::ConnectionTrait>(
+pub(super) async fn lock_share_resource_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     file_id: Option<i64>,

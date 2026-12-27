@@ -116,7 +116,7 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
         cache,
         config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: aster_forge_mail::memory_sender(),
+        mail_sender: aster_forge_mail::testing::MemoryMailSender::default().sender(),
         storage_change_bus,
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
@@ -1435,18 +1435,15 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         Some(Utc::now() + chrono::Duration::seconds(60)),
     )
     .await;
-    let publication = TaskResourcePublication::new(
-        TaskLease::new(task.id, task.processing_token),
-        "directory:root",
-    );
+    let publication = TaskResourcePublication::for_task(task.id, "directory:root");
     let snapshot = publication_folder_snapshot();
     let txn = transaction::begin(&db).await.unwrap();
-    publication.lock_owner(&txn).await.unwrap();
+    publication.lock_owner_in(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     txn.rollback().await.unwrap();
     assert!(publication.find_folder(&db).await.unwrap().is_none());
     let txn = transaction::begin(&db).await.unwrap();
-    publication.lock_owner(&txn).await.unwrap();
+    publication.lock_owner_in(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     transaction::commit(txn).await.unwrap();
     background_task::Entity::update_many()
@@ -1459,10 +1456,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         .await
         .unwrap();
     assert!(publication.lock_owner(&db).await.is_err());
-    let successor = TaskResourcePublication::new(
-        TaskLease::new(task.id, task.processing_token + 1),
-        "directory:root",
-    );
+    let successor = TaskResourcePublication::for_task(task.id, "directory:root");
     assert_eq!(
         successor.find_folder(&db).await.unwrap(),
         Some(snapshot.clone())
@@ -1576,7 +1570,7 @@ async fn corrupt_publication_is_an_error_instead_of_permission_to_repeat_a_side_
         Some(Utc::now() + chrono::Duration::seconds(60)),
     )
     .await;
-    let publication = TaskResourcePublication::new(TaskLease::new(task.id, 0), "directory:root");
+    let publication = TaskResourcePublication::for_task(task.id, "directory:root");
     publication
         .insert_folder(&db, &publication_folder_snapshot())
         .await

@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use actix_web::HttpRequest;
 use aster_forge_cache::{
     CacheBackend, CacheExt, GcraFallback, GcraLimitConfig, GcraLimiter, RedisEvictionPolicy,
+    SetIfAbsent,
 };
 use aster_forge_middleware::rate_limit::{
     NormalizedStringRateLimiter, RateLimitEnforcement, RateLimitMetrics, RateLimitTier,
@@ -38,19 +39,13 @@ pub(crate) struct WebdavAuthProtection {
 }
 
 impl WebdavAuthProtection {
-    pub(crate) fn new(enabled: bool, tier: &DriveRateLimitTier, trusted_proxies: &[String]) -> Self {
+    pub(crate) fn new(tier: &DriveRateLimitTier, trusted_proxies: TrustedProxies) -> Self {
+        let enabled = tier.enabled;
         let tier = match GcraLimitConfig::new(tier.seconds_per_request, tier.burst_size) {
             Ok(limit) => Some(limit),
             Err(error) => {
                 tracing::error!(error = %error, "invalid WebDAV auth rate-limit tier");
                 None
-            }
-        };
-        let trusted_proxies = match TrustedProxies::parse(trusted_proxies) {
-            Ok(trusted) => trusted,
-            Err(error) => {
-                tracing::warn!(error = %error, "invalid WebDAV trusted proxy list; trusting none");
-                TrustedProxies::default()
             }
         };
         Self {
@@ -72,7 +67,6 @@ impl WebdavAuthProtection {
                 request
                     .headers()
                     .get_all("x-forwarded-for")
-                    .iter()
                     .map(|value| value.to_str().ok()),
             )
             .ip()
@@ -169,6 +163,7 @@ pub(super) async fn record_username_failure(
                 Some(FAILURE_WINDOW_SECS),
             )
             .await
+            == SetIfAbsent::Claimed
         {
             failure_count = slot;
             break;

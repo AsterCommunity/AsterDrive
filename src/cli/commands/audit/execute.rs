@@ -69,12 +69,18 @@ pub(in crate::cli) async fn execute(
     Ok(reconcile(args, context).await?)
 }
 
-async fn reconcile(args: &AuditReconcileArgs, context: &CliContext) -> Result<AuditReconcileReport> {
+async fn reconcile(
+    args: &AuditReconcileArgs,
+    context: &CliContext,
+) -> Result<AuditReconcileReport> {
     let records = aster_forge_audit::recovered(&args.file).map_err(|error| {
         AsterError::validation_error(format!("cannot read audit recovery file: {error}"))
     })?;
-    let db = crate::db::connect_with_metrics(&context.database, aster_drive_metrics::NoopMetrics::arc())
-        .await?;
+    let db = crate::db::connect_with_metrics(
+        &context.database,
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await?;
     let time_source: Arc<dyn aster_forge_utils::time::TimeSource> =
         Arc::new(aster_forge_utils::time::SystemClock);
     let clock = Clock::new(time_source);

@@ -293,7 +293,7 @@ pub(in crate::cli) async fn connect_existing_database(
             .await
             .map_err(Into::into);
     }
-    db::connect_with_metrics(&database, aster_drive_metrics::NoopMetrics::arc()).await
+    db::connect_with_metrics(&database, &aster_drive_metrics::NoopMetrics::arc()).await
 }
 
 pub(in crate::cli) async fn prepare_database_config(
@@ -305,7 +305,7 @@ pub(in crate::cli) async fn prepare_database_config(
         pool_size: 1,
         retry_count: 0,
     };
-    let db = db::connect_with_metrics(&database, aster_drive_metrics::NoopMetrics::arc()).await?;
+    let db = db::connect_with_metrics(&database, &aster_drive_metrics::NoopMetrics::arc()).await?;
     crate::runtime::startup::initialize_database_state(
         &db,
         config,

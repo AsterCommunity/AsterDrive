@@ -18,7 +18,7 @@ use crate::services::{
     },
     workspace::scope::{
         WorkspaceAccessConstraints, WorkspaceOperation, WorkspaceResourceScope,
-        WorkspaceStorageScope, authorize_workspace_on,
+        WorkspaceStorageScope, authorize_workspace_mutation_on,
     },
 };
 use aster_drive_model::entities::webdav_account;
@@ -279,7 +279,8 @@ async fn create_in_scope(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(&plain_password)
-        .await?;
+        .await?
+        .into_string();
     let now = Utc::now();
 
     // 如果指定了 root_folder_id，验证文件夹属于账号所在工作空间。
@@ -331,9 +332,12 @@ pub async fn list_paginated(
 ) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
     let page =
         webdav_account_repo::find_by_user_cursor(state.writer_db(), user_id, limit, after).await?;
-    let items =
-        build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, page.items)
-            .await?;
+    let items = build_account_infos(
+        state,
+        WorkspaceResourceScope::Personal { user_id },
+        page.items,
+    )
+    .await?;
     Ok(CursorPage::new(
         items,
         page.total,
@@ -511,14 +515,14 @@ pub(crate) async fn update(
         CommitEffects::new(state),
         async |txn, effects| {
             // Match the workspace → actor → credential lock order used by WebDAV writes.
-            let access = authorize_workspace_on(
+            let access = authorize_workspace_mutation_on(
                 txn,
                 scope,
                 WorkspaceOperation::UpdateMetadata,
                 &WorkspaceAccessConstraints::default(),
             )
             .await?;
-            let account = webdav_account_repo::find_for_authorization(txn, id, true)
+            let account = webdav_account_repo::lock_for_authorization(txn, id)
                 .await?
                 .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))?;
             match scope {
@@ -540,11 +544,10 @@ pub(crate) async fn update(
                         )));
                     }
                     if account.user_id != actor_user_id
-                        && !team_member_repo::find_by_team_and_user_for_authorization(
+                        && !team_member_repo::lock_by_team_and_user(
                             txn,
                             team_id,
                             actor_user_id,
-                            true,
                         )
                         .await?
                         .is_some_and(|member| member.role.can_manage_team())
@@ -641,7 +644,7 @@ pub async fn test_credentials(
         .password_hash_runtime()
         .verify_password(password, &account.password_hash)
         .await?;
-    if !verification.is_valid {
+    if !verification.is_valid() {
         return Err(invalid_credentials());
     }
 
@@ -667,7 +670,7 @@ pub async fn test_credentials(
         return Err(invalid_credentials());
     }
 
-    if verification.needs_rehash {
+    if verification.needs_rehash() {
         upgrade_password_hash_if_needed(state, &account, password).await;
     }
 
@@ -685,7 +688,7 @@ pub(crate) async fn upgrade_password_hash_if_needed(
         .hash_password(password)
         .await
     {
-        Ok(hash) => hash,
+        Ok(hash) => hash.into_string(),
         Err(error) => {
             tracing::warn!(
                 webdav_account_id = account.id,

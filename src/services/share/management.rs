@@ -68,7 +68,8 @@ pub(crate) async fn create_share_in_scope(
                 .runtime_config()
                 .password_hash_runtime()
                 .hash_password(value)
-                .await?,
+                .await?
+                .into_string(),
         ),
         _ => None,
     };
@@ -82,7 +83,7 @@ pub(crate) async fn create_share_in_scope(
                 // namespace and the user/team row before the target file/folder row is locked, so a
                 // concurrent folder move (which takes the same rows in the same order) cannot deadlock
                 // the insert's foreign-key check against the target row lock (#862).
-                crate::services::workspace::scope::authorize_workspace_on(
+                crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateShare,
@@ -263,7 +264,8 @@ pub(crate) async fn update_share_in_scope(
                     .runtime_config()
                     .password_hash_runtime()
                     .hash_password(&password)
-                    .await?,
+                    .await?
+                    .into_string(),
             ))
         };
     }

@@ -4,7 +4,7 @@ use governor::{Quota, RateLimiter};
 use reqwest::header::CONTENT_LENGTH;
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use crate::services::task::execution::{TaskExecution, TaskStopAware};
+use crate::services::task::execution::TaskStopAware;
 use aster_forge_utils::numbers::{u64_to_i64, usize_to_u32};
 
 pub(in crate::services::task) struct OfflineDownloadRateLimiter {
@@ -23,10 +23,10 @@ impl OfflineDownloadRateLimiter {
         })
     }
 
-    pub(in crate::services::task) async fn throttle(
+    pub(in crate::services::task) async fn throttle<C: TaskStopAware + ?Sized>(
         limiter: Option<&Self>,
         chunk_len: usize,
-        context: &(impl TaskExecution + TaskStopAware),
+        context: &C,
     ) -> Result<()> {
         let Some(limiter) = limiter else {
             return Ok(());
@@ -40,7 +40,7 @@ impl OfflineDownloadRateLimiter {
             })?;
             tokio::select! {
                 biased;
-                shutdown = context.stop_requested() => shutdown?,
+                shutdown = context.stop_requested() => return Err(shutdown.into()),
                 result = limiter.limiter.until_n_ready(batch) => {
                     result.map_aster_err_ctx(
                         "reserve offline download throttle capacity",

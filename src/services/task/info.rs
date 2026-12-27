@@ -9,14 +9,14 @@ use aster_forge_utils::numbers::i64_to_i32;
 use super::kinds::{self, DecodedTask};
 use super::owner::{self, TaskOwner};
 use super::presentation;
-use super::types::{TaskEntry, TaskInfo};
+use super::types::{TaskEntry, TaskInfo, status_from_forge};
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::user::{account, profile::AvatarAudience};
 
 /// Converts one Forge list page's entries into Drive's task entries, decoding
 /// each task's kind and joining its owner and creator summary.
-pub(super) async fn hydrate_page(
+pub(crate) async fn hydrate_page(
     state: &impl SharedRuntimeState,
     entries: Vec<ForgeTaskEntry>,
 ) -> Result<Vec<TaskEntry>> {
@@ -100,7 +100,7 @@ fn build_info(
     creator: Option<account::UserSummary>,
 ) -> Result<TaskInfo> {
     let lifecycle = view.lifecycle();
-    let status = BackgroundTaskStatus::from(lifecycle.phase.status());
+    let status = status_from_forge(lifecycle.phase.status());
     let (progress_current, progress_total) = view.progress();
     let steps = view.steps()?;
     Ok(TaskInfo {

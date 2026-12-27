@@ -2,14 +2,16 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::external_auth_provider::{self, Entity as ExternalAuthProvider};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use aster_forge_external_auth::provider::ExternalAuthProviderKind;
 
 /// Lists every external auth provider, ordered by display name then id.
@@ -119,15 +121,16 @@ pub async fn find_by_id<C: ConnectionTrait>(
 
 /// Hold current provider settings through an identity-association transaction. Admin edits and
 /// deletion update the same row, so policy approval and the new sign-in method commit in order.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<external_auth_provider::Model> {
-    use aster_forge_db::lock::LockingSelect;
     ExternalAuthProvider::find_by_id(id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("external auth provider #{id}")))
 }
 

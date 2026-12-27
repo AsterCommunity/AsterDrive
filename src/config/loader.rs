@@ -13,8 +13,8 @@ use config::{Config as RawConfig, Environment, File, FileFormat};
 use toml_edit::DocumentMut;
 
 use super::paths::{
-    DEFAULT_CONFIG_PATH, DEFAULT_CONFIG_SQLITE_DATABASE_URL,
-    resolve_config_relative_path, resolve_config_relative_sqlite_url,
+    DEFAULT_CONFIG_PATH, DEFAULT_CONFIG_SQLITE_DATABASE_URL, resolve_config_relative_path,
+    resolve_config_relative_sqlite_url,
 };
 use super::schema::Config;
 use crate::errors::{AsterError, MapAsterErr, Result};
@@ -300,7 +300,7 @@ fn default_config_template() -> Result<String> {
             };
             table = inner;
         }
-        table.remove(secret.key)
+        table.remove(secret.key);
     }
     Ok(format!(
         "# AsterDrive configuration file\n\
@@ -330,10 +330,9 @@ fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -
             }
         }
     }
-    let url = cfg
-        .database
-        .url
-        .get_or_insert_with(|| CredentialedUrl::Url(DEFAULT_CONFIG_SQLITE_DATABASE_URL.to_string()));
+    let url = cfg.database.url.get_or_insert_with(|| {
+        CredentialedUrl::Url(DEFAULT_CONFIG_SQLITE_DATABASE_URL.to_string())
+    });
     if let CredentialedUrl::Url(url) = url {
         *url = resolve_config_relative_sqlite_url(base_dir, config_dir, url)?;
     }

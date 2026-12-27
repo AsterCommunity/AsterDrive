@@ -1,6 +1,7 @@
 //! Repository for the canonical immutable file revision ledger.
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -433,7 +434,7 @@ pub async fn create_initial_many<C: ConnectionTrait>(
 ///
 /// When `expected_current_revision_id` is `Some`, it must equal the current head
 /// revision id or [`RevisionAppendError::HeadChanged`] is returned.
-pub async fn append<C: ConnectionTrait>(
+pub async fn append<C: InTransaction>(
     db: &C,
     file_id: i64,
     expected_current_revision_id: Option<i64>,
@@ -454,7 +455,7 @@ pub async fn append<C: ConnectionTrait>(
 ///
 /// When `expected_etag` is `Some`, it is compared case-insensitively with the head
 /// revision's ETag and [`RevisionAppendError::EtagMismatch`] is returned on mismatch.
-pub async fn append_for_expected_etag<C: ConnectionTrait>(
+pub async fn append_for_expected_etag<C: InTransaction>(
     db: &C,
     file_id: i64,
     expected_etag: Option<&str>,
@@ -873,16 +874,21 @@ pub async fn current_revision_snapshots_by_file_ids<C: ConnectionTrait>(
 ///
 /// Other backends read without a lock. Fails with an internal error when the file has no
 /// history row.
-pub async fn lock_history_by_file_id<C: ConnectionTrait>(
+pub async fn lock_history_by_file_id<C: InTransaction>(
     db: &C,
     file_id: i64,
 ) -> Result<file_revision_history::Model> {
     let query =
         FileRevisionHistory::find().filter(file_revision_history::Column::FileId.eq(file_id));
-    let history = query.one_for_update(db).await.map_err(AsterError::from)?;
-    history.ok_or_else(|| {
-        AsterError::internal_error(format!("file #{file_id} has no revision history"))
-    })
+    query
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
+        .ok_or_else(|| {
+            AsterError::internal_error(format!("file #{file_id} has no revision history"))
+        })
 }
 
 /// Finds a live revision by id, scoped to the given file's history.

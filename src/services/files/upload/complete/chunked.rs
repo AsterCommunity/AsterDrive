@@ -398,7 +398,7 @@ async fn publish_chunked_upload(
             let actor_username = transaction_actor_username.clone();
             let now = transaction_now;
             Box::pin(async move {
-                crate::services::workspace::scope::authorize_workspace_on(
+                crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,

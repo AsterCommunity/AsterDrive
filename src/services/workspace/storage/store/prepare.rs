@@ -189,8 +189,13 @@ pub(super) async fn prepare_store_from_temp(
         )?)
     };
     operation_context.checkpoint()?;
-    let overwrite_ctx =
-        load_overwrite_context(state, scope, existing_file_id, &lock_credentials).await?;
+    // Unconditional replacement resolves its current target in the committing transaction:
+    // a file that appeared or was deleted while the body streamed is handled by that final
+    // lookup, not by an id read here.
+    let overwrite_ctx = match (existing_file_id, file_precondition) {
+        (None, Some(super::FileWritePrecondition::ReplaceOrCreate)) => None,
+        _ => load_overwrite_context(state, scope, existing_file_id, &lock_credentials).await?,
+    };
     operation_context.checkpoint()?;
     let storage_delta = overwrite_ctx.as_ref().map_or(size, |_| size);
 

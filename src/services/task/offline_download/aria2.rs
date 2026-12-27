@@ -187,8 +187,7 @@ impl Aria2OfflineDownloadEngine {
             let status = tokio::select! {
                 biased;
                 shutdown = context.stop_requested() => {
-                    shutdown?;
-                    continue;
+                    return Err(shutdown.into());
                 }
                 status = self.client.tell_status(gid) => status,
             };
@@ -874,7 +873,7 @@ fn extract_http_status_code(message: &str) -> Option<u16> {
     None
 }
 
-pub(super) fn parse_aria2_length(value: &str, field: &str) -> Result<i64> {
+pub(super) fn parse_aria2_length(value: &str, field: &'static str) -> Result<i64> {
     if value.trim().is_empty() {
         tracing::warn!(field, "aria2 RPC length field was empty; treating as zero");
         return Ok(0);

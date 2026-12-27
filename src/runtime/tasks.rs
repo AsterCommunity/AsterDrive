@@ -13,7 +13,7 @@ use aster_forge_tasks::{
 use aster_forge_utils::reverse_dns::ReverseDns;
 use tokio_util::sync::CancellationToken;
 
-use super::{PrimaryAppState, SharedRuntimeState as _};
+use super::PrimaryAppState;
 use crate::config::definitions::Product;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);
@@ -30,7 +30,8 @@ const UPLOAD_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("upload-cleanup
 const COMPLETED_UPLOAD_CLEANUP: ScheduledTaskName =
     ScheduledTaskName::new("completed-upload-cleanup");
 const BLOB_RECONCILE: ScheduledTaskName = ScheduledTaskName::new("blob-reconcile");
-const SYSTEM_HEALTH_CHECK: ScheduledTaskName = ScheduledTaskName::new("system-health-check");
+/// Scheduled name of the system health check; the admin overview reads its run status.
+pub const SYSTEM_HEALTH_CHECK: ScheduledTaskName = ScheduledTaskName::new("system-health-check");
 const TRASH_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("trash-cleanup");
 const TEAM_ARCHIVE_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("team-archive-cleanup");
 const LOCK_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("lock-cleanup");

@@ -13,8 +13,8 @@ use aster_forge_webdav::methods::property::{
     DavActiveLocks, DavLivePropertyRequirements, DavLivePropertyValueSnapshot,
     DavPropertyMaterializationLimits, DavPropertyProtection, DavQuotaSnapshot,
     build_live_propfind_item, build_proppatch_item, live_property_protection,
-    live_property_requirements, plan_atomic_proppatch, propfind_finite_depth_response,
-    propfind_xml_error_response, property_multistatus_response, proppatch_xml_error_response,
+    live_property_requirements, plan_atomic_proppatch, property_multistatus_response,
+    propfind_finite_depth_response, propfind_xml_error_response, proppatch_xml_error_response,
 };
 use aster_forge_webdav::methods::traversal::{
     DavDirectoryPageLimits, DavDirectoryPageState, DavDirectoryReadError, read_next_directory_page,
@@ -23,20 +23,16 @@ use aster_forge_webdav::path::{
     DavPath, child_relative_path, display_name, href_for_dav_path, href_for_relative,
 };
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavLock, DavLockSystem, DavMetaData, DavProp,
-    DavRequestResource,
+    DavBackendError, DavBackendErrorKind, DavDirectoryEntry, DavFileSystem, DavLock, DavLockSystem,
+    DavMetaData, DavProp, DavRequestResource,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
-use aster_forge_webdav::wire::headers::{
-    DavTreeDepth, Depth, enforce_if_header_with_backends,
-};
+use aster_forge_webdav::wire::headers::{DavTreeDepth, Depth, enforce_if_header_with_backends};
 use aster_forge_webdav::wire::multistatus::{
     DavMultiStatusLimits, DavMultiStatusSourceError, multistatus_stream_response_with_cancellation,
 };
 use aster_forge_webdav::wire::request::DavRequestHead;
-use aster_forge_webdav::wire::response::{
-    backend_error_response, if_evaluation_error_response,
-};
+use aster_forge_webdav::wire::response::{backend_error_response, if_evaluation_error_response};
 use aster_forge_webdav::wire::xml::response::{DavMultiStatusItem, dav_property_name_element};
 use aster_forge_webdav::wire::xml::{
     DavPropertyPatchAction, DavPropfindRequest, DavRequestedProperty, DavXmlElement,
@@ -267,12 +263,12 @@ pub(crate) async fn handle_propfind<L: DavLockSystem<Target = DriveDavTarget>>(
         locks: root_locks,
         now,
         prefix,
-        dead_properties: root_dead_properties
-            .remove(&root_path)
-            .unwrap_or_default(),
-        quota: quota.filter(|_| capability_snapshot.supports_extension(
-            aster_forge_webdav::discovery::extension::DavExtensionPackage::Quota,
-        )),
+        dead_properties: root_dead_properties.remove(&root_path).unwrap_or_default(),
+        quota: quota.filter(|_| {
+            capability_snapshot.supports_extension(
+                aster_forge_webdav::discovery::extension::DavExtensionPackage::Quota,
+            )
+        }),
         extension_values: root_extension_values,
     };
     let root_item = match build_live_propfind_item(
@@ -356,8 +352,13 @@ pub(crate) async fn handle_proppatch<L: DavLockSystem<Target = DriveDavTarget>>(
         Ok(credentials) => credentials,
         Err(error) => return force_response(if_evaluation_error_response(&error)),
     };
-    if let Err(error) =
-        enforce_unlocked(lock_system, resource.target(), DavTreeDepth::Zero, &credentials).await
+    if let Err(error) = enforce_unlocked(
+        lock_system,
+        resource.target(),
+        DavTreeDepth::Zero,
+        &credentials,
+    )
+    .await
     {
         return force_response(write_error_response(prefix, &error));
     }
@@ -375,9 +376,8 @@ pub(crate) async fn handle_proppatch<L: DavLockSystem<Target = DriveDavTarget>>(
             prefix: property.prefix().map(str::to_owned),
             namespace: namespace.clone(),
         };
-        let protected_namespace = property_repo::is_protected_namespace(
-            namespace.as_deref().unwrap_or(""),
-        );
+        let protected_namespace =
+            property_repo::is_protected_namespace(namespace.as_deref().unwrap_or(""));
         let protection = if protected_namespace
             || matches!(
                 live_property_protection(capability_snapshot, &requested),
@@ -392,9 +392,9 @@ pub(crate) async fn handle_proppatch<L: DavLockSystem<Target = DriveDavTarget>>(
         prepared.push((
             set,
             DavProp {
-                name: requested.name,
-                prefix: requested.prefix,
-                namespace: requested.namespace,
+                name: requested.name.clone(),
+                prefix: requested.prefix.clone(),
+                namespace: requested.namespace.clone(),
                 xml: Some(property.as_str().as_bytes().to_vec()),
             },
             requested,

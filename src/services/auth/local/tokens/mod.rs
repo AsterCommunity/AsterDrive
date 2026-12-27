@@ -1,19 +1,20 @@
 //! 认证服务子模块：`tokens`。
+//!
+//! TODO(#878): Forge's `Sessions`/`BrowserSessions` replaces this jsonwebtoken-backed adapter in
+//! the account-kernel adoption; Drive keeps session ownership, rotation fences and audit until
+//! then.
 
-use aster_forge_auth::{
-    AuthError as ForgeAuthError, AuthTokenType as ForgeTokenType, JwtKey, JwtPolicy, JwtSigner,
-    JwtVerifier, Restriction as ForgeRestriction, SessionId as ForgeSessionId,
-    SessionVersion as ForgeSessionVersion, Subject as ForgeSubject, TokenClaims,
-};
-use chrono::Utc;
+use chrono::{Duration as ChronoDuration, Utc};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use sea_orm::{ActiveValue::Set, ConnectionTrait};
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::db::repository::auth_session_repo;
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::{auth_session, user};
 use aster_drive_model::types::TokenType;
+use aster_forge_utils::numbers::{i64_to_u64, u64_to_i64, u64_to_usize};
 
 use super::{AuthSnapshot, Claims};
 
@@ -21,7 +22,11 @@ mod refresh;
 
 pub use refresh::refresh_tokens;
 
-struct IssuedTokens {
+/// HS256 signing key size; matches `AuthConfig`'s startup validation.
+const HS256_MINIMUM_KEY_BYTES: usize = 32;
+
+#[derive(Debug)]
+pub struct IssuedTokens {
     access_token: String,
     refresh_token: String,
     session_id: String,
@@ -79,14 +84,8 @@ pub async fn authenticate_access_token(
         expected_type = expected_type.as_str(),
         "authenticating token"
     );
-    let claims = JwtVerifier::with_system_clock(
-        JwtKey::hmac(state.config().auth.jwt_secret.as_bytes()).map_err(map_forge_auth_error)?,
-        auth_policy(state)?,
-    )
-    .verify(token, ForgeTokenType::Access)
-    .map_err(map_forge_auth_error)?
-    .into_claims();
-    let claims = product_claims(claims)?;
+    let claims = verify_token(token, &state.config().auth.jwt_secret)?;
+    ensure_token_type(&claims, expected_type)?;
 
     // Authorization uses writer state. The retired auth cache and the reader, which may lag by
     // contract, are never consulted, so a late legacy cache fill cannot restore permission.
@@ -101,9 +100,8 @@ pub async fn authenticate_access_token(
         return Err(AsterError::auth_forbidden("account is disabled"));
     }
     ensure_session_current(&claims, snapshot)?;
-    let session_id = claims.sid.as_str();
     let session =
-        auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, session_id)
+        auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, &claims.sid)
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session unavailable"))?;
     match session.revoked_at.is_none() && session.refresh_expires_at > Utc::now() {
@@ -125,7 +123,7 @@ pub async fn authenticate_access_token(
     Ok((claims, snapshot))
 }
 
-/// Builds Forge credentials from validated Drive identifiers; persistence must precede delivery.
+/// Builds session credentials from validated Drive identifiers; persistence must precede delivery.
 fn issue_tokens(
     user_id: i64,
     session_version: i64,
@@ -137,33 +135,33 @@ fn issue_tokens(
     let session_id = session_id
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let policy = signing_policy(auth_policy)?;
-    let key = JwtKey::hmac(jwt_secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let signer = JwtSigner::with_system_clock(key, policy);
-    let pair = signer
-        .issue(
-            ForgeSubject::new(user_id.to_string())
-                .map_err(|_| AsterError::internal_error("invalid user subject"))?,
-            ForgeSessionId::new(session_id.clone())
-                .map_err(|_| AsterError::internal_error("invalid session id"))?,
-            ForgeSessionVersion::new(
-                u64::try_from(session_version)
-                    .map_err(|_| AsterError::internal_error("invalid session version"))?,
-            ),
-            if password_change {
-                ForgeRestriction::MustChangePassword
-            } else {
-                ForgeRestriction::None
-            },
-        )
-        .map_err(|_| AsterError::internal_error("failed to issue auth token pair"))?;
+    let refresh_jti = uuid::Uuid::new_v4().to_string();
+    let access = create_token(
+        user_id,
+        session_version,
+        TokenType::Access,
+        auth_policy.access_token_ttl_secs,
+        jwt_secret,
+        &session_id,
+        None,
+        password_change,
+    )?;
+    let refresh = create_token(
+        user_id,
+        session_version,
+        TokenType::Refresh,
+        auth_policy.refresh_token_ttl_secs,
+        jwt_secret,
+        &session_id,
+        Some(refresh_jti.clone()),
+        password_change,
+    )?;
     Ok(IssuedTokens {
-        access_token: pair.access_token,
-        refresh_token: pair.refresh_token,
+        access_token: access.token,
+        refresh_token: refresh.token,
         session_id,
-        refresh_jti: pair.refresh_jti.as_str().to_string(),
-        refresh_expires_at: chrono::DateTime::<Utc>::from_timestamp(pair.refresh_expires_at, 0)
-            .ok_or_else(|| AsterError::internal_error("invalid refresh expiry"))?,
+        refresh_jti,
+        refresh_expires_at: refresh.expires_at,
     })
 }
 
@@ -285,90 +283,95 @@ pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) 
     .await
 }
 
-/// Uses the product's current runtime TTLs for both login and refresh issuance.
-fn auth_policy(state: &impl SharedRuntimeState) -> Result<JwtPolicy> {
-    signing_policy(RuntimeAuthPolicy::from_runtime_config(
-        state.runtime_config(),
-    ))
+struct CreatedToken {
+    token: String,
+    expires_at: chrono::DateTime<Utc>,
 }
 
-/// One strict signing domain shared by all local-web-session entry points.
-fn signing_policy(policy: RuntimeAuthPolicy) -> Result<JwtPolicy> {
-    JwtPolicy::new(
-        "aster-drive",
-        "aster-drive-web",
-        policy.access_token_ttl_secs,
-        policy.refresh_token_ttl_secs,
-    )
-    .map_err(|_| AsterError::internal_error("invalid auth signing policy"))
+/// Signs one Drive session claim set. Both credentials carry the stable `sid`; only the refresh
+/// token carries a rotating `jti`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the claim fields are all independent inputs of a single signed credential"
+)]
+fn create_token(
+    user_id: i64,
+    session_version: i64,
+    token_type: TokenType,
+    ttl_secs: u64,
+    secret: &str,
+    session_id: &str,
+    jti: Option<String>,
+    password_change: bool,
+) -> Result<CreatedToken> {
+    check_signing_secret(secret)?;
+    let now = Utc::now();
+    let now_secs = i64_to_u64(now.timestamp(), "jwt issued_at unix timestamp")?;
+    let exp_secs = now_secs.checked_add(ttl_secs).ok_or_else(|| {
+        AsterError::internal_error(format!("jwt exp overflow: {now_secs} + {ttl_secs}"))
+    })?;
+    let iat = u64_to_usize(now_secs, "jwt iat")?;
+    let exp = u64_to_usize(exp_secs, "jwt exp")?;
+    let expires_at = now
+        .checked_add_signed(ChronoDuration::seconds(u64_to_i64(
+            ttl_secs,
+            "jwt ttl secs",
+        )?))
+        .ok_or_else(|| AsterError::internal_error("jwt expires_at overflow"))?;
+    let claims = Claims {
+        sid: session_id.to_string(),
+        sub: user_id.to_string(),
+        user_id,
+        session_version,
+        password_change,
+        jti,
+        token_type,
+        exp,
+        iat,
+    };
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|_| AsterError::internal_error("invalid jwt encoding key"))?;
+    let token =
+        encode(&Header::default(), &claims, &key).map_aster_err(AsterError::internal_error)?;
+    Ok(CreatedToken { token, expires_at })
 }
 
-/// Validates either local token purpose for logout/session-identification callers. Protected-route
-/// authentication instead passes its exact expected purpose directly to the Forge verifier.
+/// Decodes and validates either Drive credential locally. The subject is the only account
+/// identity source; a token whose `sub` is not a Drive account id is rejected.
 ///
 /// # Errors
-/// Rejects old formats, invalid signatures, namespace, identifiers, or time boundaries. No account
-/// or permission check is performed here; those remain the caller's product responsibility.
+/// Rejects short signing keys, old formats, invalid signatures, and expired tokens.
 pub fn verify_token(token: &str, secret: &str) -> Result<Claims> {
-    let policy = JwtPolicy::new("aster-drive", "aster-drive-web", 1, 1)
-        .map_err(|_| AsterError::internal_error("invalid auth verification policy"))?;
-    let key = JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let verifier = JwtVerifier::with_system_clock(key, policy);
-    let verified = match verifier.verify(token, ForgeTokenType::Access) {
-        Err(ForgeAuthError::WrongTokenType) => verifier.verify(token, ForgeTokenType::Refresh),
-        other => other,
-    }
-    .map_err(map_forge_auth_error)?;
-    product_claims(verified.into_claims())
-}
-
-/// Converts generic verified claims into Drive's typed account projection. There is only one
-/// subject source and one restriction source, so duplicate legacy fields cannot disagree.
-fn product_claims(claims: TokenClaims) -> Result<Claims> {
-    let user_id = claims
+    check_signing_secret(secret)?;
+    let key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|_| AsterError::internal_error("invalid jwt decoding key"))?;
+    let data = match decode::<Claims>(token, &key, &Validation::default()) {
+        Ok(data) => data,
+        Err(error) => {
+            return Err(match error.kind() {
+                jsonwebtoken::errors::ErrorKind::ExpiredSignature => {
+                    AsterError::auth_token_expired("token expired")
+                }
+                _ => AsterError::auth_token_invalid("invalid token"),
+            });
+        }
+    };
+    let mut claims = data.claims;
+    claims.user_id = claims
         .sub
-        .as_str()
         .parse::<i64>()
         .map_err(|_| AsterError::auth_token_invalid("invalid token subject"))?;
-    Ok(Claims {
-        sid: claims.sid.as_str().to_string(),
-        sub: claims.sub.as_str().to_string(),
-        user_id,
-        session_version: i64::try_from(claims.session_version.value())
-            .map_err(|_| AsterError::auth_token_invalid("invalid session version"))?,
-        password_change: claims.restriction == ForgeRestriction::MustChangePassword,
-        jti: claims.jti.map(|id| id.as_str().to_string()),
-        token_type: match claims.token_type {
-            ForgeTokenType::Access => TokenType::Access,
-            ForgeTokenType::Refresh => TokenType::Refresh,
-        },
-        exp: usize::try_from(claims.exp)
-            .map_err(|_| AsterError::auth_token_invalid("invalid token expiry"))?,
-    })
+    Ok(claims)
 }
 
-/// Stable Drive presentation boundary; mechanism diagnostics never become public error text.
-fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
-    match error {
-        ForgeAuthError::Expired => AsterError::auth_token_expired("token expired"),
-        ForgeAuthError::KeyTooShort => AsterError::internal_error(format!(
-            "auth.jwt_secret must be at least {} bytes for HS256: {error}",
-            aster_forge_auth::JwtAlgorithm::Hs256.minimum_key_bytes()
-        )),
-        ForgeAuthError::InvalidPolicy
-        | ForgeAuthError::Encoding
-        | ForgeAuthError::CryptoProviderNotInitialized
-        | ForgeAuthError::CryptoProviderAlreadyInstalled => {
-            AsterError::internal_error("authentication policy failure")
-        }
-        ForgeAuthError::ResourceLimit => {
-            AsterError::rate_limited("refresh request budget exhausted")
-        }
-        ForgeAuthError::Cancelled => {
-            AsterError::internal_error("authentication runtime is closing")
-        }
-        _ => AsterError::auth_token_invalid("invalid token"),
+/// Short signing keys are a configuration problem, reported without echoing the secret.
+fn check_signing_secret(secret: &str) -> Result<()> {
+    if secret.len() < HS256_MINIMUM_KEY_BYTES {
+        return Err(AsterError::internal_error(format!(
+            "auth.jwt_secret must be at least {HS256_MINIMUM_KEY_BYTES} bytes for HS256: key is too short"
+        )));
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -377,86 +380,58 @@ mod tests {
 
     const SECRET: &str = "test_secret_32bytes_xxxxxxxxxxxxxxxxx";
 
+    fn policy() -> RuntimeAuthPolicy {
+        RuntimeAuthPolicy {
+            cookie_secure: true,
+            allow_user_registration: true,
+            passkey_login_enabled: true,
+            password_login_enabled: true,
+            register_activation_enabled: false,
+            access_token_ttl_secs: 900,
+            refresh_token_ttl_secs: 604800,
+        }
+    }
+
+    fn pair(password_change: bool) -> IssuedTokens {
+        issue_tokens(1, 7, SECRET, policy(), Some("session-1"), password_change).unwrap()
+    }
+
     #[test]
     fn short_signing_keys_report_safe_configuration_diagnostics() {
         let secret = "short-private-key";
         for error in [
-            issue_tokens(
-                1,
-                1,
-                secret,
-                RuntimeAuthPolicy {
-                    cookie_secure: true,
-                    allow_user_registration: true,
-                    passkey_login_enabled: true,
-                    password_login_enabled: true,
-                    register_activation_enabled: false,
-                    access_token_ttl_secs: 900,
-                    refresh_token_ttl_secs: 604800,
-                },
-                Some("session-1"),
-                false,
-            )
-            .err()
-            .unwrap(),
+            issue_tokens(1, 1, secret, policy(), Some("session-1"), false)
+                .err()
+                .unwrap(),
             verify_token("invalid-token", secret).unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(message.contains("auth.jwt_secret"));
             assert!(message.contains("at least 32 bytes for HS256"));
             assert!(message.contains("key is too short"));
-            assert!(!message.contains("short-private-key"));
+            assert!(!message.contains(secret));
         }
         assert!(matches!(
-            map_forge_auth_error(ForgeAuthError::KeyTooShort),
-            AsterError::InternalError(_)
+            check_signing_secret(secret),
+            Err(AsterError::InternalError(_))
         ));
-    }
-
-    fn pair(password_change: bool) -> IssuedTokens {
-        issue_tokens(
-            1,
-            7,
-            SECRET,
-            RuntimeAuthPolicy {
-                cookie_secure: true,
-                allow_user_registration: true,
-                passkey_login_enabled: true,
-                password_login_enabled: true,
-                register_activation_enabled: false,
-                access_token_ttl_secs: 900,
-                refresh_token_ttl_secs: 604800,
-            },
-            Some("session-1"),
-            password_change,
-        )
-        .unwrap()
     }
 
     #[test]
     fn issued_pair_uses_runtime_lifetimes_and_one_session_identity() {
         let tokens = pair(false);
-        let verifier = JwtVerifier::with_system_clock(
-            JwtKey::hmac(SECRET.as_bytes()).unwrap(),
-            JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
-        );
-        let access = verifier
-            .verify(&tokens.access_token, ForgeTokenType::Access)
-            .unwrap()
-            .into_claims();
-        let refresh = verifier
-            .verify(&tokens.refresh_token, ForgeTokenType::Refresh)
-            .unwrap()
-            .into_claims();
+        let access = verify_token(&tokens.access_token, SECRET).unwrap();
+        let refresh = verify_token(&tokens.refresh_token, SECRET).unwrap();
         assert_eq!(access.exp - access.iat, 900);
         assert_eq!(refresh.exp - refresh.iat, 604800);
         assert_eq!(access.sid, refresh.sid);
-        assert_eq!(access.sid.as_str(), "session-1");
-        assert_eq!(refresh.jti.unwrap().as_str(), tokens.refresh_jti);
-        assert_eq!(
-            verify_token(&tokens.access_token, SECRET).unwrap().user_id,
-            1
-        );
+        assert_eq!(access.sid, "session-1");
+        assert_eq!(refresh.jti.as_deref(), Some(tokens.refresh_jti.as_str()));
+        assert!(access.jti.is_none());
+        assert_eq!(access.token_type, TokenType::Access);
+        assert_eq!(refresh.token_type, TokenType::Refresh);
+        assert_eq!(access.user_id, 1);
+        assert_eq!(access.sub, "1");
     }
 
     #[test]
@@ -487,13 +462,27 @@ mod tests {
     }
 
     #[test]
+    fn subject_is_the_only_account_identity_source() {
+        let mut claims = verify_token(&pair(false).access_token, SECRET).unwrap();
+        claims.sub = "42".to_string();
+        claims.user_id = 1;
+        let key = EncodingKey::from_secret(SECRET.as_bytes()).unwrap();
+        let encoded = encode(&Header::default(), &claims, &key).unwrap();
+        assert_eq!(verify_token(&encoded, SECRET).unwrap().user_id, 42);
+
+        claims.sub = "not-an-account".to_string();
+        let encoded = encode(&Header::default(), &claims, &key).unwrap();
+        assert_eq!(verify_token(&encoded, SECRET).unwrap_err().code(), "E012");
+    }
+
+    #[test]
     fn legacy_format_and_wrong_signature_are_rejected() {
         let old = serde_json::json!({"sub":"1","user_id":1,"session_version":7,
             "password_change":false,"token_type":"access","exp":4102444800_u64});
-        let old = jsonwebtoken::encode(
-            &jsonwebtoken::Header::default(),
+        let old = encode(
+            &Header::default(),
             &old,
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
         )
         .unwrap();
         assert!(verify_token(&old, SECRET).is_err());

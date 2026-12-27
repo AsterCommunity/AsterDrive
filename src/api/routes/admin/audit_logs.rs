@@ -1,6 +1,7 @@
 //! 管理员 API 路由：`audit_logs`。
 
 use crate::api::dto::admin::AdminAuditLogSortQuery;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;

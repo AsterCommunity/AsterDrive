@@ -37,12 +37,14 @@ impl ProfileDriver {
         Self {
             kind,
             reply: Arc::new(Mutex::new(Ok(ExternalAuthProfile {
-                identity_namespace: format!("provider://{}", kind.as_str()),
-                subject: "stable-subject".into(),
                 email: Some("provider-user@example.com".into()),
                 email_verification: EmailVerification::Verified,
                 display_name: Some("Provider User".into()),
                 preferred_username: Some("provider-user".into()),
+                ..ExternalAuthProfile::new(
+                    format!("provider://{}", kind.as_str()),
+                    "stable-subject".into(),
+                )
             }))),
             exchanges: Arc::new(AtomicUsize::new(0)),
             probes: Arc::new(AtomicUsize::new(0)),

@@ -98,6 +98,7 @@ enum WriteMode {
         folder_id: Option<i64>,
         filename: String,
         existing_file_id: Option<i64>,
+        file_precondition: Option<storage::FileWritePrecondition>,
         submitted_lock_tokens: Vec<String>,
         audit_ctx: AuditContext,
         declared_size: i64,
@@ -255,7 +256,7 @@ impl AsterDavWriteHandle {
                     Some(policy),
                     hasher,
                 )
-            } else if file_precondition.is_none()
+            } else if is_unconditional_write(file_precondition)
                 && storage::streaming_direct_upload_eligible(
                     state.driver_registry().connectors(),
                     &policy,
@@ -312,6 +313,7 @@ impl AsterDavWriteHandle {
                         folder_id,
                         filename,
                         existing_file_id,
+                        file_precondition,
                         submitted_lock_tokens,
                         audit_ctx,
                         declared_size: size_hint,
@@ -439,6 +441,35 @@ impl AsterDavWriteHandle {
             aster_forge_utils::fs::cleanup_temp_file(&path).await;
         });
     }
+}
+
+/// The audit action of the content just stored: an upload when the current revision was
+/// created, an edit when it overwrote an existing file. Read from the committed revision so
+/// an unconditional write reports whichever outcome its transaction reached.
+async fn stored_content_audit_action(
+    state: &PrimaryAppState,
+    file_id: i64,
+) -> audit::AuditAction {
+    match crate::db::repository::revision_repo::find_current_by_file_id(state.writer_db(), file_id)
+        .await
+    {
+        Ok(revision)
+            if revision.reason
+                == crate::db::repository::revision_repo::RevisionReason::Overwrite.as_str() =>
+        {
+            audit::AuditAction::FileEdit
+        }
+        _ => audit::AuditAction::FileUpload,
+    }
+}
+
+/// Whether the write mode is an unconditional replacement, whose target is resolved in the
+/// committing transaction.
+fn is_unconditional_write(precondition: Option<storage::FileWritePrecondition>) -> bool {
+    matches!(
+        precondition,
+        Some(storage::FileWritePrecondition::ReplaceOrCreate) | None
+    )
 }
 
 fn streaming_direct_eligibility_error(
@@ -600,11 +631,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     .clone()
                     .filter(|_| declared_size == &Some(written_size));
 
-                let audit_action = if existing_file_id.is_some() {
-                    audit::AuditAction::FileEdit
-                } else {
-                    audit::AuditAction::FileUpload
-                };
+                aster_forge_db::pause_point!("webdav.put.before_final_transaction");
                 let stored = storage::store_from_temp_with_hints(
                     state,
                     storage::StoreFromTempParams {
@@ -637,6 +664,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 )
                 .await
                 .map_err(map_store_error_to_write)?;
+                let audit_action = stored_content_audit_action(state, stored.id).await;
                 let details = crate::services::files::file::audit_location_details_for_model(
                     state, *scope, &stored,
                 )
@@ -662,6 +690,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 folder_id,
                 filename,
                 existing_file_id,
+                file_precondition,
                 submitted_lock_tokens,
                 audit_ctx,
                 declared_size,
@@ -708,11 +737,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 }
 
                 let prepared_upload = prepared_upload.take().ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
-                let audit_action = if existing_file_id.is_some() {
-                    audit::AuditAction::FileEdit
-                } else {
-                    audit::AuditAction::FileUpload
-                };
+                aster_forge_db::pause_point!("webdav.put.before_final_transaction");
                 let stored = storage::store_preuploaded_nondedup(
                     state,
                     storage::StorePreuploadedNondedupParams {
@@ -725,6 +750,10 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         mime_type: None,
                         size: *declared_size,
                         existing_file_id: *existing_file_id,
+                        replace_existing_by_name: matches!(
+                            file_precondition,
+                            Some(storage::FileWritePrecondition::ReplaceOrCreate)
+                        ),
                         lock_credentials:
                             crate::services::files::lock::LockMutationCredentials::SubmittedTokens(
                                 submitted_lock_tokens.clone(),
@@ -737,6 +766,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 )
                 .await
                 .map_err(map_store_error_to_write)?;
+                let audit_action = stored_content_audit_action(state, stored.id).await;
                 let details = crate::services::files::file::audit_location_details_for_model(
                     state, *scope, &stored,
                 )

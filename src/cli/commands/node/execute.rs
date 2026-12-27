@@ -97,14 +97,16 @@ pub async fn execute_node_enroll(
     )?;
     let config_path = ensure_follower_start_mode(location)?;
     let config = crate::config::get_config();
-    let database = args.database_url.as_deref().map_or_else(
-        || config.database.clone(),
-        |database_url| crate::config::DatabaseConfig {
-            url: database_url.into(),
+    let database = match args.database_url.as_deref() {
+        Some(database_url) => aster_forge_db::DatabaseConfigInput {
+            url: Some(database_url.into()),
             pool_size: 1,
             retry_count: 0,
-        },
-    );
+        }
+        .resolve(crate::config::paths::DEFAULT_SQLITE_DATABASE_URL)
+        .map_err(AsterError::from)?,
+        None => config.database_config().map_err(AsterError::from)?,
+    };
     let db = prepare_database_config(&database, &config).await?;
     let result = crate::services::remote::node_enrollment::enroll(
         &db,

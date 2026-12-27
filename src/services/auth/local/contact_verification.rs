@@ -8,13 +8,13 @@ use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
 use crate::db::repository::{contact_verification_token_repo, user_email_claim_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
-use crate::runtime::SharedRuntimeState;
+use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, contact_verification_snapshot};
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
-use aster_forge_mail::MailSupersede;
 use aster_drive_model::types::VerificationPurpose;
 use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_forge_crypto as hash;
+use aster_forge_mail::MailSupersede;
 
 use super::shared::{
     email_exists_error, ensure_email_available, ensure_resend_allowed,
@@ -36,7 +36,7 @@ use super::{
 /// # Errors
 /// Returns validation, policy, availability, or persistence errors.
 pub async fn request_email_change(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     user_id: i64,
     new_email: &str,
 ) -> Result<AuthUserInfo> {
@@ -100,8 +100,12 @@ pub async fn request_email_change(
     let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
     let payload =
         MailTemplatePayload::contact_change_confirmation(&updated.username, &token, &site_name);
-    let request =
-        payload.outbox_create(key, &normalized_email, Some(&updated.username), MailSupersede::Unsent)?;
+    let request = payload.outbox_create(
+        key,
+        &normalized_email,
+        Some(&updated.username),
+        MailSupersede::Unsent,
+    )?;
     outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
     state.mail_outbox_wakeup().notify();
@@ -122,7 +126,7 @@ pub async fn request_email_change(
 /// # Errors
 /// Returns validation, policy, availability, or persistence errors.
 pub async fn resend_email_change(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     user_id: i64,
 ) -> Result<Option<UserAuditInfo>> {
     let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
@@ -178,8 +182,12 @@ pub async fn resend_email_change(
     let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
     let payload =
         MailTemplatePayload::contact_change_confirmation(&user.username, &token, &site_name);
-    let request =
-        payload.outbox_create(key, &pending_email, Some(&user.username), MailSupersede::Unsent)?;
+    let request = payload.outbox_create(
+        key,
+        &pending_email,
+        Some(&user.username),
+        MailSupersede::Unsent,
+    )?;
     outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
     state.mail_outbox_wakeup().notify();
@@ -196,7 +204,7 @@ pub async fn resend_email_change(
 /// # Errors
 /// Returns validation, policy, or persistence errors.
 pub async fn request_password_reset(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     email: &str,
 ) -> Result<PasswordResetRequestResult> {
     ensure_password_login_enabled(state)?;
@@ -279,7 +287,7 @@ pub async fn request_password_reset(
 /// # Errors
 /// Returns invalid/expired/already-used token, policy, or persistence errors.
 pub async fn confirm_password_reset(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     token: &str,
     new_password: &str,
 ) -> Result<AuthUserInfo> {
@@ -306,7 +314,8 @@ pub async fn confirm_password_reset(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(new_password)
-        .await?;
+        .await?
+        .into_string();
 
     let txn = transaction::begin_write(state.writer_db()).await?;
     let existing_user = user_repo::lock_by_id(&txn, record.user_id).await?;
@@ -358,7 +367,7 @@ pub async fn confirm_password_reset(
 /// Returns invalid/expired/already-used token, mismatched target, email-policy, or persistence
 /// errors.
 pub async fn confirm_contact_verification(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     token: &str,
 ) -> Result<ContactVerificationConfirmResult> {
     tracing::debug!("confirming contact verification");
@@ -452,7 +461,8 @@ pub async fn confirm_contact_verification(
                 active.updated_at = Set(now);
                 active.update(&txn).await.map_err(map_user_email_db_err)?;
                 if let Some(previous_email) = previous_email.as_deref() {
-                    let key = mail_idempotency_key("contact-change-notice", &record.id.to_string())?;
+                    let key =
+                        mail_idempotency_key("contact-change-notice", &record.id.to_string())?;
                     let payload = MailTemplatePayload::contact_change_notice(
                         &username,
                         previous_email,

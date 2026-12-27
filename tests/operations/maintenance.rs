@@ -770,8 +770,11 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     let history = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await
         .unwrap();
+    let version_txn = aster_forge_db::transaction::begin_write(state.writer_db())
+        .await
+        .unwrap();
     revision_repo::append(
-        state.writer_db(),
+        &version_txn,
         live_file.id,
         history.current_revision_id,
         revision_repo::NewRevision {
@@ -789,6 +792,9 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     )
     .await
     .unwrap();
+    aster_forge_db::transaction::commit(version_txn)
+        .await
+        .unwrap();
     let mut history_after = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await
         .unwrap()
@@ -1261,14 +1267,20 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         .unwrap();
     let live_thumb_path = current_thumb_path(&live_blob.hash);
     driver.put(&live_thumb_path, b"live thumb").await.unwrap();
+    let virtual_empty_txn = aster_forge_db::transaction::begin_write(state.writer_db())
+        .await
+        .unwrap();
     let virtual_empty = file_repo::find_or_create_virtual_empty_blob(
-        state.writer_db(),
+        &virtual_empty_txn,
         file_blob::Model::EMPTY_SHA256,
         policy.id,
     )
     .await
     .unwrap()
     .model;
+    aster_forge_db::transaction::commit(virtual_empty_txn)
+        .await
+        .unwrap();
     let virtual_empty_orphan_thumb = current_thumb_path(&virtual_empty.hash);
     driver
         .put(&virtual_empty_orphan_thumb, b"legacy virtual-empty thumb")

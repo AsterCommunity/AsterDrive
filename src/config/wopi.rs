@@ -1,6 +1,5 @@
 //! WOPI runtime settings: token lifetime, lock lifetime and discovery cache lifetime.
 
-use aster_forge_config::system::ConfigGroup;
 use aster_forge_utils::setting::{Bounded, Positive};
 
 use crate::config::RuntimeConfig;
@@ -94,7 +93,11 @@ fn read_positive_i64(
 ) -> i64 {
     let value = read_positive_u64(runtime_config, key, default);
     i64::try_from(value).unwrap_or_else(|_| {
-        tracing::warn!(key = key.key(), value, "runtime WOPI config exceeds i64; using default");
+        tracing::warn!(
+            key = key.key(),
+            value,
+            "runtime WOPI config exceeds i64; using default"
+        );
         i64::try_from(default).unwrap_or(i64::MAX)
     })
 }
@@ -108,7 +111,9 @@ mod tests {
         discovery_cache_ttl_secs, lock_ttl_secs, normalize_ttl_config_value,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {

@@ -173,13 +173,12 @@ async fn authenticate_basic(
     {
         // 不接受缓存里的旧 user/team/root。密码轮换也改变 verifier，旧密码缓存
         // 即使在撤销后被并发请求重新填入，也无法通过当前数据库事实复核。
-        let account = webdav_account_repo::find_for_authorization(
-            state.writer_db(),
-            cached.account_id,
-            false,
-        )
-        .await?
-        .ok_or_else(|| AsterError::auth_invalid_credentials("invalid WebDAV credentials"))?;
+        let account =
+            webdav_account_repo::find_for_authorization(state.writer_db(), cached.account_id)
+                .await?
+                .ok_or_else(|| {
+                    AsterError::auth_invalid_credentials("invalid WebDAV credentials")
+                })?;
         match account.username == username
             && aster_forge_crypto::sha256_hex(account.password_hash.as_bytes())
                 == cached.verifier_fingerprint
@@ -221,7 +220,7 @@ async fn authenticate_basic(
         .await
         .map_err(AsterError::from)?;
     let account = match account {
-        Some(account) if account.is_active && password_verification.is_valid => account,
+        Some(account) if account.is_active && password_verification.is_valid() => account,
         account => {
             if let Some(account) = account.filter(|account| !account.is_active) {
                 tracing::info!(
@@ -235,7 +234,7 @@ async fn authenticate_basic(
     };
 
     let verified_hash = account.password_hash.clone();
-    if password_verification.needs_rehash {
+    if password_verification.needs_rehash() {
         crate::services::webdav::account::upgrade_password_hash_if_needed(state, &account, password)
             .await
     }
@@ -251,7 +250,7 @@ async fn authenticate_basic(
             .verify_password(password, &account.password_hash)
             .await
             .map_err(AsterError::from)?
-            .is_valid
+            .is_valid()
         {
             true => {}
             false => {
@@ -299,9 +298,9 @@ mod tests {
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
     use aster_forge_crypto::{
-        PasswordHashPolicy, PasswordHashVerificationLimits, PasswordHashWorkFactor,
-        hash_password,
+        PasswordHashPolicy, PasswordHashVerificationLimits, PasswordHashWorkFactor, hash_password,
     };
+    use aster_forge_utils::net::TrustedProxies;
     use base64::Engine;
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
@@ -446,28 +445,34 @@ mod tests {
     }
 
     fn default_protection() -> WebdavAuthProtection {
-        WebdavAuthProtection::new(true, &RateLimitTier::default(), &[])
+        WebdavAuthProtection::new(
+            &RateLimitTier {
+                enabled: true,
+                ..RateLimitTier::default()
+            },
+            TrustedProxies::default(),
+        )
     }
 
     fn strict_protection(trusted_proxies: &[String]) -> WebdavAuthProtection {
         WebdavAuthProtection::new(
-            true,
             &RateLimitTier {
+                enabled: true,
                 seconds_per_request: NonZeroU64::new(60).unwrap(),
                 burst_size: NonZeroU32::new(1).unwrap(),
             },
-            trusted_proxies,
+            TrustedProxies::parse(trusted_proxies).expect("trusted proxies should parse"),
         )
     }
 
     fn wide_protection() -> WebdavAuthProtection {
         WebdavAuthProtection::new(
-            true,
             &RateLimitTier {
+                enabled: true,
                 seconds_per_request: NonZeroU64::new(1).unwrap(),
                 burst_size: NonZeroU32::new(100).unwrap(),
             },
-            &[],
+            TrustedProxies::default(),
         )
     }
 
@@ -1032,12 +1037,12 @@ mod tests {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
         let protection = WebdavAuthProtection::new(
-            false,
             &RateLimitTier {
+                enabled: false,
                 seconds_per_request: NonZeroU64::new(60).unwrap(),
                 burst_size: NonZeroU32::new(1).unwrap(),
             },
-            &[],
+            TrustedProxies::default(),
         );
 
         for index in 0..10 {
@@ -1064,7 +1069,8 @@ mod tests {
     async fn read_only_account_authenticates_and_carries_mutation_ceiling() {
         use crate::api::api_error_code::ApiErrorCode;
         use crate::services::workspace::scope::{
-            WorkspaceOperation, WorkspaceStorageScope, authorize_workspace_on,
+            WorkspaceOperation, WorkspaceStorageScope, authorize_workspace_mutation,
+            authorize_workspace_on,
         };
         use aster_drive_model::types::WebdavAccessMode;
 
@@ -1092,7 +1098,7 @@ mod tests {
         )
         .await
         .expect("read-only accounts keep read access");
-        let error = authorize_workspace_on(
+        let error = authorize_workspace_mutation(
             state.writer_db(),
             scope,
             WorkspaceOperation::UpdateContent,
@@ -1109,7 +1115,7 @@ mod tests {
             .await
             .expect("second authentication exercises the auth cache");
         assert!(
-            authorize_workspace_on(
+            authorize_workspace_mutation(
                 state.writer_db(),
                 WorkspaceStorageScope::Personal {
                     user_id: cached.scope.actor_user_id(),
@@ -1131,7 +1137,7 @@ mod tests {
         let flipped = authenticate_webdav(&basic_request(&username, &password), &state)
             .await
             .expect("authentication after flipping back to read_write");
-        authorize_workspace_on(
+        authorize_workspace_mutation(
             state.writer_db(),
             WorkspaceStorageScope::Personal {
                 user_id: flipped.scope.actor_user_id(),

@@ -238,13 +238,14 @@ impl AsterDavFs {
             move |aster_forge_db::transaction::Attempt { txn, .. }| {
                 let constraints = access_constraints.clone();
                 Box::pin(async move {
-                    let access = crate::services::workspace::scope::authorize_workspace_on(
-                        txn,
-                        scope,
-                        crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
-                        &constraints,
-                    )
-                    .await?;
+                    let access =
+                        crate::services::workspace::scope::authorize_workspace_mutation_on(
+                            txn,
+                            scope,
+                            crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
+                            &constraints,
+                        )
+                        .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;
                     access.file(&file).await?;
                     revision_repo::activate_deltav(txn, file_id).await

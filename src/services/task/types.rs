@@ -990,31 +990,32 @@ pub struct TaskInfo {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-impl From<aster_forge_tasks::TaskStatus> for BackgroundTaskStatus {
-    fn from(status: aster_forge_tasks::TaskStatus) -> Self {
-        match status {
-            aster_forge_tasks::TaskStatus::Pending => Self::Pending,
-            aster_forge_tasks::TaskStatus::Processing => Self::Processing,
-            aster_forge_tasks::TaskStatus::Canceling => Self::Canceling,
-            aster_forge_tasks::TaskStatus::Retry => Self::Retry,
-            aster_forge_tasks::TaskStatus::Succeeded => Self::Succeeded,
-            aster_forge_tasks::TaskStatus::Failed => Self::Failed,
-            aster_forge_tasks::TaskStatus::Canceled => Self::Canceled,
-        }
+/// Maps a Forge queue status to Drive's task wire status.
+///
+/// Both enums live in foreign crates, so the conversion is a free function
+/// rather than a `From` impl.
+pub(crate) fn status_from_forge(status: aster_forge_tasks::TaskStatus) -> BackgroundTaskStatus {
+    match status {
+        aster_forge_tasks::TaskStatus::Pending => BackgroundTaskStatus::Pending,
+        aster_forge_tasks::TaskStatus::Processing => BackgroundTaskStatus::Processing,
+        aster_forge_tasks::TaskStatus::Canceling => BackgroundTaskStatus::Canceling,
+        aster_forge_tasks::TaskStatus::Retry => BackgroundTaskStatus::Retry,
+        aster_forge_tasks::TaskStatus::Succeeded => BackgroundTaskStatus::Succeeded,
+        aster_forge_tasks::TaskStatus::Failed => BackgroundTaskStatus::Failed,
+        aster_forge_tasks::TaskStatus::Canceled => BackgroundTaskStatus::Canceled,
     }
 }
 
-impl From<BackgroundTaskStatus> for aster_forge_tasks::TaskStatus {
-    fn from(status: BackgroundTaskStatus) -> Self {
-        match status {
-            BackgroundTaskStatus::Pending => Self::Pending,
-            BackgroundTaskStatus::Processing => Self::Processing,
-            BackgroundTaskStatus::Canceling => Self::Canceling,
-            BackgroundTaskStatus::Retry => Self::Retry,
-            BackgroundTaskStatus::Succeeded => Self::Succeeded,
-            BackgroundTaskStatus::Failed => Self::Failed,
-            BackgroundTaskStatus::Canceled => Self::Canceled,
-        }
+/// Maps Drive's task wire status to Forge's queue status filter value.
+pub(crate) fn status_to_forge(status: BackgroundTaskStatus) -> aster_forge_tasks::TaskStatus {
+    match status {
+        BackgroundTaskStatus::Pending => aster_forge_tasks::TaskStatus::Pending,
+        BackgroundTaskStatus::Processing => aster_forge_tasks::TaskStatus::Processing,
+        BackgroundTaskStatus::Canceling => aster_forge_tasks::TaskStatus::Canceling,
+        BackgroundTaskStatus::Retry => aster_forge_tasks::TaskStatus::Retry,
+        BackgroundTaskStatus::Succeeded => aster_forge_tasks::TaskStatus::Succeeded,
+        BackgroundTaskStatus::Failed => aster_forge_tasks::TaskStatus::Failed,
+        BackgroundTaskStatus::Canceled => aster_forge_tasks::TaskStatus::Canceled,
     }
 }
 

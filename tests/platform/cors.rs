@@ -215,18 +215,19 @@ impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
 
 #[actix_web::test]
 async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middleware() {
-    use aster_forge_middleware::actix::rate_limit::RateLimit;
     use std::num::{NonZeroU32, NonZeroU64};
     let state = configured_cors_state().await;
     let metrics = Arc::new(CorsMetricsProbe::default());
     let recorder: aster_forge_metrics::SharedMetricsRecorder = metrics.clone();
-    let limiter = aster_drive::api::middleware::rate_limit::build_rate_limit(
-        &aster_drive::config::RateLimitTier {
+    let limits = common::test_rate_limits(&aster_drive::config::RateLimitConfig {
+        api: aster_drive::config::RateLimitTier {
+            enabled: true,
             seconds_per_request: NonZeroU64::new(3600).unwrap(),
             burst_size: NonZeroU32::new(1).unwrap(),
         },
-        &[],
-    );
+        ..Default::default()
+    })
+    .await;
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = calls.clone();
     let app = test::init_service(
@@ -237,14 +238,10 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
             .wrap(aster_forge_middleware::actix::security_headers::default_headers())
             .app_data(web::Data::new(state))
             .app_data(web::Data::new(recorder))
-            .service(
-                web::resource("/probe")
-                    .wrap(RateLimit::new(&limiter))
-                    .to(move || {
-                        handler_calls.fetch_add(1, Ordering::SeqCst);
-                        async { actix_web::HttpResponse::Ok().finish() }
-                    }),
-            ),
+            .service(web::resource("/probe").wrap(limits.api()).to(move || {
+                handler_calls.fetch_add(1, Ordering::SeqCst);
+                async { actix_web::HttpResponse::Ok().finish() }
+            })),
     )
     .await;
     for (origin, expected_status, expected_code) in [

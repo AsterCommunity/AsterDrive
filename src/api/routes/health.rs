@@ -312,11 +312,18 @@ pub async fn ready(state: web::Data<PrimaryAppState>) -> HttpResponse {
 
 /// Returns heap allocation statistics (allocated and peak, in MB) for diagnostics.
 pub async fn memory() -> HttpResponse {
-    let (allocated, peak) = aster_forge_alloc::stats();
+    let stats = aster_forge_alloc::stats();
     HttpResponse::Ok().json(crate::api::response::success(MemoryStatsResponse {
-        heap_allocated_mb: format!("{allocated:.2}"),
-        heap_peak_mb: format!("{peak:.2}"),
+        heap_allocated_mb: mib_string(stats.allocated_bytes),
+        heap_peak_mb: mib_string(stats.peak_bytes),
     }))
+}
+
+/// Formats a byte count as MiB with two decimals; a counter the allocator build does
+/// not provide reads as `0.00`, as before the stats fields became optional.
+fn mib_string(bytes: Option<u64>) -> String {
+    let mib = bytes.map_or(0.0, |bytes| bytes as f64 / 1_048_576.0);
+    format!("{mib:.2}")
 }
 
 /// Builds the system info payload with the crate version and build timestamp.

@@ -205,6 +205,9 @@ pub trait TaskRuntimeState: SharedRuntimeState {
     /// Forge's task queue over the product namespace.
     fn task_queue(&self) -> &aster_forge_tasks::TaskQueue;
 
+    /// Forge-owned scheduled task catalog store.
+    fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore;
+
     /// Wakeup signal that interrupts background task idle backoff.
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
@@ -450,6 +453,10 @@ impl TaskRuntimeState for PrimaryAppState {
         &self.task_queue
     }
 
+    fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore {
+        &self.scheduled_task_store
+    }
+
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
         &self.background_task_dispatch_wakeup
     }
@@ -574,7 +581,8 @@ pub mod test_support {
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
         )
-        .await;
+        .await
+        .expect("the test memory cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -753,7 +761,8 @@ pub mod test_support {
                     aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
                     aster_forge_cache::CacheMetrics::disabled(),
                 )
-                .await,
+                .await
+                .expect("the test memory cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
                     aster_drive_migration::PRODUCT_NAMESPACE,

@@ -224,7 +224,7 @@ pub(crate) async fn create_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<folder::Model> = async {
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
@@ -380,7 +380,7 @@ pub(crate) struct LockedFolderTreeDeletion {
     pub(crate) folder_ids: Vec<i64>,
 }
 
-pub(crate) async fn lock_tree_for_deletion_on<C: ConnectionTrait>(
+pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -389,7 +389,7 @@ pub(crate) async fn lock_tree_for_deletion_on<C: ConnectionTrait>(
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
 ) -> Result<LockedFolderTreeDeletion> {
     crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         db,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Delete,
@@ -478,7 +478,7 @@ pub(crate) async fn delete_tree_on<C>(
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
 ) -> Result<FolderTreeDeletion>
 where
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction,
 {
     let locked = lock_tree_for_deletion_on(
         txn,
@@ -646,7 +646,7 @@ pub(crate) async fn update_in_scope_on<C>(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<folder::Model>
 where
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction,
 {
     let renames_or_moves = name.is_some() || parent_id.is_present();
     let (updated, previous_parent_id) =
@@ -666,7 +666,7 @@ where
     Ok(updated)
 }
 
-async fn update_folder_row_on<C: ConnectionTrait>(
+async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: WorkspaceStorageScope,
     id: i64,
@@ -675,7 +675,7 @@ async fn update_folder_row_on<C: ConnectionTrait>(
     policy_id: NullablePatch<i64>,
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<(folder::Model, Option<i64>)> {
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Move,
@@ -808,7 +808,7 @@ pub(crate) async fn set_icon_in_scope(
             let result: Result<(folder::Model, folder::Model)> = async {
                 // 资源归属只说明“这是谁的目录”，不能说明 actor 有权进入该团队。
                 // 在实际写入事务内取得授权，并与成员移除/团队归档共享团队行锁。
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
@@ -953,7 +953,7 @@ async fn find_folder_by_name_in_scope<C: ConnectionTrait>(
     }
 }
 
-async fn collect_locked_folder_tree_in_scope<C: ConnectionTrait>(
+async fn collect_locked_folder_tree_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -982,7 +982,10 @@ async fn collect_locked_folder_tree_in_scope<C: ConnectionTrait>(
     ))
 }
 
-async fn lock_folder_ids_in_order<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    ids: &[i64],
+) -> Result<()> {
     let mut ids: Vec<i64> = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();

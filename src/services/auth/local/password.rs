@@ -81,7 +81,7 @@ pub async fn login(
             .await?;
         let rejection = match &user {
             None => Some(LoginFailureReason::InvalidCredentials),
-            Some(_) if !verification.is_valid => Some(LoginFailureReason::InvalidCredentials),
+            Some(_) if !verification.is_valid() => Some(LoginFailureReason::InvalidCredentials),
             Some(user) if !user.status.is_active() => Some(LoginFailureReason::AccountDisabled),
             Some(user) if !is_email_verified(user) => Some(LoginFailureReason::PendingActivation),
             Some(_) => None,
@@ -93,7 +93,7 @@ pub async fn login(
         };
         // Rehash only for a login that succeeds: upgrading a disabled account's hash would make
         // its right password slower to reject than a wrong one.
-        if verification.needs_rehash {
+        if verification.needs_rehash() {
             upgrade_user_password_hash(state, &user, password).await;
         }
 
@@ -183,7 +183,7 @@ pub async fn change_password(
         .password_hash_runtime()
         .verify_password(current_password, &user.password_hash)
         .await?
-        .is_valid
+        .is_valid()
     {
         return Err(AsterError::auth_invalid_credentials("wrong password"));
     }
@@ -199,7 +199,8 @@ pub async fn change_password(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(new_password)
-        .await?;
+        .await?
+        .into_string();
     commit_verified_password_change(state, &user, claims, new_password_hash).await
 }
 
@@ -260,7 +261,8 @@ pub async fn set_password(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(new_password)
-        .await?;
+        .await?
+        .into_string();
     let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let user = user_repo::lock_by_id(&txn, user_id).await?;
@@ -305,11 +307,11 @@ pub(crate) async fn verify_user_password(
         .password_hash_runtime()
         .verify_password(password, &user.password_hash)
         .await?;
-    if !verification.is_valid {
+    if !verification.is_valid() {
         return Ok(false);
     }
 
-    if verification.needs_rehash {
+    if verification.needs_rehash() {
         upgrade_user_password_hash(state, user, password).await;
     }
     Ok(true)
@@ -340,7 +342,7 @@ async fn upgrade_user_password_hash(
         state.writer_db(),
         user.id,
         &user.password_hash,
-        &new_hash,
+        new_hash.as_str(),
     )
     .await
     {

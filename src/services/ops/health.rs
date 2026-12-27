@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::{FollowerRuntimeState, RemoteProtocolRuntimeState, SharedRuntimeState};
-use crate::services::{remote::remote_node, task};
+use crate::services::remote::remote_node;
 use aster_forge_audit::{AuditWriter, AuditWriterCheckpoint};
 use aster_forge_runtime::{
     BufferedWriterState, DatabaseHealthComponent, HealthCheckOptions, HealthCheckScope,
@@ -18,24 +18,6 @@ const REMOTE_NODES_HEALTH_COMPONENT: &str = "remote_nodes";
 /// component identity.
 pub const AUDIT_HEALTH_CHECK: &str = aster_forge_audit::AUDIT_COMPONENT;
 const AUDIT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-
-impl From<SystemHealthReport> for task::RuntimeTaskRunOutcome {
-    fn from(report: SystemHealthReport) -> Self {
-        let has_issues = report.has_issues();
-        let summary = if has_issues {
-            report.issue_summary()
-        } else {
-            "system healthy".to_string()
-        };
-        let system_health = (&report).into();
-
-        if has_issues {
-            Self::failed_with_system_health(Some(summary), report.issue_details(), system_health)
-        } else {
-            Self::succeeded_with_system_health(Some(summary), system_health)
-        }
-    }
-}
 
 /// Readiness probe for a primary process: deployment topology, system setup
 /// state, and the system default storage policy's driver must all be usable.
@@ -187,7 +169,11 @@ impl AuditWriterHealthComponent {
 }
 
 impl RuntimeComponentBundle for AuditWriterHealthComponent {
-    fn register(self, registry: &mut RuntimeComponentRegistry, _: aster_forge_runtime::Registration) {
+    fn register(
+        self,
+        registry: &mut RuntimeComponentRegistry,
+        _: aster_forge_runtime::Registration,
+    ) {
         // The checkpoint lives on the runtime state, not in this registration: every
         // diagnostics run rebuilds the registry and must advance the same baseline.
         registry
@@ -291,76 +277,8 @@ async fn check_remote_nodes_component<S: RemoteProtocolRuntimeState>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        HealthComponentReport, HealthStatus, SystemHealthReport, primary_health_component,
-    };
-    use crate::services::task::{RuntimeTaskRunOutcome, types::RuntimeSystemHealthStatus};
+    use super::{HealthComponentReport, HealthStatus, primary_health_component};
     use aster_forge_runtime::{HealthCheckScope, HealthComponentDetailValue};
-
-    #[test]
-    fn runtime_outcome_uses_compact_summary_when_system_is_healthy() {
-        let report = SystemHealthReport::new(vec![
-            HealthComponentReport {
-                name: "database",
-                status: HealthStatus::Healthy,
-                message: "database ping succeeded".to_string(),
-                duration: None,
-                details: Vec::new(),
-            },
-            HealthComponentReport::healthy("cache", "cache probe succeeded")
-                .with_detail("active_backend", "memory"),
-        ]);
-
-        let outcome: RuntimeTaskRunOutcome = report.into();
-
-        match outcome {
-            RuntimeTaskRunOutcome::Succeeded {
-                summary,
-                system_health,
-            } => {
-                assert_eq!(summary, Some("system healthy".to_string()));
-                let system_health = system_health.expect("system health metadata should exist");
-                assert_eq!(system_health.status, RuntimeSystemHealthStatus::Healthy);
-                assert_eq!(system_health.components.len(), 2);
-                assert_eq!(system_health.components[1].details.len(), 1);
-            }
-            other => panic!("expected succeeded system health outcome, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn runtime_outcome_reports_only_problem_components() {
-        let report = SystemHealthReport::new(vec![
-            HealthComponentReport::healthy("database", "database ping succeeded"),
-            HealthComponentReport::degraded("cache", "fallback active")
-                .with_detail("active_backend", "memory"),
-        ]);
-
-        let outcome: RuntimeTaskRunOutcome = report.into();
-
-        match outcome {
-            RuntimeTaskRunOutcome::Failed {
-                summary,
-                error,
-                system_health,
-            } => {
-                assert_eq!(summary, Some("cache degraded".to_string()));
-                assert_eq!(error, "cache=degraded: fallback active");
-                let system_health = system_health.expect("system health metadata should exist");
-                assert_eq!(system_health.status, RuntimeSystemHealthStatus::Degraded);
-                assert_eq!(system_health.components[1].name, "cache");
-                assert_eq!(
-                    system_health.components[1].status,
-                    RuntimeSystemHealthStatus::Degraded
-                );
-                assert_eq!(
-                    system_health.components[1].details[0].value.as_text(),
-                    Some("memory")
-                );
-            }
-            other => panic!("expected failed system health outcome, got {other:?}"),
-        }
-    }
 
     #[tokio::test]
     async fn primary_health_component_registers_complete_drive_diagnostics() {
@@ -373,7 +291,10 @@ mod tests {
             .iter()
             .map(|component| component.name)
             .collect::<Vec<_>>();
-        assert_eq!(component_names, vec!["database", "cache", "audit", "remote_nodes"]);
+        assert_eq!(
+            component_names,
+            vec!["database", "cache", "audit", "remote_nodes"]
+        );
 
         let report = registry.run_health(HealthCheckScope::Diagnostics).await;
         assert_eq!(report.status(), HealthStatus::Healthy);

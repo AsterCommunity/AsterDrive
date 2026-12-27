@@ -275,7 +275,7 @@ pub async fn get_folder(
             folder_repo::FolderChildrenQuery {
                 parent_id: Some(folder_id),
                 limit: 0,
-                offset: 0,
+                after: None,
                 sort_by: Default::default(),
                 sort_order: Default::default(),
                 deleted

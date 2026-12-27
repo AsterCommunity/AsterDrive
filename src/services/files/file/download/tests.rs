@@ -352,7 +352,8 @@ where
     .await
     .expect("download test user should be inserted");
 
-    policy::ensure_policy_groups_seeded(&db)
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
         .await
         .expect("download test policy groups should be seeded");
 

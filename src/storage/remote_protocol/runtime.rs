@@ -66,11 +66,18 @@ impl RemoteProtocolRuntime {
         &self,
         db: DatabaseConnection,
         deployment: &crate::config::DeploymentConfig,
-        runtime_id: &str,
+        runtime_id: aster_forge_utils::id::RuntimeId,
+        lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<()> {
-        *self.tunnel_owner_directory.write() =
-            RemoteTunnelOwnerDirectory::from_deployment(db, deployment, runtime_id.to_string())?
-                .map(Arc::new);
+        *self.tunnel_owner_directory.write() = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            deployment,
+            runtime_id,
+            lease_store,
+            clock,
+        )?
+        .map(Arc::new);
         Ok(())
     }
 

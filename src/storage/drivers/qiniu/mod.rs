@@ -13,7 +13,7 @@ pub(crate) mod tests;
 pub(crate) mod upgrade;
 mod upload;
 
-use aster_drive_storage::{Result, StorageErrorKind, storage_driver_error};
+use aster_drive_storage::{MapStorageErr, Result, StorageErrorKind, storage_driver_error};
 pub use download::{QiniuDownloadDelivery, default_download_auth_validity_seconds};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -150,20 +150,29 @@ impl QiniuDriver {
                 .read_timeout(config.read_timeout)
                 .timeout(config.operation_timeout)
                 .build()
-                .map_err(http::transport_error)?;
+                .map_storage_err_ctx(
+                    StorageErrorKind::Misconfigured,
+                    "build Kodo control HTTP client",
+                )?;
         let download_client = aster_drive_outbound::ClientConfig::new(
             aster_drive_outbound::Profile::ProviderDownload,
         )
         .connect_timeout(config.connect_timeout)
         .read_timeout(config.read_timeout)
         .build()
-        .map_err(http::transport_error)?;
+        .map_storage_err_ctx(
+            StorageErrorKind::Misconfigured,
+            "build Kodo download HTTP client",
+        )?;
         // Upload progress/acknowledgement watchdogs remain in send_upload.
         let upload_client =
             aster_drive_outbound::ClientConfig::new(aster_drive_outbound::Profile::ProviderUpload)
                 .connect_timeout(config.connect_timeout)
                 .build()
-                .map_err(http::transport_error)?;
+                .map_storage_err_ctx(
+                    StorageErrorKind::Misconfigured,
+                    "build Kodo upload HTTP client",
+                )?;
         Ok(Self {
             config,
             credentials,

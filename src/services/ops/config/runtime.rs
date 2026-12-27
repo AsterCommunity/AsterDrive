@@ -4,9 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aster_forge_config::system::{
-    ConfigCheck, ConfigReloadObservation, ConfigSyncRuntime,
-};
+use aster_forge_config::system::{ConfigCheck, ConfigReloadObservation, ConfigSyncRuntime};
 use aster_forge_events::EventConnectionObservation;
 use aster_forge_utils::reverse_dns::ReverseDns;
 use tokio_util::sync::CancellationToken;
@@ -31,7 +29,12 @@ pub async fn reconcile_storage_topology(state: &impl SharedRuntimeState) -> Resu
         crate::config::node_mode::NodeRuntimeMode::Primary => {
             state
                 .driver_registry()
-                .reload_primary_state(state.writer_db(), state.config())
+                .reload_primary_state(
+                    &crate::services::storage_policy::credential::OauthCredentialPersistence::of(
+                        state,
+                    ),
+                    state.config(),
+                )
                 .await?;
         }
         crate::config::node_mode::NodeRuntimeMode::Follower => {
@@ -315,9 +318,7 @@ pub(crate) fn map_config_core_error(error: aster_forge_config::ConfigCoreError) 
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use aster_forge_config::system::{
-        ConfigSyncBackend, ConfigSyncConfig, ConfigSyncRuntime,
-    };
+    use aster_forge_config::system::{ConfigSyncBackend, ConfigSyncConfig, ConfigSyncRuntime};
     use aster_forge_utils::id::RuntimeId;
     use aster_forge_utils::url::CredentialedUrl;
 
@@ -357,7 +358,9 @@ mod tests {
         super::publish_reload_after_commit("create", "user_policy_group", 7, "test", || async {
             let attempt = attempts.fetch_add(1, Ordering::SeqCst);
             if attempt < 2 {
-                Err(crate::errors::AsterError::internal_error("transient publish failure"))
+                Err(crate::errors::AsterError::internal_error(
+                    "transient publish failure",
+                ))
             } else {
                 Ok(())
             }
@@ -371,18 +374,21 @@ mod tests {
         let attempts = AtomicU32::new(0);
         super::publish_reload_after_commit("delete", "user_policy_group", 7, "test", || async {
             attempts.fetch_add(1, Ordering::SeqCst);
-            Err(crate::errors::AsterError::internal_error("persistent publish failure"))
+            Err(crate::errors::AsterError::internal_error(
+                "persistent publish failure",
+            ))
         })
         .await;
-        assert_eq!(attempts.load(Ordering::SeqCst), super::RELOAD_PUBLISH_ATTEMPTS);
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            super::RELOAD_PUBLISH_ATTEMPTS
+        );
     }
 
     #[test]
     fn disabled_runtime_still_has_a_namespace() {
-        let runtime = ConfigSyncRuntime::disabled(
-            super::CONFIG_RELOAD_NAMESPACE,
-            RuntimeId::generate(),
-        );
+        let runtime =
+            ConfigSyncRuntime::disabled(super::CONFIG_RELOAD_NAMESPACE, RuntimeId::generate());
         assert!(!runtime.enabled());
     }
 }

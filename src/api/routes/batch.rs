@@ -23,14 +23,10 @@ use actix_web::{HttpRequest, HttpResponse, web};
 
 /// Builds the personal `/api/v1/batch` route scope (delete, move, copy, archive)
 /// behind JWT auth and the write rate limiter.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.write();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/batch")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.write())
         .route("/delete", web::post().to(batch_delete))
         .route("/move", web::post().to(batch_move))
         .route("/copy", web::post().to(batch_copy))

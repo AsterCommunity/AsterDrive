@@ -5,36 +5,35 @@ use actix_web::{HttpRequest, HttpResponse};
 use aster_forge_webdav::methods::mutation::{
     DavMutationCommand, DavMutationExecutorLimits, DavMutationOperation, DavMutationPort,
     DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavMutationTargetRole,
-    DavTreeTransfer, DavTreeTransferOutcome, execute_recursive_mutation,
-    mutation_outcome_response,
+    DavTreeTransfer, DavTreeTransferOutcome, execute_recursive_mutation, mutation_outcome_response,
 };
 use aster_forge_webdav::methods::resource::{
-    DavCopyMoveMethod, DavMutationPlanError, enforce_parent_collection, mutation_plan_error_response,
-    parent_collection_error_response, plan_copy_move_request, resolve_parent, validate_delete_target,
+    DavCopyMoveMethod, DavMutationPlanError, enforce_parent_collection,
+    mutation_plan_error_response, parent_collection_error_response, plan_copy_move_request,
+    resolve_parent, validate_delete_target,
 };
 use aster_forge_webdav::methods::traversal::{
     DavDirectoryPageLimits, DavNeverCancelled, DavTraversalLimits,
 };
 
+use aster_forge_utils::http_validators::Existence;
 use aster_forge_webdav::methods::conditional::{
     DavConditionalOutcome, DavConditionalResource, plan_http_conditionals,
 };
+use aster_forge_webdav::methods::lock::{
+    enforce_parent_unlocked, enforce_unlocked, write_error_response,
+};
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavLockSystem, DavMetaData, DavRequestResource,
-    DavResourceKind,
+    DavFileSystem, DavLockSystem, DavMetaData, DavRequestResource, DavResolve, DavResourceKind,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{DavOverwrite, DavTreeDepth};
+use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
 use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
 use aster_forge_webdav::wire::response::{
     DavResponse, backend_error_response, conditional_plan_error_response,
     if_evaluation_error_response,
 };
-use aster_forge_webdav::methods::lock::{
-    enforce_parent_unlocked, enforce_unlocked, write_error_response,
-};
-use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
-use aster_forge_utils::http_validators::Existence;
 
 use crate::services::files::folder::FolderTreeTraversalLimits;
 use crate::webdav::backend::{
@@ -178,11 +177,13 @@ fn conditional_response(
 ) -> Option<HttpResponse> {
     let status = match plan.outcome {
         DavConditionalOutcome::Proceed => return None,
-        DavConditionalOutcome::NotModified if matches!(method, DavMethod::Get | DavMethod::Head) => {
-            StatusCode::NOT_MODIFIED
+        DavConditionalOutcome::NotModified
+            if matches!(method, DavMethod::Get | DavMethod::Head) =>
+        {
+            http::StatusCode::NOT_MODIFIED
         }
         DavConditionalOutcome::NotModified | DavConditionalOutcome::PreconditionFailed => {
-            StatusCode::PRECONDITION_FAILED
+            http::StatusCode::PRECONDITION_FAILED
         }
     };
     let mut response = DavResponse::empty(status);
@@ -195,9 +196,8 @@ fn conditional_response(
 }
 
 fn resolve_http_headers(req: &HttpRequest) -> Result<http::HeaderMap, HttpResponse> {
-    aster_forge_webdav::transport::actix::convert_header_map(req.headers()).map_err(|error| {
-        aster_forge_webdav::transport::actix::protocol_error_response(&error)
-    })
+    aster_forge_webdav::transport::actix::convert_header_map(req.headers())
+        .map_err(|error| aster_forge_webdav::transport::actix::protocol_error_response(&error))
 }
 
 fn resource_kind(meta: &impl DavMetaData) -> DavResourceKind {
@@ -275,7 +275,8 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     } else {
         DavTreeDepth::Zero
     };
-    if let Err(error) = enforce_unlocked(lock_system, resource.target(), check_depth, &credentials).await
+    if let Err(error) =
+        enforce_unlocked(lock_system, resource.target(), check_depth, &credentials).await
     {
         return forge_response(write_error_response(prefix, &error));
     }
@@ -360,15 +361,7 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     {
         return forge_response(backend_error_response(&to_backend_error(error)));
     }
-    let source_predicate = if matches!(
-        crate::webdav::deltav::classify_reserved_path(&source),
-        crate::webdav::deltav::ReservedDeltavPath::Version(_)
-    ) {
-        dav_fs.metadata(resource.target()).await
-    } else {
-        dav_fs.metadata(resource.target()).await
-    };
-    let source_meta = match source_predicate {
+    let source_meta = match dav_fs.metadata(resource.target()).await {
         Ok(meta) => meta,
         Err(error) => return forge_response(backend_error_response(&error)),
     };
@@ -409,15 +402,18 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     };
     let same_entity = match (resource.target().state(), destination_target.state()) {
         (
-            DriveDavTargetState::File { file: source_file, .. },
+            DriveDavTargetState::File {
+                file: source_file, ..
+            },
             DriveDavTargetState::File {
                 file: destination_file,
                 ..
             },
         ) => source_file.id == destination_file.id,
-        (DriveDavTargetState::Folder(source_folder), DriveDavTargetState::Folder(destination_folder)) => {
-            source_folder.id == destination_folder.id
-        }
+        (
+            DriveDavTargetState::Folder(source_folder),
+            DriveDavTargetState::Folder(destination_folder),
+        ) => source_folder.id == destination_folder.id,
         _ => false,
     };
     let (destination_kind, destination_before) = match destination_target.state() {
@@ -428,9 +424,7 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
         }
         DriveDavTargetState::Folder(_) => (Some(DavResourceKind::Collection), Existence::Exists),
         DriveDavTargetState::File { .. } => (Some(DavResourceKind::File), Existence::Exists),
-        DriveDavTargetState::DeltavRevision(_) => {
-            (Some(DavResourceKind::File), Existence::Exists)
-        }
+        DriveDavTargetState::DeltavRevision(_) => (Some(DavResourceKind::File), Existence::Exists),
         DriveDavTargetState::Unmapped => (None, Existence::Missing),
     };
     // A MOVE whose destination resolves to the source itself under another spelling
@@ -491,9 +485,13 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
         return forge_response(write_error_response(prefix, &error));
     }
     if destination_before == Existence::Exists
-        && let Err(error) =
-            enforce_unlocked(lock_system, &destination_target, DavTreeDepth::Zero, &credentials)
-                .await
+        && let Err(error) = enforce_unlocked(
+            lock_system,
+            &destination_target,
+            DavTreeDepth::Zero,
+            &credentials,
+        )
+        .await
     {
         return forge_response(write_error_response(prefix, &error));
     }
@@ -543,7 +541,9 @@ pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     }
 }
 
-fn record_mutation_observations(outcome: &aster_forge_webdav::methods::mutation::DavMutationOutcome) {
+fn record_mutation_observations(
+    outcome: &aster_forge_webdav::methods::mutation::DavMutationOutcome,
+) {
     crate::webdav::observation::add_resources(outcome.progress.visited_resources);
     crate::webdav::observation::add_backend_calls(outcome.progress.completed_mutations);
 }

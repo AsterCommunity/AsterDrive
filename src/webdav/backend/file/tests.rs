@@ -221,7 +221,8 @@ async fn build_s3_direct_test_state() -> (
     .await
     .expect("test user should be inserted");
 
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
         .await
         .expect("policy groups should be seeded for direct S3 test");
 
@@ -369,6 +370,8 @@ async fn known_size_s3_write_with_precondition_uses_transactional_temp_upload() 
             file_precondition: Some(
                 crate::services::workspace::storage::FileWritePrecondition::Missing,
             ),
+            create: true,
+            create_new: true,
         },
     )
     .await
@@ -535,6 +538,8 @@ async fn known_size_temp_write_rejects_declared_overflow_during_write() {
             file_precondition: Some(
                 crate::services::workspace::storage::FileWritePrecondition::Missing,
             ),
+            create: true,
+            create_new: true,
             audit_ctx: crate::services::ops::audit::AuditContext {
                 user_id: user.id,
                 ip_address: None,

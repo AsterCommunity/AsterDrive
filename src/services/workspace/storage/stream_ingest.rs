@@ -236,6 +236,7 @@ pub(crate) async fn ingest_stream(
             mime_type: Some(mime_type),
             size: actual_size,
             existing_file_id: None,
+            replace_existing_by_name: false,
             lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
             policy,
             preuploaded_blob: prepared_upload,

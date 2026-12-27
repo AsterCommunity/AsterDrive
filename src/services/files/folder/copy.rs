@@ -245,7 +245,7 @@ async fn create_frontier_children_from_plans_in_scope(
         })
         .collect();
     let txn = aster_forge_db::transaction::begin_write(db).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         &txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
@@ -447,7 +447,7 @@ async fn copy_folder_tree_between_scopes(
     let preserve_policy_id = same_workspace_resource(source_scope, dest_scope);
 
     let creation_txn = aster_forge_db::transaction::begin_write(db).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         &creation_txn,
         dest_scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,

@@ -123,7 +123,7 @@ async fn prepare_authorized_team(
                     CsvCell::Text(r.action.into()),
                     CsvCell::Text(r.source.into()),
                     CsvCell::Text(r.details.into()),
-                ]).collect())?;
+                ]).collect());
             }
         }
         if sent!=total { Err(AsterError::internal_error("activity export incomplete; retention changed its snapshot"))?; }

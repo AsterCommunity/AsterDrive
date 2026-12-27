@@ -8,7 +8,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::auth::local::Claims;
 use crate::services::{auth::mfa, ops::audit};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::csrf::{self, RequestSourceMode};
+use crate::api::middleware::csrf::{self, RequestSourceMode};
 use mfa::{MfaChallengeVerifyRequest, MfaEmailCodeSendRequest};
 
 /// Verifies an MFA challenge code during login and, on success, sets the session

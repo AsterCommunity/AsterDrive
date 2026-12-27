@@ -236,12 +236,7 @@ where
         context.ensure_active()?;
         let read = tokio::select! {
             biased;
-            shutdown = context.stop_requested() => {
-                shutdown?;
-                return Err(AsterError::storage_driver_error(
-                    "archive extraction copy interrupted by shutdown",
-                ));
-            }
+            shutdown = context.stop_requested() => return Err(shutdown.into()),
             read = reader.read(&mut buffer) => read.map_aster_err_ctx(
                 "read source archive stream chunk",
                 AsterError::storage_driver_error,

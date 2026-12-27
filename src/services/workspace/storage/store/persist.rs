@@ -6,12 +6,13 @@ use crate::services::workspace::storage::{
     persist_preuploaded_blob,
 };
 use aster_drive_model::entities::{file, file_blob};
-use sea_orm::{ConnectionTrait, DbBackend};
+use sea_orm::DbBackend;
 
 use super::TempBlobPlan;
 use super::contract::{
     TempStoreBlobCleanupPlan, VerifiedTempStoreBlob, VerifiedTempStoreBlobSource,
 };
+use super::prepare::OverwriteContext;
 use super::prepare::PreparedStoreFromTemp;
 use super::write_record::WriteFileRecordFromTempParams;
 
@@ -26,11 +27,23 @@ enum TempBlobPublication {
     Staged(VerifiedTempStoreBlob),
 }
 
+/// Outcome of a temp-store publication.
+pub(super) struct PublishedTempStore {
+    /// The stored file: the replaced file's row or the newly created one.
+    pub file: file::Model,
+    /// Whether this call committed the file record, false for an idempotent replay.
+    pub committed: bool,
+    /// Id of the file an unconditional or conditional write replaced, `None` when it created one.
+    pub replaced_file_id: Option<i64>,
+    /// Blob the replaced file held before the write; its cached thumbnail is dropped after commit.
+    pub replaced_blob_id: Option<i64>,
+}
+
 pub(super) async fn persist_temp_store(
     state: &PrimaryAppState,
     prepared: PreparedStoreFromTemp,
     new_file_mode: super::NewFileMode,
-) -> Result<(file::Model, bool)> {
+) -> Result<PublishedTempStore> {
     prepared.operation_context.checkpoint()?;
     if prepared.storage_delta > 0 && !prepared.quota_prechecked {
         check_quota(state.writer_db(), prepared.scope, prepared.storage_delta).await?;
@@ -114,7 +127,7 @@ async fn publish_temp_store(
     prepared: &PreparedStoreFromTemp,
     publication_source: TempBlobPublication,
     new_file_mode: super::NewFileMode,
-) -> Result<Option<(file::Model, bool)>> {
+) -> Result<Option<PublishedTempStore>> {
     let PreparedStoreFromTemp {
         scope,
         access_constraints,
@@ -181,7 +194,7 @@ async fn publish_temp_store(
             let publication = task_publication.clone();
             Box::pin(async move {
                 // 每次重试重新授权，绝不把第一次事务的授权证明带进重试事务。
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
@@ -203,10 +216,10 @@ async fn publish_temp_store(
                     )?;
                 }
                 if let Some(publication) = &publication {
-                    publication.lock_owner(txn).await?;
+                    publication.lock_owner_in(txn).await?;
                     if let Some(file) = publication.find_file(txn).await? {
                         access.file(&file).await?;
-                        return Ok(Some((file, false, false)));
+                        return Ok(Some((file, false, false, None, None)));
                     }
                 }
                 let workspace = match scope {
@@ -249,6 +262,21 @@ async fn publish_temp_store(
                     check_quota(txn, scope, storage_delta).await?;
                 }
                 operation_context.checkpoint()?;
+
+                // An unconditional write targets whatever file holds the name when the
+                // transaction commits: resolve it here, not from the request start.
+                let overwrite_ctx = match file_precondition {
+                    Some(super::FileWritePrecondition::ReplaceOrCreate) => {
+                        super::super::resolve_unconditional_write_target(
+                            txn, scope, folder_id, &filename,
+                        )
+                        .await?
+                        .map(|old_file| OverwriteContext { old_file })
+                    }
+                    _ => overwrite_ctx,
+                };
+                let replaced_file_id = overwrite_ctx.as_ref().map(|ctx| ctx.old_file.id);
+                let replaced_blob_id = overwrite_ctx.as_ref().map(|ctx| ctx.old_file.blob_id);
 
                 let Some(blob) = resolve_publication_blob(txn, &publication_source).await? else {
                     // Cleanup or migration won the row before the adoption lock.
@@ -301,11 +329,15 @@ async fn publish_temp_store(
                     }
                     TempBlobPublication::ExistingDedup { .. } => false,
                 };
-                Ok::<Option<(file::Model, bool, bool)>, AsterError>(Some((
-                    result,
-                    true,
-                    retained_candidate,
-                )))
+                Ok::<Option<(file::Model, bool, bool, Option<i64>, Option<i64>)>, AsterError>(Some(
+                    (
+                        result,
+                        true,
+                        retained_candidate,
+                        replaced_file_id,
+                        replaced_blob_id,
+                    ),
+                ))
             })
         },
         move |error: &AsterError| {
@@ -316,7 +348,7 @@ async fn publish_temp_store(
     .await;
 
     match create_result {
-        Ok(Some((result, created, retained_candidate))) => {
+        Ok(Some((result, created, retained_candidate, replaced_file_id, replaced_blob_id))) => {
             match (&publication_source, retained_candidate) {
                 (TempBlobPublication::Staged(verified), false) => {
                     cleanup_unpublished_temp_blob(
@@ -329,7 +361,12 @@ async fn publish_temp_store(
                 (TempBlobPublication::Staged(_), true)
                 | (TempBlobPublication::ExistingDedup { .. }, _) => {}
             }
-            Ok(Some((result, created)))
+            Ok(Some(PublishedTempStore {
+                file: result,
+                committed: created,
+                replaced_file_id,
+                replaced_blob_id,
+            }))
         }
         Ok(None) => Ok(None),
         Err(error) => {
@@ -430,7 +467,7 @@ async fn delete_owned_dedup_candidate(
     }
 }
 
-async fn resolve_publication_blob<C: ConnectionTrait>(
+async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     publication: &TempBlobPublication,
 ) -> Result<Option<file_blob::Model>> {
@@ -539,7 +576,7 @@ mod tests {
             "failed independent publisher",
         )
         .await;
-        let (published, _) = publish_temp_store(
+        let published = publish_temp_store(
             &state,
             &second,
             TempBlobPublication::Staged(second_blob),
@@ -547,7 +584,8 @@ mod tests {
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .file;
         let blob = file_repo::find_blob_by_id(state.writer_db(), published.blob_id)
             .await
             .unwrap();
@@ -570,7 +608,7 @@ mod tests {
         let payload = b"new publication overlaps the previous blob retirement";
         let (first, first_blob) =
             stage_candidate(&state, &root, &policy, user.id, "first.bin", payload).await;
-        let (old, _) = publish_temp_store(
+        let old = publish_temp_store(
             &state,
             &first,
             TempBlobPublication::Staged(first_blob),
@@ -578,7 +616,8 @@ mod tests {
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .file;
         let (second, second_blob) =
             stage_candidate(&state, &root, &policy, user.id, "second.bin", payload).await;
         let driver = second.driver.clone();
@@ -587,7 +626,7 @@ mod tests {
         crate::services::files::file::purge(&state, old.id, user.id)
             .await
             .unwrap();
-        let (published, _) = publish_temp_store(
+        let published = publish_temp_store(
             &state,
             &second,
             TempBlobPublication::Staged(second_blob),
@@ -595,7 +634,8 @@ mod tests {
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .file;
         let blob = file_repo::find_blob_by_id(state.writer_db(), published.blob_id)
             .await
             .unwrap();
@@ -660,7 +700,7 @@ mod tests {
             payload,
         )
         .await;
-        let (published, _) = publish_temp_store(
+        let published = publish_temp_store(
             &state,
             &prepared,
             TempBlobPublication::Staged(staged),
@@ -668,7 +708,8 @@ mod tests {
         )
         .await
         .expect("the upload must not fail on the claimed generation's key")
-        .expect("the staged candidate publishes");
+        .expect("the staged candidate publishes")
+        .file;
         let new_blob = file_repo::find_blob_by_id(state.writer_db(), published.blob_id)
             .await
             .unwrap();
@@ -724,7 +765,7 @@ mod tests {
         assert_ne!(first_blob.storage_path(), second_blob.storage_path());
         let unused_path = second_blob.storage_path().to_string();
         let driver = first.driver.clone();
-        let (first_file, _) = publish_temp_store(
+        let first_file = publish_temp_store(
             &state,
             &first,
             TempBlobPublication::Staged(first_blob),
@@ -732,8 +773,9 @@ mod tests {
         )
         .await
         .unwrap()
-        .unwrap();
-        let (second_file, _) = publish_temp_store(
+        .unwrap()
+        .file;
+        let second_file = publish_temp_store(
             &state,
             &second,
             TempBlobPublication::Staged(second_blob),
@@ -741,7 +783,8 @@ mod tests {
         )
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .file;
         assert_eq!(first_file.blob_id, second_file.blob_id);
         assert!(!driver.exists(&unused_path).await.unwrap());
         let blob = file_repo::find_blob_by_id(state.writer_db(), first_file.blob_id)
@@ -768,7 +811,7 @@ mod tests {
         let payload = b"dedup cache hit becomes stale before metadata admission";
         let (first, first_blob) =
             stage_candidate(&state, &root, &policy, user.id, "first.bin", payload).await;
-        let (old, _) = publish_temp_store(
+        let old = publish_temp_store(
             &state,
             &first,
             TempBlobPublication::Staged(first_blob),
@@ -816,10 +859,11 @@ mod tests {
         .await
         .unwrap();
         assert!(stale_adoption.is_none());
-        let (published, _) =
+        let published =
             persist_temp_store(&state, prepared, super::super::NewFileMode::ResolveUnique)
                 .await
-                .unwrap();
+                .unwrap()
+                .file;
         let blob = file_repo::find_blob_by_id(state.writer_db(), published.blob_id)
             .await
             .unwrap();

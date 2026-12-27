@@ -1,36 +1,17 @@
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::Arc;
 
 use actix_web::http::StatusCode;
 use actix_web::{App, HttpResponse, test, web};
-use aster_forge_cache::{
-    CacheBackendFailurePolicy, CacheConfig, CacheMetrics, GcraLimiter, RedisEvictionPolicy,
-};
 use aster_forge_middleware::client_ip::actix::ClientAddressMiddleware;
 use aster_forge_middleware::rate_limit::RateLimitMetrics;
 use aster_forge_utils::net::TrustedProxies;
 
-use super::{RateLimits, start_rate_limiter};
-
-async fn memory_limiter() -> GcraLimiter {
-    let cache = aster_forge_cache::create_cache(
-        &CacheConfig::default(),
-        CacheBackendFailurePolicy::ReturnError,
-        CacheMetrics::disabled(),
-    )
-    .await
-    .expect("the memory cache should build");
-    start_rate_limiter(
-        cache,
-        RedisEvictionPolicy::RequireNoEviction,
-        Arc::new(aster_forge_utils::time::SystemClock),
-    )
-    .await
-    .expect("a memory limiter should start")
-}
+use super::RateLimits;
+use super::test_support::{limits as test_limits, memory_limiter};
 
 fn tier(seconds_per_request: u64, burst_size: u32) -> crate::config::RateLimitTier {
     crate::config::RateLimitTier {
+        enabled: true,
         seconds_per_request: NonZeroU64::new(seconds_per_request).unwrap(),
         burst_size: NonZeroU32::new(burst_size).unwrap(),
     }
@@ -38,20 +19,20 @@ fn tier(seconds_per_request: u64, burst_size: u32) -> crate::config::RateLimitTi
 
 #[actix_web::test]
 async fn trusted_proxy_buckets_and_rejection_envelope_are_preserved() {
-    let limiter = memory_limiter().await;
     let config = crate::config::RateLimitConfig {
-        enabled: true,
         api: tier(3600, 2),
         ..Default::default()
     };
-    let limits = RateLimits::new(&limiter, &config, &RateLimitMetrics::disabled()).unwrap();
+    let limits = test_limits(&config).await;
     let trusted = TrustedProxies::parse(&["10.0.0.0/8"]).unwrap();
     let app = test::init_service(
-        App::new().wrap(ClientAddressMiddleware::new(trusted)).service(
-            web::resource("/probe")
-                .wrap(limits.api())
-                .route(web::post().to(HttpResponse::Ok)),
-        ),
+        App::new()
+            .wrap(ClientAddressMiddleware::new(trusted))
+            .service(
+                web::resource("/probe")
+                    .wrap(limits.api())
+                    .route(web::post().to(HttpResponse::Ok)),
+            ),
     )
     .await;
     // Trusted peers share client buckets; untrusted peers ignore forwarded headers.
@@ -101,27 +82,29 @@ async fn trusted_proxy_buckets_and_rejection_envelope_are_preserved() {
 
 #[actix_web::test]
 async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_passes() {
-    let limiter = memory_limiter().await;
     let config = crate::config::RateLimitConfig {
-        enabled: true,
         auth: tier(3600, 1),
         ..Default::default()
     };
-    let shared = RateLimits::new(&limiter, &config, &RateLimitMetrics::disabled()).unwrap();
+    let shared = test_limits(&config).await;
     let app_one = test::init_service(
-        App::new().wrap(ClientAddressMiddleware::new(TrustedProxies::default())).service(
-            web::resource("/probe")
-                .wrap(shared.auth())
-                .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-        ),
+        App::new()
+            .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+            .service(
+                web::resource("/probe")
+                    .wrap(shared.auth())
+                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
+            ),
     )
     .await;
     let app_two = test::init_service(
-        App::new().wrap(ClientAddressMiddleware::new(TrustedProxies::default())).service(
-            web::resource("/probe")
-                .wrap(shared.auth())
-                .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-        ),
+        App::new()
+            .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+            .service(
+                web::resource("/probe")
+                    .wrap(shared.auth())
+                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
+            ),
     )
     .await;
     let peer = "192.0.2.10:1234".parse().unwrap();
@@ -151,16 +134,21 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
     );
 
     let disabled = crate::config::RateLimitConfig {
-        enabled: false,
+        auth: crate::config::RateLimitTier {
+            enabled: false,
+            ..config.auth.clone()
+        },
         ..config
     };
-    let disabled_limits = RateLimits::new(&limiter, &disabled, &RateLimitMetrics::disabled()).unwrap();
+    let disabled_limits = test_limits(&disabled).await;
     let app_disabled = test::init_service(
-        App::new().wrap(ClientAddressMiddleware::new(TrustedProxies::default())).service(
-            web::resource("/probe")
-                .wrap(disabled_limits.auth())
-                .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-        ),
+        App::new()
+            .wrap(ClientAddressMiddleware::new(TrustedProxies::default()))
+            .service(
+                web::resource("/probe")
+                    .wrap(disabled_limits.auth())
+                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
+            ),
     )
     .await;
     assert_eq!(
@@ -181,7 +169,6 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
 async fn out_of_span_tier_is_rejected_at_startup() {
     let limiter = memory_limiter().await;
     let config = crate::config::RateLimitConfig {
-        enabled: true,
         api: tier(u64::MAX, u32::MAX),
         ..Default::default()
     };

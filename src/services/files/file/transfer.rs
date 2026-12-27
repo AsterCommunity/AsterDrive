@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, property_repo};
 use crate::errors::{AsterError, Result};
@@ -176,7 +176,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
     let now = chrono::Utc::now();
 
     let txn = transaction::begin_write(state.writer_db()).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         &txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
@@ -298,7 +298,9 @@ pub(crate) async fn duplicate_file_record_in_scope(
     Ok(new_file)
 }
 
-pub(crate) async fn duplicate_file_record_in_scope_on<C: ConnectionTrait>(
+pub(crate) async fn duplicate_file_record_in_scope_on<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     src: &file::Model,
@@ -306,7 +308,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<C: ConnectionTrait>(
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<file::Model> {
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         db,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
@@ -339,7 +341,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<C: ConnectionTrait>(
 /// WebDAV uses this inside one transaction to copy dead properties first; the caller must then
 /// create the initial revision so its property snapshot observes those copied values.
 pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction,
 >(
     creation: &crate::services::workspace::scope::AuthorizedFileCreation<'_, C>,
     src: &file::Model,
@@ -479,7 +481,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
     storage::check_quota(state.writer_db(), scope, total_size).await?;
 
     let txn = transaction::begin_write(state.writer_db()).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         &txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,

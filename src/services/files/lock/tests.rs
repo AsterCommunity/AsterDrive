@@ -635,13 +635,19 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         .unwrap()
         .is_none()
     );
+    let orphan_txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
+        .await
+        .unwrap();
     let orphan_namespace = lock_namespace_repo::ensure_and_lock(
-        fixture.state.writer_db(),
+        &orphan_txn,
         LockWorkspaceType::Personal,
         fixture.user.id + 500_000,
     )
     .await
     .unwrap();
+    aster_forge_db::transaction::commit(orphan_txn)
+        .await
+        .unwrap();
     assert_eq!(orphan_namespace.generation, 0);
     assert_eq!(cleanup_expired(&fixture.state).await.unwrap(), 0);
     assert_eq!(
@@ -1156,9 +1162,9 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.system_config(), fixture.state.writer_db())
         .await
-        .expect("policy groups should be seeded for lock-null storage");
+    .expect("policy groups should be seeded for lock-null storage");
     fixture
         .state
         .policy_snapshot

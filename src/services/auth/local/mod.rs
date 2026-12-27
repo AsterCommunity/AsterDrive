@@ -10,7 +10,7 @@ mod validation;
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::errors::Result;
-use crate::runtime::SharedRuntimeState;
+use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::mfa::PrimaryLoginCompletion;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use sea_orm::{ActiveValue, Set};
@@ -47,7 +47,7 @@ const INITIAL_SESSION_VERSION: i64 = 1;
 /// User-facing message reused by all "another verification request is active" rejections.
 const ACTIVE_VERIFICATION_REQUEST_MESSAGE: &str = "a verification request is already active";
 
-/// Drive's request projection of Forge-verified claims, never the JWT wire format.
+/// Drive's session claim projection, signed and verified by the jsonwebtoken adapter.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Claims {
     /// Stable Forge session identity, checked against the writer on every access authorization.
@@ -66,6 +66,8 @@ pub struct Claims {
     pub token_type: TokenType,
     /// Exclusive verified expiry, retained for transport compatibility.
     pub exp: usize,
+    /// Issuance timestamp; kept so tests can assert the issued lifetime (`exp - iat`).
+    pub iat: usize,
 }
 
 impl std::fmt::Debug for Claims {
@@ -327,7 +329,7 @@ pub async fn setup_with_audit(
 /// # Errors
 /// Forwards [`register`] failures; audit logging itself is best-effort and never fails the call.
 pub async fn register_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     username: &str,
     email: &str,
     password: &str,
@@ -357,7 +359,7 @@ pub async fn register_with_audit(
 /// # Errors
 /// Forwards persistence failures from [`resend_register_activation`].
 pub async fn resend_register_activation_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     identifier: &str,
     request_info: &AuditRequestInfo,
 ) -> Result<Option<UserAuditInfo>> {
@@ -395,7 +397,7 @@ pub async fn resend_register_activation_with_audit(
 /// # Errors
 /// Forwards [`confirm_contact_verification`] failures; audit logging is best-effort.
 pub async fn confirm_contact_verification_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     token: &str,
     request_info: &AuditRequestInfo,
 ) -> Result<ContactVerificationConfirmResult> {
@@ -427,7 +429,7 @@ pub async fn confirm_contact_verification_with_audit(
 /// # Errors
 /// Forwards [`request_password_reset`] failures; audit logging is best-effort.
 pub async fn request_password_reset_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     email: &str,
     request_info: &AuditRequestInfo,
 ) -> Result<PasswordResetRequestResult> {
@@ -454,7 +456,7 @@ pub async fn request_password_reset_with_audit(
 /// # Errors
 /// Forwards [`confirm_password_reset`] failures; audit logging is best-effort.
 pub async fn confirm_password_reset_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     token: &str,
     new_password: &str,
     request_info: &AuditRequestInfo,
@@ -589,7 +591,7 @@ pub async fn change_password_with_audit(
 /// # Errors
 /// Forwards [`request_email_change`] failures; audit logging is best-effort.
 pub async fn request_email_change_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     user_id: i64,
     new_email: &str,
     audit_ctx: &AuditContext,
@@ -614,7 +616,7 @@ pub async fn request_email_change_with_audit(
 /// # Errors
 /// Forwards [`resend_email_change`] failures; audit logging is best-effort.
 pub async fn resend_email_change_with_audit(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     user_id: i64,
     audit_ctx: &AuditContext,
 ) -> Result<Option<UserAuditInfo>> {

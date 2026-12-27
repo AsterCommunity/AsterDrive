@@ -1575,7 +1575,10 @@ impl StorageConnector for OneDriveConnector {
         let root_item_id = Some(authorization.metadata.root_item_id.clone());
         let token_provider = match provider::build_microsoft_graph_credential_token_provider(
             persistence.clone(),
-            config.auth.storage_credential_secret_key.clone(),
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                .to_owned(),
             policy,
             credential,
             payload.clone(),
@@ -1679,7 +1682,10 @@ impl StorageConnector for OneDriveConnector {
         )?;
         let token_provider = provider::build_microsoft_graph_credential_token_provider(
             persistence.clone(),
-            config.auth.storage_credential_secret_key.clone(),
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                .to_owned(),
             policy,
             credential,
             payload.clone(),

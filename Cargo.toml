@@ -101,7 +101,7 @@ uuid = "1"
 # entries with `workspace = true` cannot override it.
 actix-http = "3.23.3"
 actix-multipart = "0.8"
-actix-web = { version = "4.24.2", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies-0_18", "macros", "unicode"] }
+actix-web = { version = "4.24.2", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies", "cookies-0_18", "macros", "unicode"] }
 actix-ws = "0.5"
 aes-gcm = "0.11"
 async-stream = "0.3"
@@ -288,7 +288,7 @@ multi-primary-e2e = []
 aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
-actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip"] }
+actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "cookies", "cookies-0_18", "macros", "unicode"] }
 actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }
@@ -354,6 +354,7 @@ httparse = { workspace = true }
 http-body.workspace = true
 image = { workspace = true, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 governor = { workspace = true }
+jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 mime_guess = { workspace = true }
 mime = { workspace = true }
 moka = { workspace = true, features = ["future"] }
@@ -406,7 +407,6 @@ rustix = { workspace = true, features = ["fs", "process"] }
 # The integration tests' hooks (see `runtime::test_support`): the crate as tests see it enables
 # the `test-support` feature.
 aster_drive = { path = ".", features = ["test-support"] }
-jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }

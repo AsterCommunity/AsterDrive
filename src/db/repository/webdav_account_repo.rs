@@ -1,14 +1,16 @@
 //! 仓储模块：`webdav_account_repo`。
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::webdav_account::{self, Entity as WebdavAccount};
 use aster_forge_api::{CursorPage, IdCursor, PageLimit, SortOrder};
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 
 /// Loads a WebDAV account by id, returning `record_not_found` when absent.
 pub async fn find_by_id(db: &DatabaseConnection, id: i64) -> Result<webdav_account::Model> {
@@ -19,19 +21,28 @@ pub async fn find_by_id(db: &DatabaseConnection, id: i64) -> Result<webdav_accou
         .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))
 }
 
-/// Current credential facts for request admission and transactional publication.
+/// Current credential facts for request admission reads.
 pub(crate) async fn find_for_authorization<C: ConnectionTrait>(
     db: &C,
     id: i64,
-    for_update: bool,
 ) -> Result<Option<webdav_account::Model>> {
-    let query = WebdavAccount::find_by_id(id);
-    let query = if for_update {
-        query.for_update_on(db.get_database_backend())
-    } else {
-        query
-    };
-    query.one(db).await.map_err(AsterError::from)
+    WebdavAccount::find_by_id(id)
+        .one(db)
+        .await
+        .map_err(AsterError::from)
+}
+
+/// Current credential facts for transactional publication; locks the account row.
+pub(crate) async fn lock_for_authorization<C: InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<Option<webdav_account::Model>> {
+    Ok(WebdavAccount::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// Finds a WebDAV account by its login username. Returns `None` when no

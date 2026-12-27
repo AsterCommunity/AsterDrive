@@ -47,14 +47,10 @@ pub(crate) use self::versions::{team_delete_version, team_list_versions, team_re
 /// Builds the personal `/api/v1/files` route scope behind JWT auth and the API rate
 /// limiter: file access, resumable/chunked upload, content edits, locks, copies,
 /// and version history.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/files")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.api())
         // Web app "new file" action for empty text/document placeholders.
         .route("/new", web::post().to(create_empty))
         // Web app resumable upload bootstrap; placed before /{id} to avoid conflicts.

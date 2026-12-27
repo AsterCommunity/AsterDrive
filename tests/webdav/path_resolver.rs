@@ -8,8 +8,8 @@ use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTar
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavBackendErrorKind, DavDirectoryEntry, DavDirectoryEnumerator, DavDirectoryPageRequest,
-    DavFileSystem, DavResolve, DavWriteError, DavWriteHandle, DavWriteMode, DavWriteOptions,
-    DavWriteSystem,
+    DavFileSystem, DavMetaData, DavResolve, DavWriteError, DavWriteHandle, DavWriteMode,
+    DavWriteOptions, DavWriteSystem,
 };
 use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use bytes::Bytes;
@@ -49,7 +49,9 @@ fn write_temp_fixture(name: &str, contents: &str) -> String {
     path
 }
 
-fn write_mode(create_new: bool) -> DavWriteMode<'static, aster_drive::webdav::backend::AsterDavMeta> {
+fn write_mode(
+    create_new: bool,
+) -> DavWriteMode<'static, aster_drive::webdav::backend::AsterDavMeta> {
     if create_new {
         DavWriteMode::CreateOnly
     } else {
@@ -63,7 +65,6 @@ fn write_open_options(user_id: i64) -> DavWriteOptions {
         credentials: test_credentials(user_id),
     }
 }
-
 
 async fn recv_storage_event(
     rx: &mut tokio::sync::broadcast::Receiver<
@@ -782,11 +783,7 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     let new_file_path = DavPath::new("/projects/docs/reports/new.txt").unwrap();
     let target = resolve_target(&dav_fs, &new_file_path).await;
     let mut new_file = dav_fs
-        .open_write(
-            &target,
-            write_mode(true),
-            write_open_options(user.id),
-        )
+        .open_write(&target, write_mode(true), write_open_options(user.id))
         .await
         .unwrap();
     new_file

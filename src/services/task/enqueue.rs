@@ -47,7 +47,8 @@ pub(crate) async fn create_drive_task<K: TaskKind>(
     display_name: &str,
     payload: K::Payload,
 ) -> Result<TaskView> {
-    create_drive_task_with_owner(state, TaskOwner::from_scope(scope), display_name, payload).await
+    create_drive_task_with_owner::<K>(state, TaskOwner::from_scope(scope), display_name, payload)
+        .await
 }
 
 /// As [`create_drive_task`], with an explicit owner (or none for a system task).

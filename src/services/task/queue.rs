@@ -7,7 +7,7 @@ use std::time::Duration;
 use aster_forge_metrics::TaskQueueMetrics;
 use aster_forge_tasks::{
     BackgroundTaskComponent, LaneLimits, LeaseTtl, PollIntervals, TaskConsumers, TaskLaneName,
-    TaskLaneSettings, TaskRunConfig,
+    TaskLaneSettings, TaskMetricsRecorder, TaskRunConfig,
 };
 
 use crate::config::{RuntimeConfig, operations};
@@ -43,6 +43,19 @@ pub(crate) const TASK_CONSUMERS_COMPONENT: &str = "task_consumers";
 /// metrics recorder. Tests run them with `TaskConsumers::run_due`; the runtime
 /// mounts them through [`task_consumers_component`].
 pub(crate) fn task_consumers(state: &PrimaryAppState) -> TaskConsumers {
+    task_consumers_with_metrics(
+        state,
+        Arc::new(TaskQueueMetrics::new(state.metrics().forge_recorder())),
+    )
+}
+
+/// The queue's consumers with an explicit metrics recorder, so callers such as
+/// the test drain can observe each task's transition while the standard
+/// recorder still receives every measurement.
+pub(crate) fn task_consumers_with_metrics(
+    state: &PrimaryAppState,
+    metrics: Arc<dyn TaskMetricsRecorder>,
+) -> TaskConsumers {
     let run = TaskRunConfig {
         lease_ttl: TASK_LEASE_TTL,
         heartbeat: TASK_HEARTBEAT_INTERVAL,
@@ -69,7 +82,7 @@ pub(crate) fn task_consumers(state: &PrimaryAppState) -> TaskConsumers {
         .handler(StoragePolicyForcedPurgeHandler::new(state.clone()))
         .handler(BlobMaintenanceHandler::new(state.clone()))
         .handler(OfflineDownloadHandler::new(state.clone()))
-        .metrics(Arc::new(TaskQueueMetrics::new(state.metrics().clone())))
+        .metrics(metrics)
 }
 
 /// Builds the runtime component that runs the task consumers. Refuses a wiring

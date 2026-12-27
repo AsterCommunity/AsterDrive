@@ -53,12 +53,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                 )?;
         let response = tokio::select! {
             biased;
-            shutdown = context.stop_requested() => {
-                shutdown?;
-                return Err(AsterError::storage_driver_error(
-                    "transient: offline download stopped during shutdown",
-                ));
-            }
+            shutdown = context.stop_requested() => return Err(shutdown.into()),
             response = client.get(request.url.clone()).send() => response,
         }
         .map_err(|error| source_transport_error("request offline download source", error))?;
@@ -98,12 +93,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
         loop {
             let chunk = tokio::select! {
                 biased;
-                shutdown = context.stop_requested() => {
-                    shutdown?;
-                    return Err(AsterError::storage_driver_error(
-                        "transient: offline download interrupted during shutdown",
-                    ));
-                }
+                shutdown = context.stop_requested() => return Err(shutdown.into()),
                 chunk = stream.next() => chunk,
             };
             let Some(chunk) = chunk else {

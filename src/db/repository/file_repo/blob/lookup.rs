@@ -1,9 +1,10 @@
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect, touch_one_for_update};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    Set, TryInsertResult, sea_query::Expr,
+    ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DbBackend, EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TryInsertResult, sea_query::Expr,
 };
 
 use crate::api::pagination::AdminFileBlobSortBy;
@@ -556,7 +557,7 @@ fn validate_blob_active_model_backing(model: &file_blob::ActiveModel) -> Result<
 }
 
 /// Blob 去重：查找已有 blob 则原子递增 ref_count 并返回，否则新建 ref_count=1。
-pub async fn find_or_create_blob<C: ConnectionTrait>(
+pub async fn find_or_create_blob<C: InTransaction>(
     db: &C,
     hash: &str,
     size: i64,
@@ -653,7 +654,7 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
 ///
 /// The row has no connector path. `ref_count` is incremented atomically for
 /// every file that adopts it, exactly like a content-addressed stored blob.
-pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
+pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
     db: &C,
     hash: &str,
     policy_id: i64,
@@ -726,7 +727,7 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
     )))
 }
 
-async fn find_adoptable_blob<C: ConnectionTrait>(
+async fn find_adoptable_blob<C: InTransaction>(
     db: &C,
     hash: &str,
     policy_id: i64,
@@ -741,10 +742,14 @@ async fn find_adoptable_blob<C: ConnectionTrait>(
     // The initial MySQL lookup must not gap-lock a missing key before insertion.
     // After a conflict, a locking read sees the winner outside the transaction's
     // repeatable-read snapshot. Sleeping and repeating a plain SELECT cannot.
-    let query = match (attempt, db.get_database_backend()) {
-        (1.., DbBackend::MySql) => query.for_update_on(DbBackend::MySql),
-        _ => query,
-    };
+    if attempt > 0 && db.get_database_backend() == DbBackend::MySql {
+        return Ok(query
+            .one_for_update(db)
+            .await
+            .map_err(AsterError::from)?
+            .into_option()
+            .map(Locked::into_row));
+    }
     query.one(db).await.map_err(AsterError::from)
 }
 
@@ -1008,24 +1013,13 @@ fn admin_blob_cursor_condition(
 /// across workers: `SELECT ... FOR UPDATE` on PostgreSQL/MySQL, a no-op UPDATE on SQLite
 /// to take the writer lock before the authoritative read. Fails with record-not-found
 /// when the row is missing.
-pub async fn lock_blob_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file_blob::Model> {
-    if db.get_database_backend() == DbBackend::Sqlite {
-        // SQLite has no SELECT FOR UPDATE. Acquire its write lock before
-        // reading reference truth, rather than upgrading a stale read snapshot.
-        FileBlob::update_many()
-            .col_expr(
-                file_blob::Column::RefCount,
-                Expr::col(file_blob::Column::RefCount),
-            )
-            .filter(file_blob::Column::Id.eq(id))
-            .exec(db)
-            .await
-            .map_err(AsterError::from)?;
-    }
-    FileBlob::find_by_id(id)
-        .one_for_update(db)
+pub async fn lock_blob_by_id<C: InTransaction>(db: &C, id: i64) -> Result<file_blob::Model> {
+    let filter = Condition::all().add(file_blob::Column::Id.eq(id));
+    touch_one_for_update::<FileBlob>(db, filter, file_blob::Column::RefCount)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}")))
 }
 

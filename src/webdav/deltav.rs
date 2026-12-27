@@ -9,19 +9,18 @@ use aster_forge_webdav::discovery::extension::DavLiveProperty;
 use aster_forge_webdav::methods::deltav::{
     DavExpandPropertyProvider, DavExpandPropertyValue, DavReportErrorResponsePolicy,
     DavReportLimits, DavReportPlanError, DavReportRequest, DavVersionControlPlan,
-    DavVersionControlPort, DavVersionControlResult, DavVersionProperty,
-    DavVersionPropertyResult, DavVersionReportItem, DavVersioningPrecondition,
-    execute_expand_property, execute_version_control, expand_property_error_response,
-    plan_report_request_with_limits, plan_version_control_request, report_plan_error_response,
-    version_control_plan_error_response, version_control_response, version_tree_response,
-    versioning_precondition_response,
+    DavVersionControlPort, DavVersionControlResult, DavVersionProperty, DavVersionPropertyResult,
+    DavVersionReportItem, DavVersioningPrecondition, execute_expand_property,
+    execute_version_control, expand_property_error_response, plan_report_request_with_limits,
+    plan_version_control_request, report_plan_error_response, version_control_plan_error_response,
+    version_control_response, version_tree_response, versioning_precondition_response,
 };
 use aster_forge_webdav::methods::lock::{enforce_unlocked, write_error_response};
 use aster_forge_webdav::methods::traversal::DavCancellationToken;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavLockSystem, DavMetaData,
-    DavRequestResource, DavRepresentation,
+    DavRequestResource,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{DavTreeDepth, enforce_if_header_with_backends};
@@ -29,8 +28,7 @@ use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
 use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
 use aster_forge_webdav::wire::response::{
     DavDownloadBody, DavDownloadMethod, DavDownloadPlanError, DavResponse, DavResponseBody,
-    backend_error_response, if_evaluation_error_response,
-    plan_download_response_with_multi_range,
+    backend_error_response, if_evaluation_error_response, plan_download_response_with_multi_range,
 };
 use aster_forge_webdav::wire::xml::response::{dav_element, dav_text_element};
 use aster_forge_webdav::wire::xml::{
@@ -219,15 +217,14 @@ fn version_properties(
             prefix: None,
             namespace: (!property.namespace.is_empty()).then(|| property.namespace.clone()),
         };
-        let element: DavPropertyElement = match
-            aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(xml.as_bytes())
-        {
-            Ok(fragment) => DavPropertyElement::Fragment(fragment),
-            Err(_) => aster_forge_webdav::wire::xml::response::dav_property_text_element(
-                &name, xml,
-            )
-            .into(),
-        };
+        let element: DavPropertyElement =
+            match aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(xml.as_bytes()) {
+                Ok(fragment) => DavPropertyElement::Fragment(fragment),
+                Err(_) => {
+                    aster_forge_webdav::wire::xml::response::dav_property_text_element(&name, xml)
+                        .into()
+                }
+            };
         Some(DavVersionProperty::value(name, element))
     }));
     values
@@ -275,8 +272,12 @@ pub(crate) async fn live_extension_values_for_path(
                 _ => return None,
             };
             match property.result {
-                DavVersionPropertyResult::Value(value) => Some((live, value)),
-                _ => None,
+                DavVersionPropertyResult::Value(DavPropertyElement::Element(element)) => {
+                    Some((live, element))
+                }
+                DavVersionPropertyResult::Value(DavPropertyElement::Fragment(_))
+                | DavVersionPropertyResult::Missing
+                | DavVersionPropertyResult::BackendError(_) => None,
             }
         })
         .collect());
@@ -302,7 +303,7 @@ pub(crate) fn immutable_method_rejection(
         DavMethod::Delete => DavVersioningPrecondition::NoVersionDelete,
         _ => return None,
     };
-    Some(forge_response(versioning_precondition_response(
+    Some(forge_response_result(versioning_precondition_response(
         snapshot,
         precondition,
     )))
@@ -339,23 +340,33 @@ pub(crate) async fn handle_version_control<L: DavLockSystem<Target = backend::Dr
     principal: DavPrincipal,
 ) -> HttpResponse {
     let path = request_head.target().clone();
-    if let Err(error) = enforce_if_header_with_backends(filesystem, lock_system, resource, prefix).await {
+    if let Err(error) =
+        enforce_if_header_with_backends(filesystem, lock_system, resource, prefix).await
+    {
         return forge_response(if_evaluation_error_response(&error));
     }
     let credentials =
-        match resolve_mutation_credentials(principal, filesystem, lock_system, resource, prefix).await
+        match resolve_mutation_credentials(principal, filesystem, lock_system, resource, prefix)
+            .await
         {
             Ok(credentials) => credentials,
             Err(error) => return forge_response(if_evaluation_error_response(&error)),
         };
-    if let Err(error) =
-        enforce_unlocked(lock_system, resource.target(), DavTreeDepth::Zero, &credentials).await
+    if let Err(error) = enforce_unlocked(
+        lock_system,
+        resource.target(),
+        DavTreeDepth::Zero,
+        &credentials,
+    )
+    .await
     {
         return forge_response(write_error_response(prefix, &error));
     }
     let plan = match plan_version_control_request(snapshot, body) {
         Ok(plan) => plan,
-        Err(error) => return forge_response_result(version_control_plan_error_response(snapshot, error)),
+        Err(error) => {
+            return forge_response_result(version_control_plan_error_response(snapshot, error));
+        }
     };
     let port = DriveVersionControlPort {
         filesystem,
@@ -382,7 +393,10 @@ impl DavReportErrorResponsePolicy for ReportResponsePolicy {
         response
     }
 
-    fn not_available(&self, report: aster_forge_webdav::discovery::extension::DavReportType) -> DavResponse {
+    fn not_available(
+        &self,
+        report: aster_forge_webdav::discovery::extension::DavReportType,
+    ) -> DavResponse {
         let mut response = DavResponse::bytes(
             http::StatusCode::CONFLICT,
             format!("REPORT {} is not available", report.local_name()),
@@ -546,7 +560,9 @@ pub(crate) async fn handle_report<L: DavLockSystem<Target = backend::DriveDavTar
     body: &[u8],
     snapshot: &DavCapabilitySnapshot,
 ) -> HttpResponse {
-    if let Err(error) = enforce_if_header_with_backends(filesystem, lock_system, resource, prefix).await {
+    if let Err(error) =
+        enforce_if_header_with_backends(filesystem, lock_system, resource, prefix).await
+    {
         return forge_response(if_evaluation_error_response(&error));
     }
     let plan =
@@ -591,12 +607,10 @@ pub(crate) async fn handle_report<L: DavLockSystem<Target = backend::DriveDavTar
             .await
             {
                 Ok(Ok(response)) => forge_response(response),
-                Ok(Err(error)) => {
-                    match expand_property_error_response(&error) {
-                        Ok(response) => forge_response(response),
-                        Err(_) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),
-                    }
-                }
+                Ok(Err(error)) => match expand_property_error_response(&error) {
+                    Ok(response) => forge_response(response),
+                    Err(_) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),
+                },
                 Err(_) => {
                     cancellation.cancel();
                     responses::empty(StatusCode::SERVICE_UNAVAILABLE)
@@ -611,7 +625,6 @@ pub(crate) async fn handle_report<L: DavLockSystem<Target = backend::DriveDavTar
 
 pub(crate) async fn handle_version_get_head<L: DavLockSystem<Target = backend::DriveDavTarget>>(
     req: &HttpRequest,
-    request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, backend::DriveDavTarget>,
     filesystem: &AsterDavFs,
     lock_system: &L,
@@ -623,12 +636,14 @@ pub(crate) async fn handle_version_get_head<L: DavLockSystem<Target = backend::D
     };
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
-    let representation = match filesystem.representation_for_target(resource.target()).await {
+    let representation = match filesystem
+        .representation_for_target(resource.target())
+        .await
+    {
         Ok(representation) => representation,
         Err(error) => return forge_response(backend_error_response(&error)),
     };
     if let Err(error) = crate::webdav::handlers::transfer::enforce_get_if(
-        request_head,
         resource,
         &representation,
         filesystem,
@@ -671,7 +686,10 @@ pub(crate) async fn handle_version_get_head<L: DavLockSystem<Target = backend::D
         }
     };
     let mut response = downloaded.response;
-    crate::webdav::handlers::transfer::apply_browser_content_isolation(&mut response, &content_type);
+    crate::webdav::handlers::transfer::apply_browser_content_isolation(
+        &mut response,
+        &content_type,
+    );
     response.headers.insert(
         http::header::CACHE_CONTROL,
         http::HeaderValue::from_static("private, max-age=31536000, immutable"),
@@ -710,9 +728,7 @@ fn forge_response(response: DavResponse) -> HttpResponse {
     aster_forge_webdav::transport::actix::into_response(response)
 }
 
-fn forge_response_result<E: std::fmt::Debug>(
-    response: Result<DavResponse, E>,
-) -> HttpResponse {
+fn forge_response_result<E: std::fmt::Debug>(response: Result<DavResponse, E>) -> HttpResponse {
     match response {
         Ok(response) => forge_response(response),
         Err(error) => {

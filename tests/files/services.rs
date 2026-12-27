@@ -1832,8 +1832,11 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
             .await
             .unwrap();
 
+    let append_txn = aster_forge_db::transaction::begin_write(state.writer_db())
+        .await
+        .unwrap();
     let error = aster_drive::db::repository::revision_repo::append(
-        state.writer_db(),
+        &append_txn,
         file.id,
         Some(history.current_revision_id.unwrap() + 999),
         aster_drive::db::repository::revision_repo::NewRevision {
@@ -1851,6 +1854,9 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
     )
     .await
     .unwrap_err();
+    aster_forge_db::transaction::rollback(append_txn)
+        .await
+        .unwrap();
     assert!(matches!(
         error,
         aster_drive::db::repository::revision_repo::RevisionAppendError::HeadChanged

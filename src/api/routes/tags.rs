@@ -22,18 +22,16 @@ use crate::services::{
 };
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::EntityType;
-use aster_forge_api::{CursorPage, LimitQuery, MAX_PAGE_SIZE, SortOrderNameIdCursor};
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, SortOrderNameIdCursor};
+use aster_forge_api::{LimitQuery, MAX_PAGE_SIZE};
 
 /// Builds the personal `/api/v1/tags` route scope behind JWT auth and the API rate
 /// limiter.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/tags")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.api())
         .route("", web::get().to(list_tags))
         .route("", web::post().to(create_tag))
         .route("/{tag_id}", web::patch().to(patch_tag))
@@ -624,18 +622,11 @@ async fn list_tags_response(
     cursor: &SortOrderNameIdCursorQuery,
     query: &TagListQuery,
 ) -> Result<HttpResponse> {
-    let cursor = cursor
-        .cursor("tag")?
-        .map(|(sort_order, name, id)| SortOrderNameIdCursor {
-            sort_order,
-            name,
-            id,
-        });
     let page = tag::list_page_in_scope(
         state,
         scope,
         page.limit_or(DEFAULT_TAG_LIMIT, MAX_PAGE_SIZE),
-        cursor,
+        cursor.cursor("tag")?,
         query.q.as_deref(),
     )
     .await?;

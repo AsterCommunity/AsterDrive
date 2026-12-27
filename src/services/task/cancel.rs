@@ -30,7 +30,7 @@ pub(crate) async fn request(
         .ok_or_else(|| AsterError::internal_error(format!("task #{id} has an unknown kind")))?;
     let scope_value = scope;
     let outcome = transaction::with_transaction(state.writer_db(), async |txn| {
-        crate::services::workspace::scope::authorize_workspace_on(
+        crate::services::workspace::scope::authorize_workspace_mutation_on(
             txn,
             scope_value,
             crate::services::workspace::scope::WorkspaceOperation::CancelTask,

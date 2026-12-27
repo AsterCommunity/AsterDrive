@@ -1030,8 +1030,9 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
         driver.insert_object(&path);
         let file = create_file(db, user.id, blob.id, size, &format!("file-{index}")).await;
         for _ in 0..2 {
+            let txn = aster_forge_db::transaction::begin_write(db).await.unwrap();
             revision_repo::append(
-                db,
+                &txn,
                 file.id,
                 None,
                 NewRevision {
@@ -1049,6 +1050,7 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
             )
             .await
             .unwrap();
+            aster_forge_db::transaction::commit(txn).await.unwrap();
         }
         logical_bytes += size * 3;
         files.push(file);

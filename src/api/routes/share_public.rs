@@ -64,7 +64,7 @@ fn build_share_cookie(
     value: String,
     secure: bool,
 ) -> actix_web::cookie_0_18::Cookie<'static> {
-    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
+    actix_web::cookie_0_18::Cookie::build((share_cookie_name(token), value))
         .path(share_cookie_path(token))
         .http_only(true)
         .same_site(actix_web::cookie_0_18::SameSite::Lax)
@@ -73,7 +73,7 @@ fn build_share_cookie(
         .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
-        .finish()
+        .build()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
@@ -176,18 +176,13 @@ impl DirectLinkQuery {
 
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.public();
-    let verify_limiter = limits.auth();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/s")
-        .wrap(limiter.clone())
+        .wrap(limits.public())
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(verify_limiter.clone())
+                .wrap(limits.auth())
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -263,14 +258,12 @@ pub fn routes(
 pub fn direct_routes(
     limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.public();
-
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(limiter.clone())
+            .wrap(limits.public())
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(limiter.clone())
+            .wrap(limits.public())
             .route(web::get().to(download_preview)),
     )
 }
@@ -496,12 +489,9 @@ pub async fn create_stream_session(
     let token = path.into_inner();
 
     let request_origin = crate::config::site_url::request_origin(&req)?;
-    let session = stream::create_session_for_shared_file_for_origin(
-        state.get_ref(),
-        &token,
-        &request_origin,
-    )
-    .await?;
+    let session =
+        stream::create_session_for_shared_file_for_origin(state.get_ref(), &token, &request_origin)
+            .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(session)))
 }
 
@@ -1181,8 +1171,8 @@ pub async fn shared_folder_file_image_preview(
 #[cfg(test)]
 mod tests {
     use super::{direct_routes, routes};
-    use crate::config::{Config, DatabaseConfig, NetworkTrustConfig, RateLimitConfig};
-    use crate::db::repository::{background_task_repo, file_repo, folder_repo};
+    use crate::config::{Config, DatabaseConfig, RateLimitConfig};
+    use crate::db::repository::{file_repo, folder_repo};
     use crate::runtime::PrimaryAppState;
     use crate::services::{mail::sender, media::processing, share};
     use crate::storage::drivers::local::LocalDriver;
@@ -1191,9 +1181,7 @@ mod tests {
     use actix_web::http::{StatusCode, header};
     use actix_web::{App, HttpResponse, test, web};
     use aster_drive_model::entities::{file, file_blob, folder, user};
-    use aster_drive_model::types::{
-        BackgroundTaskKind, BackgroundTaskStatus, UserRole, UserStatus,
-    };
+    use aster_drive_model::types::{BackgroundTaskStatus, UserRole, UserStatus};
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
@@ -1203,6 +1191,40 @@ mod tests {
     use sea_orm::{ActiveModelTrait, Set};
     use std::io::Cursor;
     use std::sync::Arc;
+
+    async fn latest_image_preview_task(
+        state: &PrimaryAppState,
+        display_name: &str,
+    ) -> aster_forge_tasks::TaskView {
+        let page = state
+            .task_queue()
+            .list(
+                &aster_forge_tasks::TaskFilter {
+                    kind: Some(aster_forge_tasks::TaskKindName::new(
+                        "image_preview_generate",
+                    )),
+                    statuses: &[],
+                    subject: None,
+                },
+                aster_forge_api::PageLimit::new(100, 100),
+                None,
+            )
+            .await
+            .expect("image preview task lookup should succeed");
+        page.items
+            .into_iter()
+            .find_map(|entry| match entry {
+                aster_forge_tasks::TaskEntry::Task(view) if view.display_name() == display_name => {
+                    Some(view)
+                }
+                _ => None,
+            })
+            .expect("image preview cache miss should enqueue a task")
+    }
+
+    fn task_status(view: &aster_forge_tasks::TaskView) -> BackgroundTaskStatus {
+        crate::services::task::types::status_from_forge(view.lifecycle().phase.status())
+    }
 
     fn tiny_png() -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
@@ -1397,7 +1419,10 @@ mod tests {
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-            mail_outbox: outbox_dispatcher,
+            mail_outbox: forge_stores.mail_outbox(
+                runtime_config.clone(),
+                aster_forge_mail::testing::MemoryMailSender::default().sender(),
+            ),
             task_queue: forge_stores.task_queue.clone(),
         };
 
@@ -1411,26 +1436,25 @@ mod tests {
         Response = actix_web::dev::ServiceResponse,
         Error = actix_web::Error,
     > {
-        test::init_service(App::new().app_data(web::Data::new(state)).service(
-            web::scope("/api/v1").service(routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &NetworkTrustConfig::default(),
-            )),
-        ))
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        test::init_service(
+            App::new()
+                .app_data(web::Data::new(state))
+                .service(web::scope("/api/v1").service(routes(&limits))),
+        )
         .await
     }
 
     #[actix_web::test]
     async fn direct_routes_do_not_shadow_later_root_services() {
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
         let app = test::init_service(
             App::new()
-                .service(direct_routes(
-                    &RateLimitConfig::default(),
-                    &NetworkTrustConfig::default(),
-                ))
+                .service(direct_routes(&limits))
                 .route(
                     "/",
                     web::get().to(|| async { HttpResponse::Ok().body("root") }),
@@ -1480,18 +1504,15 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "2");
-        let task = background_task_repo::find_latest_by_kind_and_display_name(
-            state.writer_db(),
-            BackgroundTaskKind::ImagePreviewGenerate,
+        let task = latest_image_preview_task(
+            &state,
             &format!(
                 "Generate image preview for blob #{} via AsterDrive built-in",
                 file.blob_id
             ),
         )
-        .await
-        .expect("image preview task lookup should succeed")
-        .expect("image preview cache miss should enqueue a task");
-        assert_eq!(task.status, BackgroundTaskStatus::Pending);
+        .await;
+        assert_eq!(task_status(&task), BackgroundTaskStatus::Pending);
         let body = body::to_bytes(response.into_body())
             .await
             .expect("shared image preview 202 body should read");
@@ -1605,17 +1626,14 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "2");
-        let task = background_task_repo::find_latest_by_kind_and_display_name(
-            state.writer_db(),
-            BackgroundTaskKind::ImagePreviewGenerate,
+        let task = latest_image_preview_task(
+            &state,
             &format!(
                 "Generate image preview for blob #{} via AsterDrive built-in",
                 file.blob_id
             ),
         )
-        .await
-        .expect("folder image preview task lookup should succeed")
-        .expect("folder image preview cache miss should enqueue a task");
-        assert_eq!(task.status, BackgroundTaskStatus::Pending);
+        .await;
+        assert_eq!(task_status(&task), BackgroundTaskStatus::Pending);
     }
 }

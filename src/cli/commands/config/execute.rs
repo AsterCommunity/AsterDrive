@@ -13,13 +13,12 @@ use crate::cli::common::database::DatabaseAccess;
 use crate::cli::common::{
     context::CliContext, database::connect_existing_database, error::CliResult,
 };
-use crate::db::repository::config_repo;
 use crate::config::definitions::{CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS};
+use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::system::{
-    ConfigSensitivity, ConfigSource, SystemConfigEntry, SystemConfigStore,
-    SystemConfigStoreConfig,
+    ConfigSensitivity, ConfigSource, SystemConfigEntry, SystemConfigStore, SystemConfigStoreConfig,
 };
 use aster_forge_db::schema::{ForgeStore, SchemaPreflight};
 use aster_forge_db::transaction::{self, TransactionEffects, TransactionOutcome};
@@ -221,14 +220,14 @@ fn required_cli_config_sync(
     runtime.ok_or_else(|| AsterError::internal_error("config sync runtime is missing"))
 }
 
-async fn cli_system_config_store(
-    db: &sea_orm::DatabaseConnection,
-) -> Result<SystemConfigStore> {
+async fn cli_system_config_store(db: &sea_orm::DatabaseConnection) -> Result<SystemConfigStore> {
     let ready = SchemaPreflight::new(db, aster_drive_migration::system_clock())
         .require::<SystemConfigStore>()
         .run()
         .await
-        .map_err(|error| AsterError::config_error(format!("system config schema check failed: {error}")))?;
+        .map_err(|error| {
+            AsterError::config_error(format!("system config schema check failed: {error}"))
+        })?;
     SystemConfigStore::connect(
         &ready,
         SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
@@ -249,12 +248,15 @@ async fn save_item(
             "cannot remove sensitivity from an existing configuration",
         ));
     }
-    let sensitivity = CONFIG_REGISTRY.get(&item.key).is_none().then_some(if item.is_sensitive {
-        ConfigSensitivity::Sensitive
-    } else {
-        ConfigSensitivity::NotSensitive
-    });
-    config_repo::upsert_with_options(
+    let sensitivity = CONFIG_REGISTRY
+        .get(&item.key)
+        .is_none()
+        .then_some(if item.is_sensitive {
+            ConfigSensitivity::Sensitive
+        } else {
+            ConfigSensitivity::NotSensitive
+        });
+    config_repo::upsert_in(
         store,
         txn,
         &item.key,
