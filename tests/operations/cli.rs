@@ -13,7 +13,7 @@ use aster_drive::db::repository::{
     contact_verification_token_repo, file_create_idempotency_repo, file_repo,
     follower_enrollment_session_repo, managed_follower_repo, master_binding_repo, mfa_factor_repo,
     mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
-    property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
+    property_repo, storage_policy_connector_credential_repo, tag_repo,
 };
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use aster_drive_model::entities::{

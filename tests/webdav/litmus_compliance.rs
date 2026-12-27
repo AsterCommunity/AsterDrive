@@ -362,6 +362,10 @@ fn litmus_database_url(group: &str) -> (String, aster_forge_utils::raii::TempDir
     (format!("sqlite://{}?mode=rwc", database.display()), guard)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     let now = Utc::now();
     let default_policy_group =

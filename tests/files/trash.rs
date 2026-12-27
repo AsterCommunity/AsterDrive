@@ -956,6 +956,10 @@ async fn test_restore_folder_moves_to_root_when_parent_is_deleted() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config() {
     use aster_drive::db::repository::{config_repo, file_repo, folder_repo};
     use aster_drive::services::{files::file, files::folder, files::trash};
@@ -1061,6 +1065,10 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_cleanup_expired_only_counts_top_level_deleted_folders() {
     use aster_drive::db::repository::folder_repo;
     use aster_drive::services::{files::folder, files::trash};

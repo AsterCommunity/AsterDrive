@@ -48,6 +48,10 @@ async fn audit_count(state: &PrimaryAppState) -> u64 {
 
 /// Installs a DB-level insert rejection for one entity id on the Forge audit
 /// table: portable across the supported backends.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn install_audit_reject_trigger(state: &PrimaryAppState, entity_id: i64) {
     let trigger = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Sqlite => format!(
@@ -75,6 +79,10 @@ async fn install_audit_reject_trigger(state: &PrimaryAppState, entity_id: i64) {
         .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn drop_audit_reject_trigger(state: &PrimaryAppState) {
     let statement = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Postgres => {
@@ -174,6 +182,10 @@ async fn best_effort_admission_rejection_preserves_folder_creation() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn query_and_export_reject_incomplete_persistence_without_exposing_payload() {
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
@@ -217,6 +229,10 @@ async fn query_and_export_reject_incomplete_persistence_without_exposing_payload
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
     let state = common::setup().await;
     state

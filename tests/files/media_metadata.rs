@@ -343,6 +343,10 @@ async fn request_media_metadata(
     test::call_service(app, req).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn duplicate_file_for_same_blob(
     state: &aster_drive::runtime::PrimaryAppState,
     source_file_id: i64,
@@ -398,6 +402,10 @@ async fn set_media_processing_registry(
     .await;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_synthetic_media_file(
     state: &aster_drive::runtime::PrimaryAppState,
     name: &str,

@@ -8,6 +8,10 @@ use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set, Statement};
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_trip() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -150,6 +154,10 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn postgres_failed_concurrent_indexes_are_rebuilt_without_touching_other_schemas() {
     use sea_orm::{ConnectOptions, Database, DbBackend};
     let mut options = ConnectOptions::new(common::postgres_empty_test_database_url().await);
