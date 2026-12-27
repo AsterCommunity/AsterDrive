@@ -103,7 +103,7 @@ pub(crate) fn read_or_default<T: SettingValue>(
     runtime_config: &RuntimeConfig,
     key: &ConfigKey<T, Product>,
 ) -> T {
-    match key.read(runtime_config.values().as_ref()) {
+    match key.read(runtime_config.values()) {
         Ok(value) => value,
         Err(error) => {
             tracing::warn!(
