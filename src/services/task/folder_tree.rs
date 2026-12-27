@@ -666,7 +666,7 @@ async fn finalize_operation(
                                 crate::services::workspace::scope::WorkspaceOperation::Restore
                             }
                         };
-                        let access = crate::services::workspace::scope::authorize_workspace_on(
+                        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                             txn,
                             scope,
                             operation,
