@@ -27,6 +27,7 @@ const PURGE_BATCH_SIZE: u64 = 100;
 /// piece of content and records its post-commit effects in `effects`.
 pub(crate) async fn purge_deleted_in(
     txn: TransactionRef<'_>,
+    task_queue: &aster_forge_tasks::TaskQueue,
     account: &DeletedAccount,
     effects: &mut StorageCommitEffects,
 ) -> Result<PurgeStep> {
@@ -36,7 +37,9 @@ pub(crate) async fn purge_deleted_in(
     };
     // Keep the same product lock order as every personal workspace mutation:
     // workspace namespace first, then the profile row.
-    PurgeGuard::Maintenance.enforce_on(&txn, scope).await?;
+    PurgeGuard::Maintenance
+        .enforce_on(&txn, scope, task_queue)
+        .await?;
     account_profile_repo::lock_for_purge(&txn, account_id).await?;
 
     let files =

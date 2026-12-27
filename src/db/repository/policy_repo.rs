@@ -6,7 +6,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_policy::{self, Entity as StoragePolicy};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::{Locked, LockingSelect};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{after_id, after_value, order_by_column, order_by_column_with_id};
 use aster_forge_db::transaction::InTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
@@ -115,37 +115,37 @@ fn policy_cursor_condition(
     Ok(match sort_by {
         AdminPolicySortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "policy")?;
-            cursor::after_id(storage_policy::Column::Id, id, sort_order)
+            after_id(storage_policy::Column::Id, id, sort_order)
         }
-        AdminPolicySortBy::Name => cursor::after_value(
+        AdminPolicySortBy::Name => after_value(
             storage_policy::Column::Name,
             storage_policy::Column::Id,
             cursor::decode_cursor_value::<String>(value, "policy")?,
             id,
             sort_order,
         ),
-        AdminPolicySortBy::ConnectorId => cursor::after_value(
+        AdminPolicySortBy::ConnectorId => after_value(
             storage_policy::Column::ConnectorId,
             storage_policy::Column::Id,
             cursor::decode_cursor_value::<String>(value, "policy")?,
             id,
             sort_order,
         ),
-        AdminPolicySortBy::IsDefault => cursor::after_value(
+        AdminPolicySortBy::IsDefault => after_value(
             storage_policy::Column::IsDefault,
             storage_policy::Column::Id,
             cursor::decode_cursor_value::<bool>(value, "policy")?,
             id,
             sort_order,
         ),
-        AdminPolicySortBy::CreatedAt => cursor::after_value(
+        AdminPolicySortBy::CreatedAt => after_value(
             storage_policy::Column::CreatedAt,
             storage_policy::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy")?,
             id,
             sort_order,
         ),
-        AdminPolicySortBy::UpdatedAt => cursor::after_value(
+        AdminPolicySortBy::UpdatedAt => after_value(
             storage_policy::Column::UpdatedAt,
             storage_policy::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy")?,

@@ -1,7 +1,6 @@
 //! 管理员 API 路由：`audit_logs`。
 
 use crate::api::dto::admin::AdminAuditLogSortQuery;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -9,6 +8,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use actix_web::{HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -22,7 +22,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
         LimitQuery,
         audit::AuditLogFilterQuery,
         AdminAuditLogSortQuery,
-        StringIdCursorQuery
+        SortValueIdCursorQuery
     ),
     responses(
         (status = 200, description = "Audit log entries", body = inline(ApiResponse<CursorPage<audit::AuditLogEntry, StringIdCursor>>)),
@@ -36,7 +36,7 @@ pub async fn list_audit_logs(
     page: web::Query<LimitQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
     sort: web::Query<AdminAuditLogSortQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
 ) -> Result<HttpResponse> {
     let filters = audit::AuditLogFilters::from_query(&query);
     let cursor = cursor.cursor("audit log")?;

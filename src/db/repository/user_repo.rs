@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::api::pagination::AdminUserSortBy;
 use crate::db::repository::account_profile_repo;
-use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
+use crate::db::repository::cursor::{decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::account_profile;
 use aster_drive_model::entities::user;
@@ -29,6 +29,7 @@ use aster_forge_auth::accounts::{
     Account, AccountCursor, AccountFilter, AccountOrder, AccountPageQuery, AccountScope,
     AccountSearch, AccountSortKey, AccountSortValue, AccountStatus, AccountStore, EmailStanding,
 };
+use aster_forge_db::sort::after_value;
 use aster_forge_db::sort::order_by_column_with_id;
 use aster_forge_db::transaction::InTransaction;
 use chrono::{DateTime, Utc};

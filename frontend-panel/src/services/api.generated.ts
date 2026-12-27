@@ -10518,7 +10518,12 @@ export interface components {
              */
             id: number;
         };
-        /** @description Query for an id-only cursor on a list ordered by row id. */
+        /**
+         * @description Cursor query for a list ordered by id alone.
+         *
+         *     The cursor is a client-supplied position, not an authorization boundary; see the module
+         *     documentation. [`Self::cursor`] checks structure only, like [`parse_id_cursor`].
+         */
         IdCursorQuery: {
             /**
              * Format: int64
@@ -12593,11 +12598,17 @@ export interface components {
              */
             sort_order: number;
         };
-        /** @description Query for a `(sort_order, name, id)` cursor on manually ordered named lists. */
+        /**
+         * @description Cursor query for a `(sort_order, name, id)` position on manually ordered named lists.
+         *
+         *     The cursor is a client-supplied position, not an authorization boundary; see the module
+         *     documentation. [`Self::cursor`] checks structure only, like
+         *     [`parse_sort_order_name_id_cursor`].
+         */
         SortOrderNameIdCursorQuery: {
             /**
              * Format: int64
-             * @description Tie-breaker id of the previous page's last item.
+             * @description Tie-breaker numeric id of the previous page's last item.
              */
             after_id?: number | null;
             /** @description Name of the previous page's last item. */
@@ -12607,6 +12618,22 @@ export interface components {
              * @description Sort-order value of the previous page's last item.
              */
             after_sort_order?: number | null;
+        };
+        /**
+         * @description Cursor query for a `(value, id)` position on a sortable list, where `after_value` is the
+         *     endpoint's encoding of the sort column's value of the previous page's last item.
+         *
+         *     The cursor is a client-supplied position, not an authorization boundary; see the module
+         *     documentation. [`Self::cursor`] checks structure only, like [`parse_string_id_cursor`].
+         */
+        SortValueIdCursorQuery: {
+            /**
+             * Format: int64
+             * @description Tie-breaker numeric id of the previous page's last item.
+             */
+            after_id?: number | null;
+            /** @description Sort value of the previous page's last item, encoded by the endpoint. */
+            after_value?: string | null;
         };
         /** @description Profile-level admission checks applied before rule matching. */
         StorageAdmissionConstraints: {
@@ -14264,22 +14291,6 @@ export interface components {
             /** @description Cursor position value, opaque to Forge: the endpoint encodes and decodes it. */
             value: string;
         };
-        /**
-         * @description Query for a `(sort value, id)` cursor on a sortable list.
-         *
-         *     `after_value` is the sort column's value of the previous page's last item,
-         *     JSON-encoded so nullable columns and blank strings stay unambiguous;
-         *     `after_id` is the stable tie-breaker row id.
-         */
-        StringIdCursorQuery: {
-            /**
-             * Format: int64
-             * @description Tie-breaker id of the previous page's last item.
-             */
-            after_id?: number | null;
-            /** @description JSON-encoded sort value of the previous page's last item. */
-            after_value?: string | null;
-        };
         /** @description Admin-facing presentation of one stored system config entry. */
         SystemConfig: {
             /** @description Settings page category this entry is grouped under. */
@@ -15796,9 +15807,9 @@ export interface operations {
                 sort_by?: components["schemas"]["AdminAuditLogSortBy"] | null;
                 /** @description Sort direction; defaults to descending when omitted. */
                 sort_order?: components["schemas"]["SortOrder"] | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
             };
             header?: never;
@@ -16930,9 +16941,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
             };
             header?: never;
@@ -17565,9 +17576,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Restrict to blobs referenced by files created by this user. */
                 uploader_user_id?: number | null;
@@ -17718,9 +17729,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Case-insensitive partial match against file name. */
                 name?: string | null;
@@ -17915,9 +17926,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Sort key; defaults to `id` when omitted. */
                 sort_by?: components["schemas"]["AdminLockSortBy"] | null;
@@ -18127,9 +18138,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Case-insensitive partial match against policy name. */
                 keyword?: string | null;
@@ -19602,9 +19613,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
                 sort_by?: components["schemas"]["AdminPolicyGroupSortBy"] | null;
@@ -20141,9 +20152,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
                 sort_by?: components["schemas"]["AdminRemoteNodeSortBy"] | null;
@@ -21100,9 +21111,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /**
                  * @description Restrict to shares of one resource kind (file or folder); omit to
@@ -21785,9 +21796,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Case-insensitive partial match against team name or description. */
                 keyword?: string | null;
@@ -22245,9 +22256,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Restrict entries to actions performed by this user. */
                 user_id?: number | null;
@@ -22417,9 +22428,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Optional username/display-name search keyword. */
                 keyword?: string | null;
@@ -22805,9 +22816,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Case-insensitive partial match against username or email. */
                 keyword?: string | null;
@@ -32322,7 +32333,7 @@ export interface operations {
                 after_sort_order?: number | null;
                 /** @description Name of the previous page's last item. */
                 after_name?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Optional tag name filter (max 64 characters). */
                 q?: string | null;
@@ -33155,9 +33166,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Filter by archived state; defaults to active teams only. */
                 archived?: boolean | null;
@@ -33600,9 +33611,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Restrict entries to actions performed by this user. */
                 user_id?: number | null;
@@ -33772,9 +33783,9 @@ export interface operations {
             query?: {
                 /** @description Requested page size. */
                 limit?: number | null;
-                /** @description JSON-encoded sort value of the previous page's last item. */
+                /** @description Sort value of the previous page's last item, encoded by the endpoint. */
                 after_value?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Optional username/display-name search keyword. */
                 keyword?: string | null;
@@ -38945,7 +38956,7 @@ export interface operations {
                 after_sort_order?: number | null;
                 /** @description Name of the previous page's last item. */
                 after_name?: string | null;
-                /** @description Tie-breaker id of the previous page's last item. */
+                /** @description Tie-breaker numeric id of the previous page's last item. */
                 after_id?: number | null;
                 /** @description Optional tag name filter (max 64 characters). */
                 q?: string | null;

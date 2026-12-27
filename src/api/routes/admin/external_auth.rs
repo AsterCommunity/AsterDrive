@@ -1,6 +1,5 @@
 //! 管理员 API 路由：`external-auth`。
 
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -14,6 +13,7 @@ use crate::services::auth::local::Claims;
 use crate::services::ops::audit;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 #[cfg(feature = "openapi")]
@@ -52,7 +52,7 @@ struct ExternalAuthProviderTestParamsAuditDetails<'a> {
     path = "/api/v1/admin/external-auth/providers",
     tag = "admin",
     operation_id = "admin_list_external_auth_providers",
-    params(LimitQuery, StringIdCursorQuery),
+    params(LimitQuery, SortValueIdCursorQuery),
     responses(
         (status = 200, description = "External auth providers", body = inline(ApiResponse<CursorPage<external::AdminExternalAuthProviderInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -64,7 +64,7 @@ pub async fn list_external_auth_providers(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
 ) -> Result<HttpResponse> {
     let providers = external::list_admin_providers(
         state.get_ref(),

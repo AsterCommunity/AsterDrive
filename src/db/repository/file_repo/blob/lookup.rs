@@ -14,7 +14,10 @@ use aster_drive_model::entities::file_blob::{self, Entity as FileBlob};
 use aster_drive_model::types::file_blob::FileBlobBacking;
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::search_query::lower_like_condition;
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 
 use super::ref_count::increment_blob_ref_count;
 
@@ -967,51 +970,52 @@ fn admin_blob_cursor_condition(
     Ok(match sort_by {
         AdminFileBlobSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "file blob")?;
-            cursor::after_id(file_blob::Column::Id, id, sort_order)
+            after_id(file_blob::Column::Id, id, sort_order)
         }
-        AdminFileBlobSortBy::Hash => cursor::after_value(
+        AdminFileBlobSortBy::Hash => after_value(
             file_blob::Column::Hash,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<String>(value, "file blob")?,
             id,
             sort_order,
         ),
-        AdminFileBlobSortBy::Size => cursor::after_value(
+        AdminFileBlobSortBy::Size => after_value(
             file_blob::Column::Size,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "file blob")?,
             id,
             sort_order,
         ),
-        AdminFileBlobSortBy::PolicyId => cursor::after_value(
+        AdminFileBlobSortBy::PolicyId => after_value(
             file_blob::Column::PolicyId,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "file blob")?,
             id,
             sort_order,
         ),
-        AdminFileBlobSortBy::StoragePath => cursor::after_optional_value(
+        AdminFileBlobSortBy::StoragePath => after_optional_value(
             file_blob::Column::StoragePath,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<Option<String>>(value, "file blob")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminFileBlobSortBy::RefCount => cursor::after_value(
+        AdminFileBlobSortBy::RefCount => after_value(
             file_blob::Column::RefCount,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<i32>(value, "file blob")?,
             id,
             sort_order,
         ),
-        AdminFileBlobSortBy::CreatedAt => cursor::after_value(
+        AdminFileBlobSortBy::CreatedAt => after_value(
             file_blob::Column::CreatedAt,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file blob")?,
             id,
             sort_order,
         ),
-        AdminFileBlobSortBy::UpdatedAt => cursor::after_value(
+        AdminFileBlobSortBy::UpdatedAt => after_value(
             file_blob::Column::UpdatedAt,
             file_blob::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file blob")?,
@@ -1095,10 +1099,11 @@ fn apply_admin_blob_order(
             sort_order,
             file_blob::Column::Id,
         ),
-        AdminFileBlobSortBy::StoragePath => cursor::order_by_optional_value(
+        AdminFileBlobSortBy::StoragePath => order_by_column_with_nulls(
             query,
             file_blob::Column::StoragePath,
             sort_order,
+            NullPlacement::Last,
             file_blob::Column::Id,
         ),
         AdminFileBlobSortBy::RefCount => order_by_column_with_id(

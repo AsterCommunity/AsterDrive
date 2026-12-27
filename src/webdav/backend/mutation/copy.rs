@@ -215,6 +215,7 @@ impl AsterDavFs {
                                 Some(MUTATION_FOLDER_TREE_LIMITS),
                                 &lock_credentials.submitted(),
                                 &self.access_constraints,
+                                self.state.task_queue(),
                             )
                             .await
                             .map_err(|error| {

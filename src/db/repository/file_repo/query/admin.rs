@@ -13,7 +13,10 @@ use aster_drive_model::entities::{
 };
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::search_query::lower_like_condition;
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 
 /// Filters for the admin file listing; `None` fields are not applied.
 #[derive(Debug, Clone, Copy)]
@@ -149,70 +152,73 @@ fn admin_file_cursor_condition(
     Ok(match sort_by {
         AdminFileSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "file")?;
-            cursor::after_id(file::Column::Id, id, sort_order)
+            after_id(file::Column::Id, id, sort_order)
         }
-        AdminFileSortBy::Name => cursor::after_value(
+        AdminFileSortBy::Name => after_value(
             file::Column::Name,
             file::Column::Id,
             cursor::decode_cursor_value::<String>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::Size => cursor::after_value(
+        AdminFileSortBy::Size => after_value(
             file::Column::Size,
             file::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::BlobId => cursor::after_value(
+        AdminFileSortBy::BlobId => after_value(
             file::Column::BlobId,
             file::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::PolicyId => cursor::after_value(
+        AdminFileSortBy::PolicyId => after_value(
             file_blob::Column::PolicyId,
             file::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::OwnerUserId => cursor::after_optional_value(
+        AdminFileSortBy::OwnerUserId => after_optional_value(
             file::Column::OwnerUserId,
             file::Column::Id,
             cursor::decode_cursor_value::<Option<i64>>(value, "file")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminFileSortBy::TeamId => cursor::after_optional_value(
+        AdminFileSortBy::TeamId => after_optional_value(
             file::Column::TeamId,
             file::Column::Id,
             cursor::decode_cursor_value::<Option<i64>>(value, "file")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
-        AdminFileSortBy::CreatedAt => cursor::after_value(
+        AdminFileSortBy::CreatedAt => after_value(
             file::Column::CreatedAt,
             file::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::UpdatedAt => cursor::after_value(
+        AdminFileSortBy::UpdatedAt => after_value(
             file::Column::UpdatedAt,
             file::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file")?,
             id,
             sort_order,
         ),
-        AdminFileSortBy::DeletedAt => cursor::after_optional_value(
+        AdminFileSortBy::DeletedAt => after_optional_value(
             file::Column::DeletedAt,
             file::Column::Id,
             cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "file")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
     })
 }
@@ -308,16 +314,18 @@ fn apply_admin_file_order(
             sort_order,
             file::Column::Id,
         ),
-        AdminFileSortBy::OwnerUserId => cursor::order_by_optional_value(
+        AdminFileSortBy::OwnerUserId => order_by_column_with_nulls(
             query,
             file::Column::OwnerUserId,
             sort_order,
+            NullPlacement::Last,
             file::Column::Id,
         ),
-        AdminFileSortBy::TeamId => cursor::order_by_optional_value(
+        AdminFileSortBy::TeamId => order_by_column_with_nulls(
             query,
             file::Column::TeamId,
             sort_order,
+            NullPlacement::Last,
             file::Column::Id,
         ),
         AdminFileSortBy::CreatedAt => {
@@ -326,10 +334,11 @@ fn apply_admin_file_order(
         AdminFileSortBy::UpdatedAt => {
             order_by_column_with_id(query, file::Column::UpdatedAt, sort_order, file::Column::Id)
         }
-        AdminFileSortBy::DeletedAt => cursor::order_by_optional_value(
+        AdminFileSortBy::DeletedAt => order_by_column_with_nulls(
             query,
             file::Column::DeletedAt,
             sort_order,
+            NullPlacement::Last,
             file::Column::Id,
         ),
     }

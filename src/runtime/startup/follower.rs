@@ -39,6 +39,7 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
         audit_writer: common.stores.audit_writer.clone(),
         audit_store: common.stores.audit_store.clone(),
         account_store: common.stores.account_store.clone(),
+        task_queue: common.stores.task_queue.clone(),
         audit_health_checkpoint: Arc::clone(&audit_health_checkpoint),
         clock: common.stores.clock.clone(),
         system_config: common.stores.system_config.clone(),

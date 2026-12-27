@@ -3760,6 +3760,42 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
+async fn test_admin_tasks_cleanup_rejects_live_status() {
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (token, _) = register_and_login!(app);
+    let task_id = enqueue_admin_test_task::<AdminTrashPurgeAllKind>(
+        &state,
+        "Queued runtime task",
+        serde_json::json!({}),
+        Some(1),
+        None,
+    )
+    .await;
+    let req = test::TestRequest::post()
+        .uri("/api/v1/admin/tasks/cleanup")
+        .insert_header(("Cookie", common::access_cookie_header(&token)))
+        .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({
+            "finished_before": (Utc::now() + Duration::hours(1)).to_rfc3339(),
+            "status": "pending"
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_ne!(body["code"], "success");
+    assert!(
+        common::task_support::find(&state, task_id).await.is_some(),
+        "a refused cleanup must keep the live task"
+    );
+}
+
+#[actix_web::test]
 async fn test_admin_can_read_uploaded_user_avatar() {
     let state = common::setup().await;
     let app = create_test_app!(state);

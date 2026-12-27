@@ -511,10 +511,7 @@ pub(crate) async fn update(
     access_mode: Option<WebdavAccessMode>,
     is_active: Option<bool>,
 ) -> Result<WebdavAccountUpdateResult> {
-    if matches!(root_folder_id, NullablePatch::Absent)
-        && access_mode.is_none()
-        && is_active.is_none()
-    {
+    if !root_folder_id.is_present() && access_mode.is_none() && is_active.is_none() {
         return Err(AsterError::validation_error(
             "at least one of root_folder_id, access_mode, is_active must be provided",
         ));
@@ -574,18 +571,16 @@ pub(crate) async fn update(
             let username = account.username.clone();
             let mut active: webdav_account::ActiveModel = account.into();
             // Leave omitted fields Unchanged so they never appear in the SQL SET list.
-            match root_folder_id {
-                NullablePatch::Absent => {}
-                NullablePatch::Null => active.root_folder_id = Set(None),
-                NullablePatch::Value(fid) => {
+            if let Some(root_folder_id) = root_folder_id.into_option() {
+                if let Some(fid) = root_folder_id {
                     if fid <= 0 {
                         return Err(AsterError::validation_error(
                             "root_folder_id must be greater than 0",
                         ));
                     }
                     access.parent(Some(fid)).await?;
-                    active.root_folder_id = Set(Some(fid));
                 }
+                active.root_folder_id = Set(root_folder_id);
             }
             if let Some(mode) = access_mode {
                 active.access_mode = Set(mode);

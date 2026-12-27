@@ -38,8 +38,6 @@ async fn find_status(state: &aster_drive::runtime::PrimaryAppState, id: i64) -> 
         .await
         .expect("task lookup should succeed")
         .expect("task should exist")
-        .lifecycle()
-        .phase
         .status()
 }
 

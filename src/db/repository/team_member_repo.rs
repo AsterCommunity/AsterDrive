@@ -18,7 +18,7 @@ use aster_forge_auth::accounts::{
     AccountSortKey, AccountSortValue, AccountStore,
 };
 use aster_forge_db::lock::{Locked, LockingSelect};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{after_value, order_by_column, order_by_column_with_id};
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_utils::numbers::i64_to_u64;
 use chrono::{DateTime, Utc};
@@ -289,42 +289,42 @@ fn team_membership_cursor_condition(
     sort_order: SortOrder,
 ) -> Result<Condition> {
     Ok(match order_column {
-        team_member::Column::Id => cursor::after_value(
+        team_member::Column::Id => after_value(
             team_member::Column::Id,
             team::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "team")?,
             id,
             sort_order,
         ),
-        team_member::Column::TeamId => cursor::after_value(
+        team_member::Column::TeamId => after_value(
             team_member::Column::TeamId,
             team::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "team")?,
             id,
             sort_order,
         ),
-        team_member::Column::UserId => cursor::after_value(
+        team_member::Column::UserId => after_value(
             team_member::Column::UserId,
             team::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "team")?,
             id,
             sort_order,
         ),
-        team_member::Column::Role => cursor::after_value(
+        team_member::Column::Role => after_value(
             team_member::Column::Role,
             team::Column::Id,
             cursor::decode_cursor_value::<TeamMemberRole>(value, "team")?,
             id,
             sort_order,
         ),
-        team_member::Column::CreatedAt => cursor::after_value(
+        team_member::Column::CreatedAt => after_value(
             team_member::Column::CreatedAt,
             team::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
             id,
             sort_order,
         ),
-        team_member::Column::UpdatedAt => cursor::after_value(
+        team_member::Column::UpdatedAt => after_value(
             team_member::Column::UpdatedAt,
             team::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
@@ -688,14 +688,14 @@ fn team_member_product_cursor_condition(
     sort_order: SortOrder,
 ) -> Result<Condition> {
     Ok(match sort_by {
-        AdminTeamMemberSortBy::CreatedAt => cursor::after_value(
+        AdminTeamMemberSortBy::CreatedAt => after_value(
             team_member::Column::CreatedAt,
             team_member::Column::UserId,
             cursor::decode_cursor_value::<DateTime<Utc>>(value, "team member")?,
             id,
             sort_order,
         ),
-        AdminTeamMemberSortBy::UpdatedAt => cursor::after_value(
+        AdminTeamMemberSortBy::UpdatedAt => after_value(
             team_member::Column::UpdatedAt,
             team_member::Column::UserId,
             cursor::decode_cursor_value::<DateTime<Utc>>(value, "team member")?,

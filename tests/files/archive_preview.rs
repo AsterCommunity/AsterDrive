@@ -8,7 +8,9 @@ use crate::common::task_support;
 use actix_web::http::StatusCode;
 use actix_web::test;
 use aster_drive::db::repository::property_repo;
+use aster_drive_model::entities::background_task_owner;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, EntityType};
+use sea_orm::EntityTrait;
 use serde_json::Value;
 
 fn create_stored_zip_bytes(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
@@ -347,6 +349,7 @@ async fn test_archive_preview_returns_manifest_and_caches_it() {
     )
     .await;
 
+    let mut wakeup = state.task_queue().wakeup().observe();
     let resp = request_personal_archive_preview(&app, &token, file_id).await;
     assert_eq!(resp.status(), StatusCode::ACCEPTED);
     assert_eq!(
@@ -354,6 +357,10 @@ async fn test_archive_preview_returns_manifest_and_caches_it() {
             .get("Retry-After")
             .and_then(|value| value.to_str().ok()),
         Some("2")
+    );
+    assert!(
+        wakeup.take(),
+        "archive preview task creation should wake the queue consumers"
     );
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
@@ -367,6 +374,13 @@ async fn test_archive_preview_returns_manifest_and_caches_it() {
         task_support::drive_status(&task),
         BackgroundTaskStatus::Pending
     );
+    let owner = background_task_owner::Entity::find_by_id(task.id())
+        .one(state.writer_db())
+        .await
+        .expect("preview task owner lookup should succeed")
+        .expect("preview task owner row should commit with the task");
+    assert!(owner.creator_user_id.is_some());
+    assert!(owner.team_id.is_none());
 
     aster_drive::services::task::drain(&state)
         .await

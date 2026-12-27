@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64};
 
 use aster_forge_cache::{CacheConfig, RedisEvictionPolicy};
+use aster_forge_config::system::ConfigReadError;
 use aster_forge_config::system::ConfigSyncConfig;
 use aster_forge_config::{ConfigCoreError, ValidatableConfig};
 use aster_forge_crypto::{MasterKey, SecretContext, SecretSealer};
@@ -465,8 +466,9 @@ impl ValidatableConfig for ServerConfig {
 
 impl ValidatableConfig for AuthConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
-        self.validate()
-            .map_err(|error| ConfigCoreError::rejected_value("auth.jwt_secret", error))
+        self.validate().map_err(|error| {
+            ConfigCoreError::from(ConfigReadError::refused("auth.jwt_secret", error))
+        })
     }
 }
 
@@ -988,3 +990,7 @@ mod trusted_networks_tests {
         assert_eq!(trusted.real_ip(&req), None);
     }
 }
+
+#[cfg(test)]
+#[path = "schema/auth_validate_tests.rs"]
+mod auth_validate_tests;
