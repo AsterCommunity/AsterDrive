@@ -160,11 +160,12 @@ mod tests {
     use aster_drive_model::entities::user;
     use aster_drive_model::types::{MfaPersistentFactorMethod, UserRole, UserStatus};
     use aster_forge_crypto::{SecretSealer, encrypt_secret};
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 
     const PADDED_LEGACY_KEY: &str = " padded-legacy-mfa-master-key-0123456789abcdef ";
     const CURRENT_KEY: &str = "current-mfa-master-key-0123456789abcdef012345";
+    const FIXTURE_TIME: DateTime<Utc> = DateTime::<Utc>::UNIX_EPOCH;
 
     fn current_sealer() -> SecretSealer {
         SecretSealer::new(
@@ -183,6 +184,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test fixture creates the legacy tables directly to exercise the reseal path; production migrations use sea-query builders"
+    )]
     async fn setup_db() -> DatabaseConnection {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         // Only the three tables the migration reads; the product migrations are exercised by
@@ -235,7 +240,7 @@ mod tests {
     }
 
     async fn seed_user(db: &DatabaseConnection, id: i64) {
-        let now = Utc::now();
+        let now = FIXTURE_TIME;
         user::ActiveModel {
             id: Set(id),
             username: Set(format!("user{id}")),
@@ -266,10 +271,10 @@ mod tests {
             name: Set("TOTP".into()),
             secret_ciphertext: Set(legacy.clone()),
             secret_version: Set(1),
-            enabled_at: Set(Utc::now()),
+            enabled_at: Set(FIXTURE_TIME),
             last_used_at: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(FIXTURE_TIME),
+            updated_at: Set(FIXTURE_TIME),
             ..Default::default()
         }
         .insert(&db)
@@ -280,9 +285,9 @@ mod tests {
             user_id: Set(7),
             secret_ciphertext: Set(flow_legacy.clone()),
             secret_version: Set(1),
-            expires_at: Set(Utc::now()),
+            expires_at: Set(FIXTURE_TIME),
             consumed_at: Set(None),
-            created_at: Set(Utc::now()),
+            created_at: Set(FIXTURE_TIME),
             ..Default::default()
         }
         .insert(&db)
@@ -334,10 +339,10 @@ mod tests {
             name: Set("TOTP".into()),
             secret_ciphertext: Set(legacy_envelope(&aad, b"SECRETSECRETSECR")),
             secret_version: Set(1),
-            enabled_at: Set(Utc::now()),
+            enabled_at: Set(FIXTURE_TIME),
             last_used_at: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(FIXTURE_TIME),
+            updated_at: Set(FIXTURE_TIME),
             ..Default::default()
         }
         .insert(&db)

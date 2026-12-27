@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn single_use_state_precedence_is_consumed_then_expired() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         assert_eq!(
             state_from_single_use(
                 Some(now),
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn contact_verification_purpose_maps_to_typed_kind_without_token_material() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let token = contact_verification_token::Model {
             id: 9,
             user_id: 3,
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn revoked_session_precedes_expiry() {
-        let now = Utc::now();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
         let session = auth_session::Model {
             id: "session".to_string(),
             user_id: 4,
