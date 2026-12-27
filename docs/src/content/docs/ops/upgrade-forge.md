@@ -76,7 +76,7 @@ title: "升级到 AsterForge 运行时"
 - **后台任务改由 Forge 任务队列运行。** 现有的 `background_tasks` 记录会保留 id、状态、重试、步骤、结果和时间导入；任务类型名和车道不变。不属于可派发任务的历史 `system_runtime` 记录不会导入，计划任务执行结果改由 Forge 的计划任务状态展示。个人、团队和管理端的任务列表、重试、取消接口继续可用。
 - **清理改由 Forge 计划任务负责。** 审计日志、邮件 outbox、账号流程（过期会话、待确认登录、过期链接和验证码、允许名额、未激活注册、清理重试）、外部登录临时流程和任务队列的清理改由 Forge 调度，每个间隔在集群内只运行一次，并报告 `Worked` / `Idle` / `Failed`。后台设置里新增或调整了这些清理的间隔与保留时间：`maintenance_cleanup_interval_secs`（60 秒到一天，默认 3600）、`audit_log_retention_days`（默认 90）、`mail_outbox_retention_days`（默认 30）、`task_retention_days`（默认 1），保留期设为 0 表示永久保留；已结束的邮件 outbox 行现在会按保留设置清理。
 - **清理任务和运行租约使用新命名空间。** 计划任务命名空间和运行租约改为 `com.astercosm.drive` 下的反向域名；存储的策略、租约和配置同步、存储事件通道一并改变，所以必须停掉旧实例后整体升级。
-- **列表接口改为 cursor 分页。** 文件夹列表的目录侧、回收站目录侧、分享、标签、团队、配置、WebDAV 账号、邀请、远程节点，以及管理端的用户、团队、成员、策略、分享、任务、锁、审计日志、文件和 blob 列表都改为 cursor（keyset）分页：使用 cursor 和 limit，不再接受 offset，响应保留 `total` 并提供 `next_cursor`。管理后台表格翻页也相应改为上一页/下一页。OpenAPI 和生成的 TypeScript SDK 已同步更新，调用旧 offset 参数的自定义客户端需要迁移。
+- **列表接口改为 cursor 分页。** 文件夹列表的目录侧、回收站目录侧、分享、标签、团队、配置、WebDAV 账号、邀请、远程节点，以及管理端的用户、团队、成员、策略、分享、任务、锁、审计日志、文件和 blob 列表都改为 cursor（keyset）分页：使用 cursor 和 limit，不再接受 offset，响应保留 `total` 并提供 `next_cursor`。管理后台表格翻页也相应改为上一页/下一页。OpenAPI 和生成的 TypeScript SDK 已同步更新，调用旧 offset 参数的自定义客户端需要迁移。审计日志列表的 `after_value` 游标改为 Forge 的游标 JSON（对外仍是不透明字符串）；旧版本返回的审计游标会被拒绝，需要从第一页重新请求。
 - **审计导出格式有变化。** 审计 CSV 导出的换行改为 CRLF（RFC 4180）；公式中和覆盖每个文本单元格，除 `= + - @`、Tab、CR 外还覆盖 LF、全角 `＝＋－＠` 以及前导空白之后的这些字符；行总数和 id 上限在同一次快照里读取。
 - **日志字段有变化。** 请求 span 记录匹配到的 `route`（未匹配为 `"unmatched"`）而不是原始 `path`；其他 `path` 字段改为 `temp_path`、`temp_dir` 或 `config_file`；`task.name` 改为 `task`；JSON 日志记录错误对象时增加 `<field>.sources` 来源链。依赖这些字段的日志查询和仪表盘需要调整。
 - **数据库错误不再在响应中暴露驱动文本。**

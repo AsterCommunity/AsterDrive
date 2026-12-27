@@ -1,4 +1,6 @@
 //! Statically declared command owners.
+#[cfg(feature = "operations-cli")]
+pub(super) mod audit;
 pub(super) mod build_info;
 pub(super) mod completions;
 #[cfg(feature = "operations-cli")]

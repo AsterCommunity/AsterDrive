@@ -19,6 +19,7 @@ Only `run()` and its result type are public process entry points. Command argume
 | --- | --- | --- |
 | `config` | `commands/config/` | `args` declares input, `values` resolves and normalizes through product rules, `execute` owns transactions and reload delivery, `model` represents results, and `render` presents them; `interaction` and `transfer` own prompts and backups |
 | `doctor` | `commands/doctor/` | Arguments, reports, execution, and rendering are separate; `checks/config`, `checks/database`, and `checks/integrity` group findings, while `storage_scan` adapts driver audits; data auditing and repairs remain in `services::ops::integrity` |
+| `audit reconcile` | `commands/audit/` | Separates arguments, reconciliation execution, reports, and rendering; Forge's audit store resolves recovered records through `find_record` and imports missing ones through `create_many` |
 | `node enroll` | `commands/node/` | Separates arguments, input/confirmation and execution, reports, and rendering; reuses `services::remote::node_enrollment` for protocol and persistence |
 | `database-migrate` | `commands/database_migration/` | `plan` selects tables, order, and copy plans; `schema` reads backend metadata; `apply`, `checkpoint`, and `verify` handle copying, recovery, and validation; `model`, `render`, and `progress` separate results from terminal output |
 | `completions` | `commands/completions.rs` | Uses the same Clap metadata, supplements Fish positional enum candidates, and installs according to shell/XDG rules |

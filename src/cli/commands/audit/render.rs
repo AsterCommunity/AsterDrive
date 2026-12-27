@@ -35,7 +35,9 @@ fn render_human(report: &AuditReconcileReport) -> String {
             report.imported, report.skipped
         ));
     } else {
-        out.push_str("No records were imported; rerun with --apply to import the missing records.\n");
+        out.push_str(
+            "No records were imported; rerun with --apply to import the missing records.\n",
+        );
     }
     for entry in &report.entries {
         out.push_str(&format!(

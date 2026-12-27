@@ -8,11 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aster_forge_api::{PageLimit, SortOrder};
-use aster_forge_audit::{
-    AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey, AuditLogStore, AuditRecord,
-    PAGE_LIMIT_MAX,
-};
+use aster_forge_audit::{AuditLogStore, AuditRecord};
 use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
 use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
@@ -97,7 +93,14 @@ async fn reconcile(
 
     let mut existing_flags = Vec::with_capacity(records.len());
     for record in &records {
-        existing_flags.push(record_exists(&store, record).await?);
+        let exists = store
+            .find_record(record)
+            .await
+            .map_err(|error| {
+                AsterError::database_operation(format!("audit log lookup failed: {error}"))
+            })?
+            .is_some();
+        existing_flags.push(exists);
     }
     let existing = existing_flags.iter().filter(|exists| **exists).count();
     let missing_indices: Vec<usize> = existing_flags
@@ -170,132 +173,138 @@ async fn reconcile(
     })
 }
 
-/// Whether this recovered record is already stored: same idempotency key, or identical content
-/// at the same stored time (a row stored under a derived conflict key still matches).
-fn same_entry(entry: &aster_forge_audit::AuditLogEntry, record: &AuditRecord) -> bool {
-    let request = record.request();
-    if entry.idempotency_key == request.idempotency_key {
-        return true;
-    }
-    entry.created_at == record.created_at()
-        && entry.user_id == request.user_id
-        && entry.action == request.action
-        && entry.entity_type == request.entity_type
-        && entry.entity_id == request.entity_id
-        && entry.entity_name == request.entity_name
-        && entry.details == request.details
-}
-
-async fn record_exists(store: &AuditLogStore, record: &AuditRecord) -> Result<bool> {
-    let request = record.request();
-    let filter = AuditLogFilter {
-        user_id: Some(request.user_id),
-        action: Some(request.action.as_str()),
-        entity_type: Some(request.entity_type.as_str()),
-        entity_id: request.entity_id,
-        after: Some(record.created_at()),
-        before: Some(record.created_at()),
-    };
-    let order = AuditLogOrder {
-        key: AuditLogSortKey::CreatedAt,
-        direction: SortOrder::Asc,
-    };
-    let mut cursor = None;
-    loop {
-        let page = store
-            .find_with_filters_cursor(AuditLogQuery {
-                filter,
-                order,
-                limit: PageLimit::new(PAGE_LIMIT_MAX, PAGE_LIMIT_MAX),
-                cursor: cursor.as_ref(),
-            })
-            .await
-            .map_err(|error| {
-                AsterError::database_operation(format!("audit log query failed: {error}"))
-            })?;
-        if page.items.iter().any(|entry| same_entry(entry, record)) {
-            return Ok(true);
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(false);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::same_entry;
-    use aster_forge_audit::{AuditLogEntry, AuditLogTruncation};
-    use aster_forge_utils::idempotency_key::IdempotencyKey;
+    use super::*;
+    use crate::cli::common::output::OutputFormat;
+    use aster_drive_migration::Migrator;
 
-    fn recovered_record(json: &str) -> aster_forge_audit::AuditRecord {
+    fn record_json(key: &str, entity_id: i64, details: Option<&str>) -> serde_json::Value {
+        serde_json::json!({
+            "idempotency_key": key,
+            "user_id": 7,
+            "action": "file_download",
+            "entity_type": "file",
+            "entity_id": entity_id,
+            "entity_name": "report.txt",
+            "details": details,
+            "ip_address": null,
+            "user_agent": null,
+            "created_at": "2026-08-20T12:00:00.000000Z"
+        })
+    }
+
+    fn write_recovery_file(label: &str, records: &[serde_json::Value]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "asterdrive-audit-reconcile-{}.json",
+            "aster-drive-audit-reconcile-{label}-{}.json",
             uuid::Uuid::new_v4()
         ));
-        std::fs::write(&path, json).expect("recovery fixture should write");
-        let record = aster_forge_audit::recovered(&path)
-            .expect("recovery fixture should parse")
-            .into_iter()
-            .next()
-            .expect("recovery fixture should hold one record");
-        let _ = std::fs::remove_file(&path);
-        record
+        let payload = serde_json::json!({
+            "version": 2,
+            "requires_database_reconciliation": true,
+            "queued": records.len(),
+            "direct_pending": 0,
+            "batch_failure_records": 0,
+            "batch_failure_class": null,
+            "direct_failure_class": null,
+            "records": records
+        });
+        std::fs::write(&path, payload.to_string()).expect("recovery fixture should write");
+        path
     }
 
-    fn stored_entry(record: &aster_forge_audit::AuditRecord) -> AuditLogEntry {
-        let request = record.request().clone();
-        AuditLogEntry {
-            id: 1,
-            idempotency_key: request.idempotency_key,
-            user_id: request.user_id,
-            action: request.action,
-            entity_type: request.entity_type,
-            entity_id: request.entity_id,
-            entity_name: request.entity_name,
-            details: request.details,
-            ip_address: request.ip_address,
-            user_agent: request.user_agent,
-            truncated: AuditLogTruncation::default(),
-            created_at: record.created_at(),
-        }
-    }
+    #[tokio::test]
+    async fn reconcile_follows_derived_keys_and_imports_missing_records() {
+        let database_path = std::env::temp_dir().join(format!(
+            "aster-drive-audit-reconcile-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        let database_url = format!("sqlite://{}?mode=rwc", database_path.display());
+        let database = crate::config::DatabaseConfig {
+            url: database_url.clone().into(),
+            pool_size: 1,
+            retry_count: 0,
+        };
+        let db =
+            crate::db::connect_with_metrics(&database, &aster_drive_metrics::NoopMetrics::arc())
+                .await
+                .expect("reconcile test database should connect");
+        Migrator::run(
+            &db,
+            aster_drive_migration::MigrationContext::without_mfa_key(
+                aster_drive_migration::system_clock(),
+            ),
+        )
+        .await
+        .expect("reconcile test migrations should apply");
 
-    const FIXTURE: &str = r#"{
-      "version": 2,
-      "requires_database_reconciliation": true,
-      "queued": 1,
-      "direct_pending": 0,
-      "batch_failure_records": 0,
-      "batch_failure_class": null,
-      "direct_failure_class": null,
-      "records": [{
-        "idempotency_key": "reconcile-key-1",
-        "user_id": 7,
-        "action": "file_download",
-        "entity_type": "file",
-        "entity_id": 42,
-        "entity_name": "report.txt",
-        "details": "{\"size\":12}",
-        "ip_address": null,
-        "user_agent": null,
-        "created_at": "2026-08-20T12:00:00.000000Z"
-      }]
-    }"#;
+        let seed_path = write_recovery_file(
+            "seed",
+            &[
+                record_json("shared-reconcile-key", 42, None),
+                record_json("shared-reconcile-key", 43, None),
+            ],
+        );
+        let seed = aster_forge_audit::recovered(&seed_path).expect("seed fixture should parse");
+        let ready = SchemaPreflight::new(&db, aster_drive_migration::system_clock())
+            .require::<AuditLogStore>()
+            .run()
+            .await
+            .expect("audit schema should be ready");
+        let store = AuditLogStore::connect(&ready, DbHandles::single(db.clone()))
+            .expect("audit store should connect");
+        store
+            .create_many(seed)
+            .await
+            .expect("seed records should store; the second derives a conflict key");
+        db.close().await.expect("seed database should close");
+        let _ = std::fs::remove_file(&seed_path);
 
-    #[test]
-    fn recovered_records_match_on_idempotency_key_or_content() {
-        let record = recovered_record(FIXTURE);
-        let entry = stored_entry(&record);
-        assert!(same_entry(&entry, &record));
+        // Entity 43 lives under a derived key (its original key belongs to entity 42);
+        // entity 44 has never been stored.
+        let reconcile_path = write_recovery_file(
+            "reconcile",
+            &[
+                record_json("shared-reconcile-key", 43, None),
+                record_json("shared-reconcile-key", 44, Some(r#"{"size":12}"#)),
+            ],
+        );
+        let context = CliContext {
+            config: crate::config::Config::default(),
+            database: database.clone(),
+        };
+        let reconcile_args = |apply: bool| AuditReconcileArgs {
+            file: reconcile_path.clone(),
+            apply,
+            database_url: None,
+            output_format: OutputFormat::Json,
+        };
 
-        let mut derived_key = entry.clone();
-        derived_key.idempotency_key = IdempotencyKey::parse("conflict:derived").unwrap();
-        assert!(same_entry(&derived_key, &record));
+        let report = reconcile(&reconcile_args(false), &context)
+            .await
+            .expect("dry-run reconcile should succeed");
+        assert_eq!(report.total, 2);
+        assert_eq!(report.existing, 1, "derived-key record must be found");
+        assert_eq!(report.missing, 1);
+        assert_eq!(report.entries[0].status, "existing");
+        assert_eq!(report.entries[1].status, "missing");
 
-        let mut changed = derived_key;
-        changed.entity_id = Some(43);
-        assert!(!same_entry(&changed, &record));
+        let report = reconcile(&reconcile_args(true), &context)
+            .await
+            .expect("apply reconcile should import the missing record");
+        assert_eq!(report.existing, 1);
+        assert_eq!(report.missing, 1);
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.entries[1].status, "imported");
+
+        let report = reconcile(&reconcile_args(false), &context)
+            .await
+            .expect("second reconcile should see the imported record");
+        assert_eq!(report.existing, 2);
+        assert_eq!(report.missing, 0);
+        assert_eq!(report.imported, 0);
+
+        let _ = std::fs::remove_file(&reconcile_path);
+        let _ = std::fs::remove_file(&database_path);
     }
 }
