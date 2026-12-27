@@ -12,7 +12,7 @@
 | `POST` | `/auth/register/resend` | 重发注册激活邮件 |
 | `GET` | `/auth/invitations/{token}` | 校验用户邀请并读取邮箱、过期时间 |
 | `POST` | `/auth/invitations/{token}/accept` | 接受邀请并创建普通用户 |
-| `GET` | `/auth/contact-verification/confirm` | 消费邮箱验证 token 并重定向前端 |
+| `POST` | `/auth/register/activate` | 用邮件链接 token 与密码激活自助注册账号 |
 | `POST` | `/auth/password/reset/request` | 请求密码重置邮件 |
 | `POST` | `/auth/password/reset/confirm` | 使用 token 完成密码重置 |
 | `POST` | `/auth/login` | 登录并写入认证 Cookie |
@@ -48,6 +48,7 @@
 | `DELETE` | `/auth/external-auth/links/{id}` | 解绑外部认证身份 |
 | `POST` | `/auth/email/change` | 请求变更当前登录用户邮箱 |
 | `POST` | `/auth/email/change/resend` | 重发邮箱变更确认邮件 |
+| `POST` | `/auth/email/change/confirm` | 用邮件链接 token 确认待处理的邮箱变更 |
 | `PATCH` | `/auth/preferences` | 更新当前用户偏好设置 |
 | `PATCH` | `/auth/profile` | 更新当前用户资料 |
 | `POST` | `/auth/profile/avatar/upload` | 上传头像图片 |
@@ -422,7 +423,8 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 
 ## 联系方式验证与密码重置
 
-- `GET /auth/contact-verification/confirm?token=...`：这是浏览器入口，不返回 JSON，而是消费 token 后 `302` 重定向到前端页面。注册激活和邮箱变更都复用这条确认路径
+- `POST /auth/register/activate`：请求体是 `{ "token": "...", "password": "..." }`，用邮件链接 fragment 中的 token 和注册密码激活账号并登录
+- `POST /auth/email/change/confirm`：请求体是 `{ "token": "..." }`，在已登录会话中确认待处理的邮箱变更；响应 `data` 为 `changed`、`proven` 或 `choose_another`
 - `POST /auth/email/change`：请求体是 `{ "new_email": "new@example.com" }`，会为当前登录用户写入待确认邮箱并发送确认邮件
 - `POST /auth/email/change/resend`：对当前登录用户尚未完成的邮箱变更请求重发确认邮件
 

@@ -130,13 +130,6 @@ impl DriveAccountHooks {
         })
     }
 
-    /// Whether the local address policy (blocklist, then allowlist) admits `email`.
-    fn address_allowed(&self, email: &str) -> bool {
-        LocalEmailPolicy::from_runtime_config(&self.runtime().runtime_config)
-            .check(email)
-            .is_ok()
-    }
-
     /// The site's name for a mail, as branded now.
     fn site_name(&self) -> String {
         branding::title_or_default(&self.runtime().runtime_config)
@@ -350,7 +343,14 @@ impl AccountHooks for DriveAccountHooks {
         flow: aster_forge_auth::flows::MailFlow,
     ) -> Result<bool> {
         Ok(match flow {
-            aster_forge_auth::flows::MailFlow::Activation => self.address_allowed(account.email()),
+            // Registration pre-checks the full local policy; delivery (including an activation
+            // resend) re-checks only the blocklist, so an allowlist edit never suppresses a
+            // pending account's mail.
+            aster_forge_auth::flows::MailFlow::Activation => {
+                LocalEmailPolicy::from_runtime_config(&self.runtime().runtime_config)
+                    .check_not_blocked(account.email())
+                    .is_ok()
+            }
             aster_forge_auth::flows::MailFlow::PasswordReset
             | aster_forge_auth::flows::MailFlow::EmailChange => true,
             // TODO(#880): Drive has no taken-address notice template yet; it keeps the old
@@ -421,9 +421,8 @@ impl AccountHooks for DriveAccountHooks {
             }
             FlowMail::Invitation(invitation) => {
                 let runtime = self.runtime();
-                let lifetime = crate::config::auth_runtime::user_invitation_ttl_secs(
-                    &runtime.runtime_config,
-                );
+                let lifetime =
+                    crate::config::auth_runtime::user_invitation_ttl_secs(&runtime.runtime_config);
                 let expires_in = format_mail_duration(i64::try_from(lifetime).unwrap_or(i64::MAX));
                 let payload = MailTemplatePayload::user_invitation(
                     invitation.to(),
@@ -605,7 +604,13 @@ impl AccountHooks for DriveAccountHooks {
         _account: &Account,
         address: &NormalizedEmail,
     ) -> Result<bool> {
-        Ok(self.address_allowed(address.as_str()))
+        // Request paths pre-check the allowlist to keep Drive's stable error codes; every path,
+        // including resend and confirmation, re-checks the blocklist here.
+        Ok(
+            LocalEmailPolicy::from_runtime_config(&self.runtime().runtime_config)
+                .check_not_blocked(address.as_str())
+                .is_ok(),
+        )
     }
 
     async fn account_recovered_in(

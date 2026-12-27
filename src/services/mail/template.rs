@@ -226,8 +226,8 @@ pub enum MailTemplatePayload {
 }
 
 impl MailTemplatePayload {
-    /// Builds the payload for the register activation mail; `token` is
-    /// exchanged at the contact-verification confirm endpoint.
+    /// Builds the payload for the register activation mail; `token` is the mailed link URL
+    /// (or, for legacy rows, a bare token rendered onto the link page's fragment).
     pub fn register_activation(username: &str, token: &str, site_name: &str) -> Self {
         Self::RegisterActivation(RegisterActivationPayload {
             username: username.to_string(),
@@ -237,7 +237,7 @@ impl MailTemplatePayload {
     }
 
     /// Builds the payload for the contact-change confirmation mail sent to
-    /// the new address; `token` is exchanged at the confirm endpoint.
+    /// the new address; `token` is the mailed link URL (or a legacy bare token).
     pub fn contact_change_confirmation(username: &str, token: &str, site_name: &str) -> Self {
         Self::ContactChangeConfirmation(ContactChangeConfirmationPayload {
             username: username.to_string(),
@@ -857,16 +857,13 @@ fn deserialize_payload<T: DeserializeOwned>(
 
 fn verification_link(runtime_config: &RuntimeConfig, token: &str) -> String {
     // New rows store Forge's complete link URL (its page plus the token fragment); legacy rows
-    // store the bare token and keep the old confirmation route.
+    // store the bare token, rendered onto the same fragment page the frontend reads.
     if token.starts_with("http://") || token.starts_with("https://") {
         return token.to_string();
     }
     site_url::public_app_url_or_path(
         runtime_config,
-        &format!(
-            "/api/v1/auth/contact-verification/confirm?token={}",
-            urlencoding::encode(token)
-        ),
+        &format!("/login#token={}", urlencoding::encode(token)),
     )
 }
 
@@ -876,7 +873,7 @@ fn password_reset_link(runtime_config: &RuntimeConfig, token: &str) -> String {
     }
     site_url::public_app_url_or_path(
         runtime_config,
-        &format!("/reset-password?token={}", urlencoding::encode(token)),
+        &format!("/reset-password#token={}", urlencoding::encode(token)),
     )
 }
 
