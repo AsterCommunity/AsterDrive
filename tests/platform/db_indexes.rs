@@ -504,7 +504,6 @@ async fn test_sqlite_search_fts_objects_exist() {
              WHERE name IN (\
                  'files_name_fts', \
                  'folders_name_fts', \
-                 'users_search_fts', \
                  'teams_search_fts', \
                  'trg_files_name_fts_ai', \
                  'trg_files_name_fts_ad', \
@@ -512,9 +511,6 @@ async fn test_sqlite_search_fts_objects_exist() {
                  'trg_folders_name_fts_ai', \
                  'trg_folders_name_fts_ad', \
                  'trg_folders_name_fts_au', \
-                 'trg_users_search_fts_ai', \
-                 'trg_users_search_fts_ad', \
-                 'trg_users_search_fts_au', \
                  'trg_teams_search_fts_ai', \
                  'trg_teams_search_fts_ad', \
                  'trg_teams_search_fts_au'\
@@ -531,7 +527,6 @@ async fn test_sqlite_search_fts_objects_exist() {
     for expected in [
         "files_name_fts",
         "folders_name_fts",
-        "users_search_fts",
         "teams_search_fts",
         "trg_files_name_fts_ai",
         "trg_files_name_fts_ad",
@@ -539,9 +534,6 @@ async fn test_sqlite_search_fts_objects_exist() {
         "trg_folders_name_fts_ai",
         "trg_folders_name_fts_ad",
         "trg_folders_name_fts_au",
-        "trg_users_search_fts_ai",
-        "trg_users_search_fts_ad",
-        "trg_users_search_fts_au",
         "trg_teams_search_fts_ai",
         "trg_teams_search_fts_ad",
         "trg_teams_search_fts_au",
@@ -551,6 +543,32 @@ async fn test_sqlite_search_fts_objects_exist() {
             "missing sqlite search object {expected}: {names:?}"
         );
     }
+
+    // Account search is Forge's from the account adoption on: the legacy users FTS
+    // table and its triggers are dropped by m20261227_000001_import_accounts.
+    let legacy = state
+        .writer_db()
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT name FROM sqlite_master \
+             WHERE name IN (\
+                 'users_search_fts', \
+                 'trg_users_search_fts_ai', \
+                 'trg_users_search_fts_ad', \
+                 'trg_users_search_fts_au', \
+                 'users_search_fts_config', \
+                 'users_search_fts_content', \
+                 'users_search_fts_data', \
+                 'users_search_fts_docsize', \
+                 'users_search_fts_idx'\
+             )",
+        ))
+        .await
+        .unwrap();
+    assert!(
+        legacy.is_empty(),
+        "legacy account search objects should be gone: {legacy:?}"
+    );
 }
 
 #[actix_web::test]
@@ -611,21 +629,6 @@ async fn test_sqlite_search_fts_query_plan_uses_virtual_tables() {
     .await;
     assert_uses_virtual_table(&folder_search_plan, "folders_name_fts", "folders");
 
-    let user_search_plan = explain_query_plan(
-        state.writer_db(),
-        "SELECT users.* \
-         FROM users \
-         WHERE users.id IN ( \
-             SELECT rowid FROM users_search_fts WHERE users_search_fts MATCH '\"alice\"' \
-         ) \
-           AND users.role = 'user' \
-           AND users.status = 'active' \
-         ORDER BY users.id ASC \
-         LIMIT 50 OFFSET 0",
-    )
-    .await;
-    assert_uses_virtual_table(&user_search_plan, "users_search_fts", "users");
-
     let team_search_plan = explain_query_plan(
         state.writer_db(),
         "SELECT teams.* \
@@ -639,19 +642,4 @@ async fn test_sqlite_search_fts_query_plan_uses_virtual_tables() {
     )
     .await;
     assert_uses_virtual_table(&team_search_plan, "teams_search_fts", "teams");
-
-    let team_member_search_plan = explain_query_plan(
-        state.writer_db(),
-        "SELECT team_members.id, users.username \
-         FROM team_members \
-         JOIN users ON users.id = team_members.user_id \
-         WHERE team_members.team_id = 1 \
-           AND users.id IN ( \
-               SELECT rowid FROM users_search_fts WHERE users_search_fts MATCH '\"alice\"' \
-           ) \
-         ORDER BY users.username ASC \
-         LIMIT 50 OFFSET 0",
-    )
-    .await;
-    assert_uses_virtual_table(&team_member_search_plan, "users_search_fts", "users");
 }

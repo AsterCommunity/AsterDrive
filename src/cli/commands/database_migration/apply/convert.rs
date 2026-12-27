@@ -282,7 +282,7 @@ mod tests {
         let value = cell_into_target_value(
             CellValue::String("true".to_string()),
             BindingKind::Bool,
-            "users",
+            "account_profiles",
             "enabled",
         )
         .expect("boolean conversion should succeed");

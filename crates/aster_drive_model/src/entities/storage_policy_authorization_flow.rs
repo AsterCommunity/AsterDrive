@@ -89,9 +89,9 @@ pub enum Relation {
     StoragePolicy,
     /// The user who started the flow (FK `created_by_user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::CreatedByUserId",
-        to = "super::user::Column::Id",
+        to = "super::account_profile::Column::Id",
         on_update = "NoAction",
         on_delete = "Cascade"
     )]
@@ -104,7 +104,7 @@ impl Related<super::storage_policy::Entity> for Entity {
     }
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::CreatedByUser.def()
     }

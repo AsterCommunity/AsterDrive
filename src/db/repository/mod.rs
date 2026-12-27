@@ -1,14 +1,13 @@
 //! 仓储层模块导出。
 
+pub mod account_profile_repo;
 pub mod auth_once_state_repo;
 pub mod auth_policy_repo;
+pub mod auth_session_extra_repo;
 pub mod auth_session_repo;
 pub mod config_repo;
 pub mod contact_verification_token_repo;
 pub mod cursor;
-pub mod external_auth_email_verification_flow_repo;
-pub mod external_auth_identity_repo;
-pub mod external_auth_login_flow_repo;
 pub mod external_auth_provider_repo;
 pub mod file_create_idempotency_repo;
 pub mod file_repo;
@@ -50,7 +49,6 @@ pub mod upload_session_part_repo;
 pub mod upload_session_repo;
 pub mod user_email_claim_repo;
 pub mod user_invitation_repo;
-pub mod user_profile_repo;
 pub mod user_repo;
 pub mod webdav_account_repo;
 pub mod wopi_session_repo;

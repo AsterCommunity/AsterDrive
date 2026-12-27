@@ -44,9 +44,9 @@ pub struct Model {
 pub enum Relation {
     /// The acting user (FK `actor_user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::ActorUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     User,
     /// The file this session grants access to (FK `file_id`).
@@ -58,7 +58,7 @@ pub enum Relation {
     File,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::User.def()
     }

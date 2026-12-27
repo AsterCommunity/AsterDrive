@@ -3,10 +3,7 @@
 use crate::api::pagination::AdminPolicyGroupSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
-use aster_drive_model::entities::{
-    storage_policy_group::{self, Entity as StoragePolicyGroup},
-    user::{self, Entity as User},
-};
+use aster_drive_model::entities::storage_policy_group::{self, Entity as StoragePolicyGroup};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
@@ -228,17 +225,4 @@ pub async fn set_only_default_group<C: ConnectionTrait>(db: &C, id: i64) -> Resu
         .await
         .map_err(AsterError::from)?;
     Ok(())
-}
-
-/// Counts the users assigned to the group; used before deletion to check the
-/// group is not still in use.
-pub async fn count_user_group_assignments<C: ConnectionTrait>(
-    db: &C,
-    group_id: i64,
-) -> Result<u64> {
-    User::find()
-        .filter(user::Column::PolicyGroupId.eq(group_id))
-        .count(db)
-        .await
-        .map_err(AsterError::from)
 }

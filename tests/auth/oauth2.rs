@@ -4,7 +4,7 @@ use crate::{common, external_auth};
 
 use actix_web::test;
 use aster_drive::db::repository::external_auth_provider_repo;
-use aster_drive_model::entities::{external_auth_identity, user};
+use aster_drive_model::entities::{forge_external_auth_identities, user};
 use external_auth::oauth2::*;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
 use serde_json::Value;
@@ -410,7 +410,7 @@ async fn finish_callback_exchanges_code_fetches_userinfo_and_issues_cookies() {
     assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
     assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -641,7 +641,7 @@ async fn finish_callback_rejects_userinfo_missing_subject() {
     let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_oauth2_error_redirect(&resp);
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -684,7 +684,7 @@ async fn unverified_email_does_not_auto_link_existing_user() {
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     let flow_token = oauth2_email_required_flow(&resp);
     assert!(!flow_token.is_empty());
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -749,21 +749,16 @@ async fn finish_callback_rejects_disabled_user_with_existing_identity() {
             .insert(state.writer_db())
             .await
             .expect("provider should insert");
-    external_auth_identity::ActiveModel {
-        user_id: Set(disabled_user_id),
-        provider_id: Set(provider_model.id),
-        identity_namespace: Set(mock_provider.base_url.clone()),
-        subject: Set("disabled-user-subject".to_string()),
-        email_snapshot: Set(Some("disabled-oauth2@example.com".to_string())),
-        display_name_snapshot: Set(None),
-        created_at: Set(chrono::Utc::now()),
-        updated_at: Set(chrono::Utc::now()),
-        last_login_at: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
-    .await
-    .expect("identity should insert");
+    external_auth::insert_forge_identity(
+        state.writer_db(),
+        disabled_user_id,
+        provider_model.id,
+        &mock_provider.base_url,
+        "disabled-user-subject",
+        Some("disabled-oauth2@example.com"),
+        None,
+    )
+    .await;
 
     let state_value = start_oauth2_login(&app, &mock_provider, "oauth2-disabled", "/").await;
     let resp = finish_oauth2_callback(&app, "oauth2-disabled", &state_value).await;

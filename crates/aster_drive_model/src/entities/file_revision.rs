@@ -70,9 +70,9 @@ pub enum Relation {
     FileBlob,
     /// Account that produced the snapshot, matched on `creator_user_id` to `users.id`.
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::CreatorUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     Creator,
     /// Namespaced properties attached to this revision snapshot.

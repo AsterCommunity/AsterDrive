@@ -23,8 +23,7 @@ pub use self::external_auth::{
     confirm_email_verification as confirm_external_auth_email_verification,
     delete_link as delete_external_auth_link,
     finish_legacy_login as finish_legacy_external_auth_login,
-    finish_login as finish_external_auth_login,
-    link_with_password as link_external_auth_with_password, list_links as list_external_auth_links,
+    finish_login as finish_external_auth_login, list_links as list_external_auth_links,
     list_providers as list_external_auth_providers,
     start_email_verification as start_external_auth_email_verification,
     start_login as start_external_auth_login,
@@ -139,13 +138,8 @@ pub fn routes(
                 )
                 .route(
                     "/confirm",
-                    web::get().to(confirm_external_auth_email_verification),
+                    web::post().to(confirm_external_auth_email_verification),
                 ),
-        )
-        .service(
-            web::resource("/external-auth/password-link")
-                .wrap(limiters.auth())
-                .route(web::post().to(link_external_auth_with_password)),
         )
         .service(
             web::scope("/external-auth/links")

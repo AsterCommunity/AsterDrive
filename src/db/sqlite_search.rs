@@ -10,7 +10,6 @@ use std::collections::HashSet;
 pub const SQLITE_SEARCH_MIGRATION_NAMES: &[&str] = &[
     aster_drive_migration::BASELINE_MIGRATION_NAME,
     "m20260415_000001_add_sqlite_search_fts",
-    "m20260415_000002_add_user_search_acceleration",
     "m20260415_000003_add_team_search_acceleration",
 ];
 
@@ -18,12 +17,8 @@ pub const SQLITE_SEARCH_MIGRATION_NAMES: &[&str] = &[
 /// shadow tables the FTS5 engine spawns and the sync triggers all derive from these
 /// names. Public so the schema drift test can enumerate the SQLite artifacts
 /// migrations legitimately leave behind.
-pub const SQLITE_SEARCH_VIRTUAL_TABLES: &[&str] = &[
-    "files_name_fts",
-    "folders_name_fts",
-    "users_search_fts",
-    "teams_search_fts",
-];
+pub const SQLITE_SEARCH_VIRTUAL_TABLES: &[&str] =
+    &["files_name_fts", "folders_name_fts", "teams_search_fts"];
 const SQLITE_SEARCH_SHADOW_TABLE_SUFFIXES: &[&str] =
     &["_config", "_content", "_data", "_docsize", "_idx"];
 const SQLITE_SEARCH_TRIGGERS: &[&str] = &[
@@ -33,9 +28,6 @@ const SQLITE_SEARCH_TRIGGERS: &[&str] = &[
     "trg_folders_name_fts_ai",
     "trg_folders_name_fts_ad",
     "trg_folders_name_fts_au",
-    "trg_users_search_fts_ai",
-    "trg_users_search_fts_ad",
-    "trg_users_search_fts_au",
     "trg_teams_search_fts_ai",
     "trg_teams_search_fts_ad",
     "trg_teams_search_fts_au",
@@ -43,7 +35,6 @@ const SQLITE_SEARCH_TRIGGERS: &[&str] = &[
 const SQLITE_SEARCH_OBJECTS: &[&str] = &[
     "files_name_fts",
     "folders_name_fts",
-    "users_search_fts",
     "teams_search_fts",
     "trg_files_name_fts_ai",
     "trg_files_name_fts_ad",
@@ -51,9 +42,6 @@ const SQLITE_SEARCH_OBJECTS: &[&str] = &[
     "trg_folders_name_fts_ai",
     "trg_folders_name_fts_ad",
     "trg_folders_name_fts_au",
-    "trg_users_search_fts_ai",
-    "trg_users_search_fts_ad",
-    "trg_users_search_fts_au",
     "trg_teams_search_fts_ai",
     "trg_teams_search_fts_ad",
     "trg_teams_search_fts_au",
@@ -245,7 +233,6 @@ mod tests {
         for table in [
             "files_name_fts",
             "folders_name_fts",
-            "users_search_fts",
             "teams_search_fts",
             "files_name_fts_config",
             "files_name_fts_content",
@@ -257,11 +244,6 @@ mod tests {
             "folders_name_fts_data",
             "folders_name_fts_docsize",
             "folders_name_fts_idx",
-            "users_search_fts_config",
-            "users_search_fts_content",
-            "users_search_fts_data",
-            "users_search_fts_docsize",
-            "users_search_fts_idx",
             "teams_search_fts_config",
             "teams_search_fts_content",
             "teams_search_fts_data",
@@ -281,9 +263,6 @@ mod tests {
             "trg_folders_name_fts_ai",
             "trg_folders_name_fts_ad",
             "trg_folders_name_fts_au",
-            "trg_users_search_fts_ai",
-            "trg_users_search_fts_ad",
-            "trg_users_search_fts_au",
             "trg_teams_search_fts_ai",
             "trg_teams_search_fts_ad",
             "trg_teams_search_fts_au",
@@ -299,7 +278,6 @@ mod tests {
             "folders",
             "files_name_fts_segments",
             "folders_name_fts_shadow",
-            "users_search_fts_segments",
             "teams_search_fts_segments",
             "trg_files_name_ai",
         ] {

@@ -5,7 +5,7 @@ use crate::{common, external_auth};
 use actix_web::{body::MessageBody, dev::ServiceResponse, test};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::{
-    entities::{external_auth_identity, external_auth_provider, user},
+    entities::{external_auth_provider, forge_external_auth_identities, user},
     types::external_auth_provider::ExternalAuthCallbackMode,
 };
 use aster_forge_external_auth::flow::{
@@ -242,7 +242,7 @@ async fn normalized_profiles_provision_identity_and_reject_state_replay() {
         let flow = begin(&app, kind, "profile").await;
         let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
         assert!(common::extract_cookie(&resp, "aster_access").is_some());
-        let rows = external_auth_identity::Entity::find()
+        let rows = forge_external_auth_identities::Entity::find()
             .all(state.writer_db())
             .await
             .unwrap();
@@ -287,7 +287,7 @@ async fn new_identity_enforces_missing_and_unverified_email_policy() {
                 external_auth::oauth2::assert_oauth2_error_redirect(&resp);
             }
             assert!(
-                external_auth_identity::Entity::find()
+                forge_external_auth_identities::Entity::find()
                     .all(state.writer_db())
                     .await
                     .unwrap()
@@ -311,24 +311,21 @@ async fn existing_identity_survives_missing_provider_email() {
         let (admin, _) = register_and_login!(app);
         let user_id = admin_create_user!(app, admin, "linked", "linked@example.com", "password123");
         let stored = provider(&state, kind, "existing", false).await;
-        external_auth_identity::ActiveModel {
-            user_id: Set(user_id),
-            provider_id: Set(stored.id),
-            identity_namespace: Set(format!("provider://{}", kind.as_str())),
-            subject: Set("stable-subject".into()),
-            email_snapshot: Set(Some("linked@example.com".into())),
-            created_at: Set(chrono::Utc::now()),
-            updated_at: Set(chrono::Utc::now()),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
-        .await
-        .unwrap();
+        external_auth::insert_forge_identity(
+            state.writer_db(),
+            user_id,
+            stored.id,
+            &format!("provider://{}", kind.as_str()),
+            "stable-subject",
+            Some("linked@example.com"),
+            None,
+        )
+        .await;
         let flow = begin(&app, kind, "existing").await;
         let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
         assert!(common::extract_cookie(&resp, "aster_access").is_some());
         assert_eq!(
-            external_auth_identity::Entity::find()
+            forge_external_auth_identities::Entity::find()
                 .all(state.writer_db())
                 .await
                 .unwrap()
@@ -353,7 +350,7 @@ async fn qq_profile_without_email_requires_local_verification() {
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
     assert!(!external_auth::oauth2::oauth2_email_required_flow(&resp).is_empty());
     assert!(
-        external_auth_identity::Entity::find()
+        forge_external_auth_identities::Entity::find()
             .all(state.writer_db())
             .await
             .unwrap()
@@ -375,7 +372,7 @@ async fn provider_exchange_errors_issue_no_session_and_create_no_identity() {
         external_auth::oauth2::assert_oauth2_error_redirect(&resp);
         assert_eq!(driver.exchanges.load(Ordering::SeqCst), 1);
         assert!(
-            external_auth_identity::Entity::find()
+            forge_external_auth_identities::Entity::find()
                 .all(state.writer_db())
                 .await
                 .unwrap()
@@ -395,7 +392,7 @@ async fn google_subject_stays_stable_across_email_changes() {
     let flow = begin(&app, Kind::Google, "google").await;
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
     assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    let original = external_auth_identity::Entity::find()
+    let original = forge_external_auth_identities::Entity::find()
         .one(state.writer_db())
         .await
         .unwrap()
@@ -404,19 +401,19 @@ async fn google_subject_stays_stable_across_email_changes() {
     let flow = begin(&app, Kind::Google, "google").await;
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
     assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    let rows = external_auth_identity::Entity::find()
+    let rows = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, original.id);
-    assert_eq!(rows[0].user_id, original.user_id);
+    assert_eq!(rows[0].account_id, original.account_id);
     assert_eq!(
         rows[0].email_snapshot.as_deref(),
         Some("changed@example.com")
     );
     assert!(
-        user::Entity::find_by_id(original.user_id)
+        user::Entity::find_by_id(original.account_id)
             .one(state.writer_db())
             .await
             .unwrap()

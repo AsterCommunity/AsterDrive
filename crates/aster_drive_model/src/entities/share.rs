@@ -51,9 +51,9 @@ pub struct Model {
 pub enum Relation {
     /// 创建分享的账号（FK `user_id`）。
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::UserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     User,
     /// 被分享的文件（FK `file_id`）。
@@ -79,7 +79,7 @@ pub enum Relation {
     Folder,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::User.def()
     }

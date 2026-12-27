@@ -187,6 +187,7 @@ fn follower_view_with_server_port(
         clock: state.clock.clone(),
         audit_writer: state.audit_writer.clone(),
         audit_store: state.audit_store.clone(),
+        account_store: state.account_store.clone(),
         audit_health_checkpoint: state.audit_health_checkpoint.clone(),
         system_config: state.system_config.clone(),
         runtime_lease_store: state.runtime_lease_store.clone(),

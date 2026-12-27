@@ -272,7 +272,7 @@ pub async fn display_names(
     state: &impl crate::runtime::SharedRuntimeState,
     ids: &[i64],
 ) -> Result<std::collections::HashMap<i64, String>> {
-    user_repo::find_public_display_names(state.reader_db(), ids).await
+    user_repo::find_public_display_names(state.reader_db(), state.account_store(), ids).await
 }
 
 /// Replaces a snapshot name with the current public display name, dropping identities left blank.

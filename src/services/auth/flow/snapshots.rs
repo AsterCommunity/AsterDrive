@@ -1,9 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use aster_drive_model::entities::{
-    auth_session, contact_verification_token, external_auth_email_verification_flow,
-    external_auth_login_flow, user_invitation,
-};
+use aster_drive_model::entities::{auth_session, contact_verification_token, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, VerificationPurpose};
 
 use super::{AuthFlowKind, AuthFlowSnapshot, AuthFlowState};
@@ -20,55 +17,6 @@ fn state_from_single_use(
         AuthFlowState::Expired
     } else {
         active
-    }
-}
-
-/// Projects a persisted external-login record into a flow snapshot.
-///
-/// The record is single-use: a consumed row maps to `Consumed` (and bumps revision to 1), which
-/// makes any further consumption transition fail rather than issue a second session.
-pub fn external_login_snapshot(
-    flow: &external_auth_login_flow::Model,
-    now: DateTime<Utc>,
-) -> AuthFlowSnapshot {
-    AuthFlowSnapshot {
-        flow_id: format!("external-login:{}", flow.id),
-        kind: AuthFlowKind::ExternalLogin,
-        state: state_from_single_use(
-            flow.consumed_at,
-            flow.expires_at,
-            AuthFlowState::FirstFactorPending,
-            now,
-        ),
-        revision: u64::from(flow.consumed_at.is_some()),
-        attempt_count: 0,
-        max_attempts: Some(1),
-        expires_at: flow.expires_at,
-    }
-}
-
-/// Projects a persisted external email-verification record into a recovery flow snapshot.
-///
-/// Revision counts two independent progress markers (token issued + token consumed) so a caller
-/// holding a stale snapshot cannot consume a flow that advanced underneath it.
-pub fn external_recovery_snapshot(
-    flow: &external_auth_email_verification_flow::Model,
-    now: DateTime<Utc>,
-) -> AuthFlowSnapshot {
-    AuthFlowSnapshot {
-        flow_id: format!("external-recovery:{}", flow.id),
-        kind: AuthFlowKind::ExternalEmailVerification,
-        state: state_from_single_use(
-            flow.consumed_at,
-            flow.expires_at,
-            AuthFlowState::RecoveryPending,
-            now,
-        ),
-        revision: u64::from(flow.verification_token_hash.is_some())
-            + u64::from(flow.consumed_at.is_some()),
-        attempt_count: 0,
-        max_attempts: None,
-        expires_at: flow.expires_at,
     }
 }
 

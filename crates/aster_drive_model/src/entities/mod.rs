@@ -1,14 +1,13 @@
 //! SeaORM 实体模块导出。
 
+pub mod account_profile;
 pub mod audit_log;
 pub mod auth_session;
+pub mod auth_session_extras;
 pub mod background_task_owner;
 pub mod blob_media_metadata;
 pub mod contact_verification_token;
 pub mod entity_property;
-pub mod external_auth_email_verification_flow;
-pub mod external_auth_identity;
-pub mod external_auth_login_flow;
 pub mod external_auth_provider;
 pub mod file;
 pub mod file_blob;
@@ -19,6 +18,7 @@ pub mod file_revision_property;
 pub mod folder;
 pub mod folder_tree_operation_member;
 pub mod follower_enrollment_session;
+pub mod forge_external_auth_identities;
 pub mod managed_follower;
 pub mod master_binding;
 pub mod mfa_attempt_budget;
@@ -50,7 +50,6 @@ pub mod upload_session_part;
 pub mod user;
 pub mod user_email_claim;
 pub mod user_invitation;
-pub mod user_profile;
 pub mod webdav_account;
 pub mod wopi_session;
 

@@ -1,57 +1,38 @@
-use base64::Engine as _;
-use chrono::{Duration, Utc};
-use sea_orm::ActiveValue::Set;
+//! External sign-in start and callback on Forge's external flows.
 
-use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, Result};
-use crate::runtime::SharedRuntimeState;
-use crate::services::auth::flow::{
-    AuthFlowCommand, AuthFlowKind, AuthFlowState, AuthFlowTransitionError, external_login_snapshot,
-    new_primary_flow, plan_transition,
+use aster_forge_auth::cookies::{Answered, CookieHeaders};
+use aster_forge_auth::external::sign_in::{
+    ExternalRejection, ExternalSignIn, LoginStart, SignedInHow,
 };
-use aster_drive_model::entities::external_auth_login_flow;
-use aster_forge_crypto as hash;
-use aster_forge_external_auth::flow::ExternalAuthCallback;
 use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, normalize as external_auth_normalize,
 };
-use aster_forge_utils::numbers::u64_to_i64;
 
+use crate::db::repository::{external_auth_provider_repo, user_repo};
+use crate::errors::{AsterError, Result};
+use crate::runtime::PrimaryAppState;
+use crate::services::ops::audit::AuditRequestInfo;
+
+use super::kernel::ExternalAuthKernel;
 use super::normalize::callback_redirect_uri;
 use super::providers::external_auth_provider_config;
-use super::resolution::{
-    external_auth_claims_missing_email, resolve_existing_external_auth_identity,
-    resolve_external_auth_user,
-};
-use super::verification::create_pending_email_verification_flow;
 use super::{
-    BROWSER_BINDING_SECRET_BYTES, ExternalAuthBrowserBinding, ExternalAuthCallbackOutcome,
-    ExternalAuthCallbackQuery, ExternalAuthCallbackResult, ExternalAuthCallbackRoute,
-    ExternalAuthPrimaryLogin, ExternalAuthRequestOrigin, ExternalAuthStartLoginResponse,
-    ExternalAuthStartLoginResult, FLOW_TTL_SECS,
+    EXTERNAL_AUTH_URL_MAX_LEN, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
+    ExternalAuthCallbackRoute, ExternalAuthRequestOrigin, ExternalAuthSignedIn,
+    map_external_flow_error,
 };
 
-fn browser_binding_secret() -> String {
-    let mut bytes = [0_u8; BROWSER_BINDING_SECRET_BYTES];
-    let mut rng = rand::rng();
-    rand::RngExt::fill(&mut rng, &mut bytes);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
-/// Starts an external login: validates the enabled provider, normalizes the return path,
-/// asks the provider driver for the authorization URL, and persists a one-shot login flow.
-///
-/// The flow stores only hashed `state` and browser binding values, plus the OAuth nonce,
-/// PKCE verifier and redirect URI needed for the later token exchange. The returned
-/// browser binding must be carried to the callback as a cookie by the route layer.
+/// Starts an external sign-in through `provider_kind`/`provider_key`: Forge creates the login
+/// flow bound to this browser and answers the authorization URL plus the cookie intents the route
+/// renders.
 pub async fn start_login(
-    state: &impl SharedRuntimeState,
+    state: &PrimaryAppState,
     registry: &ExternalAuthProviderRegistry,
     origin: ExternalAuthRequestOrigin,
     provider_kind: ExternalAuthProviderKind,
     provider_key: &str,
     return_path: Option<&str>,
-) -> Result<ExternalAuthStartLoginResult> {
+) -> Result<Answered<LoginStart>> {
     let provider_key = external_auth_normalize::normalize_provider_key(provider_key)?;
     let provider = external_auth_provider_repo::find_by_kind_key(
         state.writer_db(),
@@ -70,11 +51,8 @@ pub async fn start_login(
             "external auth provider is disabled",
         ));
     }
-
-    let return_path = external_auth_normalize::normalize_return_path(
-        return_path,
-        super::EXTERNAL_AUTH_URL_MAX_LEN,
-    )?;
+    let return_path =
+        external_auth_normalize::normalize_return_path(return_path, EXTERNAL_AUTH_URL_MAX_LEN)?;
     let redirect_uri = callback_redirect_uri(
         state,
         origin,
@@ -83,111 +61,41 @@ pub async fn start_login(
         &provider.key,
     )?;
     let runtime_provider = external_auth_provider_config(&provider)?;
-    let auth_start = registry
-        .driver_for_provider(&runtime_provider)?
-        .start_authorization(&runtime_provider, &redirect_uri)
-        .await?;
-    let now = Utc::now();
-    let ttl = u64_to_i64(FLOW_TTL_SECS, "external auth login flow ttl")?;
-    let browser_binding_secret = browser_binding_secret();
-    new_primary_flow(
-        AuthFlowKind::ExternalLogin,
-        format!(
-            "external-login:{}",
-            hash::sha256_hex(auth_start.state.as_bytes())
-        ),
-        now + Duration::seconds(ttl),
-        now,
-    )
-    .map_err(|_| AsterError::auth_invalid_credentials("external auth flow could not start"))?;
-    let flow = external_auth_login_flow::ActiveModel {
-        provider_id: Set(provider.id),
-        state_hash: Set(hash::sha256_hex(auth_start.state.as_bytes())),
-        browser_binding_hash: Set(Some(hash::sha256_hex(browser_binding_secret.as_bytes()))),
-        nonce: Set(auth_start.nonce),
-        pkce_verifier: Set(auth_start.pkce_verifier),
-        redirect_uri: Set(redirect_uri),
-        return_path: Set(Some(return_path)),
-        created_at: Set(now),
-        expires_at: Set(now + Duration::seconds(ttl)),
-        consumed_at: Set(None),
-        ..Default::default()
-    };
-    external_auth_login_flow_repo::create(state.writer_db(), flow).await?;
-
-    Ok(ExternalAuthStartLoginResult {
-        response: ExternalAuthStartLoginResponse {
-            authorization_url: auth_start.authorization_url,
-        },
-        browser_binding: ExternalAuthBrowserBinding {
-            state: auth_start.state,
-            secret: browser_binding_secret,
-            max_age_secs: ttl,
-        },
-    })
+    let driver = registry.driver_for_provider(&runtime_provider)?;
+    let kernel = ExternalAuthKernel::connect(state).await?;
+    let started = kernel
+        .flows()
+        .start_login(
+            &runtime_provider,
+            driver.as_ref(),
+            &redirect_uri,
+            &return_path,
+        )
+        .await
+        .map_err(map_external_flow_error)?;
+    tracing::debug!(provider_id = provider.id, "external sign-in started");
+    Ok(started)
 }
 
-/// Completes an external login from the OAuth provider redirect.
+/// Takes the provider callback on Forge's external flows: consumes the login flow in the browser
+/// that started it, exchanges the code with the provider, and lets Forge decide the sign-in.
 ///
-/// Validates the `state` and browser binding cookie against the stored flow hashes,
-/// checks the flow state machine, then consumes the flow exactly once before exchanging
-/// the authorization code at the provider. Legacy callbacks must match the flow's provider
-/// kind and key. The provider settings are re-read after the external token exchange, and
-/// resolution follows the provider's verified-email and auto-link policy: an existing
-/// identity logs in directly, a matching verified email may require account MFA before
-/// the link commits, and otherwise a pending email-verification flow is created.
+/// The returned cookies include the Forge browser-binding cookie clearances; the route copies
+/// them onto its response whatever the answer is.
 pub async fn finish_callback(
-    state: &impl SharedRuntimeState,
+    state: &PrimaryAppState,
     registry: &ExternalAuthProviderRegistry,
     callback_route: ExternalAuthCallbackRoute,
     query: &ExternalAuthCallbackQuery,
-    browser_binding_secret: Option<&str>,
-    _ip_address: Option<&str>,
-    _user_agent: Option<&str>,
-) -> Result<ExternalAuthCallbackOutcome> {
+    cookies: CookieHeaders<'_>,
+    audit_info: &AuditRequestInfo,
+) -> Result<Answered<Result<ExternalAuthCallbackOutcome>>> {
+    let refused = |error| Answered {
+        answer: Err(error),
+        cookies: Vec::new(),
+    };
     let state_value = query.state.as_deref().ok_or_else(|| {
         AsterError::auth_invalid_credentials("external auth callback missing state")
-    })?;
-    let browser_binding_secret = browser_binding_secret.ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
-    })?;
-
-    let state_hash = hash::sha256_hex(state_value.as_bytes());
-    let browser_binding_hash = hash::sha256_hex(browser_binding_secret.as_bytes());
-    let candidate = external_auth_login_flow_repo::find_active_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        &state_hash,
-        &browser_binding_hash,
-        Utc::now(),
-    )
-    .await?
-    .ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
-    })?;
-    plan_transition(
-        &external_login_snapshot(&candidate, Utc::now()),
-        AuthFlowCommand::Transition {
-            expected_revision: external_login_snapshot(&candidate, Utc::now()).revision,
-            to: AuthFlowState::Processing,
-        },
-        Utc::now(),
-    )
-    .map_err(|error| match error {
-        AuthFlowTransitionError::Expired | AuthFlowTransitionError::Terminal(_) => {
-            AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
-        }
-        _ => AsterError::auth_invalid_credentials("external auth login flow transition is invalid"),
-    })?;
-
-    let flow = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        &state_hash,
-        &browser_binding_hash,
-        Utc::now(),
-    )
-    .await?
-    .ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
     })?;
     if let Some(error) = query.error.as_deref() {
         let description = query
@@ -195,161 +103,163 @@ pub async fn finish_callback(
             .as_deref()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or(error);
-        return Err(AsterError::auth_invalid_credentials(format!(
+        return Ok(refused(AsterError::auth_invalid_credentials(format!(
             "external auth provider returned error: {description}"
-        )));
+        ))));
     }
-    let code = query.code.as_deref().ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth callback missing code")
-    })?;
+    let Some(code) = query.code.as_deref() else {
+        return Ok(refused(AsterError::auth_invalid_credentials(
+            "external auth callback missing code",
+        )));
+    };
+    let kernel = ExternalAuthKernel::connect(state).await?;
+    let Answered {
+        answer: callback,
+        cookies: mut cleared,
+    } = kernel
+        .flows()
+        .begin_callback(state_value, cookies)
+        .await
+        .map_err(map_external_flow_error)?;
+    let Some(callback) = callback else {
+        return Ok(Answered {
+            answer: Err(AsterError::auth_invalid_credentials(
+                "external auth login flow is invalid or expired",
+            )),
+            cookies: cleared,
+        });
+    };
     let provider =
-        external_auth_provider_repo::find_by_id(state.writer_db(), flow.provider_id).await?;
+        match external_auth_provider_repo::find_by_id(state.writer_db(), callback.provider().get())
+            .await
+        {
+            Ok(provider) => provider,
+            Err(error) => {
+                return Ok(Answered {
+                    answer: Err(error),
+                    cookies: cleared,
+                });
+            }
+        };
     if let ExternalAuthCallbackRoute::Legacy {
         provider_kind,
         provider_key,
     } = callback_route
     {
-        if provider.provider_kind != provider_kind {
-            return Err(AsterError::auth_invalid_credentials(
-                "external auth callback provider kind does not match login flow",
-            ));
-        }
         let expected_key = external_auth_normalize::normalize_provider_key(&provider_key)?;
-        if provider.key != expected_key {
-            return Err(AsterError::auth_invalid_credentials(
-                "external auth callback provider does not match login flow",
-            ));
+        if provider.provider_kind != provider_kind || provider.key != expected_key {
+            return Ok(Answered {
+                answer: Err(AsterError::auth_invalid_credentials(
+                    "external auth callback provider does not match login flow",
+                )),
+                cookies: cleared,
+            });
         }
     }
-    if !provider.enabled {
-        return Err(AsterError::auth_forbidden(
-            "external auth provider is disabled",
-        ));
-    }
-    let runtime_provider = external_auth_provider_config(&provider)?;
-    let user_claims = registry
-        .driver_for_provider(&runtime_provider)?
-        .exchange_callback(
-            &runtime_provider,
-            ExternalAuthCallback {
-                code: code.to_string(),
-                nonce: flow.nonce,
-                pkce_verifier: flow.pkce_verifier,
-                redirect_uri: flow.redirect_uri.clone(),
-            },
-        )
-        .await?;
-
-    // Provider exchange is external I/O. Re-read its current settings afterwards instead of
-    // authorizing a returned identity with an enabled/domain/verified-email snapshot from before
-    // the exchange. Any concurrent settings change requires a fresh login rather than mixing configurations.
-    let current_provider =
-        external_auth_provider_repo::find_by_id(state.writer_db(), provider.id).await?;
-    match current_provider.enabled && current_provider == provider {
-        true => {}
-        false => {
-            return Err(AsterError::auth_forbidden(
-                "external auth provider changed during login",
-            ));
+    let runtime_provider = match external_auth_provider_config(&provider) {
+        Ok(config) => config,
+        Err(error) => {
+            return Ok(Answered {
+                answer: Err(error),
+                cookies: cleared,
+            });
         }
-    }
-    let provider = current_provider;
-
-    if external_auth_claims_missing_email(&user_claims) {
-        // Issuer + subject remains the identity. A missing email is allowed only where the
-        // provider's current verified-email/domain policy permits that login explicitly.
-        if let Some(resolved) = resolve_existing_external_auth_identity(
-            state.writer_db(),
-            &provider,
-            &user_claims,
-            Utc::now(),
-        )
-        .await?
-        {
-            return Ok(ExternalAuthCallbackOutcome::Login(
-                ExternalAuthCallbackResult {
-                    primary_login: ExternalAuthPrimaryLogin {
-                        user: resolved.user,
-                        return_path: flow.return_path.unwrap_or_else(|| "/".to_string()),
-                        provider_key: provider.key,
-                        issuer: user_claims.identity_namespace,
-                        subject: user_claims.subject,
-                        linked: resolved.linked,
-                        auto_provisioned: resolved.auto_provisioned,
-                        pending_link: None,
+    };
+    let driver = match registry.driver_for_provider(&runtime_provider) {
+        Ok(driver) => driver,
+        Err(error) => {
+            return Ok(Answered {
+                answer: Err(AsterError::from(error)),
+                cookies: cleared,
+            });
+        }
+    };
+    let profile = match driver
+        .exchange_callback(&runtime_provider, callback.exchange(code.to_owned()))
+        .await
+    {
+        Ok(profile) => profile,
+        Err(error) => {
+            return Ok(Answered {
+                answer: Err(AsterError::from(error)),
+                cookies: cleared,
+            });
+        }
+    };
+    let decided = match kernel
+        .flows()
+        .finish_callback(callback, &profile, audit_info)
+        .await
+    {
+        Ok(decided) => decided,
+        Err(error) => return Err(map_external_flow_error(error)),
+    };
+    cleared.extend(decided.cookies);
+    let answer = match decided.answer {
+        ExternalSignIn::SignedIn {
+            first_factor,
+            how,
+            return_path,
+            checked,
+        } => {
+            let account_id = first_factor.account().get();
+            match user_repo::find_by_id(state.writer_db(), account_id).await {
+                Ok(user) => Ok(ExternalAuthCallbackOutcome::SignedIn(
+                    ExternalAuthSignedIn {
+                        user,
+                        return_path,
+                        provider_key: provider.key.clone(),
+                        issuer: profile.identity_namespace.clone(),
+                        subject: profile.subject.clone(),
+                        created: how == SignedInHow::Created,
+                        checked,
                     },
-                },
-            ));
+                )),
+                Err(error) => Err(error),
+            }
         }
-        if provider.provider_kind == ExternalAuthProviderKind::GitHub
-            && provider.require_email_verified
-        {
-            return Err(AsterError::auth_forbidden(
-                "GitHub provider requires a verified primary email",
-            ));
+        ExternalSignIn::SignInToLink { link, return_path } => {
+            Ok(ExternalAuthCallbackOutcome::SignInToLink {
+                pending: link,
+                return_path,
+            })
         }
-        let pending = create_pending_email_verification_flow(
-            state,
-            &provider,
-            &user_claims,
-            flow.return_path.clone(),
-            browser_binding_secret,
-            None,
-        )
-        .await?;
-        return Ok(ExternalAuthCallbackOutcome::EmailVerificationRequired(
-            pending,
-        ));
+        ExternalSignIn::VerificationRequired { link, return_path } => {
+            Ok(ExternalAuthCallbackOutcome::VerificationRequired {
+                pending: link,
+                return_path,
+            })
+        }
+        ExternalSignIn::Rejected(rejection) => Err(rejected(rejection)),
+    };
+    Ok(Answered {
+        answer,
+        cookies: cleared,
+    })
+}
+
+fn rejected(rejection: ExternalRejection) -> AsterError {
+    match rejection {
+        ExternalRejection::ProviderUnavailable => {
+            AsterError::auth_forbidden("external auth provider is disabled")
+        }
+        ExternalRejection::DomainNotAllowed => AsterError::auth_forbidden(
+            "external auth email domain is not allowed for this provider",
+        ),
+        ExternalRejection::LinkedThroughAnotherProvider => {
+            AsterError::auth_forbidden("external auth identity is linked through another provider")
+        }
+        ExternalRejection::AccountUnavailable => {
+            AsterError::auth_invalid_credentials("invalid credentials")
+        }
+        ExternalRejection::RegistrationClosed => {
+            AsterError::auth_forbidden("new user registration is disabled")
+        }
+        ExternalRejection::TryAgain => AsterError::validation_error(
+            "failed to allocate unique username for external auth user",
+        ),
+        ExternalRejection::ProviderChanged | ExternalRejection::LoginExpired => {
+            AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
+        }
     }
-
-    let resolved = match resolve_external_auth_user(state, &provider, &user_claims).await? {
-        Some(resolved) => resolved,
-        None => {
-            let pending = create_pending_email_verification_flow(
-                state,
-                &provider,
-                &user_claims,
-                flow.return_path.clone(),
-                browser_binding_secret,
-                None,
-            )
-            .await?;
-            return Ok(ExternalAuthCallbackOutcome::EmailVerificationRequired(
-                pending,
-            ));
-        }
-    };
-
-    let pending_link = if resolved.linked && !resolved.auto_provisioned {
-        // Even verified-email automatic association must wait for this account's MFA.
-        let pending = create_pending_email_verification_flow(
-            state,
-            &provider,
-            &user_claims,
-            flow.return_path.clone(),
-            browser_binding_secret,
-            user_claims.email.as_deref(),
-        )
-        .await?;
-        Some(super::PendingExternalLink {
-            flow_id: pending.flow_id,
-            browser_pfoxum: browser_binding_secret.to_string(),
-        })
-    } else {
-        None
-    };
-    Ok(ExternalAuthCallbackOutcome::Login(
-        ExternalAuthCallbackResult {
-            primary_login: ExternalAuthPrimaryLogin {
-                user: resolved.user,
-                return_path: flow.return_path.unwrap_or_else(|| "/".to_string()),
-                provider_key: provider.key,
-                issuer: user_claims.identity_namespace,
-                subject: user_claims.subject,
-                linked: resolved.linked && pending_link.is_none(),
-                auto_provisioned: resolved.auto_provisioned,
-                pending_link,
-            },
-        },
-    ))
 }

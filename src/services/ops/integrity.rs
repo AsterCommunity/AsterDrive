@@ -14,7 +14,7 @@ use sea_orm::{
 };
 use serde::Serialize;
 
-use crate::db::repository::{file_repo, revision_repo, team_repo, user_repo};
+use crate::db::repository::{file_repo, revision_repo, team_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::services::media::processing;
 use crate::storage::DriverRegistry;
@@ -991,7 +991,9 @@ pub async fn audit_revision_ledger_with_limit<C: ConnectionTrait>(
 async fn reconcile_storage_owner(db: &DatabaseConnection, owner: StorageOwner) -> Result<bool> {
     aster_forge_db::transaction::with_transaction(db, async |txn| {
         let recorded = match owner {
-            StorageOwner::User(id) => user_repo::lock_storage_used(txn, id).await?,
+            StorageOwner::User(id) => {
+                crate::db::repository::account_profile_repo::lock_storage_used(txn, id).await?
+            }
             StorageOwner::Team(id) => team_repo::lock_storage_used(txn, id).await?,
         };
         let Some(recorded) = recorded else {
@@ -1006,7 +1008,10 @@ async fn reconcile_storage_owner(db: &DatabaseConnection, owner: StorageOwner) -
             return Ok(false);
         }
         match owner {
-            StorageOwner::User(id) => user_repo::set_storage_used(txn, id, actual).await?,
+            StorageOwner::User(id) => {
+                crate::db::repository::account_profile_repo::set_storage_used(txn, id, actual)
+                    .await?
+            }
             StorageOwner::Team(id) => team_repo::set_storage_used(txn, id, actual).await?,
         }
         Ok(true)

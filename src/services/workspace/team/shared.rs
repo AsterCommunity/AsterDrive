@@ -276,6 +276,7 @@ pub(super) async fn load_team_member_page(
     let (page, role_counts) = tokio::try_join!(
         team_member_repo::list_page_by_team_with_user(
             state.reader_db(),
+            state.account_store(),
             team_id,
             effective_limit,
             after,

@@ -49,7 +49,7 @@ pub enum Relation {
     #[sea_orm(has_many = "super::storage_policy_group_rule::Entity")]
     StoragePolicyGroupRules,
     /// Users assigned to this profile.
-    #[sea_orm(has_many = "super::user::Entity")]
+    #[sea_orm(has_many = "super::account_profile::Entity")]
     Users,
 }
 
@@ -59,7 +59,7 @@ impl Related<super::storage_policy_group_rule::Entity> for Entity {
     }
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Users.def()
     }

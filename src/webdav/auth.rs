@@ -354,6 +354,7 @@ mod tests {
             audit_writer: forge_stores.audit_writer.clone(),
             clock: forge_stores.clock.clone(),
             audit_store: forge_stores.audit_store.clone(),
+            account_store: forge_stores.account_store.clone(),
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
