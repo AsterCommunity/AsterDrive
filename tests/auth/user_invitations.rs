@@ -1,4 +1,4 @@
-//! 集成测试：`user_invitations` on Forge's invitation flow.
+//! 集成测试：invitations on Forge's invitation flow.
 
 use crate::common;
 

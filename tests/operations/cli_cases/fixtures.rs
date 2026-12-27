@@ -79,7 +79,6 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     seed_passkey_fixture(state.writer_db(), &seed_user).await;
     seed_mfa_fixture(state.writer_db(), &seed_user).await;
     seed_remote_node_fixture(state.writer_db()).await;
-    seed_user_invitation_fixture(state.writer_db(), &seed_user).await;
     seed_tag_fixture(state.writer_db(), file_id, &seed_user).await;
     seed_runtime_coordination_fixture(state.writer_db()).await;
     seed_admin_content_access_fixture(
@@ -539,32 +538,6 @@ async fn seed_remote_node_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn seed_user_invitation_fixture(db: &DatabaseConnection, user: &Account) {
-    let user_id = user.id().get();
-    let now = Utc::now();
-
-    user_invitation::ActiveModel {
-        email: Set("migrated-invitee@example.com".to_string()),
-        token_hash: Set("migrate-user-invitation-token-hash".to_string()),
-        status: Set(UserInvitationStatus::Pending),
-        invited_by: Set(user_id),
-        accepted_user_id: Set(None),
-        expires_at: Set(now + Duration::days(7)),
-        created_at: Set(now - Duration::minutes(15)),
-        updated_at: Set(now - Duration::minutes(15)),
-        accepted_at: Set(None),
-        revoked_at: Set(None),
-        ..Default::default()
-    }
-    .insert(db)
-    .await
-    .unwrap();
-}
-
 async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64, user: &Account) {
     let user_id = user.id().get();
     let tag = tag_repo::create(
@@ -806,12 +779,6 @@ pub(super) async fn assert_migrated_fixture(
         "SELECT COUNT(*) FROM master_bindings",
     )
     .await;
-    let user_invitations = scalar_i64(
-        &target_db,
-        target_backend,
-        "SELECT COUNT(*) FROM user_invitations",
-    )
-    .await;
     let tags = scalar_i64(&target_db, target_backend, "SELECT COUNT(*) FROM tags").await;
     let migrated_file_tag_bindings = scalar_i64(
         &target_db,
@@ -936,7 +903,6 @@ pub(super) async fn assert_migrated_fixture(
     assert_eq!(managed_followers, 1);
     assert_eq!(enrollment_sessions, 1);
     assert_eq!(master_bindings, 1);
-    assert_eq!(user_invitations, 1);
     assert_eq!(tags, 1);
     assert_eq!(migrated_file_tag_bindings, 1);
     assert_eq!(remote_policy.connector_id, "asterdrive.storage.remote");

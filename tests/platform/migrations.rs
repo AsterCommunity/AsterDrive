@@ -62,6 +62,7 @@ const IMPORT_EXTERNAL_IDENTITIES_MIGRATION: &str = "m20261227_000003_import_exte
 const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
 const REMOTE_REQUEST_NONCES_MIGRATION: &str = "m20261227_000005_remote_request_nonces";
 const IMPORT_TOTP_MIGRATION: &str = "m20261227_000006_import_totp_factors";
+const DROP_USER_INVITATIONS_MIGRATION: &str = "m20261227_000007_drop_user_invitations";
 
 #[expect(
     clippy::disallowed_methods,
@@ -3590,6 +3591,7 @@ async fn forge_import_migrations_are_one_way_and_drop_legacy_tables() {
         "system_config",
         "users",
         "user_profiles",
+        "user_invitations",
         "auth_sessions",
     ] {
         assert!(
@@ -3628,6 +3630,7 @@ async fn forge_import_migrations_are_one_way_and_drop_legacy_tables() {
         DISCARD_LEGACY_AUTH_STATE_MIGRATION,
         IMPORT_EXTERNAL_IDENTITIES_MIGRATION,
         SESSION_EXTRAS_MIGRATION,
+        DROP_USER_INVITATIONS_MIGRATION,
     ] {
         let migration = CurrentMigrator::migrations()
             .into_iter()
@@ -4507,6 +4510,21 @@ impl MigratorTrait for MigratorBeforeTotpImport {
     }
 }
 
+/// The product migrations before the legacy `user_invitations` table is dropped.
+struct MigratorBeforeDropUserInvitations;
+
+impl MigratorTrait for MigratorBeforeDropUserInvitations {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let mut migrations = CurrentMigrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|migration| migration.name() == DROP_USER_INVITATIONS_MIGRATION)
+            .expect("drop user_invitations migration should be registered");
+        migrations.truncate(position);
+        migrations
+    }
+}
+
 /// Seeds the legacy account/auth rows the 20261227 adoption migrations import, reshape or clear.
 async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
@@ -4745,6 +4763,7 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     for legacy in [
         "users",
         "user_profiles",
+        "user_invitations",
         "external_auth_identities",
         "external_auth_login_flows",
         "external_auth_email_verification_flows",
@@ -4875,25 +4894,6 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     assert_eq!(
         migration_scalar_i64(
             &db,
-            "SELECT COUNT(*) FROM user_invitations WHERE token_hash = 'inv-pending'"
-        )
-        .await,
-        0,
-        "pending invitation should be cleared"
-    );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM user_invitations \
-             WHERE token_hash IN ('inv-accepted', 'inv-revoked')"
-        )
-        .await,
-        2,
-        "accepted and revoked invitations should stay"
-    );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
             "SELECT COUNT(*) FROM contact_verification_tokens WHERE token_hash = 'verify-unconsumed'"
         )
         .await,
@@ -4970,6 +4970,104 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
             .as_deref(),
         Some("Bob Snapshot")
     );
+}
+
+/// The legacy `user_invitations` table is dropped after the adoption migrations and the drop
+/// leaves an upgraded database current and idempotent.
+#[tokio::test]
+async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idempotent() {
+    let names = aster_drive_migration::current_migration_names();
+    let drop_position = names
+        .iter()
+        .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
+        .expect("drop user_invitations migration should be registered");
+    assert_eq!(
+        drop_position + 1,
+        names.len(),
+        "the legacy invitation drop must follow every adoption migration"
+    );
+    let discard_position = names
+        .iter()
+        .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
+        .expect("legacy auth state cleanup should be registered");
+    assert!(
+        drop_position > discard_position,
+        "the drop must run after the pending-invitation cleanup"
+    );
+
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("SQLite migration fixture should connect");
+    aster_forge_db_migration::run_product_migrations::<PreAccountAdoptionMigrator>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("legacy Drive schema should apply");
+    seed_legacy_account_adoption_fixture(&db).await;
+
+    aster_forge_db_migration::run_product_migrations::<MigratorBeforeDropUserInvitations>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("adoption migrations before the invitation drop should apply");
+    assert!(
+        sqlite_table_exists(&db, "user_invitations").await,
+        "the legacy invitation table stays until its own drop migration"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_invitations WHERE token_hash = 'inv-pending'"
+        )
+        .await,
+        0,
+        "pending invitation should be cleared before the table is dropped"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_invitations \
+             WHERE token_hash IN ('inv-accepted', 'inv-revoked')"
+        )
+        .await,
+        2,
+        "historical invitation rows stay until the drop migration"
+    );
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("the invitation drop should apply");
+    assert!(
+        !sqlite_table_exists(&db, "user_invitations").await,
+        "the legacy invitation table and its historical rows should be gone"
+    );
+    let history = aster_drive_migration::inspect_migration_history(&db)
+        .await
+        .expect("migrated history should inspect");
+    assert_eq!(history.track, aster_drive_migration::MigrationTrack::Current);
+    assert!(history.pending_current.is_empty());
+    assert_eq!(history.applied, names);
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("re-running on an upgraded database should be a no-op");
+    assert!(!sqlite_table_exists(&db, "user_invitations").await);
 }
 
 /// The remote request nonce table is registered, starts empty, and is reversible.

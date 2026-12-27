@@ -734,24 +734,26 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 ### 表复制顺序
 
-迁移不是简单按字母序 dump 表。`COPY_TABLE_ORDER` 固定了复制顺序，先复制被依赖的基础表，再复制引用它们的业务表，例如：
+迁移不是简单按字母序 dump 表。`copy_table_order()` 先按 Forge 的迁移顺序复制 Forge 自有表，再按 `PRODUCT_TABLE_ORDER` 复制产品表，先复制被依赖的基础表，再复制引用它们的业务表：
 
 - `managed_followers`
 - `remote_tunnel_owners`
+- `remote_request_nonces`
 - `storage_policies`
 - `storage_policy_connector_credentials`
 - `storage_policy_groups`
 - `storage_policy_group_rules`
 - `storage_policy_group_rule_targets`
 - `follower_enrollment_sessions`
-- `users`
+- `account_profiles`
+- `user_email_claims`
 - `storage_policy_authorization_flows`
-- `user_profiles`
-- `user_invitations`
-- `auth_sessions`
+- `auth_once_states`
+- `auth_session_extras`
 - `admin_content_accesses`
 - `passkeys`
 - `mfa_factors`
+- `mfa_attempt_budgets`
 - `mfa_totp_used_steps`
 - `mfa_recovery_codes`
 - `mfa_login_flows`
@@ -774,28 +776,20 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 - `upload_session_parts`
 - `contact_verification_tokens`
 - `external_auth_providers`
-- `external_auth_identities`
-- `external_auth_login_flows`
-- `external_auth_email_verification_flows`
 - `master_bindings`
 - `remote_storage_targets`
 - `remote_storage_target_credentials`
-- `system_config`
-- `audit_logs`
 - `workspace_activities`
-- `mail_outbox`
-- `background_tasks`
+- `background_task_owners`
 - `task_resource_publications`
 - `folder_tree_operation_members`
-- `runtime_leases`
-- `scheduled_tasks`
 - `storage_migration_checkpoints`
 - `entity_properties`
 - `resource_lock_namespaces`
 - `resource_locks`
 - `wopi_sessions`
 
-这个顺序必须和外键关系一起维护。新增表时，别只加 migration 和 entity，还要评估它是否应该进入 `COPY_TABLE_ORDER`，以及应该插在哪个位置。
+这个顺序必须和外键关系一起维护。新增表时，别只加 migration 和 entity，还要评估它是否应该进入 `PRODUCT_TABLE_ORDER`，以及应该插在哪个位置。
 
 `runtime_leases` 和 `scheduled_tasks` 都参与复制。旧 runtime 不会在目标数据库续租，复制过来的 lease 最多保留到原 `expires_at`，随后由目标 runtime 正常接管；这段短暂 fence 还能避免切库窗口中源、目标 scheduler 同时取得所有权。将两张表纳入复制计划也意味着目标 migration history 即使被错误标记为完整，只要物理表或列缺失，迁移就会明确失败而不是假报可切换。
 
