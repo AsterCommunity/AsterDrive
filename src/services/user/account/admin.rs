@@ -5,8 +5,8 @@ use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 use serde::Serialize;
 
 use crate::db::repository::{
-    auth_session_repo, file_repo, folder_repo, share_repo, upload_session_repo, user_profile_repo,
-    user_repo, webdav_account_repo,
+    account_profile_repo, auth_session_repo, file_repo, folder_repo, share_repo,
+    upload_session_repo, user_repo, webdav_account_repo,
 };
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
@@ -514,7 +514,7 @@ where
         .shared()
         .invalidate_webdav_auth_for_usernames(webdav_usernames);
 
-    if let Some(profile) = user_profile_repo::find_by_user_id(txn, target_user_id).await? {
+    if let Some(profile) = account_profile_repo::find_by_id(txn, target_user_id).await? {
         effects.cleanup_avatar_upload(profile);
     }
 

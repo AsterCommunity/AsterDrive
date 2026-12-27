@@ -45,9 +45,9 @@ pub struct Model {
 pub enum Relation {
     /// Owning user for personal tags (FK `owner_user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::OwnerUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     OwnerUser,
     /// Owning team for team tags (FK `team_id`).
@@ -59,7 +59,7 @@ pub enum Relation {
     Team,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::OwnerUser.def()
     }

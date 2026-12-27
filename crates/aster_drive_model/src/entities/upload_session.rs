@@ -86,9 +86,9 @@ pub struct Model {
 pub enum Relation {
     /// Owning user (FK `user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::UserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     User,
     /// Team scope when uploading into a team workspace (FK `team_id`).
@@ -100,7 +100,7 @@ pub enum Relation {
     Team,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::User.def()
     }

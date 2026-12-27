@@ -65,16 +65,16 @@ pub struct Model {
 pub enum Relation {
     /// Owning user of a personal folder (FK `owner_user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::OwnerUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     OwnerUser,
     /// The user who created this folder (FK `created_by_user_id`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::CreatedByUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     CreatedByUser,
     /// Storage policy override applied to this subtree (FK `policy_id`).
@@ -96,7 +96,7 @@ pub enum Relation {
     Files,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::OwnerUser.def()
     }

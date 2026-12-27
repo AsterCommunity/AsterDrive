@@ -550,7 +550,7 @@ async fn push_deep_checks(
                 "failed to audit storage usage counters",
                 vec![err.message().to_string()],
                 Some(
-                    "Check whether the users, teams, files, file_revision_histories, and file_revisions tables are complete and readable."
+                    "Check whether the account_profiles, teams, files, file_revision_histories, and file_revisions tables are complete and readable."
                         .to_string(),
                 ),
             ),

@@ -7,7 +7,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::runtime::SharedRuntimeState;
-use aster_drive_model::entities::{user, user_profile};
+use aster_drive_model::entities::{account_profile, user};
 use aster_drive_model::types::AvatarSource;
 use aster_forge_utils::avatar::{DEFAULT_GRAVATAR_BASE_URL, gravatar_url};
 
@@ -86,7 +86,7 @@ fn share_public_avatar_api_path(share_token: &str, version: i32, size: u32) -> S
 
 fn build_avatar_info(
     user: &user::Model,
-    profile: Option<&user_profile::Model>,
+    profile: Option<&account_profile::Model>,
     audience: AvatarAudience,
     gravatar_base_url: &str,
 ) -> AvatarInfo {
@@ -127,7 +127,7 @@ fn build_avatar_info(
 /// row; users without a profile row get a default avatar info.
 pub fn build_profile_info(
     user: &user::Model,
-    profile: Option<&user_profile::Model>,
+    profile: Option<&account_profile::Model>,
     audience: AvatarAudience,
     gravatar_base_url: &str,
 ) -> UserProfileInfo {
@@ -141,7 +141,7 @@ pub fn build_profile_info(
 /// URLs at the share-token endpoint instead of authenticated API paths.
 pub fn build_share_public_avatar_info(
     user: &user::Model,
-    profile: Option<&user_profile::Model>,
+    profile: Option<&account_profile::Model>,
     share_token: &str,
     gravatar_base_url: &str,
 ) -> AvatarInfo {
@@ -187,7 +187,7 @@ pub async fn get_profile_info_map(
 ) -> crate::errors::Result<HashMap<i64, UserProfileInfo>> {
     let user_ids: Vec<i64> = users.iter().map(|user| user.id).collect();
     let profiles =
-        crate::db::repository::user_profile_repo::find_by_user_ids(state.reader_db(), &user_ids)
+        crate::db::repository::account_profile_repo::find_by_ids(state.reader_db(), &user_ids)
             .await?;
     let gravatar_base_url = resolve_gravatar_base_url(state);
 

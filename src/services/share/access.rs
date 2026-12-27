@@ -3,7 +3,7 @@
 use chrono::Utc;
 use std::net::{IpAddr, Ipv6Addr};
 
-use crate::db::repository::{folder_repo, share_repo, user_profile_repo, user_repo};
+use crate::db::repository::{account_profile_repo, folder_repo, share_repo, user_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::user::profile;
@@ -78,7 +78,7 @@ pub async fn get_share_info(
 
 fn resolve_share_owner_name(
     user: &aster_drive_model::entities::user::Model,
-    profile: Option<&aster_drive_model::entities::user_profile::Model>,
+    profile: Option<&aster_drive_model::entities::account_profile::Model>,
 ) -> String {
     profile
         .and_then(|p| p.display_name.as_deref())
@@ -93,7 +93,7 @@ async fn resolve_share_owner_info(
     share: &share::Model,
 ) -> Result<SharePublicOwnerInfo> {
     let user = user_repo::find_by_id(state.reader_db(), share.user_id).await?;
-    let profile = user_profile_repo::find_by_user_id(state.reader_db(), share.user_id).await?;
+    let profile = account_profile_repo::find_by_id(state.reader_db(), share.user_id).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
 
     Ok(SharePublicOwnerInfo {
@@ -705,8 +705,12 @@ mod tests {
             updated_at: chrono::Utc::now(),
             config: None,
         };
-        let profile = aster_drive_model::entities::user_profile::Model {
-            user_id: 1,
+        let profile = aster_drive_model::entities::account_profile::Model {
+            id: 1,
+            role: aster_drive_model::types::UserRole::User,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
             display_name: Some("Alicia".to_string()),
             wopi_user_info: None,
             avatar_source: aster_drive_model::types::AvatarSource::None,
@@ -714,6 +718,7 @@ mod tests {
             avatar_version: 0,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
+            config: None,
         };
         let name = resolve_share_owner_name(&user, Some(&profile));
         assert_eq!(name, "Alicia");
@@ -763,8 +768,12 @@ mod tests {
             updated_at: chrono::Utc::now(),
             config: None,
         };
-        let profile = aster_drive_model::entities::user_profile::Model {
-            user_id: 1,
+        let profile = aster_drive_model::entities::account_profile::Model {
+            id: 1,
+            role: aster_drive_model::types::UserRole::User,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
             display_name: Some("   ".to_string()),
             wopi_user_info: None,
             avatar_source: aster_drive_model::types::AvatarSource::None,
@@ -772,6 +781,7 @@ mod tests {
             avatar_version: 0,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
+            config: None,
         };
         let name = resolve_share_owner_name(&user, Some(&profile));
         assert_eq!(name, "charlie");

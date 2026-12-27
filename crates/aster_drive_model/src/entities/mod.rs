@@ -1,7 +1,9 @@
 //! SeaORM 实体模块导出。
 
+pub mod account_profile;
 pub mod audit_log;
 pub mod auth_session;
+pub mod auth_session_extras;
 pub mod background_task_owner;
 pub mod blob_media_metadata;
 pub mod contact_verification_token;
@@ -48,7 +50,6 @@ pub mod upload_session_part;
 pub mod user;
 pub mod user_email_claim;
 pub mod user_invitation;
-pub mod user_profile;
 pub mod webdav_account;
 pub mod wopi_session;
 

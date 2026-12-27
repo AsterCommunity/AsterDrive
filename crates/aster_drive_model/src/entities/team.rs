@@ -47,9 +47,9 @@ pub struct Model {
 pub enum Relation {
     /// The user who created the team (FK `created_by`).
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::CreatedBy",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     Creator,
     /// Storage policy profile routing this team (FK `policy_group_id`).
@@ -76,7 +76,7 @@ pub enum Relation {
     UploadSessions,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Creator.def()
     }

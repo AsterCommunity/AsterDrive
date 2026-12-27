@@ -52,7 +52,7 @@ pub(in crate::cli::commands::doctor) async fn doctor_sqlite_search_check(
             summary: "SQLite search acceleration objects are missing".to_string(),
             details: status.detail_lines(),
             suggestion: Some(
-                "Apply the latest migrations and restore the files_name_fts / folders_name_fts / users_search_fts / teams_search_fts objects if they were removed manually."
+                "Apply the latest migrations and restore the files_name_fts / folders_name_fts / teams_search_fts objects if they were removed manually."
                     .to_string(),
             ),
         },

@@ -15,6 +15,7 @@ use crate::config::{Config, RuntimeConfig};
 use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
+use aster_forge_auth::accounts::AccountStore;
 use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
 use aster_forge_mail::MailSender;
@@ -36,6 +37,8 @@ pub struct PrimaryAppState {
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Forge-owned audit log store; reads and atomic audit writes go through it.
     pub audit_store: aster_forge_audit::AuditLogStore,
+    /// Forge-owned account store; account identity reads go through it.
+    pub account_store: AccountStore,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -89,6 +92,8 @@ pub struct FollowerAppState {
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Forge-owned audit log store; reads and atomic audit writes go through it.
     pub audit_store: aster_forge_audit::AuditLogStore,
+    /// Forge-owned account store; account identity reads go through it.
+    pub account_store: AccountStore,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -144,6 +149,9 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
 
     /// Forge-owned audit log store.
     fn audit_store(&self) -> &aster_forge_audit::AuditLogStore;
+
+    /// Forge-owned account store.
+    fn account_store(&self) -> &AccountStore;
 
     /// Health checkpoint of the audit writer's diagnostics probe.
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint;
@@ -254,6 +262,11 @@ impl PrimaryAppState {
         &self.audit_store
     }
 
+    /// Forge-owned account store.
+    pub fn account_store(&self) -> &AccountStore {
+        &self.account_store
+    }
+
     /// Forge-owned system configuration store.
     pub fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
         &self.system_config
@@ -304,6 +317,7 @@ impl From<&PrimaryAppState> for FollowerAppState {
             clock: state.clock.clone(),
             audit_writer: state.audit_writer.clone(),
             audit_store: state.audit_store.clone(),
+            account_store: state.account_store.clone(),
             audit_health_checkpoint: state.audit_health_checkpoint.clone(),
             system_config: state.system_config.clone(),
             runtime_lease_store: state.runtime_lease_store.clone(),
@@ -376,6 +390,10 @@ impl SharedRuntimeState for PrimaryAppState {
 
     fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
         &self.audit_store
+    }
+
+    fn account_store(&self) -> &AccountStore {
+        &self.account_store
     }
 
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
@@ -474,6 +492,10 @@ impl SharedRuntimeState for FollowerAppState {
         &self.audit_store
     }
 
+    fn account_store(&self) -> &AccountStore {
+        &self.account_store
+    }
+
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
         &self.audit_health_checkpoint
     }
@@ -521,7 +543,9 @@ fn runtime_test_clock() -> aster_forge_db::clock::Clock {
 /// Forge stores and runtime state fixtures for unit and integration tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
-    use super::{AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState};
+    use super::{
+        AccountStore, AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState,
+    };
     use crate::config::{Config, RuntimeConfig};
     use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
     use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -590,6 +614,7 @@ pub mod test_support {
             clock: forge.clock.clone(),
             audit_writer: forge.audit_writer.clone(),
             audit_store: forge.audit_store.clone(),
+            account_store: forge.account_store.clone(),
             audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
             system_config: forge.system_config.clone(),
             runtime_lease_store: forge.runtime_lease_store.clone(),
@@ -622,6 +647,8 @@ pub mod test_support {
     pub struct TestForgeStores {
         /// Forge's audit log store over the test database.
         pub audit_store: aster_forge_audit::AuditLogStore,
+        /// Forge's account store over the test database.
+        pub account_store: AccountStore,
         /// The audit writer the runtime state carries, started for the test.
         pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
         /// Health checkpoint of the test audit writer.
@@ -646,6 +673,7 @@ pub mod test_support {
             let clock = runtime_test_clock();
             let ready = SchemaPreflight::new(db, clock.clone())
                 .require::<aster_forge_audit::AuditLogStore>()
+                .require::<AccountStore>()
                 .require::<aster_forge_config::system::SystemConfigStore>()
                 .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
                 .require::<aster_forge_tasks::ScheduledTaskDbStore>()
@@ -657,6 +685,8 @@ pub mod test_support {
             let handles = DbHandles::single(db.clone());
             let audit_store = aster_forge_audit::AuditLogStore::connect(&ready, handles)
                 .expect("test audit store should connect");
+            let account_store =
+                AccountStore::connect(&ready, ()).expect("test account store should connect");
             let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(audit_store.clone()));
             audit_writer
                 .start()
@@ -684,6 +714,7 @@ pub mod test_support {
             );
             Self {
                 audit_store,
+                account_store,
                 audit_writer,
                 audit_health_checkpoint,
                 system_config,
@@ -726,6 +757,7 @@ pub mod test_support {
         config: Arc<Config>,
         config_sync: aster_forge_config::system::ConfigSyncRuntime,
         audit_store: aster_forge_audit::AuditLogStore,
+        account_store: AccountStore,
         audit_health_checkpoint: AuditHealthCheckpoint,
         system_config: aster_forge_config::system::SystemConfigStore,
         clock: Clock,
@@ -753,6 +785,7 @@ pub mod test_support {
                     RuntimeId::generate(),
                 ),
                 audit_store: forge.audit_store,
+                account_store: forge.account_store,
                 audit_health_checkpoint: forge.audit_health_checkpoint,
                 system_config: forge.system_config,
                 clock: forge.clock,
@@ -785,6 +818,10 @@ pub mod test_support {
 
         fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
             &self.audit_store
+        }
+
+        fn account_store(&self) -> &AccountStore {
+            &self.account_store
         }
 
         fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {

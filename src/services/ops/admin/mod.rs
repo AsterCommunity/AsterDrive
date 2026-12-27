@@ -298,9 +298,13 @@ pub async fn get_overview(
         daily_reports,
         latest_health_status,
     ) = tokio::try_join!(
-        user_repo::count_all(state.reader_db()),
-        user_repo::count_by_status(state.reader_db(), UserStatus::Active),
-        user_repo::count_by_status(state.reader_db(), UserStatus::Disabled),
+        crate::db::repository::account_profile_repo::count_live(state.reader_db()),
+        user_repo::count_by_status(state.reader_db(), state.account_store(), UserStatus::Active),
+        user_repo::count_by_status(
+            state.reader_db(),
+            state.account_store(),
+            UserStatus::Disabled
+        ),
         file_repo::count_live_files(state.reader_db()),
         file_repo::sum_live_file_bytes(state.reader_db()),
         file_repo::count_all_blobs(state.reader_db()),

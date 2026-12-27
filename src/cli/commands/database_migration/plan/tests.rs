@@ -53,8 +53,9 @@ fn the_copy_starts_with_forge_tables_and_never_copies_retired_tables() {
 #[test]
 fn the_product_table_plan_covers_the_entity_surface_exactly() {
     use aster_drive_model::entities::{
-        admin_content_access, blob_media_metadata, contact_verification_token, entity_property,
-        external_auth_provider, file, file_blob, file_create_idempotency, file_revision,
+        account_profile, admin_content_access, auth_session_extras, blob_media_metadata,
+        contact_verification_token, entity_property, external_auth_provider, file, file_blob,
+        file_create_idempotency, file_revision,
         file_revision_history, file_revision_property, folder, folder_tree_operation_member,
         follower_enrollment_session, managed_follower, master_binding, mfa_attempt_budget,
         mfa_email_code, mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
@@ -74,7 +75,9 @@ fn the_product_table_plan_covers_the_entity_surface_exactly() {
     // surface. Forge-owned tables are copied from `forge_migrations().tables()` ahead of
     // these product tables.
     let entity_tables: BTreeSet<&str> = [
+        account_profile::Entity.table_name(),
         admin_content_access::Entity.table_name(),
+        auth_session_extras::Entity.table_name(),
         blob_media_metadata::Entity.table_name(),
         contact_verification_token::Entity.table_name(),
         entity_property::Entity.table_name(),
@@ -126,17 +129,12 @@ fn the_product_table_plan_covers_the_entity_surface_exactly() {
     .into_iter()
     .collect();
 
-    // The product-owned tables that are not SeaORM entities: the migrated account profile
-    // table, the task ownership side table, the session extras table and the background task
-    // owners table live in migrations only (their Forge-owned counterparts are Forge's).
-    let migration_only_tables: BTreeSet<&str> = [
-        "account_profiles",
-        "auth_once_states",
-        "auth_session_extras",
-        "background_task_owners",
-    ]
-    .into_iter()
-    .collect();
+    // The product-owned tables that are not SeaORM entities: the task ownership side table
+    // and the one-time authentication state table live in migrations only (their Forge-owned
+    // counterparts are Forge's).
+    let migration_only_tables: BTreeSet<&str> = ["auth_once_states", "background_task_owners"]
+        .into_iter()
+        .collect();
 
     let plan_tables: BTreeSet<&str> = PRODUCT_TABLE_ORDER.iter().copied().collect();
     let expected: BTreeSet<&str> = entity_tables

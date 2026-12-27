@@ -233,7 +233,14 @@ pub async fn list_paginated(
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
     };
-    let page = user_repo::find_cursor(state.reader_db(), limit, cursor, &repo_filters).await?;
+    let page = user_repo::find_cursor(
+        state.reader_db(),
+        state.account_store(),
+        limit,
+        cursor,
+        &repo_filters,
+    )
+    .await?;
     let items = to_user_infos(state, page.items, profile::AvatarAudience::AdminUser).await?;
     Ok(CursorPage::new(
         items,

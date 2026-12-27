@@ -5,9 +5,7 @@ use std::collections::{HashMap, HashSet};
 use parking_lot::RwLock;
 use sea_orm::{DatabaseConnection, EntityTrait, QueryOrder};
 
-use crate::db::repository::{
-    managed_follower_repo, policy_group_repo, policy_repo, team_repo, user_repo,
-};
+use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, team_repo};
 use crate::errors::{AsterError, Result};
 use crate::services::storage_policy::policy::placement::{
     CompiledPlacementProfile, PLACEMENT_PAYLOAD_FORMAT_VERSION, PLACEMENT_PAYLOAD_SCHEMA_VERSION,
@@ -99,7 +97,8 @@ impl PolicySnapshotData {
             .await
             .map_err(AsterError::from)?;
         let managed_followers = managed_follower_repo::find_all(db).await?;
-        let users = user_repo::find_all(db).await?;
+        let user_policy_assignments =
+            crate::db::repository::account_profile_repo::find_policy_group_assignments(db).await?;
         let teams = team_repo::find_all(db).await?;
         let enabled_remote_node_ids = managed_followers
             .iter()
@@ -291,10 +290,7 @@ impl PolicySnapshotData {
             );
         }
 
-        let user_policy_group_by_user_id = users
-            .into_iter()
-            .filter_map(|user| user.policy_group_id.map(|group_id| (user.id, group_id)))
-            .collect();
+        let user_policy_group_by_user_id = user_policy_assignments.into_iter().collect();
         let team_policy_group_by_team_id = teams
             .into_iter()
             .filter_map(|team| team.policy_group_id.map(|group_id| (team.id, group_id)))
