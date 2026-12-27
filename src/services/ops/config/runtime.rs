@@ -222,7 +222,7 @@ where
         .reload_subscription(
             ConfigCheck {
                 store,
-                cache: runtime_config.values().as_ref(),
+                cache: runtime_config.values(),
             },
             move || {
                 let state = Arc::clone(&reconcile_state);
@@ -311,6 +311,9 @@ where
 }
 
 pub(crate) fn map_config_core_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
+    if matches!(&error, aster_forge_config::ConfigCoreError::Notification(_)) {
+        return AsterError::from(error);
+    }
     AsterError::internal_error(format!("config sync failed: {error}"))
 }
 
@@ -349,7 +352,14 @@ mod tests {
         let Err(error) = result else {
             panic!("redis config sync without endpoint should fail");
         };
-        assert!(error.to_string().contains("config_sync.endpoint"));
+        let mut chain = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            chain.push_str(": ");
+            chain.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        assert!(chain.contains("config_sync.endpoint"), "{chain}");
     }
 
     #[tokio::test]
@@ -383,6 +393,36 @@ mod tests {
             attempts.load(Ordering::SeqCst),
             super::RELOAD_PUBLISH_ATTEMPTS
         );
+    }
+
+    #[tokio::test]
+    async fn config_core_notification_outage_maps_to_retryable_503() {
+        use aster_forge_config::system::ConfigChangeNotifier as _;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let notifier = aster_forge_config::system::RedisConfigChangeNotifier::open(
+            &CredentialedUrl::Credentials {
+                base_url: format!("redis://127.0.0.1:{port}/0"),
+                username: None,
+                password: None,
+            },
+            "config_sync.endpoint",
+            super::CONFIG_RELOAD_NAMESPACE,
+        )
+        .unwrap();
+        let Err(error) = notifier.subscribe().await else {
+            panic!("nothing listens on port {port}");
+        };
+        let error = super::map_config_core_error(error);
+
+        assert_eq!(error.code(), "E070");
+        assert_eq!(
+            error.http_status(),
+            actix_web::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(error.api_error_info().retryable);
     }
 
     #[test]

@@ -394,7 +394,11 @@ pub fn validate_email_code_mail_settings(
         smtp_password: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_PASSWORD)?,
         from_address: read_sibling(lookup, &crate::config::mail::MAIL_FROM_ADDRESS)?.into_string(),
         from_name: read_sibling(lookup, &crate::config::mail::MAIL_FROM_NAME)?.into_string(),
-        encryption_enabled: read_sibling(lookup, &crate::config::mail::MAIL_SECURITY)?.get(),
+        security: if read_sibling(lookup, &crate::config::mail::MAIL_SECURITY)?.get() {
+            aster_forge_mail::MailSecurity::Auto
+        } else {
+            aster_forge_mail::MailSecurity::Plaintext
+        },
     };
     if settings.is_ready_for_delivery() {
         Ok(())

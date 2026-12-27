@@ -2,8 +2,8 @@
 
 use aster_forge_config::system::ConfigKey;
 use aster_forge_mail::{
-    MailFromAddress, MailFromName, MailRuntimeSettings, MailTemplateBody, MailTemplateCode,
-    MailTemplateSubject, SmtpHost, SmtpPort,
+    MailFromAddress, MailFromName, MailRuntimeSettings, MailSecurity, MailTemplateBody,
+    MailTemplateCode, MailTemplateSubject, SmtpHost, SmtpPort,
 };
 use aster_forge_utils::setting::Switch;
 
@@ -48,7 +48,7 @@ aster_forge_config::define_config_group! {
         .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
         .described("Display name used for account activation and contact verification email");
     /// Whether SMTP uses encryption.
-    pub const MAIL_SECURITY: Switch = ("mail_security", || Switch::from(aster_forge_mail::DEFAULT_MAIL_SECURITY))
+    pub const MAIL_SECURITY: Switch = ("mail_security", || Switch::from(aster_forge_mail::DEFAULT_MAIL_SECURITY.encrypts()))
         .i18n("settings_item_mail_security_label", "settings_item_mail_security_desc")
         .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
         .described("Whether SMTP uses encryption. Port 465 uses implicit SSL/TLS; other ports use STARTTLS when enabled");
@@ -203,7 +203,11 @@ pub fn runtime_mail_settings(runtime_config: &RuntimeConfig) -> MailRuntimeSetti
         smtp_password: read_or_default(runtime_config, &MAIL_SMTP_PASSWORD),
         from_address: read_or_default(runtime_config, &MAIL_FROM_ADDRESS).into_string(),
         from_name: read_or_default(runtime_config, &MAIL_FROM_NAME).into_string(),
-        encryption_enabled: read_or_default(runtime_config, &MAIL_SECURITY).get(),
+        security: if read_or_default(runtime_config, &MAIL_SECURITY).get() {
+            MailSecurity::Auto
+        } else {
+            MailSecurity::Plaintext
+        },
     }
 }
 
@@ -405,7 +409,7 @@ mod tests {
     use aster_forge_config::system::{
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
-    use aster_forge_mail::MailTemplateCode;
+    use aster_forge_mail::{MailSecurity, MailTemplateCode};
     use chrono::Utc;
 
     #[expect(
@@ -436,10 +440,7 @@ mod tests {
         let settings = runtime_mail_settings(&runtime_config);
 
         assert_eq!(settings.smtp_port, aster_forge_mail::DEFAULT_MAIL_SMTP_PORT);
-        assert_eq!(
-            settings.encryption_enabled,
-            aster_forge_mail::DEFAULT_MAIL_SECURITY
-        );
+        assert_eq!(settings.security, aster_forge_mail::DEFAULT_MAIL_SECURITY);
     }
 
     #[test]
@@ -451,7 +452,8 @@ mod tests {
         let settings = runtime_mail_settings(&runtime_config);
 
         assert_eq!(settings.smtp_port.get::<u16>(), 465);
-        assert!(!settings.encryption_enabled);
+        assert_eq!(settings.security, MailSecurity::Plaintext);
+        assert!(!settings.security.encrypts());
     }
 
     #[test]

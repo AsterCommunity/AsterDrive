@@ -1,7 +1,6 @@
 //! 统一错误类型与映射。
 
 use actix_web::http::StatusCode;
-use std::any::Any;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::api::response::{ApiErrorDiagnostic, ApiErrorInfo};
@@ -376,6 +375,9 @@ define_errors! {
 
     // ========== E069: 后台任务停止 ==========
     TaskInterrupted("E069", "Task Interrupted"),
+
+    // ========== E070: 服务暂时不可用 ==========
+    ServiceUnavailable("E070", "Service Unavailable"),
 }
 
 impl AsterError {
@@ -428,7 +430,9 @@ impl AsterError {
         match self {
             Self::DatabaseConnection(_) | Self::DatabaseOperation(_) => ApiErrorCode::DatabaseError,
             Self::ConfigError(_) => ApiErrorCode::ConfigError,
-            Self::InternalError(_) => ApiErrorCode::InternalServerError,
+            Self::InternalError(_) | Self::ServiceUnavailable(_) => {
+                ApiErrorCode::InternalServerError
+            }
             Self::ValidationError(_) => ApiErrorCode::BadRequest,
             Self::RecordNotFound(_) => ApiErrorCode::NotFound,
             Self::RateLimited(_) => ApiErrorCode::RateLimited,
@@ -489,7 +493,7 @@ impl AsterError {
             return true;
         }
         match self {
-            Self::RateLimited(_) | Self::UploadAssembling(_) => true,
+            Self::RateLimited(_) | Self::UploadAssembling(_) | Self::ServiceUnavailable(_) => true,
             Self::ExternalAuthProviderUnavailable(_) => true,
             Self::StorageDriverError(_) => {
                 matches!(
@@ -570,7 +574,8 @@ impl AsterError {
             Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
             | Self::ExternalAuthProviderUnavailable(_)
-            | Self::ExternalAuthProviderInvalid(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::ExternalAuthProviderInvalid(_)
+            | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
 
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -579,10 +584,7 @@ impl AsterError {
 
 impl From<sea_orm::DbErr> for AsterError {
     fn from(e: sea_orm::DbErr) -> Self {
-        match e {
-            sea_orm::DbErr::RecordNotFound(msg) => Self::record_not_found(msg),
-            other => Self::from(aster_forge_db::DbError::from(other)),
-        }
+        Self::from(aster_forge_db::DbError::from(e))
     }
 }
 
@@ -592,8 +594,11 @@ impl From<aster_forge_db::DbError> for AsterError {
     fn from(value: aster_forge_db::DbError) -> Self {
         use aster_forge_db::DbErrorKind;
 
-        let kind = value.database_error_kind();
         let message = value.to_string();
+        if value.database_error_kind() == Some(aster_forge_db::DatabaseErrorKind::NotFound) {
+            return Self::record_not_found(message);
+        }
+        let kind = value.database_error_kind();
         let error = match value.kind() {
             DbErrorKind::Unavailable => Self::database_connection(message),
             DbErrorKind::OutcomeUnknown => {
@@ -763,8 +768,9 @@ impl From<aster_forge_config::system::SystemConfigStoreError> for AsterError {
 
 impl From<aster_forge_config::ConfigCoreError> for AsterError {
     /// A refused value is the caller's mistake, an unknown key a missing record, a section or
-    /// setting refusal a configuration error, and a store, definition or notification failure
-    /// internal. `Display` never contains the refused value.
+    /// setting refusal a configuration error, an unavailable notification transport a retryable
+    /// 503, and a store, definition or other notification failure internal. `Display` never
+    /// contains the refused value.
     fn from(value: aster_forge_config::ConfigCoreError) -> Self {
         use aster_forge_config::ConfigCoreError as E;
         let message = value.to_string();
@@ -785,6 +791,9 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
             | E::Json(_) => Self::validation_error(message),
             E::InvalidSetting { .. } | E::Load(_) => Self::config_error(message),
             E::InvalidSection { source, .. } => Self::config_error(format!("{message}: {source}")),
+            E::Notification(error) if error.is_unavailable() => {
+                Self::service_unavailable("the configuration notification transport is unavailable")
+            }
             E::InvalidDefinition { .. }
             | E::Store(_)
             | E::Notification(_)
@@ -902,7 +911,8 @@ impl AsterError {
             | Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
             | Self::ExternalAuthProviderUnavailable(_)
-            | Self::TaskInterrupted(_) => ResponseLogLevel::Warn,
+            | Self::TaskInterrupted(_)
+            | Self::ServiceUnavailable(_) => ResponseLogLevel::Warn,
             Self::StorageDriverError(_)
                 if self.api_error_code_override()
                     == Some(ApiErrorCode::UploadCapacityUnavailable) =>
@@ -942,6 +952,9 @@ impl AsterError {
         }
         if matches!(self, Self::ExternalAuthProviderUnavailable(_)) {
             return "external auth provider is unavailable".to_string();
+        }
+        if matches!(self, Self::ServiceUnavailable(_)) {
+            return "service temporarily unavailable".to_string();
         }
         match self.response_log_level() {
             ResponseLogLevel::Error => self.error_type().to_string(),
@@ -1366,16 +1379,6 @@ fn map_display_error<E: std::fmt::Display + 'static>(
     ctx: Option<&str>,
     f: impl FnOnce(String) -> AsterError,
 ) -> AsterError {
-    if let Some(db_err) = (&err as &dyn Any).downcast_ref::<sea_orm::DbErr>()
-        && let sea_orm::DbErr::RecordNotFound(message) = db_err
-    {
-        let message = match ctx {
-            Some(ctx) => format!("{ctx}: {message}"),
-            None => message.clone(),
-        };
-        return AsterError::record_not_found(message);
-    }
-
     let message = match ctx {
         Some(ctx) => format!("{ctx}: {err}"),
         None => err.to_string(),
@@ -1781,23 +1784,51 @@ mod tests {
     }
 
     #[test]
-    fn map_aster_err_preserves_db_record_not_found() {
-        let err = Err::<(), sea_orm::DbErr>(sea_orm::DbErr::RecordNotFound("user#42".to_string()))
-            .map_aster_err(AsterError::database_operation)
-            .unwrap_err();
+    fn db_record_not_found_maps_to_not_found() {
+        let err = AsterError::from(sea_orm::DbErr::RecordNotFound("user#42".to_string()));
 
         assert_eq!(err.code(), "E006");
-        assert_eq!(err.message(), "user#42");
+        assert_eq!(err.http_status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
-    fn map_aster_err_ctx_preserves_db_record_not_found_context() {
-        let err = Err::<(), sea_orm::DbErr>(sea_orm::DbErr::RecordNotFound("user#42".to_string()))
-            .map_aster_err_ctx("load user", AsterError::database_operation)
-            .unwrap_err();
+    fn closed_config_notification_channel_stays_internal() {
+        let err = AsterError::from(aster_forge_config::ConfigCoreError::Notification(
+            aster_forge_config::ConfigNotificationError::ChannelClosed,
+        ));
 
-        assert_eq!(err.code(), "E006");
-        assert_eq!(err.message(), "load user: user#42");
+        assert_eq!(err.code(), "E004");
+        assert_eq!(err.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!err.api_error_info().retryable);
+    }
+
+    #[tokio::test]
+    async fn unavailable_config_notification_maps_to_retryable_service_unavailable() {
+        use aster_forge_config::system::ConfigChangeNotifier as _;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let notifier = aster_forge_config::system::RedisConfigChangeNotifier::open(
+            &aster_forge_utils::url::CredentialedUrl::Credentials {
+                base_url: format!("redis://127.0.0.1:{port}/0"),
+                username: None,
+                password: None,
+            },
+            "config_sync.endpoint",
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.config_reload"),
+        )
+        .unwrap();
+        let Err(error) = notifier.subscribe().await else {
+            panic!("nothing listens on port {port}");
+        };
+        let err = AsterError::from(error);
+
+        assert_eq!(err.code(), "E070");
+        assert_eq!(err.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(err.api_error_info().retryable);
+        assert_eq!(err.response_log_level(), ResponseLogLevel::Warn);
+        assert_eq!(err.client_message(), "service temporarily unavailable");
     }
 
     #[test]

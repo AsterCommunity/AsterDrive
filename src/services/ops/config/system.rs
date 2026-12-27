@@ -164,7 +164,7 @@ pub async fn set_with_visibility(
     validate_visibility_target(key, visibility)?;
     let value = value.into();
     CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, &value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, &value)
         .map_err(AsterError::from)?;
 
     let changed =
@@ -254,7 +254,7 @@ pub async fn set_with_audit_and_visibility(
 ) -> Result<SystemConfig> {
     validate_visibility_target(key, visibility)?;
     CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, value)
         .map_err(AsterError::from)?;
 
     let prior_visibility = state
@@ -375,7 +375,7 @@ async fn upsert_config_and_apply_dependents(
 ) -> Result<Vec<SystemConfigEntry>> {
     let store = state.system_config();
     let normalized_value = CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, value)
         .map_err(AsterError::from)?
         .as_str()
         .to_string();
@@ -532,10 +532,14 @@ fn mail_config_change_disables_email_code_mfa(
             .runtime_config()
             .get(mail::MAIL_FROM_NAME_KEY)
             .unwrap_or_default(),
-        encryption_enabled: state.runtime_config().get_bool_or(
+        security: if state.runtime_config().get_bool_or(
             mail::MAIL_SECURITY_KEY,
-            aster_forge_mail::DEFAULT_MAIL_SECURITY,
-        ),
+            aster_forge_mail::DEFAULT_MAIL_SECURITY.encrypts(),
+        ) {
+            aster_forge_mail::MailSecurity::Auto
+        } else {
+            aster_forge_mail::MailSecurity::Plaintext
+        },
     };
 
     !settings.is_ready_for_delivery()
