@@ -80,7 +80,7 @@ fn map_cors_error(error: CorsMiddlewareError) -> Error {
 mod tests {
     use super::*;
     use actix_web::{App, body::to_bytes, http::header, test};
-    use aster_forge_middleware::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
+    use aster_forge_middleware::cors::{CorsCredentials, CorsGrant, RuntimeCorsPolicy};
 
     #[actix_web::test]
     async fn response_header_failures_remain_internal_errors_and_preserve_diagnostic_boundary() {
@@ -90,8 +90,10 @@ mod tests {
                     RuntimeCorsConfig::new(
                         |_| {
                             Ok(Arc::new(RuntimeCorsPolicy {
-                                enabled: true,
-                                allowed_origins: CorsAllowedOrigins::List(vec![]),
+                                grant: CorsGrant::List {
+                                    origins: vec![],
+                                    credentials: CorsCredentials::Refused,
+                                },
                                 ..RuntimeCorsPolicy::default()
                             }))
                         },

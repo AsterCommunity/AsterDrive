@@ -227,10 +227,6 @@ pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
     aster_forge_webdav::transport::actix::into_response(response)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Download planning takes the parsed request, resource, adapters, mount prefix and HTTP headers."
-)]
 async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
     dav_fs: &AsterDavFs,
     lock_system: &L,
@@ -345,10 +341,6 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
 /// The ingress transfer metric starts on the first body chunk and completes with the status
 /// Forge's runner produced: a write whose body reached the store still counts the bytes it
 /// carried, even when the finalization refuses them.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "PUT planning takes the resolved resource, adapters, principal, capability snapshot and mount prefix."
-)]
 pub(crate) async fn handle_put<L: DavLockSystem<Target = DriveDavTarget>>(
     resource: &DavRequestResource<'_, DriveDavTarget>,
     dav_fs: &AsterDavFs,

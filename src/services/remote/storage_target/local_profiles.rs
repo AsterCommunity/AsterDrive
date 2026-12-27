@@ -26,6 +26,10 @@ pub async fn list<S: FollowerRuntimeState>(
 }
 
 /// Create a follower-owned connector target and encrypted credential record in one transaction.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create<S: FollowerRuntimeState>(
     state: &S,
     binding: &master_binding::Model,
@@ -68,6 +72,10 @@ pub async fn create<S: FollowerRuntimeState>(
 /// replaces the connector configuration when a connection is supplied, and
 /// re-encrypts credentials — dropping stale ones when the connector changes.
 /// Fails if the resulting state cannot be reconciled.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update<S: FollowerRuntimeState>(
     state: &S,
     binding: &master_binding::Model,

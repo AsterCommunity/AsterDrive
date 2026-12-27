@@ -112,7 +112,12 @@ pub async fn list_paginated(
         .map(apply_system_config_definition)
         .map(Into::into)
         .collect();
-    Ok(CursorPage::new(items, page.total, page.limit, page.next_cursor))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns one config entry with registry definition metadata applied, or a
@@ -159,7 +164,7 @@ pub async fn set_with_visibility(
     validate_visibility_target(key, visibility)?;
     let value = value.into();
     CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, &value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, &value)
         .map_err(AsterError::from)?;
 
     let changed =
@@ -249,7 +254,7 @@ pub async fn set_with_audit_and_visibility(
 ) -> Result<SystemConfig> {
     validate_visibility_target(key, visibility)?;
     CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, value)
         .map_err(AsterError::from)?;
 
     let prior_visibility = state
@@ -370,7 +375,7 @@ async fn upsert_config_and_apply_dependents(
 ) -> Result<Vec<SystemConfigEntry>> {
     let store = state.system_config();
     let normalized_value = CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
+        .value_to_storage_for_key(state.runtime_config().values(), key, value)
         .map_err(AsterError::from)?
         .as_str()
         .to_string();
@@ -378,7 +383,7 @@ async fn upsert_config_and_apply_dependents(
         if key == auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY
             || key == auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY
         {
-            store
+            let _locked = store
                 .lock_key_in(txn, auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
                 .await
                 .map_err(map_store_error)?;
@@ -527,10 +532,14 @@ fn mail_config_change_disables_email_code_mfa(
             .runtime_config()
             .get(mail::MAIL_FROM_NAME_KEY)
             .unwrap_or_default(),
-        encryption_enabled: state.runtime_config().get_bool_or(
+        security: if state.runtime_config().get_bool_or(
             mail::MAIL_SECURITY_KEY,
-            aster_forge_mail::DEFAULT_MAIL_SECURITY,
-        ),
+            aster_forge_mail::DEFAULT_MAIL_SECURITY.encrypts(),
+        ) {
+            aster_forge_mail::MailSecurity::Auto
+        } else {
+            aster_forge_mail::MailSecurity::Plaintext
+        },
     };
 
     !settings.is_ready_for_delivery()
@@ -567,9 +576,7 @@ mod tests {
     use super::login_method_value;
     use crate::config::auth_runtime;
     use aster_drive_migration::system_clock;
-    use aster_forge_config::system::{
-        SystemConfigStore, SystemConfigStoreConfig,
-    };
+    use aster_forge_config::system::{SystemConfigStore, SystemConfigStoreConfig};
     use aster_forge_db::schema::ForgeStore;
 
     async fn test_store() -> (sea_orm::DatabaseConnection, SystemConfigStore) {

@@ -7,6 +7,10 @@ use aster_forge_db::ExecuteSql as _;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
 use sea_orm::{ConnectionTrait, Statement};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     let port = available_loopback_port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_aster_drive"));

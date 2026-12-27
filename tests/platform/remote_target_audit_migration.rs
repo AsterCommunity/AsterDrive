@@ -37,6 +37,14 @@ const DETAILS: &str =
 /// Inserts one historical audit row into the pre-import `audit_logs` table the way the
 /// pre-Forge runtime row helpers wrote it (the `aster_forge_db::create_audit_log_row` helper is
 /// gone on Forge HEAD).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the historical audit fixture spells out every stored column so each test row stays readable"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_audit_log_row(
     db: &DatabaseConnection,
     action: &str,
@@ -82,6 +90,10 @@ async fn insert_audit_log_row(
 }
 
 /// Seed old and current audit identifiers plus action selection before the terminology migration.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn fixture(db: &DatabaseConnection, config: &str) {
     let position = CurrentMigrator::migrations()
         .iter()
@@ -218,6 +230,10 @@ async fn logs(db: &DatabaseConnection) -> Vec<serde_json::Value> {
 }
 
 /// Verify exact identifier conversion, data preservation, idempotence and reverse migration.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn assert_migration(db: &DatabaseConnection) {
     let selection = serde_json::to_string(
         &ACTIONS
@@ -372,6 +388,10 @@ async fn audit_names_preserve_empty_selection_and_merge_duplicate_names() {
 
 /// Verify audit names update failure rolls back logs and action selection.
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn audit_names_update_failure_rolls_back_logs_and_action_selection() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     let config = r#"["admin_create_remote_ingress_profile"]"#;

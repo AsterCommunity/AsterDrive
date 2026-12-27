@@ -32,12 +32,11 @@ async fn claims_for(state: &PrimaryAppState, user_id: i64) -> (local::Claims, St
     let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .expect("user row");
-    let (access, _) =
-        local::issue_tokens_for_user(state.writer_db(), state, &user, None, None)
-            .await
-            .expect("test session");
-    let mut claims = local::verify_token(&access, &state.config.auth.jwt_secret)
-        .expect("token verifies");
+    let (access, _) = local::issue_tokens_for_user(state.writer_db(), state, &user, None, None)
+        .await
+        .expect("test session");
+    let mut claims =
+        local::verify_token(&access, &state.config.auth.jwt_secret).expect("token verifies");
     claims.user_id = user_id;
     (claims, access)
 }
@@ -90,7 +89,10 @@ async fn restricted_optional_identity_never_receives_authenticated_custom_config
     )
     .await;
     let body: serde_json::Value = test::read_body_json(response).await;
-    assert_eq!(body["data"]["entries"]["custom.member_hint"], "members-only");
+    assert_eq!(
+        body["data"]["entries"]["custom.member_hint"],
+        "members-only"
+    );
 }
 
 #[actix_web::test]
@@ -105,7 +107,7 @@ async fn password_change_rejects_revoked_generation_and_revoked_session() {
         )
         .await
         .unwrap();
-        let (claims, _) = claims_for(&state, account.id).await;
+        let (claims, access) = claims_for(&state, account.id).await;
         match revoke_all {
             true => {
                 local::revoke_user_sessions(&state, account.id)
@@ -118,10 +120,18 @@ async fn password_change_rejects_revoked_generation_and_revoked_session() {
                     .unwrap();
             }
         }
-        assert!(
-            local::change_password(&state, &claims, "password123", "new-password-123")
-                .await
-                .is_err()
+        let app = create_test_app!(state.clone());
+        assert_service_status!(
+            app,
+            test::TestRequest::put()
+                .uri("/api/v1/auth/password")
+                .insert_header(("Authorization", format!("Bearer {access}")))
+                .set_json(serde_json::json!({
+                    "current_password": "password123",
+                    "new_password": "new-password-123"
+                }))
+                .to_request(),
+            401
         );
         // The original password still signs in after a rejected change.
         assert!(
@@ -143,13 +153,27 @@ async fn concurrent_password_change_race_has_one_winner() {
     )
     .await
     .unwrap();
-    let (claims, _) = claims_for(&state, account.id).await;
+    let (_claims, access) = claims_for(&state, account.id).await;
+    let app = create_test_app!(state.clone());
+    let change = |new_password: &'static str| {
+        let req = test::TestRequest::put()
+            .uri("/api/v1/auth/password")
+            .insert_header(("Authorization", format!("Bearer {access}")))
+            .set_json(serde_json::json!({
+                "current_password": "password123",
+                "new_password": new_password
+            }))
+            .to_request();
+        test::call_service(&app, req)
+    };
     let (first, second) = tokio::join!(
-        local::change_password(&state, &claims, "password123", "first-new-password-123"),
-        local::change_password(&state, &claims, "password123", "second-new-password-123"),
+        change("first-new-password-123"),
+        change("second-new-password-123"),
     );
-    assert_ne!(first.is_ok(), second.is_ok());
-    let expected = if first.is_ok() {
+    let first_ok = first.status().is_success();
+    let second_ok = second.status().is_success();
+    assert_ne!(first_ok, second_ok);
+    let expected = if first_ok {
         "first-new-password-123"
     } else {
         "second-new-password-123"
@@ -164,14 +188,10 @@ async fn concurrent_password_change_race_has_one_winner() {
 #[actix_web::test]
 async fn established_storage_stream_closes_at_access_expiry() {
     let state = common::setup().await;
-    let account = common::create_test_account(
-        &state,
-        "stream-user",
-        "stream@example.com",
-        "password123",
-    )
-    .await
-    .unwrap();
+    let account =
+        common::create_test_account(&state, "stream-user", "stream@example.com", "password123")
+            .await
+            .unwrap();
     let (_claims, access) = claims_for(&state, account.id).await;
     let app = create_test_app!(state.clone());
     let response = test::call_service(

@@ -12,6 +12,10 @@ use aster_drive_storage::traits::extensions::{
 use super::{COS_NATIVE_PROCESSING_PROVIDER, MAX_COS_THUMBNAIL_TTL, TencentCosDriver};
 
 impl TencentCosDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) fn signed_ci_thumbnail_url(
         &self,
         path: &str,

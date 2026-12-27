@@ -231,6 +231,10 @@ pub async fn delete(db: &DatabaseConnection, id: i64) -> Result<()> {
 
 /// Records the latest probe outcome (capabilities, error detail and probe time,
 /// `None` meaning no successful probe) and returns the reloaded row.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_probe_result(
     db: &DatabaseConnection,
     id: i64,
@@ -260,6 +264,10 @@ pub async fn touch_probe_result(
 
 /// Clears the tunnel runtime error and advances `tunnel_last_handshake_at` to
 /// the given time, never moving it backwards, then returns the reloaded row.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_tunnel_success(
     db: &DatabaseConnection,
     id: i64,
@@ -292,6 +300,10 @@ pub async fn touch_tunnel_success(
 }
 
 /// Records the current tunnel runtime error detail and returns the reloaded row.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_tunnel_runtime_error(
     db: &DatabaseConnection,
     id: i64,
@@ -313,6 +325,10 @@ pub async fn touch_tunnel_runtime_error(
 /// update only lands when `applied_revision` is between the current applied
 /// value (strictly less) and the desired revision (at least), so out-of-order
 /// acknowledgements cannot move the counter backwards.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn acknowledge_binding_revision<C: ConnectionTrait>(
     db: &C,
     id: i64,

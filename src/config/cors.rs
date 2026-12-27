@@ -10,7 +10,9 @@ use aster_forge_config::system::{
     ConfigKey, ConfigReadError, ConfigValueLookup, ConfigValueType, SettingValue,
     SyncConfigSnapshot,
 };
-use aster_forge_middleware::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
+use aster_forge_middleware::cors::{
+    CorsAllowedOrigins, CorsCredentials, CorsGrant, RuntimeCorsPolicy,
+};
 use aster_forge_utils::setting::{Bounded, NonNegative, Switch};
 use aster_forge_utils::url::{OriginWildcard, normalize_origin_with_additional_schemes};
 
@@ -46,9 +48,13 @@ aster_forge_config::define_config_group! {
         .described("CORS preflight cache duration in seconds");
 }
 
+/// Key of [`CORS_ENABLED`].
 pub const CORS_ENABLED_KEY: &str = CORS_ENABLED.key();
+/// Key of [`CORS_ALLOWED_ORIGINS`].
 pub const CORS_ALLOWED_ORIGINS_KEY: &str = CORS_ALLOWED_ORIGINS.key();
+/// Key of [`CORS_ALLOW_CREDENTIALS`].
 pub const CORS_ALLOW_CREDENTIALS_KEY: &str = CORS_ALLOW_CREDENTIALS.key();
+/// Key of [`CORS_MAX_AGE_SECS`].
 pub const CORS_MAX_AGE_SECS_KEY: &str = CORS_MAX_AGE_SECS.key();
 
 /// Default for `cors_enabled`: cross-origin browser access is off.
@@ -141,8 +147,8 @@ impl SettingValue for CorsOrigins {
 /// Builds the effective CORS policy from the runtime config's typed cache.
 ///
 /// A stored `*` with credentials is refused twice over: the write check rejects the combination
-/// at the admin API, and [`RuntimeCorsPolicy::validate`] refuses the configuration change at
-/// build time (the runtime cache keeps its last good policy, and startup refuses).
+/// at the admin API, and [`CorsGrant::new`] refuses the configuration change at build time (the
+/// runtime cache keeps its last good policy, and startup refuses).
 ///
 /// # Errors
 /// Returns [`ConfigReadError`] when a stored value does not parse or the policy is refused.
@@ -162,18 +168,18 @@ pub fn build_cors_policy(
         });
     }
     let CorsOrigins(allowed_origins) = CORS_ALLOWED_ORIGINS.read(values)?;
-    let allow_credentials = CORS_ALLOW_CREDENTIALS.read(values)?.get();
-    let policy = RuntimeCorsPolicy {
-        enabled: true,
-        allowed_origins,
-        allow_credentials,
+    let credentials = if CORS_ALLOW_CREDENTIALS.read(values)?.get() {
+        CorsCredentials::Allowed
+    } else {
+        CorsCredentials::Refused
+    };
+    let grant = CorsGrant::new(allowed_origins, credentials)
+        .map_err(|error| ConfigReadError::refused(CORS_ALLOW_CREDENTIALS.key(), error))?;
+    Ok(RuntimeCorsPolicy {
+        grant,
         max_age_secs,
         public_origins,
-    };
-    policy
-        .validate()
-        .map_err(|error| ConfigReadError::refused(CORS_ALLOW_CREDENTIALS.key(), error))?;
-    Ok(policy)
+    })
 }
 
 /// The effective CORS policy from the runtime config's derived cache.
@@ -329,14 +335,14 @@ fn refuse_wildcard_with_credentials(
     allow_credentials: bool,
 ) -> aster_forge_config::Result<()> {
     let CorsOrigins(allowed_origins) = origins;
-    RuntimeCorsPolicy {
-        enabled: true,
-        allowed_origins: allowed_origins.clone(),
-        allow_credentials,
-        ..RuntimeCorsPolicy::default()
-    }
-    .validate()
-    .map_err(|error| ConfigCoreError::rejected_value(key, error))
+    let credentials = if allow_credentials {
+        CorsCredentials::Allowed
+    } else {
+        CorsCredentials::Refused
+    };
+    CorsGrant::new(allowed_origins.clone(), credentials)
+        .map(|_| ())
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))
 }
 
 #[cfg(test)]
@@ -352,9 +358,13 @@ mod tests {
     use aster_forge_config::ConfigCoreError;
     use aster_forge_config::system::SyncConfigSnapshot;
     use aster_forge_config::system::SystemConfigEntry;
-    use aster_forge_middleware::cors::CorsAllowedOrigins;
+    use aster_forge_middleware::cors::{CorsAllowedOrigins, CorsGrant};
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn snapshot(entries: &[(&str, &str)]) -> SyncConfigSnapshot<super::Product> {
         SyncConfigSnapshot::from_configs(
             entries
@@ -431,6 +441,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn reject_wildcard_with_credentials_at_write_path() {
         let lookup =
             aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(vec![
@@ -519,15 +533,16 @@ mod tests {
     #[test]
     fn runtime_policy_invalid_boolean_uses_default() {
         let policy = build_cors_policy(&snapshot(&[("cors_enabled", "true")])).unwrap();
-        assert!(policy.enabled);
-        assert_eq!(policy.allowed_origins, CorsAllowedOrigins::None);
+        assert_eq!(policy.grant, CorsGrant::Disabled);
         assert_eq!(policy.max_age_secs, DEFAULT_CORS_MAX_AGE_SECS);
     }
 
     #[test]
     fn runtime_policy_invalid_enabled_boolean_is_refused() {
         assert!(build_cors_policy(&snapshot(&[("cors_enabled", "yes-maybe")])).is_err());
-        assert!(!DEFAULT_CORS_ENABLED);
+        const {
+            assert!(!DEFAULT_CORS_ENABLED);
+        };
     }
 
     #[test]

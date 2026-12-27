@@ -202,7 +202,9 @@ pub(super) fn resolve_validate_entries(
                             AsterError::validation_error("no saved value to validate")
                         })?;
                     let sensitive = saved.is_sensitive
-                        || CONFIG_REGISTRY.get(key).is_some_and(|def| def.is_sensitive());
+                        || CONFIG_REGISTRY
+                            .get(key)
+                            .is_some_and(|def| def.is_sensitive());
                     // Enter keeps the saved value, but validation must still check it.
                     value_entry(key, &saved.value, sensitive, current)?
                 }
@@ -233,6 +235,10 @@ pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigVal
     Ok(ConfigValue::StringArray(values))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
     let model = if let Some(def) = CONFIG_REGISTRY.get(key) {
         SystemConfigEntry {

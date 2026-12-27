@@ -62,6 +62,10 @@ fn login_state_key(flow_id: &str) -> String {
     format!("external_auth:passkey:login:{flow_id}")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn store_registration_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
@@ -89,6 +93,10 @@ pub(super) async fn store_registration_challenge(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn take_registration_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
@@ -107,6 +115,10 @@ pub(super) async fn take_registration_challenge(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn store_login_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
@@ -134,6 +146,10 @@ pub(super) async fn store_login_challenge(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn take_login_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,

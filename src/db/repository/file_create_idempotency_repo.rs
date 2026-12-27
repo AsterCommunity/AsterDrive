@@ -52,6 +52,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// Removes expired claims in bounded batches (1000 ids each) ordered by expiry,
 /// so a large backlog cannot turn into one long-running delete, and returns the
 /// total number of removed rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<u64> {
     let mut total_deleted = 0_u64;
     loop {

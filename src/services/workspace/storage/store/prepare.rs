@@ -59,6 +59,10 @@ fn upload_hash_temp_read_failed(message: String) -> AsterError {
     file_upload_error_with_code(ApiErrorCode::UploadHashTempReadFailed, message)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn prepare_store_from_temp(
     state: &PrimaryAppState,
     params: StoreFromTempParams<'_>,

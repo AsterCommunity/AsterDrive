@@ -19,6 +19,10 @@ use super::super::{
 
 impl AsterDavFs {
     /// Deletes one resource and all locks rooted in its namespace in one writer commit.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn delete_with_locks(
         &self,
         path: &DavPath,

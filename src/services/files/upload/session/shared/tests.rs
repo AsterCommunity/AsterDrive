@@ -8,6 +8,10 @@ use std::sync::{
 };
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
     let before = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -70,6 +74,10 @@ async fn completion_error_database() -> sea_orm::DatabaseConnection {
 
 /// A session with every chunk received, owned by a real user and bound to a real policy:
 /// `uploading`, the state `run_upload_completion_stage` claims.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_uploading_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
     use aster_drive_model::entities::user;
     use aster_drive_model::types::{UserRole, UserStatus};
@@ -161,6 +169,10 @@ async fn session_status(db: &sea_orm::DatabaseConnection, id: &str) -> UploadSes
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_file() {
     use sea_orm::{EntityTrait, PaginatorTrait};
 
@@ -400,6 +412,10 @@ impl MultipartStorageDriver for NotFoundAbortMultipart {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn mock_session(total_size: i64, chunk_size: i64, total_chunks: i32) -> upload_session::Model {
     upload_session::Model {
         id: "test-session".to_string(),

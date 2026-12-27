@@ -339,12 +339,8 @@ function me(fields?: MeField[]) {
 
 export const authService = {
 	check: async () => {
-		const result = await api.post<CheckResp & { csrf_cookie_name?: string }>(
-			"/auth/check",
-		);
-		if (result.csrf_cookie_name) {
-			setCsrfCookieName(result.csrf_cookie_name);
-		}
+		const result = await api.post<CheckResp>("/auth/check");
+		setCsrfCookieName(result.csrf_cookie_name);
 		return result;
 	},
 	probeCurrentSession: () =>

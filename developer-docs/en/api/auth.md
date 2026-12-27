@@ -25,7 +25,7 @@ All paths below are relative to `/api/v1`.
 | `GET` | `/auth/external-auth/callback` | Unified external-auth callback |
 | `GET` | `/auth/external-auth/{kind}/{provider}/callback` | Legacy external-auth callback (TODO: remove in 1.0.0) |
 | `POST` | `/auth/external-auth/email-verification/start` | Send email verification for external-auth fallback |
-| `GET` | `/auth/external-auth/email-verification/confirm` | Finish external-auth email verification and redirect |
+| `POST` | `/auth/external-auth/email-verification/confirm` | Finish external-auth email verification and redirect |
 | `POST` | `/auth/external-auth/password-link` | Link external identity to an existing account using local password |
 | `POST` | `/auth/refresh` | Rotate access / refresh token using refresh cookie |
 | `POST` | `/auth/logout` | Clear auth cookies |
@@ -123,20 +123,21 @@ Stable error codes are `auth.invitation_invalid`, `auth.invitation_expired`, `au
 }
 ```
 
-Successful login writes two HttpOnly cookies:
+Successful login writes three cookies, all with `Path=/` and `SameSite=Lax`:
 
-- `drive-access`
-- `drive-refresh`
+- `drive-access` (HttpOnly)
+- `drive-refresh` (HttpOnly)
+- `drive-csrf` (readable by page script; sent back as `X-CSRF-Token` on unsafe requests)
 
-`drive-refresh` has Cookie Path `/api/v1/auth`, so it is sent only to `/api/v1/auth/*`.
+Over HTTPS the names carry the `__Host-` prefix (`__Host-drive-access`, `__Host-drive-refresh`, `__Host-drive-csrf`) and `Secure`. `POST /auth/check` returns `csrf_cookie_name` for the current origin so the panel reads the exact cookie name. Unsafe requests authenticated by cookie need a trusted source and the double-submit CSRF token; `Authorization: Bearer` requests skip CSRF and receive tokens in the JSON body.
 
 Related endpoints:
 
-- `POST /auth/refresh`: atomically consumes the old refresh token and issues a new access / refresh pair. Reusing an old refresh token is treated as token replay and revokes all sessions for that user.
-- `POST /auth/logout`: clears auth cookies and revokes the signed session, immediately invalidating access and refresh even if the presented cookie predates rotation
-- `GET /auth/me`: supports both cookies and `Authorization: Bearer <jwt>`
-- `GET /auth/sessions`: lists active login devices / sessions; current session is marked when a refresh cookie is present
-- `DELETE /auth/sessions/others`: requires the request to identify the current refresh session
+- `POST /auth/refresh`: reads only the refresh cookie, atomically rotates the pair, and issues new access/refresh/CSRF cookies. Reusing the immediately previous refresh token within the 10-second grace window returns the current pair; reusing it after the window, or presenting any earlier token, revokes that session only (`auth.refresh_token_reuse_detected`).
+- `POST /auth/logout`: clears auth cookies and revokes the session named by the access cookie, or by the refresh cookie when the access token is expired.
+- `GET /auth/me`: supports cookies and `Authorization: Bearer <jwt>`
+- `GET /auth/sessions`: lists active browser sessions; the caller's session is marked from its session id
+- `DELETE /auth/sessions/others`: revokes every other browser session of the account
 - `DELETE /auth/sessions/{id}`: revokes one session and clears cookies when the current session is removed
 
 Unknown identifiers, wrong passwords, disabled accounts and accounts pending activation all return the same `401 auth.credentials_failed`. The server verifies the password first (a dummy hash for unknown identifiers) and only then checks account state, so all four rejections run one Argon2 verification and look identical (its cost follows the stored hash's parameters; the dummy uses the default work factor); a disabled or unactivated account gets the same error even with the right password, and no response reveals whether an account exists or what state it is in. The transparent password-hash upgrade runs only for a login that succeeds.
@@ -312,9 +313,10 @@ Login flow:
 
 Fallback / binding flow:
 
-- `POST /auth/external-auth/email-verification/start`
-- `GET /auth/external-auth/email-verification/confirm`
-- `POST /auth/external-auth/password-link`
+- `POST /auth/external-auth/email-verification/start` (body `{ "pending": "...", "email": "..." }`)
+- `POST /auth/external-auth/email-verification/confirm` (body `{ "pending": "...", "token": "..." }`; redirects to the return path or the link page)
+- `GET /auth/external-auth/link?pending=...` and `POST /auth/external-auth/link` link a pending external sign-in to the signed-in account
+- `POST /auth/external-auth/link/decline` declines a pending link
 
 User self-management:
 

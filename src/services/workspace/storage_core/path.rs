@@ -66,6 +66,10 @@ pub(crate) async fn parse_relative_upload_path(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn ensure_upload_parent_path_with_created<
     C: aster_forge_db::transaction::InTransaction,
 >(

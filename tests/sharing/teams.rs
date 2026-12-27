@@ -721,6 +721,10 @@ async fn test_team_add_member_rejects_missing_target() {
 /// membership pre-check does not know about) is reported as `team.member_exists` on both the
 /// team and the admin path; other insert failures keep their database error.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_team_member_insert_conflict_maps_to_member_exists() {
     use aster_drive::api::api_error_code::ApiErrorCode;
     use aster_drive::services::workspace::team;

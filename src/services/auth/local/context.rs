@@ -70,7 +70,8 @@ impl RequestClient {
         let ip: IpAddr = ip_address
             .and_then(|value| value.parse().ok())
             .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-        let address = TrustedProxies::default().client_address(ip, std::iter::empty::<Option<&str>>());
+        let address =
+            TrustedProxies::default().client_address(ip, std::iter::empty::<Option<&str>>());
         Self {
             address,
             user_agent: user_agent.map(str::to_string),

@@ -13,7 +13,6 @@ use crate::db::repository::{user_invitation_repo, user_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
-use crate::services::commit_effects::CommitEffects;
 use crate::services::auth::local::ensure_password_login_enabled;
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
 
@@ -21,7 +20,7 @@ fn mail_idempotency_key(purpose: &str, unique: &str) -> String {
     format!("{purpose}:{unique}")
 }
 use aster_drive_model::entities::{user, user_invitation};
-use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
+use aster_drive_model::types::UserInvitationStatus;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_crypto as hash;
 use aster_forge_mail::MailSupersede;
@@ -80,6 +79,10 @@ pub struct PublicUserInvitationInfo {
 /// Any earlier pending invitation for the same email is revoked first, so
 /// only the newest token stays usable. The token itself is never stored,
 /// only its SHA-256 hash.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create_invitation(
     state: &impl MailRuntimeState,
     email: &str,
@@ -132,7 +135,7 @@ pub async fn create_invitation(
         let payload =
             MailTemplatePayload::user_invitation(&email, &invitation_url, &site_name, &expires_in);
         let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
-        outbox::enqueue(state, &txn, request).await?;
+        let _outcome = outbox::enqueue(state, &txn, request).await?;
 
         Ok::<_, AsterError>(invitation)
     }
@@ -241,6 +244,10 @@ async fn find_valid_invitation_by_token<C: ConnectionTrait>(
     Ok(invitation)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn refresh_expired_status<C: ConnectionTrait>(
     db: &C,
     mut invitation: user_invitation::Model,
@@ -255,6 +262,10 @@ async fn refresh_expired_status<C: ConnectionTrait>(
     Ok(invitation)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitation::Model {
     if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
         invitation.status = UserInvitationStatus::Expired;
@@ -262,6 +273,10 @@ fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitati
     invitation
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn ensure_invitation_not_expired<C: ConnectionTrait>(
     db: &C,
     invitation: &user_invitation::Model,
@@ -275,6 +290,10 @@ async fn ensure_invitation_not_expired<C: ConnectionTrait>(
     Err(invitation_status_error(UserInvitationStatus::Expired))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<()> {
     match invitation_snapshot(invitation, Utc::now()).state {
         AuthFlowState::RecoveryPending => Ok(()),
@@ -296,7 +315,10 @@ async fn ensure_email_available<C: ConnectionTrait>(
     accounts: &aster_forge_auth::accounts::AccountStore,
     email: &str,
 ) -> Result<()> {
-    if user_repo::find_by_email(db, accounts, email).await?.is_some() {
+    if user_repo::find_by_email(db, accounts, email)
+        .await?
+        .is_some()
+    {
         return Err(validation_error_with_code(
             ApiErrorCode::AuthEmailExists,
             "email already exists",

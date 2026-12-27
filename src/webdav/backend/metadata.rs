@@ -14,6 +14,7 @@ pub(crate) fn to_system_time(dt: chrono::DateTime<chrono::Utc>) -> SystemTime {
     }
 }
 
+/// Metadata of one WebDAV resource, derived from Drive's file or folder model.
 #[derive(Debug, Clone)]
 pub struct AsterDavMeta {
     is_dir: bool,
@@ -26,6 +27,7 @@ pub struct AsterDavMeta {
 }
 
 impl AsterDavMeta {
+    /// Metadata of the WebDAV mount root.
     pub fn root() -> Self {
         Self {
             is_dir: true,
@@ -38,6 +40,7 @@ impl AsterDavMeta {
         }
     }
 
+    /// Metadata of a folder collection.
     pub fn from_folder(folder: &folder::Model) -> Self {
         Self {
             is_dir: true,
@@ -53,6 +56,7 @@ impl AsterDavMeta {
         }
     }
 
+    /// Metadata of a file, carrying its revision ETag as the strong validator.
     pub fn from_file(file: &file::Model, revision_etag: String) -> Self {
         Self {
             is_dir: false,

@@ -244,6 +244,10 @@ pub(crate) async fn capacity_info_or_status(
 /// Remote bindings additionally verify enrollment and target readiness inside
 /// that transaction. After commit the credential registry, policy snapshot and
 /// public support caches are refreshed and a topology reload is published.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create(
     state: &(impl RemoteProtocolRuntimeState + Sync),
     input: CreateStoragePolicyInput,
@@ -526,6 +530,10 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
 /// locations stay immutable. After commit the driver is invalidated before the
 /// snapshot reload to avoid a window where writes hit stale endpoints or
 /// credentials.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update(
     state: &(impl RemoteProtocolRuntimeState + Sync),
     id: i64,
@@ -1109,6 +1117,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn remote_policy_descriptor_requires_explicit_target_key() {
         let state = setup_state().await;
         let now = Utc::now();

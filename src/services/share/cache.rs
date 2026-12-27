@@ -206,7 +206,7 @@ async fn load_active_ids(
             tracing::debug!(scope = ?scope, target_kind = kind.as_str(), "active share target cache hit");
             return Ok(active_ids);
         }
-        state
+        let _stored = state
             .cache()
             .fill(
                 lookup.fill,

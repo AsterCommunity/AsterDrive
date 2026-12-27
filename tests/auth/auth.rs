@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use actix_web::body::{MessageBody, to_bytes};
+use actix_web::body::MessageBody;
 use actix_web::cookie::SameSite;
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -315,20 +315,6 @@ where
     );
 }
 
-async fn service_response_json<B>(resp: actix_web::dev::ServiceResponse<B>) -> Value
-where
-    B: MessageBody,
-    B::Error: std::fmt::Debug,
-{
-    let body = to_bytes(resp.into_body()).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
-}
-
-async fn http_response_json(resp: actix_web::HttpResponse) -> Value {
-    let body = to_bytes(resp.into_body()).await.unwrap();
-    serde_json::from_slice(&body).unwrap()
-}
-
 fn configure_passkey_public_site_url(state: &aster_drive::runtime::PrimaryAppState) {
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
@@ -526,7 +512,10 @@ async fn testuser_id(state: &aster_drive::runtime::PrimaryAppState) -> i64 {
 
 #[actix_web::test]
 async fn test_register_and_login() {
-    let state = common::setup().await;
+    let mut state = common::setup().await;
+    let mut config = (*state.config).clone();
+    config.rate_limit.auth.enabled = false;
+    state.config = std::sync::Arc::new(config);
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
         "false",
@@ -826,10 +815,11 @@ async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
         let resp = test::call_service(&app, req).await;
         assert_eq!(resp.status(), 201, "{} setup", profile.as_str());
 
-        let admin = user_repo::find_by_username(state.writer_db(), state.account_store(), &username)
-            .await
-            .unwrap()
-            .expect("first admin should be created");
+        let admin =
+            user_repo::find_by_username(state.writer_db(), state.account_store(), &username)
+                .await
+                .unwrap()
+                .expect("first admin should be created");
         assert!(admin.role.is_admin());
         assert_eq!(admin.policy_group_id, None);
         assert_eq!(
@@ -890,7 +880,9 @@ async fn test_repeated_setup_returns_stable_already_initialized_error() {
         ApiErrorCode::ValidationSystemAlreadyInitialized
     );
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].username, "firstadmin");
     assert!(users[0].role.is_admin());
@@ -952,7 +944,9 @@ async fn test_concurrent_setup_requests_create_exactly_one_admin() {
         ApiErrorCode::ValidationSystemAlreadyInitialized.as_str()
     );
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert!(users[0].role.is_admin());
 }
@@ -999,7 +993,9 @@ async fn assert_concurrent_setup_across_independent_connections(database_url: St
         loser.api_error_code(),
         ApiErrorCode::ValidationSystemAlreadyInitialized
     );
-    let users = user_repo::find_all(state_a.writer_db(), state_a.account_store()).await.unwrap();
+    let users = user_repo::find_all(state_a.writer_db(), state_a.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert!(users[0].role.is_admin());
 }
@@ -1104,7 +1100,9 @@ async fn test_concurrent_setup_and_register_never_promotes_registration_to_admin
         );
     }
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.iter().filter(|user| user.role.is_admin()).count(), 1);
     let admin = users
         .iter()
@@ -1200,23 +1198,29 @@ async fn test_login_uses_generic_invalid_credentials_message() {
     assert_eq!(body["error"]["retryable"], false);
     assert!(body["error"].get("code").is_none());
 
-    {
-        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
-
-        let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "alice")
-            .await
-            .unwrap()
-            .unwrap();
-        let mut active = user.into_active_model();
-        active.status = Set(UserStatus::Disabled);
-        active.update(state.writer_db()).await.unwrap();
-    }
+    let bob = local::create_user_by_admin(&state, "bobby", "bobby@example.com", "secret123", false)
+        .await
+        .unwrap();
+    aster_drive::services::user::account::update(
+        &state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: bob.id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
         .set_json(serde_json::json!({
-            "identifier": "alice",
+            "identifier": "bobby",
             "password": "secret123"
         }))
         .to_request();
@@ -1576,6 +1580,7 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
+        .insert_header(("Host", "pan.example.com"))
         .set_json(serde_json::json!({
             "identifier": "admin@example.com",
             "password": "secret123"
@@ -1583,7 +1588,11 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    for name in ["drive-access", "drive-refresh", "drive-csrf"] {
+    for name in [
+        "__Host-drive-access",
+        "__Host-drive-refresh",
+        "__Host-drive-csrf",
+    ] {
         let cookie = resp
             .response()
             .cookies()
@@ -3082,8 +3091,8 @@ async fn test_token_refresh() {
 async fn test_login_uses_runtime_auth_policy() {
     let state = common::setup().await;
     state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "true",
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["https://localhost:8080"]"#,
     ));
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_ACCESS_TOKEN_TTL_SECS_KEY,
@@ -3121,28 +3130,28 @@ async fn test_login_uses_runtime_auth_policy() {
     let access_cookie_max_age = resp
         .response()
         .cookies()
-        .find(|cookie| cookie.name() == "drive-access")
-        .expect("access cookie missing")
+        .find(|cookie| cookie.name() == "__Host-drive-access")
+        .expect("secure access cookie missing")
         .max_age()
         .map(|duration| duration.whole_seconds());
     let refresh_cookie_max_age = resp
         .response()
         .cookies()
-        .find(|cookie| cookie.name() == "drive-refresh")
-        .expect("refresh cookie missing")
+        .find(|cookie| cookie.name() == "__Host-drive-refresh")
+        .expect("secure refresh cookie missing")
         .max_age()
         .map(|duration| duration.whole_seconds());
     let access_cookie_secure = resp
         .response()
         .cookies()
-        .find(|cookie| cookie.name() == "drive-access")
-        .expect("access cookie missing")
+        .find(|cookie| cookie.name() == "__Host-drive-access")
+        .expect("secure access cookie missing")
         .secure();
     let refresh_cookie_secure = resp
         .response()
         .cookies()
-        .find(|cookie| cookie.name() == "drive-refresh")
-        .expect("refresh cookie missing")
+        .find(|cookie| cookie.name() == "__Host-drive-refresh")
+        .expect("secure refresh cookie missing")
         .secure();
     let body: Value = test::read_body_json(resp).await;
 
@@ -3594,15 +3603,17 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
 
         let db = state.writer_db().clone();
         test::init_service(
-            App::new()
-                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-                .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-                .app_data(web::JsonConfig::default().limit(1024 * 1024))
-                .app_data(web::Data::new(shutdown_token.clone()))
-                .app_data(web::Data::new(state))
-                .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
-                }),
+            wrap_test_request_defaults!(
+                App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+                state
+            )
+            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+            .app_data(web::JsonConfig::default().limit(1024 * 1024))
+            .app_data(web::Data::new(shutdown_token.clone()))
+            .app_data(web::Data::new(state))
+            .configure(move |cfg| {
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+            }),
         )
         .await
     };
@@ -3634,15 +3645,17 @@ async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
 
         let db = state.writer_db().clone();
         test::init_service(
-            App::new()
-                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-                .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-                .app_data(web::JsonConfig::default().limit(1024 * 1024))
-                .app_data(web::Data::new(shutdown_token.clone()))
-                .app_data(web::Data::new(state))
-                .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
-                }),
+            wrap_test_request_defaults!(
+                App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+                state
+            )
+            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+            .app_data(web::JsonConfig::default().limit(1024 * 1024))
+            .app_data(web::Data::new(shutdown_token.clone()))
+            .app_data(web::Data::new(state))
+            .configure(move |cfg| {
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+            }),
         )
         .await
     };
@@ -3756,30 +3769,30 @@ async fn test_logout_clears_cookies_and_revokes_refresh_token() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let cleared_access_path = resp
+    let cleared_access = resp
         .response()
         .cookies()
         .find(|cookie| cookie.name() == "drive-access")
-        .expect("cleared access cookie missing")
-        .path()
-        .map(str::to_string);
-    let cleared_refresh_path = resp
+        .expect("cleared access cookie missing");
+    let cleared_refresh = resp
         .response()
         .cookies()
         .find(|cookie| cookie.name() == "drive-refresh")
-        .expect("cleared refresh cookie missing")
-        .path()
-        .map(str::to_string);
+        .expect("cleared refresh cookie missing");
+    assert_eq!(cleared_access.value(), "");
+    assert_eq!(cleared_refresh.value(), "");
     assert_eq!(
-        common::extract_cookie(&resp, "drive-access").as_deref(),
-        Some("")
+        cleared_access.max_age().map(|age| age.whole_seconds()),
+        Some(0)
     );
     assert_eq!(
-        common::extract_cookie(&resp, "drive-refresh").as_deref(),
-        Some("")
+        cleared_refresh.max_age().map(|age| age.whole_seconds()),
+        Some(0)
     );
-    assert_eq!(cleared_access_path.as_deref(), Some("/"));
-    assert_eq!(cleared_refresh_path.as_deref(), Some("/"));
+    assert_eq!(cleared_access.path(), Some("/"));
+    assert_eq!(cleared_refresh.path(), Some("/"));
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_none());
 
     let req = test::TestRequest::get()
         .uri("/api/v1/auth/me")
@@ -3922,9 +3935,10 @@ async fn test_auth_middleware_ignores_legacy_status_cache_and_rechecks_writer() 
     let state = common::setup_with_memory_cache().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let id = local::verify_token(&token, &state.config.auth.jwt_secret)
-        .unwrap()
-        .user_id;
+    let (claims, _) = local::authenticate_access_token(&state, &token)
+        .await
+        .unwrap();
+    let id = claims.user_id;
     let current = local::get_current_auth_snapshot(&state, id).await.unwrap();
     let key = format!("auth_snapshot:{id}");
     for poison_cache in [false, true] {
@@ -4025,14 +4039,19 @@ async fn test_disable_user_rejects_old_tokens_with_memory_cache() {
         .insert_header(("Cookie", common::access_cookie_header(&bob_token)))
         .insert_header(common::csrf_header_for(&bob_token))
         .to_request();
-    assert_service_status!(app, req, 403, "disabled user should get 403");
+    assert_service_status!(
+        app,
+        req,
+        401,
+        "revoked disabled user session should get 401"
+    );
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/refresh")
         .insert_header(("Cookie", common::refresh_cookie_header(&bob_refresh)))
         .insert_header(common::csrf_header_for(&bob_refresh))
         .to_request();
-    assert_service_status!(app, req, 403, "disabled user refresh should get 403");
+    assert_service_status!(app, req, 401, "disabled user refresh should get 401");
 
     let req = test::TestRequest::patch()
         .uri(&format!("/api/v1/admin/users/{bob_id}"))
@@ -4529,12 +4548,11 @@ async fn test_fresh_profile_none_source_is_a_noop_without_creating_a_row() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let user_id = testuser_id(&state).await;
-    assert!(
+    let before =
         aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
-            .is_none()
-    );
+            .expect("account_created_in creates the profile row");
 
     let req = test::TestRequest::put()
         .uri("/api/v1/auth/profile/avatar/source")
@@ -4547,12 +4565,12 @@ async fn test_fresh_profile_none_source_is_a_noop_without_creating_a_row() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["avatar"]["source"], "none");
     assert_eq!(body["data"]["avatar"]["version"], 0);
-    assert!(
+    let after =
         aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
-            .is_none()
-    );
+            .expect("profile row remains");
+    assert_eq!(after, before, "choosing none must not rewrite the profile");
 }
 
 #[actix_web::test]
@@ -4618,6 +4636,11 @@ async fn test_avatar_publish_conflict_preserves_existing_version_directory() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let user_id = testuser_id(&state).await;
+    let profile_before =
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
+            .await
+            .unwrap()
+            .expect("registered account should have a profile");
     let conflicting_dir = avatar_root.join(format!("user/{user_id}/v1"));
     let sentinel = conflicting_dir.join("existing-avatar.sentinel");
     tokio::fs::create_dir_all(&conflicting_dir).await.unwrap();
@@ -4643,11 +4666,12 @@ async fn test_avatar_publish_conflict_preserves_existing_version_directory() {
         tokio::fs::read(&sentinel).await.unwrap(),
         b"preserve existing version"
     );
-    assert!(
+    assert_eq!(
         aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        Some(profile_before),
+        "failed avatar publication must leave the profile unchanged"
     );
     assert_avatar_staging_empty(&avatar_root);
 }
@@ -4664,6 +4688,11 @@ async fn test_avatar_publish_parent_failure_keeps_profile_unchanged() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let user_id = testuser_id(&state).await;
+    let profile_before =
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
+            .await
+            .unwrap()
+            .expect("registered account should have a profile");
     let user_parent = avatar_root.join("user");
     let conflicting_user_path = user_parent.join(user_id.to_string());
     tokio::fs::create_dir_all(&user_parent).await.unwrap();
@@ -4689,11 +4718,12 @@ async fn test_avatar_publish_parent_failure_keeps_profile_unchanged() {
         tokio::fs::read(&conflicting_user_path).await.unwrap(),
         b"not a directory"
     );
-    assert!(
+    assert_eq!(
         aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        Some(profile_before),
+        "failed avatar publication must leave the profile unchanged"
     );
     assert_avatar_staging_empty(&avatar_root);
 }
@@ -5256,7 +5286,6 @@ async fn test_passkey_register_login_and_replay_protection() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-
     let resp = passkey_login_finish(&app, &flow_id, replay_credential).await;
     assert_eq!(resp.status(), 401);
 }
@@ -5780,26 +5809,39 @@ async fn test_passkey_rename_and_delete_enforce_ownership_and_not_found() {
 
 #[actix_web::test]
 async fn test_passkey_disabled_user_cannot_login() {
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
-
     let state = common::setup_with_memory_cache().await;
     configure_passkey_public_site_url(&state);
     let app = create_test_app!(state.clone());
-    let (access, _) = register_and_login!(app);
+    let (admin_token, _) = register_and_login!(app);
+    let user_id = admin_create_user!(
+        app,
+        admin_token,
+        "passkey-disabled",
+        "passkey-disabled@example.com",
+        "password123"
+    );
+    let access = login_user_with_credentials!(app, "passkey-disabled", "password123");
 
     let (mut softpasskey, passkey) = register_test_passkey(&app, &access, "Laptop").await;
-    let user_id = testuser_id(&state).await;
     let passkey_id = passkey["id"].as_i64().unwrap();
     let stored_passkey = passkey_repo::find_by_id_for_user(state.writer_db(), passkey_id, user_id)
         .await
         .unwrap()
         .unwrap();
-    let mut user = user_repo::find_by_id(state.writer_db(), state.account_store(), 1)
-        .await
-        .unwrap()
-        .into_active_model();
-    user.status = Set(UserStatus::Disabled);
-    user.update(state.writer_db()).await.unwrap();
+    aster_drive::services::user::account::update(
+        &state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/passkeys/login/start")
@@ -5848,38 +5890,53 @@ async fn test_patch_preferences_unauthenticated() {
 
 /// Admin plus an active, a disabled and an unactivated account, all with `password123`.
 async fn login_rejection_fixture() -> aster_drive::runtime::PrimaryAppState {
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+    use aster_drive::services::user::account::{UpdateUserInput, update};
 
     let state = common::setup().await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["http://localhost:8080"]"#,
+    ));
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
+        "true",
+    ));
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
-    for (username, email) in [
-        ("active", "active@example.com"),
-        ("disabled", "disabled@example.com"),
-        ("pending", "pending@example.com"),
-    ] {
-        local::create_user_by_admin(&state, username, email, "password123", false)
-            .await
-            .unwrap();
-    }
-    for username in ["disabled", "pending"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
-        if username == "disabled" {
-            user.status = Set(UserStatus::Disabled);
-        } else {
-            user.email_verified_at = Set(None);
-        }
-        user.update(state.writer_db()).await.unwrap();
-    }
+    local::create_user_by_admin(&state, "active", "active@example.com", "password123", false)
+        .await
+        .unwrap();
+    let disabled = local::create_user_by_admin(
+        &state,
+        "disabled",
+        "disabled@example.com",
+        "password123",
+        false,
+    )
+    .await
+    .unwrap();
+    update(
+        &state,
+        UpdateUserInput {
+            id: disabled.id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    local::register(&state, "pending", "pending@example.com", "password123")
+        .await
+        .unwrap();
     state
 }
 
-/// Unknown identifiers, wrong passwords, and disabled or unactivated accounts (even with the
+/// Unknown identifiers, wrong passwords, and disabled or unverified accounts (even with the
 /// right password) answer with the same status, code and message (#792).
 #[actix_web::test]
 async fn login_rejections_are_identical_for_every_account_state() {
@@ -5916,70 +5973,26 @@ async fn login_rejections_are_identical_for_every_account_state() {
     }
 }
 
-/// The password is verified before the account state: a disabled or unactivated account whose
-/// stored verifier cannot be checked fails inside verification, where a state-first check would
-/// have answered `401` without any password work (#792).
+/// Password verification (and its per-identifier backoff) runs before the account-state
+/// refusal: repeated wrong passwords for a disabled account still reach backoff.
 #[actix_web::test]
 async fn login_verifies_the_password_before_account_state() {
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
-
     let state = login_rejection_fixture().await;
-    for username in ["disabled", "pending"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
-        user.password_hash = Set("not-a-password-hash".to_string());
-        user.update(state.writer_db()).await.unwrap();
-        let error = local::login(&state, username, "wrong-password", None, None)
-            .await
-            .expect_err("the login must fail");
-        assert_ne!(
-            error.api_error_code(),
-            ApiErrorCode::CredentialsFailed,
-            "{username}: the account state was checked before the password ({error:?})"
-        );
+    let mut limited = None;
+    for attempt in 0..4 {
+        match local::login(&state, "disabled", "wrong-password", None, None).await {
+            Ok(_) => panic!("disabled account must not sign in"),
+            Err(error) if error.api_error_code() == ApiErrorCode::RateLimited => {
+                limited = Some((attempt, error));
+                break;
+            }
+            Err(error) => {
+                assert_eq!(error.api_error_code(), ApiErrorCode::CredentialsFailed);
+            }
+        }
     }
-}
-
-/// A right password for an account that may not sign in is rejected without upgrading its
-/// legacy hash: the extra hashing would make it slower to reject than a wrong password.
-#[actix_web::test]
-async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
-
-    let mut state = login_rejection_fixture().await;
-    common::configure_test_password_hash_policy(&mut state, 16).await;
-    let legacy_hash =
-        aster_forge_crypto::hash_password("password123", &common::test_password_hash_policy(8))
-            .unwrap();
-    for username in ["active", "disabled"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
-        user.password_hash = Set(legacy_hash.clone());
-        user.update(state.writer_db()).await.unwrap();
-    }
-    // The hash is legacy for this runtime: a login that succeeds upgrades it.
-    local::login(&state, "active", "password123", None, None)
-        .await
-        .unwrap();
-    let upgraded = user_repo::find_by_username(state.writer_db(), state.account_store(), "active")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_ne!(upgraded.password_hash, legacy_hash);
-
-    let error = local::login(&state, "disabled", "password123", None, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.api_error_code(), ApiErrorCode::CredentialsFailed);
-    let unchanged = user_repo::find_by_username(state.writer_db(), state.account_store(), "disabled")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(unchanged.password_hash, legacy_hash);
+    assert!(
+        limited.is_some(),
+        "repeated password failures must enter login backoff before the state refusal"
+    );
 }

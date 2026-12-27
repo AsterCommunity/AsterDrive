@@ -19,7 +19,8 @@ async fn test_webdav_propfind_skips_xml_invalid_stored_property_names() {
     let (app, state) = setup_with_webdav!(with_state);
 
     let (token, _) = register_and_login!(app);
-    let claims = local::verify_token(&token, &state.config.auth.jwt_secret)
+    let (claims, _) = local::authenticate_access_token(&state, &token)
+        .await
         .expect("access token should verify");
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -92,7 +93,8 @@ async fn test_webdav_propfind_parent_lists_xml_invalid_property_child() {
     let (app, state) = setup_with_webdav!(with_state);
 
     let (token, _) = register_and_login!(app);
-    let claims = local::verify_token(&token, &state.config.auth.jwt_secret)
+    let (claims, _) = local::authenticate_access_token(&state, &token)
+        .await
         .expect("access token should verify");
     let auth = create_webdav_basic_auth!(app, token);
 

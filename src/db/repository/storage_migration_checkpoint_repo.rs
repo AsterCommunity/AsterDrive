@@ -46,6 +46,10 @@ pub struct CheckpointDelta {
 }
 
 /// Creates a fresh checkpoint row for a migration task with zeroed progress counters.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create<C: ConnectionTrait>(
     db: &C,
     input: CreateCheckpointInput<'_>,
@@ -102,6 +106,10 @@ pub async fn get_by_task_id(
 ///
 /// Errors with `RecordNotFound` when the checkpoint does not exist; the updated row is
 /// reloaded before returning.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn advance<C: ConnectionTrait>(
     db: &C,
     task_id: i64,
@@ -180,6 +188,10 @@ pub async fn advance<C: ConnectionTrait>(
 /// Replaces a checkpoint's stage and last error without touching progress counters.
 ///
 /// Errors with `RecordNotFound` when the checkpoint does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_stage(
     db: &DatabaseConnection,
     task_id: i64,

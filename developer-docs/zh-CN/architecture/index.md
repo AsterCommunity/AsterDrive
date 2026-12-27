@@ -443,7 +443,6 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 - `background_task_archive_max_concurrency`
 - `background_task_thumbnail_max_concurrency`
 - `background_task_storage_migration_max_concurrency`
-- `background_task_max_attempts`
 - `share_stream_session_ttl_secs`
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`

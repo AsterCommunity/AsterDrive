@@ -220,6 +220,10 @@ pub async fn clear_system_default<C: ConnectionTrait>(db: &C) -> Result<()> {
 
 /// Verifies the policy exists, then makes it the only default in a single
 /// statement (its `is_default` true, every other policy's false).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_only_default<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     find_by_id(db, id).await?;
 
@@ -239,6 +243,10 @@ pub async fn set_only_default<C: ConnectionTrait>(db: &C, id: i64) -> Result<()>
 /// Moves a policy onto a different storage connector: replaces the connector id
 /// and stored connector configuration and refreshes `updated_at`. Reads and
 /// writes of existing content are the caller's migration concern.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn promote_connector<C: ConnectionTrait>(
     db: &C,
     policy: storage_policy::Model,

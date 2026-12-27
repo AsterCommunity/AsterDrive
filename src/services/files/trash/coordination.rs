@@ -9,7 +9,6 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use crate::{
     api::api_error_code::ApiErrorCode,
     errors::{AsterError, Result},
-    runtime::TaskRuntimeState,
     services::{
         files::lock::{self, LockWorkspace},
         task::{NAMESPACE, owner},
@@ -48,6 +47,10 @@ pub(crate) fn queue_subject(scope: WorkspaceResourceScope) -> String {
 /// workspace lock. Forge's queue read APIs use their own pool and have no
 /// in-transaction form: on `SQLite` (single writer connection) reading through
 /// `TaskQueue` while this transaction holds the connection would wait for it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy shared row lock (`sea_orm::sea_query::SelectStatement::lock_shared`) predates the AsterForge LockingSelect adoption; migrate in the owning flow"
+)]
 async fn has_active_purge_in_scope<C: ConnectionTrait>(
     db: &C,
     scope: WorkspaceResourceScope,
@@ -147,13 +150,4 @@ impl PurgeGuard {
             Self::Maintenance => lock_scope_on(db, scope).await,
         }
     }
-}
-
-/// The active-purging check for callers holding the runtime state rather than
-/// an open connection.
-pub(crate) async fn active_purge_in_scope(
-    state: &impl TaskRuntimeState,
-    scope: WorkspaceResourceScope,
-) -> Result<bool> {
-    has_active_purge_in_scope(state.writer_db(), scope).await
 }

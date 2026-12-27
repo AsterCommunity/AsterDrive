@@ -1,30 +1,18 @@
 //! Password login and password changes on Forge's credential admission and account flows.
 
 use aster_forge_auth::AccountId;
-use aster_forge_auth::accounts::lifecycle::Reason;
-use aster_forge_auth::accounts::AccountStoreError;
-use aster_forge_auth::credentials::{Admission, CredentialAttempt, CredentialOutcome};
-use aster_forge_validation::identity::login::LoginIdentifier;
 
 use super::context::RequestClient;
-use super::flows::{
-    new_password_error, password_rejected_error, set_password_with_context,
-};
+use super::flows::set_password_with_context;
 use super::session::SessionDelivery;
-use super::sign_in::{
-    PasswordLoginOutcome, password_first_factor, sign_in_with_password,
-};
-use super::{AuthSnapshot, AuthUserInfo, Claims, LoginResult, user_audit_info};
+use super::sign_in::{PasswordLoginOutcome, password_first_factor, sign_in_with_password};
+use super::{AuthUserInfo, Claims, LoginResult};
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::errors::{
-    AsterError, Result, auth_forbidden_with_code, auth_invalid_credentials_with_code,
-};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error};
 use crate::services::auth::mfa::{MfaChallengeStart, PrimaryLoginCompletion};
 use crate::services::ops::audit::AuditRequestInfo;
-use aster_drive_model::entities::user;
 
 /// Pure policy check behind [`ensure_password_login_enabled`].
 fn ensure_password_login_policy(policy: RuntimeAuthPolicy) -> Result<()> {
@@ -75,8 +63,8 @@ pub async fn login(
     )
     .await?
     {
-        PasswordLoginOutcome::SignedIn(session) => Ok(PrimaryLoginCompletion::Authenticated(
-            LoginResult {
+        PasswordLoginOutcome::SignedIn(session) => {
+            Ok(PrimaryLoginCompletion::Authenticated(LoginResult {
                 access_token: session
                     .access_token()
                     .ok_or_else(|| AsterError::internal_error("bearer access token missing"))?
@@ -87,8 +75,8 @@ pub async fn login(
                     .to_owned(),
                 user_id: session.account_id(),
                 password_change_required: session.password_change_required(),
-            },
-        )),
+            }))
+        }
         PasswordLoginOutcome::MfaRequired(pending) => {
             Ok(PrimaryLoginCompletion::MfaRequired(MfaChallengeStart {
                 user_id: pending.user_id,
@@ -135,9 +123,10 @@ pub async fn change_password(
         return Err(AsterError::auth_token_invalid("session revoked"));
     }
     let client = RequestClient::synthetic(Some("127.0.0.1"), None);
-    let _ = password_first_factor(state, account.username(), current_password, &client)
-        .await
-        .map_err(|_| AsterError::auth_invalid_credentials("wrong password"))?;
+    match password_first_factor(state, account.username(), current_password, &client).await? {
+        Ok(_factor) => {}
+        Err(retry_after_seconds) => return Err(backoff_error(retry_after_seconds)),
+    }
     let context = AuditRequestInfo {
         ip_address: None,
         user_agent: None,
@@ -158,61 +147,4 @@ pub async fn set_password(
         user_agent: None,
     };
     set_password_with_context(state, user_id, new_password, &context).await
-}
-
-/// Verifies a candidate password against the Forge account's stored hash through admission.
-pub(crate) async fn verify_user_password(
-    state: &impl SharedRuntimeState,
-    user: &user::Model,
-    password: &str,
-) -> Result<bool> {
-    let kernel = state.account_kernel();
-    let attempt = CredentialAttempt {
-        identifier: user.username.as_str(),
-        password,
-        source: RequestClient::synthetic(Some("127.0.0.1"), None).address,
-    };
-    let outcome = kernel
-        .credentials()
-        .verify(attempt, |identifier: &LoginIdentifier| {
-            let identifier = identifier.clone();
-            let (accounts, db) = (kernel.accounts().clone(), state.writer_db().clone());
-            async move { accounts.find_login_in(&db, &identifier).await }
-        })
-        .await
-        .map_err(|error| match error {
-            aster_forge_auth::credentials::CredentialError::Lookup(error) => {
-                AsterError::from(error)
-            }
-            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
-                AsterError::internal_error(format!("password verification failed: {error}"))
-            }
-        })?;
-    let CredentialOutcome::Accepted(accepted) = outcome else {
-        return Ok(false);
-    };
-    match kernel
-        .credentials()
-        .admit(accepted, kernel.accounts())
-        .await
-        .map_err(|error| match error {
-            aster_forge_auth::credentials::CredentialError::Lookup(error) => {
-                AsterError::from(error)
-            }
-            aster_forge_auth::credentials::CredentialError::PasswordWork(error) => {
-                AsterError::internal_error(format!("password verification failed: {error}"))
-            }
-        })?
-    {
-        Admission::Admitted(_) => Ok(true),
-        Admission::Refused(_) => Ok(false),
-    }
-}
-
-/// Maps a password-policy refusal.
-pub(crate) fn map_password_policy_error(
-    rejected: aster_forge_auth::credentials::PasswordRejected,
-    password: &str,
-) -> AsterError {
-    password_rejected_error(rejected, password)
 }

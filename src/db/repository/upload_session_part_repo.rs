@@ -20,6 +20,10 @@ pub struct UpsertPartResult {
 /// Atomically reserves a part slot with an empty etag. Returns `true` when this
 /// call created the claim and `false` when the slot is already claimed; the
 /// claim row is left untouched on conflict.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn try_claim_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -55,6 +59,10 @@ pub async fn try_claim_part<C: ConnectionTrait>(
 /// overwriting its etag, size and update time. Returns the reloaded row plus
 /// whether this call performed the insert; errors if a conflicting row cannot
 /// be updated or reloaded afterwards.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn upsert_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -143,6 +151,10 @@ pub async fn find_by_upload_and_part<C: ConnectionTrait>(
 /// Fills in etag and size on an unclaimed (empty-etag) part row only. Returns
 /// `true` when this call finalized the claim and `false` when the row is absent
 /// or already finalized; the row is never overwritten twice.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn finalize_claimed_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -172,6 +184,10 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
 /// Refreshes `updated_at` on an unclaimed (empty-etag) part row to keep the
 /// claim out of stale-claim cleanup. Returns `false` when the claim no longer
 /// exists, leaving the row untouched.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_claimed_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -206,6 +222,10 @@ pub async fn touch_claimed_part<C: ConnectionTrait>(
 /// Removes an unclaimed (empty-etag) part row whose `updated_at` is older than
 /// `stale_before`. Returns `true` when this call deleted the claim; finalized
 /// rows are never removed here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_stale_claim<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -270,6 +290,10 @@ pub async fn list_part_numbers<C: ConnectionTrait>(db: &C, upload_id: &str) -> R
 /// A local receipt is the durable completion index for the staging range. Keeping this
 /// operation insert-only prevents a retry from changing a provider multipart ETag or
 /// accidentally turning a corrupted local row into a valid one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn insert_part_if_missing<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -304,6 +328,10 @@ pub async fn insert_part_if_missing<C: ConnectionTrait>(
 }
 
 /// Deletes every part row of an upload, returning the number of removed rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_upload<C: ConnectionTrait>(db: &C, upload_id: &str) -> Result<u64> {
     let res = UploadSessionPart::delete_many()
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
@@ -315,6 +343,10 @@ pub async fn delete_by_upload<C: ConnectionTrait>(db: &C, upload_id: &str) -> Re
 
 /// Deletes one part row of an upload, returning the number of removed rows
 /// (0 when the slot has no row).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_upload_and_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,

@@ -1,18 +1,17 @@
 use aster_forge_db::transaction;
-use chrono::Utc;
 use rand::RngExt;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ConnectionTrait, Set};
 use serde::Serialize;
 
 use crate::db::repository::{
-    account_profile_repo, file_repo, folder_repo, share_repo,
-    upload_session_repo, user_repo, webdav_account_repo,
+    account_profile_repo, file_repo, folder_repo, share_repo, upload_session_repo, user_repo,
+    webdav_account_repo,
 };
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
     auth::local,
-    commit_effects::{CommitEffects, StorageCommitEffects},
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     files::trash::coordination::PurgeGuard,
     ops::audit::{self, AuditContext},
@@ -23,9 +22,7 @@ use aster_drive_model::entities::user;
 use aster_drive_model::types::{LockWorkspaceType, UserRole, UserStatus};
 use aster_forge_auth::AccountId;
 use aster_forge_auth::AuthConnection;
-use aster_forge_auth::accounts::lifecycle::{
-    AdminChange, PasswordChangeDue, Permission,
-};
+use aster_forge_auth::accounts::lifecycle::{AdminChange, PasswordChangeDue};
 use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
 use aster_forge_db::transaction::with_transaction;
@@ -262,8 +259,7 @@ async fn update_with_audit_diff(
         }
     }
 
-    let existing =
-        user_repo::find_by_id(state.writer_db(), state.account_store(), id).await?;
+    let existing = user_repo::find_by_id(state.writer_db(), state.account_store(), id).await?;
     let existing_policy_group_id = existing.policy_group_id;
     let existing_email_verified = local::is_email_verified(&existing);
     let before = UserAuditSnapshot {
@@ -294,11 +290,7 @@ async fn update_with_audit_diff(
             ));
         }
     }
-    let email_verified_changed =
-        email_verified.is_some_and(|value| value != existing_email_verified);
     let status_changed = status.is_some_and(|value| value != existing.status);
-    let must_change_password_changed =
-        must_change_password.is_some_and(|value| value != existing.must_change_password);
     let policy_group_changed =
         policy_group_id.is_some_and(|group_id| existing_policy_group_id != Some(group_id));
 
@@ -310,13 +302,13 @@ async fn update_with_audit_diff(
             _ => {}
         }
     }
-    if let Some(new_status) = status {
-        if new_status != existing.status {
-            changes.push(AdminChange::Status(match new_status {
-                UserStatus::Active => aster_forge_auth::accounts::AccountStatus::Active,
-                UserStatus::Disabled => aster_forge_auth::accounts::AccountStatus::Disabled,
-            }));
-        }
+    if let Some(new_status) = status
+        && new_status != existing.status
+    {
+        changes.push(AdminChange::Status(match new_status {
+            UserStatus::Active => aster_forge_auth::accounts::AccountStatus::Active,
+            UserStatus::Disabled => aster_forge_auth::accounts::AccountStatus::Disabled,
+        }));
     }
     if let Some(required) = must_change_password {
         if required && !existing.must_change_password {
@@ -360,7 +352,10 @@ async fn update_with_audit_diff(
                 }
             }
             let existing_profile = account_profile_repo::find_by_id(&txn, id).await?;
-            let now = Utc::now();
+            let now = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .map_err(|error| AsterError::internal_error(error.to_string()))?;
             match existing_profile {
                 Some(current) => {
                     let mut active: aster_drive_model::entities::account_profile::ActiveModel =
@@ -378,7 +373,10 @@ async fn update_with_audit_diff(
                     account_profile_repo::update(&txn, active).await?;
                 }
                 None => {
-                    let mut active = crate::services::user::profile::shared::default_profile_active_model(id, now);
+                    let mut active =
+                        crate::services::user::profile::shared::default_profile_active_model(
+                            id, now,
+                        );
                     if let Some(new_role) = role {
                         active.role = Set(new_role);
                     }
@@ -395,22 +393,17 @@ async fn update_with_audit_diff(
         },
     )
     .await?;
-    if policy_group_changed {
-        if let Some(group_id) = policy_group_id {
-            state.policy_snapshot().set_user_policy_group(id, group_id);
-            crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-                state,
-                "update",
-                id,
-            )
-            .await;
-        }
+    if policy_group_changed && let Some(group_id) = policy_group_id {
+        state.policy_snapshot().set_user_policy_group(id, group_id);
+        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
+            state, "update", id,
+        )
+        .await;
     }
     if status_changed {
         crate::webdav::auth::invalidate_webdav_auth_for_user(state, id).await?;
     }
-    let updated =
-        user_repo::find_by_id(state.writer_db(), state.account_store(), id).await?;
+    let updated = user_repo::find_by_id(state.writer_db(), state.account_store(), id).await?;
     let user = to_user_info(state, &updated, profile::AvatarAudience::AdminUser).await?;
     let after = UserAuditSnapshot {
         email_verified: user.email_verified,
@@ -499,7 +492,8 @@ pub async fn force_delete(
     target_user_id: i64,
 ) -> Result<ForceDeleteSummary> {
     // Cheap early rejection; `force_delete_on` re-checks on the locked row.
-    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), target_user_id).await?;
+    let user =
+        user_repo::find_by_id(state.writer_db(), state.account_store(), target_user_id).await?;
     ensure_force_deletable(&user)?;
     tracing::warn!(
         "force-deleting user #{} ({}), cascading all data",
@@ -509,7 +503,9 @@ pub async fn force_delete(
     let summary = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
-        async |txn, effects| force_delete_on(txn, effects, state.account_store(), target_user_id).await,
+        async |txn, effects| {
+            force_delete_on(txn, effects, state.account_store(), target_user_id).await
+        },
     )
     .await?;
     tracing::info!(

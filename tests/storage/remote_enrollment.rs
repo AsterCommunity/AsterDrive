@@ -163,6 +163,10 @@ async fn test_remote_enrollment_rejects_blank_and_unknown_tokens() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_remote_enrollment_preserves_replaced_and_expired_errors() {
     let state = common::setup().await;
     configure_public_site_url(&state).await;
@@ -385,6 +389,10 @@ async fn test_concurrent_remote_enrollment_single_winner_on_mysql() {
 /// enrollment of the same master) can be taken twice; both read as "not created", so the
 /// enrollment can fall back to the existing binding. Other failures still propagate.
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_master_binding_insert_conflicts_read_as_not_created() {
     use aster_drive::db::repository::master_binding_repo;
     use aster_drive_model::entities::master_binding;
@@ -458,6 +466,10 @@ async fn test_master_binding_insert_conflicts_read_as_not_created() {
 /// name) is reported as `remote_node.unique_conflict` on create and update; other write
 /// failures keep their database error.
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_remote_node_unique_conflicts_map_to_the_unique_conflict_code() {
     use sea_orm::ConnectionTrait;
 

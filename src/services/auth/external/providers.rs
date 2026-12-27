@@ -914,10 +914,7 @@ pub async fn delete_provider(
             }
             let found = kernel
                 .external()
-                .delete_provider_in(
-                    held,
-                    aster_forge_auth::external::store::ProviderId::new(id),
-                )
+                .delete_provider_in(held, aster_forge_auth::external::store::ProviderId::new(id))
                 .await
                 .map_err(super::super::kernel::map_external_flow_error)?;
             Ok(found)

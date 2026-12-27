@@ -8,6 +8,10 @@ use serde_json::Value;
 #[actix_web::test]
 async fn duplicate_username_and_email_conflicts_are_reported() {
     let state = common::setup().await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["http://localhost"]"#,
+    ));
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
@@ -39,12 +43,15 @@ async fn duplicate_username_and_email_conflicts_are_reported() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err.api_error_code(), ApiErrorCode::AuthEmailExists);
+    assert_eq!(err.api_error_code(), ApiErrorCode::AuthIdentifierExists);
 }
 
 #[actix_web::test]
 async fn registration_validation_rejects_short_and_symbol_usernames() {
     let state = common::setup().await;
+    common::create_test_account(&state, "admin", "admin@example.com", "password123")
+        .await
+        .unwrap();
     for username in ["abc", "a".repeat(17).as_str()] {
         let err = aster_drive::services::auth::local::register(
             &state,

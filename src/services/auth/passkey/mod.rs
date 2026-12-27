@@ -20,8 +20,8 @@ use crate::errors::{
     AsterError, MapAsterErr, Result, auth_forbidden_with_code, validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::local::{self, LoginResult, RequestClient, SessionDelivery, is_email_verified};
-use aster_drive_model::entities::{passkey, user};
+use crate::services::auth::local::{self, LoginResult, RequestClient, SessionDelivery};
+use aster_drive_model::entities::passkey;
 use aster_drive_model::types::StoredPasskeyCredential;
 use aster_forge_utils::{
     id,
@@ -382,18 +382,6 @@ fn parse_login_credential(value: serde_json::Value) -> Result<PublicKeyCredentia
     )
 }
 
-fn ensure_login_user(user: &user::Model) -> Result<()> {
-    if !user.status.is_active() {
-        return Err(AsterError::auth_forbidden("account is disabled"));
-    }
-    if !is_email_verified(user) {
-        return Err(AsterError::auth_pending_activation(
-            "account pending activation",
-        ));
-    }
-    Ok(())
-}
-
 fn map_unique_passkey_err(err: DbErr) -> AsterError {
     if aster_forge_db::database_error_kind(&err)
         == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
@@ -481,6 +469,10 @@ pub async fn start_registration(
 /// # Errors
 /// Returns challenge-not-found, cross-account, WebAuthn, duplicate-credential, or persistence
 /// errors.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn finish_registration(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -601,6 +593,18 @@ pub async fn delete_passkey(
     Ok(model_to_info(passkey))
 }
 
+/// Validates the passkey login start's runtime policy and WebAuthn configuration without
+/// writing a challenge, so the route can report a configuration error before its source check.
+///
+/// # Errors
+///
+/// The policy or public-origin configuration error.
+pub fn validate_login_start(state: &impl SharedRuntimeState) -> Result<()> {
+    ensure_passkey_login_enabled(state)?;
+    let _ = build_webauthn(state)?;
+    Ok(())
+}
+
 /// Starts a discoverable-credential (usernameless) passkey login.
 ///
 /// Stores the server-side challenge state and returns the browser ceremony options. The
@@ -634,6 +638,10 @@ pub async fn start_login(
 /// Consumes the passkey login flow, verifies its assertion and current account policy, then
 /// hands the verified account to Forge's sign-in step (`FirstFactor::passkey`, same pending
 /// sign-in/session issue as password login). The request route supplies the session delivery.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn finish_login_for_request(
     state: &impl SharedRuntimeState,
     flow_id: &str,
@@ -675,11 +683,15 @@ pub async fn finish_login_for_request(
         .await
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::auth_invalid_credentials("passkey not found"))?;
-    if account.status() != aster_forge_auth::accounts::AccountStatus::Active
-        || !account.standing().may_sign_in()
-    {
-        return Err(AsterError::auth_invalid_credentials(
-            "account may not sign in",
+    if account.status() != aster_forge_auth::accounts::AccountStatus::Active {
+        return Err(auth_forbidden_with_code(
+            ApiErrorCode::AuthAccountDisabled,
+            "account is disabled",
+        ));
+    }
+    if !account.standing().may_sign_in() {
+        return Err(AsterError::auth_pending_activation(
+            "account pending activation",
         ));
     }
     let mut stored = passkey_from_json(&passkey.credential)?;
@@ -716,21 +728,20 @@ pub async fn finish_login_for_request(
     }
 
     let factor = local::passkey_first_factor(&account, true);
-    let outcome = match local::complete_first_factor(state, &factor, delivery, client, context)
-        .await?
-    {
-        local::FactorCompletion::SignedIn(session) => {
-            local::PasswordLoginOutcome::SignedIn(session)
-        }
-        local::FactorCompletion::MfaRequired(pending) => {
-            local::PasswordLoginOutcome::MfaRequired(pending)
-        }
-        local::FactorCompletion::Refused => {
-            return Err(AsterError::auth_invalid_credentials(
-                "passkey sign-in refused",
-            ));
-        }
-    };
+    let outcome =
+        match local::complete_first_factor(state, &factor, delivery, client, context).await? {
+            local::FactorCompletion::SignedIn(session) => {
+                local::PasswordLoginOutcome::SignedIn(session)
+            }
+            local::FactorCompletion::MfaRequired(pending) => {
+                local::PasswordLoginOutcome::MfaRequired(pending)
+            }
+            local::FactorCompletion::Refused => {
+                return Err(AsterError::auth_invalid_credentials(
+                    "passkey sign-in refused",
+                ));
+            }
+        };
     Ok(PasskeyLoginOutcome {
         outcome,
         passkey_id: passkey.id,
@@ -778,12 +789,12 @@ pub async fn finish_login(
             passkey_id: outcome.passkey_id,
             passkey_name: outcome.passkey_name,
         }),
-        local::PasswordLoginOutcome::MfaRequired(_) => Err(
-            crate::errors::auth_mfa_failed_with_code(
+        local::PasswordLoginOutcome::MfaRequired(_) => {
+            Err(crate::errors::auth_mfa_failed_with_code(
                 ApiErrorCode::AuthMfaFactorRequired,
                 "a second factor is required; complete it with the pending sign-in cookie",
-            ),
-        ),
+            ))
+        }
         local::PasswordLoginOutcome::Backoff {
             retry_after_seconds,
         } => Err(AsterError::rate_limited(format!(

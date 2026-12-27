@@ -2,7 +2,7 @@
 
 use aster_forge_db::transaction;
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use aster_forge_utils::http_validators::Existence;
 use aster_forge_webdav::path::{DavPath, encode_href};
@@ -148,6 +148,10 @@ impl DbLockSystem {
 
     /// 先限定请求 workspace，再以 canonical target 求交集，最后才投影响应路径。
     /// 挂载外祖先的深度锁仍约束写入，但不能借 discovery 泄露其 token。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn matching_locks(
         &self,
         path: &DavPath,
@@ -421,16 +425,18 @@ impl DbLockSystem {
     ) -> Result<(), LockAcquireTransactionError> {
         let owner_id = self.scope.actor_user_id();
         let max_active_locks = self.max_active_locks_per_owner();
-        user_repo::lock_profile_by_id(db, owner_id).await.map_err(|error| {
-            tracing::warn!(
-                owner_id,
-                error = %error,
-                "failed to lock WebDAV lock owner row"
-            );
-            LockAcquireTransactionError::Product(crate::errors::AsterError::internal_error(
-                "failed to enforce WebDAV lock quota",
-            ))
-        })?;
+        user_repo::lock_profile_by_id(db, owner_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(
+                    owner_id,
+                    error = %error,
+                    "failed to lock WebDAV lock owner row"
+                );
+                LockAcquireTransactionError::Product(crate::errors::AsterError::internal_error(
+                    "failed to enforce WebDAV lock quota",
+                ))
+            })?;
         let active_locks = lock_repo::count_active_by_owner(db, owner_id, now)
             .await
             .map_err(|error| {
@@ -459,10 +465,18 @@ impl DbLockSystem {
 impl DavLockSystem for DbLockSystem {
     type Target = super::DriveDavTarget;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn now(&self) -> Result<SystemTime, DavBackendError> {
         Ok(metadata::to_system_time(Utc::now()))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn lock(
         &self,
         request: DavLockAcquireRequest<'_, Self::Target>,
@@ -599,7 +613,12 @@ impl DavLockSystem for DbLockSystem {
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, self.state.account_store(), &blob, &submitted.submitted())
+                                .create_file_on(
+                                    txn,
+                                    self.state.account_store(),
+                                    &blob,
+                                    &submitted.submitted(),
+                                )
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -765,6 +784,10 @@ impl DavLockSystem for DbLockSystem {
         Ok(())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn refresh(
         &self,
         renewal: DavLockRenewal<'_, Self::Target>,
@@ -1110,6 +1133,10 @@ pub(crate) enum MutationLockFailure {
 /// Locks are held with `FOR UPDATE` under the workspace namespace lock and judged by Forge's
 /// [`DavMutationCredentials::blocking_lock`], so the creator principal and the submitted tokens
 /// follow the same rules as the protocol layer. Backend lookup errors fail closed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
@@ -1136,7 +1163,7 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
         if row.timeout_at.is_some_and(|expires| expires <= now) {
             continue;
         }
-        if !crate::services::files::lock::lock_overlaps_target_on(db, row, target.clone())
+        if !crate::services::files::lock::lock_overlaps_target_on(db, row, target)
             .await
             .map_err(|_| MutationLockFailure::Backend)?
         {
@@ -1395,24 +1422,6 @@ async fn delete_lock<C: ConnectionTrait>(
     Ok(())
 }
 
-fn lock_paths_overlap(
-    existing_path: &str,
-    existing_deep: bool,
-    requested_path: &str,
-    requested_deep: bool,
-) -> bool {
-    if existing_path == requested_path {
-        return true;
-    }
-    if path_is_ancestor(existing_path, requested_path) {
-        return existing_deep;
-    }
-    if path_is_ancestor(requested_path, existing_path) {
-        return requested_deep;
-    }
-    false
-}
-
 fn lock_path_is_under(parent: &str, child: &str) -> bool {
     parent == child || path_is_ancestor(parent, child)
 }
@@ -1434,26 +1443,6 @@ fn path_is_ancestor(parent: &str, child: &str) -> bool {
     child
         .strip_prefix(parent)
         .is_some_and(|suffix| suffix.starts_with('/'))
-}
-
-fn same_lock_root(left: &resource_lock::Model, right: &resource_lock::Model) -> bool {
-    left.namespace_id == right.namespace_id
-        && left.root_kind == right.root_kind
-        && left.root_folder_id == right.root_folder_id
-        && left.root_file_id == right.root_file_id
-}
-
-fn lock_timeout_at(
-    now: chrono::DateTime<Utc>,
-    timeout: Option<Duration>,
-) -> Result<Option<chrono::DateTime<Utc>>, ()> {
-    match timeout {
-        Some(timeout) => {
-            let chrono_timeout = chrono::Duration::from_std(timeout).map_err(|_| ())?;
-            Ok(Some(now + chrono_timeout))
-        }
-        None => Ok(None),
-    }
 }
 
 const LOCK_DISCOVERY_METADATA_BUDGET: usize = 16 * 1024 * 1024;

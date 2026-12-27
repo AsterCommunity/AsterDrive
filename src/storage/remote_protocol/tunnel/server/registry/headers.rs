@@ -35,6 +35,10 @@ pub(super) fn request_headers(
     }))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn signed_headers(
     remote_node: &managed_follower::Model,
     method: &Method,

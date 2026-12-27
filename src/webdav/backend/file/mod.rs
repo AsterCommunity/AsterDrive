@@ -446,10 +446,7 @@ impl AsterDavWriteHandle {
 /// The audit action of the content just stored: an upload when the current revision was
 /// created, an edit when it overwrote an existing file. Read from the committed revision so
 /// an unconditional write reports whichever outcome its transaction reached.
-async fn stored_content_audit_action(
-    state: &PrimaryAppState,
-    file_id: i64,
-) -> audit::AuditAction {
+async fn stored_content_audit_action(state: &PrimaryAppState, file_id: i64) -> audit::AuditAction {
     match crate::db::repository::revision_repo::find_current_by_file_id(state.writer_db(), file_id)
         .await
     {
@@ -486,11 +483,13 @@ fn streaming_direct_eligibility_error(
 }
 
 fn declared_size_u64(value: i64) -> Result<u64, DavBackendError> {
-    i64_to_u64(value, "webdav declared_size").map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
+    i64_to_u64(value, "webdav declared_size")
+        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
 }
 
 fn written_size_i64(value: u64) -> Result<i64, DavBackendError> {
-    u64_to_i64(value, "webdav written bytes").map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
+    u64_to_i64(value, "webdav written bytes")
+        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
 }
 
 impl Drop for AsterDavWriteHandle {
@@ -709,9 +708,13 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     .await
                     .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
 
-                let upload_result = upload_task.as_mut().ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?.await;
+                let upload_result = upload_task
+                    .as_mut()
+                    .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?
+                    .await;
                 upload_task.take();
-                let upload_result = upload_result.map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
+                let upload_result = upload_result
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 if let Err(error) = upload_result {
                     if let Some(prepared_upload) = prepared_upload.take() {
                         storage::cleanup_preuploaded_blob_upload(
@@ -736,7 +739,9 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     return Err(DavBackendError::new(DavBackendErrorKind::InvalidInput).into());
                 }
 
-                let prepared_upload = prepared_upload.take().ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
+                let prepared_upload = prepared_upload
+                    .take()
+                    .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
                 aster_forge_db::pause_point!("webdav.put.before_final_transaction");
                 let stored = storage::store_preuploaded_nondedup(
                     state,
@@ -798,12 +803,12 @@ fn map_store_error_to_write(error: crate::errors::AsterError) -> DavWriteError {
     tracing::warn!("WebDAV store failed: {error}");
     match error {
         crate::errors::AsterError::PreconditionFailed(_) => DavWriteError::PreconditionFailed,
-        crate::errors::AsterError::ResourceLocked(_) => DavWriteError::Locked(
-            DavLockRefusal::NotUsable {
+        crate::errors::AsterError::ResourceLocked(_) => {
+            DavWriteError::Locked(DavLockRefusal::NotUsable {
                 lock_root: aster_forge_webdav::path::DavPath::root(),
                 checked: aster_forge_webdav::path::DavPath::root(),
-            },
-        ),
+            })
+        }
         error => DavWriteError::Backend(super::to_backend_error(error)),
     }
 }

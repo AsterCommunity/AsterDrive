@@ -81,6 +81,10 @@ impl TaskHandler for ArchiveCompressHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -370,6 +374,10 @@ pub(crate) async fn create_archive_compress_task_in_scope(
     get_task_in_scope(state, scope, task.id()).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn finish_archive_result(
     state: &PrimaryAppState,
     ctx: &TaskContext,

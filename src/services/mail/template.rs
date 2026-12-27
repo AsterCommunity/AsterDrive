@@ -29,6 +29,8 @@ pub enum MailTemplate {
     ContactChangeNotice,
     /// The confirmation link for an external sign-in's email address.
     ExternalAuthEmailVerification,
+    /// The notice that a new external sign-in method was linked to the account.
+    ExternalAuthSignInMethodAdded,
     /// The email sign-in code.
     LoginEmailCode,
     /// The invitation to create an account.
@@ -37,13 +39,14 @@ pub enum MailTemplate {
 
 impl MailTemplate {
     /// Every template, in registry order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::RegisterActivation,
         Self::ContactChangeConfirmation,
         Self::PasswordReset,
         Self::PasswordResetNotice,
         Self::ContactChangeNotice,
         Self::ExternalAuthEmailVerification,
+        Self::ExternalAuthSignInMethodAdded,
         Self::LoginEmailCode,
         Self::UserInvitation,
     ];
@@ -58,6 +61,7 @@ impl MailTemplate {
             Self::PasswordResetNotice => "password_reset_notice",
             Self::ContactChangeNotice => "contact_change_notice",
             Self::ExternalAuthEmailVerification => "external_auth_email_verification",
+            Self::ExternalAuthSignInMethodAdded => "external_auth_sign_in_method_added",
             Self::LoginEmailCode => "login_email_code",
             Self::UserInvitation => "user_invitation",
         })
@@ -150,6 +154,19 @@ pub struct ExternalAuthEmailVerificationPayload {
     pub expires_in: String,
 }
 
+/// Template variables for the notice that a new external sign-in method was linked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalAuthSignInMethodAddedPayload {
+    /// Display name of the account that gained the sign-in method.
+    pub username: String,
+    /// Display name of the external auth provider, e.g. an OIDC issuer.
+    #[serde(default = "default_external_auth_provider_name")]
+    pub provider_name: String,
+    /// Branding title shown in the mail body, defaulted for old stored rows.
+    #[serde(default = "default_site_name")]
+    pub site_name: String,
+}
+
 /// Template variables for the one-time login code mail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginEmailCodePayload {
@@ -200,6 +217,8 @@ pub enum MailTemplatePayload {
     ContactChangeNotice(ContactChangeNoticePayload),
     /// Payload for the external-auth email verification mail.
     ExternalAuthEmailVerification(ExternalAuthEmailVerificationPayload),
+    /// Payload for the new external sign-in method notice mail.
+    ExternalAuthSignInMethodAdded(ExternalAuthSignInMethodAddedPayload),
     /// Payload for the login email code mail.
     LoginEmailCode(LoginEmailCodePayload),
     /// Payload for the user invitation mail.
@@ -280,6 +299,19 @@ impl MailTemplatePayload {
         })
     }
 
+    /// Builds the payload for the notice that a new external sign-in method was linked.
+    pub fn external_auth_sign_in_method_added(
+        username: &str,
+        provider_name: &str,
+        site_name: &str,
+    ) -> Self {
+        Self::ExternalAuthSignInMethodAdded(ExternalAuthSignInMethodAddedPayload {
+            username: username.to_string(),
+            provider_name: provider_name.to_string(),
+            site_name: site_name.to_string(),
+        })
+    }
+
     /// Builds the payload for the login email code mail; the template
     /// language stays at its default so rendering normalizes it.
     pub fn login_email_code(username: &str, code: &str, site_name: &str, expires_in: &str) -> Self {
@@ -318,6 +350,7 @@ impl MailTemplatePayload {
             Self::PasswordResetNotice(_) => MailTemplate::PasswordResetNotice,
             Self::ContactChangeNotice(_) => MailTemplate::ContactChangeNotice,
             Self::ExternalAuthEmailVerification(_) => MailTemplate::ExternalAuthEmailVerification,
+            Self::ExternalAuthSignInMethodAdded(_) => MailTemplate::ExternalAuthSignInMethodAdded,
             Self::LoginEmailCode(_) => MailTemplate::LoginEmailCode,
             Self::UserInvitation(_) => MailTemplate::UserInvitation,
         }
@@ -365,6 +398,9 @@ impl MailTemplatePayload {
             Self::ExternalAuthEmailVerification(payload) => {
                 serialize_payload(payload).map(StoredMailPayload)
             }
+            Self::ExternalAuthSignInMethodAdded(payload) => {
+                serialize_payload(payload).map(StoredMailPayload)
+            }
             Self::LoginEmailCode(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::UserInvitation(payload) => serialize_payload(payload).map(StoredMailPayload),
         }
@@ -392,6 +428,9 @@ impl MailTemplatePayload {
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
             MailTemplate::ExternalAuthEmailVerification => Ok(Self::ExternalAuthEmailVerification(
+                deserialize_payload(template.code(), payload.as_ref())?,
+            )),
+            MailTemplate::ExternalAuthSignInMethodAdded => Ok(Self::ExternalAuthSignInMethodAdded(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
             MailTemplate::LoginEmailCode => Ok(Self::LoginEmailCode(deserialize_payload(
@@ -494,6 +533,11 @@ const EXTERNAL_AUTH_EMAIL_VERIFICATION_VARIABLES: &[TemplateVariableSpec] = &[
     SITE_NAME_VARIABLE,
     EXPIRES_IN_VARIABLE,
 ];
+const EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_VARIABLES: &[TemplateVariableSpec] = &[
+    USERNAME_VARIABLE,
+    PROVIDER_NAME_VARIABLE,
+    SITE_NAME_VARIABLE,
+];
 const LOGIN_EMAIL_CODE_VARIABLES: &[TemplateVariableSpec] = &[
     USERNAME_VARIABLE,
     CODE_VARIABLE,
@@ -544,6 +588,12 @@ const MAIL_TEMPLATE_DEFINITIONS: &[MailTemplateDefinition] = &[
         crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
         "settings_mail_template_group_external_auth_email_verification",
         EXTERNAL_AUTH_EMAIL_VERIFICATION_VARIABLES,
+    ),
+    MailTemplateDefinition::new(
+        MailTemplate::ExternalAuthSignInMethodAdded.code(),
+        crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
+        "settings_mail_template_group_external_auth_sign_in_method_added",
+        EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_VARIABLES,
     ),
     MailTemplateDefinition::new(
         MailTemplate::LoginEmailCode.code(),
@@ -698,6 +748,18 @@ pub fn render(
                 ],
             )
         }
+        MailTemplatePayload::ExternalAuthSignInMethodAdded(payload) => TemplatePlaceholderSet::new(
+            vec![
+                ("username", payload.username.clone()),
+                ("provider_name", payload.provider_name.clone()),
+                ("site_name", payload.site_name.clone()),
+            ],
+            vec![
+                ("username", escape_html(&payload.username)),
+                ("provider_name", escape_html(&payload.provider_name)),
+                ("site_name", escape_html(&payload.site_name)),
+            ],
+        ),
         MailTemplatePayload::LoginEmailCode(payload) => TemplatePlaceholderSet::new(
             vec![
                 ("username", payload.username.clone()),
@@ -713,7 +775,7 @@ pub fn render(
                 ("expires_in", escape_html(&payload.expires_in)),
                 (
                     "lang",
-                    escape_html(&normalize_mail_template_lang(&payload.lang)),
+                    escape_html(normalize_mail_template_lang(&payload.lang)),
                 ),
             ],
         ),
@@ -844,6 +906,10 @@ mod tests {
     use aster_forge_config::system::SystemConfigEntry;
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

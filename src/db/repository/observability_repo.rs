@@ -146,6 +146,10 @@ mod tests {
     use sea_orm::{Database, DbBackend, QueryTrait, Statement};
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn upload_aggregate_sql_uses_portable_integer_cast_and_one_expiration_expression() {
         for (backend, integer) in [
             (DbBackend::Sqlite, "integer"),
@@ -167,6 +171,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn sqlite_aggregates_expiration_states_reservations_and_cleanup_claims() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("CREATE TABLE upload_sessions (id TEXT PRIMARY KEY, session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)").await.unwrap();

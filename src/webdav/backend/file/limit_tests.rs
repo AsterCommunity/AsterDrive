@@ -95,10 +95,14 @@ async fn constrained_temp_and_direct_publication_rejects_parent_moved_outside_ro
             .is_none()
         );
         assert_eq!(
-            crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-                .await
-                .unwrap()
-                .storage_used,
+            crate::db::repository::user_repo::find_by_id(
+                state.writer_db(),
+                state.account_store(),
+                user.id
+            )
+            .await
+            .unwrap()
+            .storage_used,
             0
         );
         assert!(
@@ -133,10 +137,14 @@ async fn exact_policy_and_remaining_quota_limit_commits_and_charges_once() {
         .unwrap();
     assert_eq!(stored.size, 8);
     assert_eq!(
-        crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .storage_used,
+        crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user.id
+        )
+        .await
+        .unwrap()
+        .storage_used,
         10
     );
     assert_eq!(driver.put_file_calls(), 1);
@@ -366,10 +374,14 @@ async fn overwrite_retains_old_version_and_charges_full_new_version() {
         .unwrap();
     handle.finish().await.unwrap();
     assert_eq!(
-        crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .storage_used,
+        crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user.id
+        )
+        .await
+        .unwrap()
+        .storage_used,
         12
     );
     assert_eq!(
@@ -484,6 +496,10 @@ async fn unknown_length_crosses_routing_gap_and_uses_final_size_policy() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn inherited_folder_policy_bounds_unknown_length_upload() {
     let (state, user, policy, _) = build_s3_direct_test_state().await;
     let mut limited = policy;
@@ -533,6 +549,10 @@ async fn inherited_folder_policy_bounds_unknown_length_upload() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn team_upload_uses_team_quota_instead_of_actor_quota() {
     let (state, user, _, _) = build_s3_direct_test_state().await;
     let group_id = state
@@ -592,10 +612,14 @@ async fn team_upload_uses_team_quota_instead_of_actor_quota() {
         10
     );
     assert_eq!(
-        crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-            .await
-            .unwrap()
-            .storage_used,
+        crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            user.id
+        )
+        .await
+        .unwrap()
+        .storage_used,
         0
     );
     let mut request = context(user.id, "team-overflow.txt");

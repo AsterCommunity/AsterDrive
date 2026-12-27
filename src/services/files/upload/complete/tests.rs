@@ -6,6 +6,10 @@ use aster_drive_model::entities::upload_session;
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn mock_session(status: UploadSessionStatus) -> upload_session::Model {
     upload_session::Model {
         id: "test-upload".to_string(),
@@ -53,6 +57,10 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn determine_completion_plan_rejects_expired_active_session() {
     let mut session = mock_session(UploadSessionStatus::Presigned);
     session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
@@ -215,6 +223,10 @@ fn should_log_upload_completion_skips_completed_retry() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn explicit_provider_completion_validates_session_and_finishes_before_object_verification() {
     use crate::runtime::SharedRuntimeState;
     use crate::storage::test_support::{HttpFixture, HttpReply};
