@@ -416,6 +416,8 @@ export const authService = {
 
 	// The activation link carries its secret in the URL fragment; the page submits
 	// it with the account's password and receives a session (or an MFA challenge).
+	// TODO(#880): confirm the route path and response shape when the Drive kernel
+	// branch wires the Forge activation flow onto its routes.
 	activateAccount: async (
 		token: string,
 		password: string,
@@ -602,6 +604,8 @@ export const authService = {
 
 	// Confirms a pending email change in the signed-in session; the mailed link's
 	// token comes from the URL fragment.
+	// TODO(#880): confirm the route path and response shape when the Drive kernel
+	// branch wires the Forge email-change flow onto its routes.
 	confirmEmailChange: async (token: string) =>
 		api.post<EmailChangeConfirmation>("/auth/email/change/confirm", { token }),
 
