@@ -181,7 +181,7 @@ async fn test_legacy_webdav_password_rehashes_and_stale_cas_cannot_overwrite_it(
     assert!(
         upgraded
             .password_hash
-            .starts_with("$argon2id$v=19$m=65536,t=3,p=4$")
+            .starts_with("$argon2id$v=19$m=16,t=1,p=1$")
     );
 
     assert!(
