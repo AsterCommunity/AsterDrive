@@ -228,7 +228,7 @@ async fn batch_purge_in_resource_scope_internal(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            guard.enforce_on(txn, scope).await?;
+            guard.enforce_on(txn, scope, state.task_queue()).await?;
             let summary =
                 purge_files_on(txn, effects, scope, files, PurgeUsageAccount::Live).await?;
             if emit_storage_event && summary.purged > 0 {

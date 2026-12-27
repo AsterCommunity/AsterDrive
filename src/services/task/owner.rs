@@ -42,8 +42,8 @@ impl TaskOwner {
     }
 }
 
-/// Writes the owner row of `task_id` unless one already exists; used after
-/// Forge's `TaskQueue::ensure`, which commits its own transaction.
+/// Writes the owner row of `task_id` unless one already exists; an existing row
+/// is left unchanged (the task's ownership was decided when it was first queued).
 pub(crate) async fn ensure_on(
     db: &impl ConnectionTrait,
     task_id: i64,
@@ -60,7 +60,7 @@ pub(crate) async fn ensure_on(
             .do_nothing()
             .to_owned(),
     )
-    .exec(db)
+    .exec_without_returning(db)
     .await?;
     Ok(())
 }

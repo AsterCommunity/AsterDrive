@@ -103,8 +103,7 @@ fn build_info(
     owner: TaskOwner,
     creator: Option<account::UserSummary>,
 ) -> Result<TaskInfo> {
-    let lifecycle = view.lifecycle();
-    let status = status_from_forge(lifecycle.phase.status());
+    let status = status_from_forge(view.status());
     let (progress_current, progress_total) = view.progress();
     let steps = view.steps()?;
     Ok(TaskInfo {
@@ -125,23 +124,23 @@ fn build_info(
             status,
             decoded.presentation_context,
         ),
-        attempt_count: i32::try_from(lifecycle.attempts).unwrap_or(i32::MAX),
+        attempt_count: i32::try_from(view.attempt_count()).unwrap_or(i32::MAX),
         max_attempts: decoded.max_attempts,
         last_error: view.error().map(|(_, message)| message.to_owned()),
         payload: decoded.payload,
         result: decoded.result,
         steps,
         can_retry: view.failure_retry() == Some(TaskFailureRetry::Manual)
-            || lifecycle.set_aside == TaskSetAside::ForFinish,
+            || view.lifecycle().set_aside == TaskSetAside::ForFinish,
         can_cancel: matches!(
             status,
             BackgroundTaskStatus::Pending
                 | BackgroundTaskStatus::Retry
                 | BackgroundTaskStatus::Processing
         ) && decoded.kind != BackgroundTaskKind::SystemRuntime,
-        lease_expires_at: lifecycle.phase.lease_expires_at(),
+        lease_expires_at: view.lease_expires_at(),
         started_at: view.started_at(),
-        finished_at: lifecycle.phase.finished_at(),
+        finished_at: view.lifecycle().phase.finished_at(),
         created_at: view.created_at(),
         updated_at: view.updated_at(),
     })

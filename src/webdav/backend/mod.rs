@@ -1259,8 +1259,12 @@ impl AsterDavFs {
     pub(crate) async fn ensure_trash_purge_allows_mutation(&self) -> Result<(), DavBackendError> {
         let result =
             aster_forge_db::transaction::with_transaction(self.state.writer_db(), async |txn| {
-                crate::services::files::trash::coordination::admit_mutation_on(txn, self.scope)
-                    .await
+                crate::services::files::trash::coordination::admit_mutation_on(
+                    txn,
+                    self.scope,
+                    self.state.task_queue(),
+                )
+                .await
             })
             .await;
         result.map_err(|error| {

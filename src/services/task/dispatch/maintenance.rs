@@ -5,7 +5,6 @@ use chrono::Utc;
 use crate::config::operations;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, TaskRuntimeState};
-use aster_forge_tasks::TaskStatus;
 
 /// Removes expired background task artifact directories from every configured
 /// temp root and returns how many directories were cleaned. Task records stay
@@ -68,14 +67,12 @@ async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str)
         // - 数据库里已经没有任务行的孤儿目录：直接删，避免长期泄露磁盘。
         let should_cleanup = match state.task_queue().find(task_id).await {
             Ok(Some(view)) => {
-                matches!(
-                    view.lifecycle().phase.status(),
-                    TaskStatus::Succeeded | TaskStatus::Failed | TaskStatus::Canceled
-                ) && view
-                    .lifecycle()
-                    .phase
-                    .finished_at()
-                    .is_some_and(|finished_at| finished_at + retention <= now)
+                view.is_terminal()
+                    && view
+                        .lifecycle()
+                        .phase
+                        .finished_at()
+                        .is_some_and(|finished_at| finished_at + retention <= now)
             }
             Ok(None) => {
                 tracing::warn!(
@@ -127,52 +124,6 @@ fn load_task_retention_hours(state: &impl SharedRuntimeState) -> i64 {
     }
 }
 
-/// Counts what every executed task did while forwarding metrics to the
-/// runtime's queue metrics recorder.
-#[cfg(any(test, feature = "test-support"))]
-struct DrainMetrics {
-    inner: aster_forge_metrics::TaskQueueMetrics,
-    stats: std::sync::Mutex<aster_forge_tasks::DispatchStats>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl DrainMetrics {
-    fn new(state: &crate::runtime::PrimaryAppState) -> Self {
-        Self {
-            inner: aster_forge_metrics::TaskQueueMetrics::new(state.metrics().forge_recorder()),
-            stats: std::sync::Mutex::new(aster_forge_tasks::DispatchStats::default()),
-        }
-    }
-
-    fn stats(&self) -> aster_forge_tasks::DispatchStats {
-        *self
-            .stats
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl aster_forge_tasks::TaskMetricsRecorder for DrainMetrics {
-    fn record(&self, metric: aster_forge_tasks::TaskMetric) {
-        if let aster_forge_tasks::TaskMetric::Transition { status, .. } = metric {
-            let mut stats = self
-                .stats
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            stats.claimed = stats.claimed.saturating_add(1);
-            match status {
-                "succeeded" => stats.succeeded = stats.succeeded.saturating_add(1),
-                "failed" | "set_aside" => stats.failed = stats.failed.saturating_add(1),
-                "retry" | "finish_failed" => stats.retried = stats.retried.saturating_add(1),
-                "canceled" => stats.canceled = stats.canceled.saturating_add(1),
-                _ => {}
-            }
-        }
-        aster_forge_tasks::TaskMetricsRecorder::record(&self.inner, metric);
-    }
-}
-
 /// Runs every due task of the product's queue to its end on the real consumers
 /// and reports what each execution did.
 ///
@@ -182,13 +133,10 @@ impl aster_forge_tasks::TaskMetricsRecorder for DrainMetrics {
 pub async fn drain(
     state: &crate::runtime::PrimaryAppState,
 ) -> Result<aster_forge_tasks::DispatchStats> {
-    let metrics = std::sync::Arc::new(DrainMetrics::new(state));
-    let recorder: std::sync::Arc<dyn aster_forge_tasks::TaskMetricsRecorder> = metrics.clone();
-    super::super::queue::task_consumers_with_metrics(state, recorder)
+    super::super::queue::task_consumers(state)
         .run_due()
         .await
-        .map_err(|error| AsterError::internal_error(error.to_string()))?;
-    Ok(metrics.stats())
+        .map_err(|error| AsterError::internal_error(error.to_string()))
 }
 
 /// Runs the due tasks through the product's consumers and reports what each

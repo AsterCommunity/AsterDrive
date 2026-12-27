@@ -14,7 +14,7 @@ use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{file_repo, folder_repo, policy_repo, revision_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
-use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
+use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState, TaskRuntimeState};
 use crate::services::{
     commit_effects::StorageCommitEffects,
     events::storage_change,
@@ -329,7 +329,7 @@ pub async fn create(
 }
 
 pub(crate) async fn delete_in_scope(
-    state: &impl StorageChangeRuntimeState,
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
     scope: WorkspaceStorageScope,
     folder_id: i64,
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
@@ -354,6 +354,7 @@ pub(crate) async fn delete_in_scope(
                 traversal_limits,
                 source,
                 access_constraints,
+                state.task_queue(),
             )
             .await
         },
@@ -393,8 +394,9 @@ pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::In
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
+    task_queue: &aster_forge_tasks::TaskQueue,
 ) -> Result<LockedFolderTreeDeletion> {
-    crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
+    crate::services::files::trash::coordination::admit_mutation_on(db, scope, task_queue).await?;
     let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         db,
         scope,
@@ -493,6 +495,7 @@ pub(crate) async fn delete_tree_on<C>(
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
     source: crate::services::workspace::activity::ActivitySource,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
+    task_queue: &aster_forge_tasks::TaskQueue,
 ) -> Result<FolderTreeDeletion>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -504,6 +507,7 @@ where
         traversal_limits,
         &crate::services::files::lock::SubmittedLockCredentials::none(),
         access_constraints,
+        task_queue,
     )
     .await?;
     let deletion = apply_locked_tree_deletion_on(txn, accounts, locked, Utc::now(), source).await?;
@@ -525,7 +529,11 @@ where
 /// Submitted credentials are validated against current canonical lock roots in
 /// the same transaction. Ordinary product flows use the authoritative lock evaluator.
 /// 删除文件夹（软删除 → 回收站，递归标记子项）
-pub async fn delete(state: &impl StorageChangeRuntimeState, id: i64, user_id: i64) -> Result<()> {
+pub async fn delete(
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
+    id: i64,
+    user_id: i64,
+) -> Result<()> {
     delete_in_scope(
         state,
         WorkspaceStorageScope::Personal { user_id },
