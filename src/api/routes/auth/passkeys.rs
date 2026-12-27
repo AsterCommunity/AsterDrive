@@ -215,7 +215,7 @@ pub async fn start_login(
     req: HttpRequest,
     body: web::Json<PasskeyLoginStartReq>,
 ) -> Result<HttpResponse> {
-    check_source(state.get_ref(), &req, RequestSourceMode::Required)?;
+    let _ = check_source(state.get_ref(), &req, RequestSourceMode::Required)?;
     let resp = passkey::start_login(state.get_ref(), body.conditional.unwrap_or(false)).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(resp)))
 }
@@ -239,7 +239,11 @@ pub async fn finish_login(
     req: HttpRequest,
     body: web::Json<PasskeyLoginFinishReq>,
 ) -> Result<HttpResponse> {
-    let checked = check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
     let delivery = if wants_bearer_tokens(&req) {
         SessionDelivery::Bearer
     } else {

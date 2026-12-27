@@ -48,7 +48,7 @@ use engine::{
     OfflineDownloadEngineSelection, OfflineDownloadStartRequest, download_with_enabled_engines,
 };
 use naming::{offline_download_task_base_display_name, resolve_offline_download_filename};
-pub(in crate::services::task) use runtime::{Aria2TaskRuntime, OfflineDownloadRuntimeState};
+pub(in crate::services::task) use runtime::OfflineDownloadRuntimeState;
 use source::{
     effective_offline_download_request_timeout, normalize_offline_download_request,
     parse_and_validate_source_url,

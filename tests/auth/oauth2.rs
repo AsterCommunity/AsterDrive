@@ -4,7 +4,7 @@ use crate::{common, external_auth};
 
 use actix_web::test;
 use aster_drive::db::repository::external_auth_provider_repo;
-use aster_drive_model::entities::{forge_external_auth_identities, user};
+use aster_drive_model::entities::forge_external_auth_identities;
 use external_auth::oauth2::*;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
 use serde_json::Value;
@@ -461,14 +461,15 @@ async fn local_email_policy_does_not_apply_to_oauth2_auto_provision() {
     assert_eq!(resp.status(), 302);
     assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
-    let provisioned = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
+    let provisioned = aster_drive::db::repository::user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "oauth2-user@example.com",
+    )
+    .await
+    .expect("users should query");
     assert!(
-        provisioned
-            .iter()
-            .any(|user| user.email == "oauth2-user@example.com"),
+        provisioned.is_some(),
         "OAuth2 auto-provision should not be denied by local email policy"
     );
 

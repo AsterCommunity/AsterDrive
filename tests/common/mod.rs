@@ -1356,7 +1356,10 @@ pub async fn create_test_account(
             aster_drive::services::auth::local::setup(state, username, email, password).await
         }
         aster_drive::services::system_setup::SystemSetupState::Ready => {
-            aster_drive::services::auth::local::register(state, username, email, password).await
+            aster_drive::services::auth::local::create_user_by_admin(
+                state, username, email, password, false,
+            )
+            .await
         }
         aster_drive::services::system_setup::SystemSetupState::NeedsStorage => {
             Err(aster_drive::errors::AsterError::internal_error(
@@ -1841,15 +1844,6 @@ async fn setup_with_database_url_and_pool_size(
     .await
     .unwrap();
 
-    aster_drive::db::repository::config_repo::upsert(
-        &forge.system_config,
-        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
-        "[\"http://localhost\"]",
-        0,
-    )
-    .await
-    .unwrap();
-
     aster_drive::db::repository::config_repo::ensure_defaults_with_env(
         &forge.system_config,
         &db,
@@ -2045,7 +2039,11 @@ pub fn extract_cookie<B>(resp: &actix_web::dev::ServiceResponse<B>, name: &str) 
     let value = resp
         .response()
         .cookies()
-        .find(|c| c.name() == name)
+        .find(|c| {
+            c.name() == name
+                && !c.value().is_empty()
+                && !c.max_age().is_some_and(|age| age.whole_seconds() == 0)
+        })
         .map(|c| c.value().to_string())?;
 
     if matches!(name, "drive-access" | "drive-refresh")
@@ -2176,6 +2174,17 @@ pub async fn test_rate_limits(
     .expect("rate limits should build")
 }
 
+/// Builds the test app's shared rate-limit tiers: the auth per-IP tier is off so multi-step
+/// auth tests exercise their flows instead of the five-request GCRA burst. Tests that assert
+/// rate limiting call `test_rate_limits` with their own configuration.
+pub async fn test_app_rate_limits(
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RateLimits {
+    let mut config = config.clone();
+    config.auth.enabled = false;
+    test_rate_limits(&config).await
+}
+
 /// 创建标准测试 App
 #[macro_export]
 macro_rules! create_test_app {
@@ -2184,7 +2193,7 @@ macro_rules! create_test_app {
         let state = $state;
         let db = state.writer_db().clone();
         let trusted = state.config().network_trust.trusted_proxies.clone();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = App::new();
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
@@ -2526,7 +2535,7 @@ macro_rules! setup_with_webdav {
         let db2 = state.writer_db().clone();
         let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
@@ -2564,7 +2573,7 @@ macro_rules! setup_with_webdav_and_mail {
         let db2 = state.writer_db().clone();
         let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())

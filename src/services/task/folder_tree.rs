@@ -28,7 +28,7 @@ use crate::services::task::types::{
 };
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::{folder as folder_entity, resource_lock};
-use aster_drive_model::types::{BackgroundTaskKind, EntityType, LockDepth, LockMode, LockOrigin};
+use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockOrigin};
 
 use super::task_scope;
 

@@ -1,9 +1,9 @@
 //! 服务模块：`preview_link`。
 
 use actix_web::http::header::HeaderValue;
+use aster_forge_utils::url::RequestOrigin;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
-use aster_forge_utils::url::RequestOrigin;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -444,7 +444,7 @@ fn verify_shared_payload(
 #[cfg(test)]
 mod tests {
     use super::{
-        PreviewSubject, RequestOrigin, build_payload, decode_payload, encode_payload, preview_path,
+        PreviewSubject, build_payload, decode_payload, encode_payload, preview_path,
         sign_file_payload, sign_shared_payload, split_token, verify_file_payload,
         verify_shared_payload,
     };

@@ -444,7 +444,8 @@ async fn copy_folder_tree_between_scopes(
             folders_by_parent,
         }
     };
-    let created_by_username = load_scope_actor_username(db, state.account_store(), dest_scope).await?;
+    let created_by_username =
+        load_scope_actor_username(db, state.account_store(), dest_scope).await?;
     let preserve_policy_id = same_workspace_resource(source_scope, dest_scope);
 
     let creation_txn = aster_forge_db::transaction::begin_write(db).await?;
