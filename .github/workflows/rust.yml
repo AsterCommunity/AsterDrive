@@ -12,6 +12,9 @@ on:
       - 'frontend-panel/package.json'
       - 'frontend-panel/src/services/api.generated.ts'
       - 'scripts/check-http-construction.py'
+      - 'scripts/ci/check-file-length.py'
+      - 'scripts/ci/test_check_file_length.py'
+      - 'scripts/ci/file-length-allowlist.json'
       - 'scripts/coverage-summary.mjs'
       - '.github/workflows/rust.yml'
     branches: [master]
@@ -26,6 +29,9 @@ on:
       - 'frontend-panel/package.json'
       - 'frontend-panel/src/services/api.generated.ts'
       - 'scripts/check-http-construction.py'
+      - 'scripts/ci/check-file-length.py'
+      - 'scripts/ci/test_check_file_length.py'
+      - 'scripts/ci/file-length-allowlist.json'
       - 'scripts/coverage-summary.mjs'
       - '.github/workflows/rust.yml'
     branches: [master, develop]
@@ -62,6 +68,11 @@ jobs:
 
       - name: Outbound HTTP construction inventory
         run: python3 scripts/check-http-construction.py --self-test
+
+      - name: File length policy (#899)
+        run: |
+          python3 scripts/ci/test_check_file_length.py
+          python3 scripts/ci/check-file-length.py
 
       - name: Format check
         run: cargo fmt -- --check
