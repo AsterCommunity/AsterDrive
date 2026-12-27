@@ -5,7 +5,7 @@ pub use crate::api::dto::auth::{
     ChangePasswordReq, CheckResp, ConfirmEmailChangeReq, EmailChangeConfirmed, LoginReq,
     LoginResponse, MeQuery, PasskeyLoginFinishReq, PasskeyLoginStartReq, PasskeyRegisterFinishReq,
     PasskeyRegisterStartReq, PasswordResetConfirmReq, PasswordResetRequestReq, PatchPasskeyReq,
-    RegisterReq, RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq,
+    RegisterReq, RegisterResp, RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq,
     UpdateAvatarSourceReq, UpdateProfileReq,
 };
 use crate::api::middleware::auth::JwtAuth;

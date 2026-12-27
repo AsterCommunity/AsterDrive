@@ -264,6 +264,9 @@ const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEnt
             AuditAction::UserExternalAuthUnlink,
             AuditEntityType::ExternalAuthIdentity,
         ),
+        AccountEvent::AddressTakenNoticed => {
+            (AuditAction::UserAddressTakenNoticed, AuditEntityType::User)
+        }
         AccountEvent::CreatedThroughInvitation => {
             (AuditAction::UserRegister, AuditEntityType::User)
         }
@@ -284,8 +287,7 @@ const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEnt
             (administered_action(action), AuditEntityType::User)
         }
         // Drive records no audit action for these events yet.
-        AccountEvent::AddressTakenNoticed
-        | AccountEvent::ActivationFailed
+        AccountEvent::ActivationFailed
         | AccountEvent::ActivationRefused
         | AccountEvent::CredentialsRemoved
         | AccountEvent::ResetRefused
@@ -359,9 +361,13 @@ impl AccountHooks for DriveAccountHooks {
             }
             aster_forge_auth::flows::MailFlow::PasswordReset
             | aster_forge_auth::flows::MailFlow::EmailChange => true,
-            // TODO(#880): Drive has no taken-address notice template yet; it keeps the old
-            // behavior of mailing nothing for a registration with a taken address.
-            aster_forge_auth::flows::MailFlow::AddressTaken => false,
+            // The address owner should know someone tried to register with it; a blocklist
+            // change after the request still suppresses the notice, like an activation mail.
+            aster_forge_auth::flows::MailFlow::AddressTaken => {
+                LocalEmailPolicy::from_runtime_config(&self.runtime().runtime_config)
+                    .check_not_blocked(account.email())
+                    .is_ok()
+            }
         })
     }
 
@@ -458,10 +464,16 @@ impl AccountHooks for DriveAccountHooks {
                     MailTemplatePayload::second_factor_removed(username, &self.site_name());
                 Self::outbox_row(mail, &payload, Some(username))
             }
-            // Not admitted yet: TODO(#880) covers Drive's taken-address and address-in-use
-            // notices.
-            FlowMail::AddressTaken(_) | FlowMail::AddressInUse(_) => {
-                Err(no_mail("a taken address or address in use"))
+            FlowMail::AddressTaken(notice) => {
+                let username = notice.account().username();
+                let payload = MailTemplatePayload::address_taken(username, &self.site_name());
+                Self::outbox_row(mail, &payload, Some(username))
+            }
+            // The notice to the owner of the address an email change asked for: it names neither
+            // account, so the requester learns nothing from it.
+            FlowMail::AddressInUse(_) => {
+                let payload = MailTemplatePayload::email_address_in_use(&self.site_name());
+                Self::outbox_row(mail, &payload, None)
             }
         }
     }

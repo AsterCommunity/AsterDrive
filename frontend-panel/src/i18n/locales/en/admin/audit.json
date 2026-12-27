@@ -155,6 +155,7 @@
 	"audit_action_user_register": "User registered",
 	"audit_action_user_resend_email_change": "Resent email change message",
 	"audit_action_user_resend_registration": "Resent registration message",
+	"audit_action_user_address_taken_noticed": "Taken-address notice mailed",
 	"audit_action_follower_binding_sync": "Follower synced primary binding",
 	"audit_action_follower_object_read": "Follower read object",
 	"audit_action_follower_object_write": "Follower wrote object",
