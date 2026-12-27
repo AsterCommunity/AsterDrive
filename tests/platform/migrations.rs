@@ -60,6 +60,7 @@ const IMPORT_ACCOUNTS_MIGRATION: &str = "m20261227_000001_import_accounts";
 const DISCARD_LEGACY_AUTH_STATE_MIGRATION: &str = "m20261227_000002_discard_legacy_auth_state";
 const IMPORT_EXTERNAL_IDENTITIES_MIGRATION: &str = "m20261227_000003_import_external_identities";
 const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
+const REMOTE_REQUEST_NONCES_MIGRATION: &str = "m20261227_000005_remote_request_nonces";
 
 #[expect(
     clippy::disallowed_methods,
@@ -4927,5 +4928,85 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
             .unwrap()
             .as_deref(),
         Some("Bob Snapshot")
+    );
+}
+
+/// The remote request nonce table is registered, starts empty, and is reversible.
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
+async fn remote_request_nonces_migration_is_registered_and_reversible() {
+    let migrations = CurrentMigrator::migrations();
+    let position = migrations
+        .iter()
+        .position(|migration| migration.name() == REMOTE_REQUEST_NONCES_MIGRATION)
+        .expect("remote request nonce migration should be registered");
+    let rollback_steps = u32::try_from(migrations.len() - position)
+        .expect("migration rollback step count should fit u32");
+
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("sqlite memory database should connect");
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("fresh migrations should apply");
+    assert!(sqlite_table_exists(&db, "remote_request_nonces").await);
+    let columns = sqlite_table_columns(&db, "remote_request_nonces").await;
+    for expected in ["key_hash", "expires_at"] {
+        assert!(
+            has_column(&columns, expected),
+            "remote_request_nonces should include {expected}"
+        );
+    }
+    assert_eq!(columns.len(), 2, "unexpected extra columns: {columns:?}");
+    assert!(
+        sqlite_table_index_exists(
+            &db,
+            "remote_request_nonces",
+            "idx_remote_request_nonces_expires_at"
+        )
+        .await
+    );
+    assert_eq!(
+        migration_scalar_i64(&db, "SELECT COUNT(*) FROM remote_request_nonces").await,
+        0,
+        "the new table starts empty"
+    );
+
+    // A leftover nonce row in the legacy table is not moved: nonces are short-lived.
+    db.execute_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "INSERT INTO auth_once_states (key_hash, payload, expires_at) \
+         VALUES ('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', '', \
+                 '2099-01-01 00:00:00')"
+            .to_owned(),
+    ))
+    .await
+    .expect("legacy nonce fixture should insert");
+
+    CurrentMigrator::down(&db, Some(rollback_steps))
+        .await
+        .expect("remote request nonce migration should roll back");
+    assert!(!sqlite_table_exists(&db, "remote_request_nonces").await);
+
+    CurrentMigrator::up(&db, Some(rollback_steps))
+        .await
+        .expect("remote request nonce migration should reapply");
+    assert!(sqlite_table_exists(&db, "remote_request_nonces").await);
+    assert_eq!(
+        migration_scalar_i64(&db, "SELECT COUNT(*) FROM remote_request_nonces").await,
+        0,
+        "reapplying the migration moves no legacy nonce rows"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM auth_once_states WHERE payload = ''"
+        )
+        .await,
+        1,
+        "the legacy nonce row stays untouched in auth_once_states"
     );
 }

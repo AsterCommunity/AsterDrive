@@ -112,6 +112,7 @@ mod m20261227_000001_import_accounts;
 mod m20261227_000002_discard_legacy_auth_state;
 mod m20261227_000003_import_external_identities;
 mod m20261227_000004_session_extras;
+mod m20261227_000005_remote_request_nonces;
 
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
@@ -323,6 +324,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000002_discard_legacy_auth_state::Migration),
             Box::new(m20261227_000003_import_external_identities::Migration),
             Box::new(m20261227_000004_session_extras::Migration),
+            Box::new(m20261227_000005_remote_request_nonces::Migration),
         ]
     }
 }

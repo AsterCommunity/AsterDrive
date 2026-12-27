@@ -63,10 +63,9 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     }
 
     let nonce_state_key = format!("remote_node_nonce:{access_key}:{nonce}");
-    if !crate::db::repository::auth_once_state_repo::reserve(
+    if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
-        "",
         chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
     )
     .await?

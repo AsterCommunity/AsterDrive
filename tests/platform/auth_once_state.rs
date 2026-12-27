@@ -13,9 +13,14 @@ use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner() {
     let state = common::setup_with_pool_size(4).await;
     let expiry = Utc::now() + Duration::minutes(10);
-    let outcomes = futures::future::join_all(
-        (0..12).map(|_| reserve(state.writer_db(), "nonce:node:123", "", expiry)),
-    )
+    let outcomes = futures::future::join_all((0..12).map(|_| {
+        reserve(
+            state.writer_db(),
+            "passkey:registration:123",
+            "registration",
+            expiry,
+        )
+    }))
     .await;
     assert_eq!(
         outcomes
@@ -40,9 +45,14 @@ async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner()
         1
     );
     assert!(
-        !reserve(state.writer_db(), "nonce:node:123", "", expiry)
-            .await
-            .unwrap()
+        !reserve(
+            state.writer_db(),
+            "passkey:registration:123",
+            "registration",
+            expiry
+        )
+        .await
+        .unwrap()
     );
 }
 
@@ -123,7 +133,7 @@ async fn auth_once_state_backend_errors_cannot_authorize_or_consume_again() {
         .unwrap();
     assert!(consume(state.writer_db(), "challenge").await.is_err());
     assert!(
-        reserve(state.writer_db(), "nonce", "", expiry)
+        reserve(state.writer_db(), "challenge-after-drop", "payload", expiry)
             .await
             .is_err()
     );

@@ -1,4 +1,4 @@
-//! One-time state and replay reservations use database uniqueness/CAS, never cache fallback.
+//! Passkey ceremony state uses database uniqueness/CAS, never cache fallback.
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::auth_once_state::{self, Entity};
 use aster_forge_crypto::TokenHash;
@@ -11,7 +11,7 @@ fn key_hash(key: &str) -> TokenHash {
     TokenHash::of(key)
 }
 
-/// Immutable inserts prevent a consumed challenge or nonce being recreated by cache recovery.
+/// Immutable inserts prevent a consumed challenge being recreated by cache recovery.
 #[expect(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
