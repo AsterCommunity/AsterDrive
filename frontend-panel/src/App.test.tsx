@@ -249,6 +249,19 @@ describe("App", () => {
 		expect(mockState.setAuthState).not.toHaveBeenCalled();
 	});
 
+	it("resolves the session for an external-auth link flow", () => {
+		window.history.replaceState(
+			{},
+			"",
+			"/login?external_auth=link_required&pending=pend-1",
+		);
+
+		render(<App />);
+
+		expect(mockState.authStore.checkAuth).toHaveBeenCalledTimes(1);
+		expect(mockState.setAuthState).not.toHaveBeenCalled();
+	});
+
 	it("runs the bootstrap auth check on protected routes", async () => {
 		window.history.replaceState({}, "", "/");
 

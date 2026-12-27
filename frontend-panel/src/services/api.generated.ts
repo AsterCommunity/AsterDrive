@@ -8079,12 +8079,19 @@ export interface components {
             /** @description Opaque `state` value used to look up the login flow and its binding cookie. */
             state?: string | null;
         };
+        /** @description Body that confirms the emailed verification link in the browser that started the sign-in. */
+        ExternalAuthEmailVerificationConfirmRequest: {
+            /** @description Pending sign-in id the mailed link named. */
+            pending: string;
+            /** @description One-time link secret from the mail's URL fragment. */
+            token: string;
+        };
         /** @description Body of the request that sends the verification email for a pending external login. */
         ExternalAuthEmailVerificationStartRequest: {
             /** @description Email address the verification link should be sent to. */
             email: string;
-            /** @description Flow token issued when the callback deferred the login to email verification. */
-            flow_token: string;
+            /** @description Pending sign-in id issued when the callback deferred the login to email verification. */
+            pending: string;
         };
         /** @description Response acknowledging that the verification email was queued. */
         ExternalAuthEmailVerificationStartResponse: {
@@ -8125,6 +8132,16 @@ export interface components {
             subject: string;
             /** @description When the identity row was last updated. */
             updated_at: string;
+        };
+        /** @description Query naming a pending sign-in on the link page. */
+        ExternalAuthPendingSignInQuery: {
+            /** @description The pending sign-in's public id. */
+            pending: string;
+        };
+        /** @description Body naming a pending sign-in on the link page. */
+        ExternalAuthPendingSignInRequest: {
+            /** @description The pending sign-in's public id. */
+            pending: string;
         };
         /** @description Body of the request that links an external identity using password proof as the first factor. */
         ExternalAuthPasswordLinkRequest: {
@@ -8236,6 +8253,39 @@ export interface components {
             /** @description Provider authorization URL the browser must be redirected to. */
             authorization_url: string;
         };
+        /** @description The address a pending sign-in's provider reported verified, as the link page shows it. */
+        ExternalLinkAddress: {
+            /** @enum {string} */
+            kind: "none";
+        } | {
+            /** @description The address. */
+            email: string;
+            /** @enum {string} */
+            kind: "no_other_account";
+        } | {
+            /** @description The address. */
+            email: string;
+            /** @enum {string} */
+            kind: "another_account";
+        };
+        /** @description What the link page shows about a pending sign-in. */
+        ExternalLinkDescription: {
+            /** @description The address the provider reported verified, and whether another account here has it. */
+            address: components["schemas"]["ExternalLinkAddress"];
+            /** @description The external account: its login, else its id at the provider. */
+            external_account: string;
+            /** @description The provider's name. */
+            provider_display_name: string;
+            /** @description The provider's icon. */
+            provider_icon_url?: string | null;
+            /** @description The provider's kind. */
+            provider_kind: components["schemas"]["ExternalAuthProviderKind"];
+        };
+        /**
+         * @description What linking did.
+         * @enum {string}
+         */
+        ExternalLinkStatus: "linked" | "already_linked";
         /** @description Extract an archive file. */
         ExtractArchiveRequest: {
             /**

@@ -229,11 +229,8 @@ test("clipping wrappers preserve outer focus rings without changing control layo
 		await page.goto("/login");
 		await page.getByRole("button", { name: "Forgot password?" }).click();
 		await capture("password-reset", "#password-reset-email");
-		await page.goto("/login?external_auth=email_required&flow=visual-test");
-		await capture(
-			"external-recovery",
-			"#external-auth-password-link-identifier",
-		);
+		await page.goto("/login?external_auth=email_required&pending=visual-test");
+		await capture("external-recovery", "#external-auth-recovery-email");
 	}
 });
 

@@ -10,10 +10,11 @@ import type {
 	ExternalAuthEmailVerificationStartRequest,
 	ExternalAuthEmailVerificationStartResponse,
 	ExternalAuthLinkInfo,
-	ExternalAuthPasswordLinkRequest,
 	ExternalAuthPublicProvider,
 	ExternalAuthStartLoginRequest,
 	ExternalAuthStartLoginResponse,
+	ExternalLinkDescription,
+	ExternalLinkStatus,
 	MeField,
 	MePartialResponse,
 	MeQuery,
@@ -34,7 +35,7 @@ import type {
 	UserProfileInfo,
 } from "@/types/api";
 import { setCsrfCookieName } from "./csrf";
-import { api } from "./http";
+import { api, postForRedirect } from "./http";
 
 export interface AuthSessionState {
 	expiresIn: number;
@@ -381,16 +382,23 @@ export const authService = {
 			payload,
 		),
 
-	linkExternalAuthWithPassword: async (
-		payload: ExternalAuthPasswordLinkRequest,
-	): Promise<LoginResult> => {
-		invalidateAuthIdentityCaches();
-		const data = await api.post<RawLoginResponse>(
-			"/auth/external-auth/password-link",
-			payload,
-		);
-		return normalizeLoginResult(data);
-	},
+	confirmExternalAuthEmailVerification: (pending: string, token: string) =>
+		postForRedirect("/auth/external-auth/email-verification/confirm", {
+			pending,
+			token,
+		}),
+
+	describeExternalAuthLink: (pending: string, signal?: AbortSignal) =>
+		api.get<ExternalLinkDescription>("/auth/external-auth/link", {
+			params: { pending },
+			signal,
+		}),
+
+	completeExternalAuthLink: async (pending: string) =>
+		api.post<ExternalLinkStatus>("/auth/external-auth/link", { pending }),
+
+	declineExternalAuthLink: (pending: string) =>
+		api.post<void>("/auth/external-auth/link/decline", { pending }),
 
 	finishPasskeyLogin: async (
 		flowId: string,

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hasLinkTokenParam, readLinkToken } from "./linkToken";
+import {
+	hasLinkTokenParam,
+	readFragmentParam,
+	readLinkToken,
+} from "./linkToken";
 
 describe("readLinkToken", () => {
 	it("reads the token from the fragment", () => {
@@ -27,5 +31,15 @@ describe("hasLinkTokenParam", () => {
 		expect(hasLinkTokenParam("#token=")).toBe(true);
 		expect(hasLinkTokenParam("#other=1")).toBe(false);
 		expect(hasLinkTokenParam("")).toBe(false);
+	});
+});
+
+describe("readFragmentParam", () => {
+	it("reads and trims a named fragment value", () => {
+		expect(readFragmentParam("#token=abc&pending=pend-1", "pending")).toBe(
+			"pend-1",
+		);
+		expect(readFragmentParam("#pending=%20p%20", "pending")).toBe("p");
+		expect(readFragmentParam("#token=abc", "pending")).toBe("");
 	});
 });

@@ -48,7 +48,6 @@ const SKIP_REFRESH_PATHS = [
 	"/auth/external-auth/providers",
 	"/auth/external-auth/email-verification/start",
 	"/auth/external-auth/email-verification/confirm",
-	"/auth/external-auth/password-link",
 	"/auth/setup",
 ];
 
@@ -404,6 +403,49 @@ async function unwrap<T>(
 		});
 	}
 	return resp.data as T;
+}
+
+/**
+ * POSTs JSON to a route that answers with a redirect (cookie-intent flows).
+ * The browser fetch follows the redirect and keeps its Set-Cookie headers;
+ * resolves to the final URL the caller should navigate to.
+ */
+export async function postForRedirect(
+	url: string,
+	data: unknown,
+): Promise<string> {
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+	};
+	const csrfToken = getCsrfToken();
+	if (csrfToken) {
+		headers[CSRF_HEADER_NAME] = csrfToken;
+	}
+	const response = await fetch(`${config.apiBaseUrl}${url}`, {
+		body: JSON.stringify(data ?? {}),
+		credentials: "include",
+		headers,
+		method: "POST",
+	});
+	if (!response.ok) {
+		let payload: unknown = null;
+		try {
+			payload = await response.json();
+		} catch {
+			// Non-JSON error bodies fall through to the status-only error.
+		}
+		const apiError = extractApiErrorFromData(payload, response.status);
+		if (apiError) {
+			throw apiError;
+		}
+		throw new ApiError(
+			ApiErrorCodeValue.InternalServerError,
+			`request failed with status ${response.status}`,
+			{ status: response.status },
+		);
+	}
+	const finalUrl = new URL(response.url || url, window.location.href);
+	return finalUrl.href;
 }
 
 export const api = {

@@ -21,6 +21,7 @@ const mockState = vi.hoisted(() => ({
 	get: vi.fn(),
 	patch: vi.fn(),
 	post: vi.fn(),
+	postForRedirect: vi.fn(),
 	put: vi.fn(),
 }));
 
@@ -32,6 +33,7 @@ vi.mock("@/services/http", () => ({
 		post: mockState.post,
 		put: mockState.put,
 	},
+	postForRedirect: (...args: unknown[]) => mockState.postForRedirect(...args),
 }));
 
 describe("authService", () => {
@@ -43,6 +45,7 @@ describe("authService", () => {
 		mockState.get.mockReset();
 		mockState.patch.mockReset();
 		mockState.post.mockReset();
+		mockState.postForRedirect.mockReset();
 		mockState.put.mockReset();
 	});
 
@@ -682,7 +685,20 @@ describe("authService", () => {
 			key: "team/idp",
 			kind: "oidc",
 		};
-		mockState.get.mockResolvedValueOnce([provider]);
+		const description = {
+			address: { kind: "none" as const },
+			external_account: "external-login",
+			provider_display_name: "Example IDP",
+			provider_icon_url: null,
+			provider_kind: "oidc" as const,
+		};
+		mockState.get.mockImplementation((url: string) => {
+			if (url === "/auth/external-auth/providers")
+				return Promise.resolve([provider]);
+			if (url === "/auth/external-auth/link")
+				return Promise.resolve(description);
+			return undefined;
+		});
 		mockState.post.mockImplementation((url: string) => {
 			if (url === "/auth/external-auth/email-verification/start") {
 				return { message: "sent" };
@@ -690,11 +706,15 @@ describe("authService", () => {
 			if (url.endsWith("/start")) {
 				return { authorization_url: "https://idp.example.com/authorize" };
 			}
-			if (url === "/auth/external-auth/password-link") {
-				return { expires_in: 1200 };
+			if (url === "/auth/external-auth/link") {
+				return "linked";
+			}
+			if (url === "/auth/external-auth/link/decline") {
+				return undefined;
 			}
 			return undefined;
 		});
+		mockState.postForRedirect.mockResolvedValue("http://localhost/");
 
 		await expect(authService.listExternalAuthProviders()).resolves.toEqual([
 			provider,
@@ -709,18 +729,32 @@ describe("authService", () => {
 		expect(
 			authService.startExternalAuthEmailVerification({
 				email: "alice@example.com",
-				flow_token: "flow-token",
+				pending: "pending-token",
 			}),
 		).toEqual({ message: "sent" });
 		await expect(
-			authService.linkExternalAuthWithPassword({
-				flow_token: "flow-token",
-				identifier: "alice@example.com",
-				password: "secret",
-			}),
-		).resolves.toEqual({ status: "authenticated", expiresIn: 1200 });
+			authService.confirmExternalAuthEmailVerification(
+				"pending-token",
+				"mail-token",
+			),
+		).resolves.toBe("http://localhost/");
+		await expect(
+			authService.describeExternalAuthLink("pending-token"),
+		).resolves.toEqual(description);
+		await expect(
+			authService.completeExternalAuthLink("pending-token"),
+		).resolves.toBe("linked");
+		await authService.declineExternalAuthLink("pending-token");
 
-		expect(mockState.get).toHaveBeenCalledWith("/auth/external-auth/providers");
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			1,
+			"/auth/external-auth/providers",
+		);
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			2,
+			"/auth/external-auth/link",
+			{ params: { pending: "pending-token" }, signal: undefined },
+		);
 		expect(mockState.post).toHaveBeenNthCalledWith(
 			1,
 			"/auth/external-auth/oidc/team%2Fidp/start",
@@ -731,17 +765,22 @@ describe("authService", () => {
 			"/auth/external-auth/email-verification/start",
 			{
 				email: "alice@example.com",
-				flow_token: "flow-token",
+				pending: "pending-token",
 			},
+		);
+		expect(mockState.postForRedirect).toHaveBeenCalledWith(
+			"/auth/external-auth/email-verification/confirm",
+			{ pending: "pending-token", token: "mail-token" },
 		);
 		expect(mockState.post).toHaveBeenNthCalledWith(
 			3,
-			"/auth/external-auth/password-link",
-			{
-				flow_token: "flow-token",
-				identifier: "alice@example.com",
-				password: "secret",
-			},
+			"/auth/external-auth/link",
+			{ pending: "pending-token" },
+		);
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			4,
+			"/auth/external-auth/link/decline",
+			{ pending: "pending-token" },
 		);
 	});
 

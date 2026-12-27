@@ -17,7 +17,11 @@ import {
 	getContactVerificationRedirectState,
 } from "@/lib/contactVerificationRedirect";
 import { runWhenIdle } from "@/lib/idleTask";
-import { hasLinkTokenParam, readLinkToken } from "@/lib/linkToken";
+import {
+	hasLinkTokenParam,
+	readFragmentParam,
+	readLinkToken,
+} from "@/lib/linkToken";
 import { logger } from "@/lib/logger";
 import {
 	clearPasswordResetRedirectSearch,
@@ -59,9 +63,14 @@ import {
 } from "./login/authPolicyCoordinator";
 import {
 	clearAuthFlowRedirectSearch,
+	externalAuthLinkPending,
+	isExternalAuthLinkFlow,
 	parseRecoverableAuthUrlFlow,
+	readLoginReturnPath,
 } from "./login/authUrlAdapter";
 import { EmailChangeConfirmPanel } from "./login/EmailChangeConfirmPanel";
+import { ExternalAuthLinkPanel } from "./login/ExternalAuthLinkPanel";
+import { ExternalAuthMailStepPanel } from "./login/ExternalAuthMailStepPanel";
 import { LoginPageView } from "./login/LoginPageView";
 import {
 	type authUiFlowReducer,
@@ -189,7 +198,7 @@ function useLoginPageController() {
 	const mfaPanel = authFlow.kind === "mfa" ? authFlow : null;
 	const mfaChallenge = mfaPanel?.challenge ?? null;
 	const showPasswordResetRequest = passwordResetPanel !== null;
-	const externalAuthRecoveryFlow = externalAuthRecovery?.flowToken ?? null;
+	const externalAuthRecoveryFlow = externalAuthRecovery?.pending ?? null;
 
 	// Is the identifier an email address?
 	const isEmail = identifier.includes("@");
@@ -209,6 +218,7 @@ function useLoginPageController() {
 			: "";
 	const activationResendPrefill = passwordResetPrefill;
 	const loginSuccessMessage = t("login_success");
+	const loginReturnPath = readLoginReturnPath(search);
 	const modeActionText = pendingActivation
 		? t("activation_pending_title")
 		: activationResendPanel
@@ -234,10 +244,6 @@ function useLoginPageController() {
 		authPolicy?.passwordLoginEnabled ?? publicPasswordLoginEnabled;
 	const externalAuthProviders = authPolicy?.externalProviders ?? [];
 	const externalAuthLoading = authPolicy === null;
-	const externalAuthRecoveryMode =
-		passwordLoginEnabled && externalAuthRecovery?.mode === "password"
-			? "password"
-			: "email";
 	const canUsePasskeyLogin = passkeyLoginEnabled && passkeySupported;
 	const isSubmitDisabled =
 		submitting ||
@@ -338,14 +344,7 @@ function useLoginPageController() {
 					email: passwordResetPrefill,
 					emailError: "",
 					emailSubmitting: false,
-					flowToken: recoverableFlow.flowToken,
-					mode: "password",
-					password: "",
-					passwordError: "",
-					passwordIdentifier: identifier.trim(),
-					passwordIdentifierError: "",
-					passwordSubmitting: false,
-					returnPath: recoverableFlow.returnPath,
+					pending: recoverableFlow.pending,
 					sent: false,
 				},
 			});
@@ -389,7 +388,6 @@ function useLoginPageController() {
 		pathname,
 		search,
 		navigate,
-		identifier,
 		loginSuccessMessage,
 		passwordResetPrefill,
 		t,
@@ -761,7 +759,7 @@ function useLoginPageController() {
 				commandSerial,
 			);
 			await authService.startExternalAuthEmailVerification({
-				flow_token: externalAuthRecovery.flowToken,
+				pending: externalAuthRecovery.pending,
 				email,
 			});
 			dispatchAuthFlow({ type: "external_email_sent" }, commandSerial);
@@ -780,68 +778,15 @@ function useLoginPageController() {
 		}
 	};
 
-	const handleExternalAuthPasswordLink = async () => {
-		if (!externalAuthRecovery || !passwordLoginEnabled) return;
-		const id = externalAuthRecovery.passwordIdentifier.trim();
-		const pw = externalAuthRecovery.password;
-		const errs: Record<string, string> = {};
-		if (id.length === 0) {
-			errs.identifier = t("email_or_username");
-		}
-		const pwResult = existingPasswordSchema.safeParse(pw);
-		if (!pwResult.success) {
-			errs.password = pwResult.error.issues[0]?.message ?? "";
-		}
-		dispatchAuthFlow({
-			type: "set_external_password_errors",
-			identifier: errs.identifier ?? "",
-			password: errs.password ?? "",
-		});
-		if (Object.keys(errs).length > 0) return;
-		const commandSerial = authCommandCoordinatorRef.current.begin();
-
-		try {
-			dispatchAuthFlow(
-				{
-					type: "set_external_password_submitting",
-					submitting: true,
-				},
-				commandSerial,
-			);
-			const result = await authService.linkExternalAuthWithPassword({
-				flow_token: externalAuthRecovery.flowToken,
-				identifier: id,
-				password: pw,
-			});
-			await handleLoginResult(
-				result,
-				externalAuthRecovery.returnPath,
-				t("external_auth_password_link_success"),
-				commandSerial,
-			);
-		} catch (error) {
-			handleApiError(error);
-		} finally {
-			dispatchAuthFlow(
-				{
-					type: "set_external_password_submitting",
-					submitting: false,
-				},
-				commandSerial,
-				{ allowStale: true },
-			);
-		}
-	};
-
 	const finishPasskeyLogin = useCallback(
 		async (flowId: string, credential: unknown) => {
 			await handleLoginResult(
 				await authService.finishPasskeyLogin(flowId, credential),
-				"/",
+				loginReturnPath,
 				loginSuccessMessage,
 			);
 		},
-		[handleLoginResult, loginSuccessMessage],
+		[handleLoginResult, loginReturnPath, loginSuccessMessage],
 	);
 
 	const handlePasskeyLogin = async () => {
@@ -1086,11 +1031,7 @@ function useLoginPageController() {
 			return;
 		}
 		if (externalAuthRecoveryFlow) {
-			if (externalAuthRecoveryMode === "email" || !passwordLoginEnabled) {
-				await handleExternalAuthEmailVerificationRequest();
-			} else {
-				await handleExternalAuthPasswordLink();
-			}
+			await handleExternalAuthEmailVerificationRequest();
 			return;
 		}
 		if (mode === "login" && !passwordLoginEnabled) return;
@@ -1106,7 +1047,7 @@ function useLoginPageController() {
 			if (mode === "login") {
 				await handleLoginResult(
 					await authService.login(id, password),
-					"/",
+					loginReturnPath,
 					loginSuccessMessage,
 					commandSerial,
 				);
@@ -1280,28 +1221,8 @@ function useLoginPageController() {
 				error,
 			});
 		},
-		onExternalAuthIdentifierChange: (value: string) => {
-			dispatchAuthFlow({
-				type: "set_external_password_identifier",
-				identifier: value,
-			});
-		},
 		onExternalAuthLogin: (provider: ExternalAuthPublicProvider) =>
 			void handleExternalAuthLogin(provider),
-		onExternalAuthModeChange: (nextMode: "password" | "email") =>
-			dispatchAuthFlow({ type: "set_external_mode", mode: nextMode }),
-		onExternalAuthPasswordChange: (value: string) => {
-			let error: string | undefined;
-			if (externalAuthRecovery?.passwordError) {
-				const result = existingPasswordSchema.safeParse(value);
-				error = result.success ? "" : (result.error.issues[0]?.message ?? "");
-			}
-			dispatchAuthFlow({
-				type: "set_external_password",
-				password: value,
-				error,
-			});
-		},
 		onExternalAuthRecoveryBack: closeExternalAuthRecovery,
 		onExtraFieldChange: (value: string) => {
 			setExtraField(value);
@@ -1378,10 +1299,33 @@ function LoginFormPage() {
 }
 
 export default function LoginPage() {
-	const { hash } = useLocation();
+	const { hash, search } = useLocation();
 	const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+	const token = readLinkToken(hash);
+	const fragmentPending = readFragmentParam(hash, "pending");
+	if (hasLinkTokenParam(hash) && fragmentPending.length > 0) {
+		return (
+			<AuthPageShell>
+				<ExternalAuthMailStepPanel
+					key={`${fragmentPending}:${token}`}
+					pending={fragmentPending}
+					token={token}
+				/>
+			</AuthPageShell>
+		);
+	}
+	if (isExternalAuthLinkFlow(search)) {
+		return (
+			<AuthPageShell>
+				<ExternalAuthLinkPanel
+					pending={externalAuthLinkPending(search)}
+					signedIn={isAuthenticated}
+					returnPath={readLoginReturnPath(search)}
+				/>
+			</AuthPageShell>
+		);
+	}
 	if (hasLinkTokenParam(hash)) {
-		const token = readLinkToken(hash);
 		return (
 			<AuthPageShell>
 				{isAuthenticated ? (

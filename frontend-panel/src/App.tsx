@@ -11,6 +11,7 @@ import { runWhenIdle } from "@/lib/idleTask";
 import { hasLinkTokenParam } from "@/lib/linkToken";
 import { logger } from "@/lib/logger";
 import { useMusicPlayerHostMountRequested } from "@/lib/musicPlayerMountSignal";
+import { isExternalAuthLinkFlow } from "@/pages/login/authUrlAdapter";
 import { router } from "@/router";
 import { Loading } from "@/router/Loading";
 import { useAuthStore } from "@/stores/authStore";
@@ -50,11 +51,15 @@ const toasterStyle = {
 	"--toast-error": "var(--destructive)",
 } satisfies CSSProperties & Record<`--${string}`, string>;
 
-function shouldSkipInitialAuthCheck(pathname: string, hash: string) {
+function shouldSkipInitialAuthCheck(
+	pathname: string,
+	hash: string,
+	search: string,
+) {
 	if (pathname === "/login") {
 		// A mailed link at `/login#token=...` may be an email-change confirmation
-		// for the signed-in session, so resolve the session before rendering it.
-		return !hasLinkTokenParam(hash);
+		// for the signed-in session, and a link page needs the session too.
+		return !hasLinkTokenParam(hash) && !isExternalAuthLinkFlow(search);
 	}
 	return (
 		pathname === "/reset-password" ||
@@ -145,6 +150,7 @@ function App() {
 		const skipInitialAuthCheck = shouldSkipInitialAuthCheck(
 			pathname,
 			window.location.hash,
+			window.location.search,
 		);
 		loadPublicConfig();
 		if (isPublicSharePath(pathname)) {
