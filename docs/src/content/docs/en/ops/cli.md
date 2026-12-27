@@ -457,6 +457,8 @@ Remember three things when using it:
 
 Preflight accepts empty legacy `storage_policy_credentials` and `storage_connector_application_configs` tables without copying them. Nonempty legacy tables or old static policy credentials block migration with guidance to finish importing credentials on 0.5.x first. Other unknown tables remain rejected.
 
+When applying (not `--dry-run` / `--verify-only`), `database-migrate` loads the instance configuration through the server's configuration path: default `data/config.toml`, or the global `--config-file` / `--data-dir`, with `ASTER__*` environment overrides. Target migrations use its `auth.mfa_secret_key` and optional `auth.legacy_mfa_secret_key` to build the migration context, so a target database that still holds legacy `mfa_factors` TOTP rows needs an instance configuration whose keys open them; preflight lists the accounts it cannot decrypt and refuses the upgrade. Without a configuration file or environment-supplied keys, the command still upgrades a target with no legacy TOTP rows, but refuses the legacy TOTP import instead of skipping it. `--dry-run` and `--verify-only` do not load configuration and do not modify the target database.
+
 ## When to Read This Page First
 
 - Deployment is complete, but you are not ready to launch confidently.

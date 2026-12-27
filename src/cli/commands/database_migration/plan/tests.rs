@@ -64,7 +64,7 @@ fn the_product_table_plan_covers_the_entity_surface_exactly() {
         storage_policy, storage_policy_authorization_flow, storage_policy_connector_credential,
         storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target, tag,
         task_resource_publication, team, team_member, upload_session, upload_session_part,
-        user_email_claim, user_invitation, webdav_account, wopi_session, workspace_activity,
+        user_email_claim, webdav_account, wopi_session, workspace_activity,
     };
     use sea_orm::EntityName;
 
@@ -121,7 +121,6 @@ fn the_product_table_plan_covers_the_entity_surface_exactly() {
         upload_session::Entity.table_name(),
         upload_session_part::Entity.table_name(),
         user_email_claim::Entity.table_name(),
-        user_invitation::Entity.table_name(),
         webdav_account::Entity.table_name(),
         wopi_session::Entity.table_name(),
         workspace_activity::Entity.table_name(),

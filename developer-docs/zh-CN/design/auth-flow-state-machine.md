@@ -29,7 +29,7 @@ HTTP route
 | External login | `external_auth_login_flows` | `external-login:<id>` | state + browser binding 条件消费 | consumed/expired，runtime cleanup |
 | External email recovery | `external_auth_email_verification_flows` | `external-recovery:<id>` | browser binding, pending MFA association, conditional consume | consumed/expired，runtime cleanup |
 | Registration/password reset/email change | `contact_verification_tokens` | `contact-verification:<id>` | transaction + purpose-scoped single-use token | consumed/expired cleanup |
-| Invitation | `user_invitations` | `invitation:<id>` | status-scoped conditional update | accepted/expired/revoked |
+| Invitation | `aster_forge_auth_invitations` | `invitation:<id>` | status-scoped conditional update（Forge） | accepted/expired/revoked |
 | Session | `auth_sessions` | session UUID | refresh JTI conditional rotation | revoked/expired cleanup |
 
 Identity 只使用数据库主键或公开 flow UUID。Password primary 的 request-local identity 是明确例外：它只在当前请求内存在，不进入跨请求共享 snapshot、日志或错误。原始 token、state、browser binding、verification code、JTI 和它们的 hash 不进入共享 snapshot、日志或错误。

@@ -1,5 +1,6 @@
 //! Cross-database plans, checkpoints and execution reports.
 use super::{args::DatabaseMigrateArgs, progress::ProgressReporter};
+use aster_drive_migration::MigrationContext;
 use aster_forge_utils::numbers::i64_to_usize;
 use chrono::{DateTime, FixedOffset};
 use sea_orm::DatabaseConnection;
@@ -231,5 +232,6 @@ pub(super) struct ApplyModeContext<'a> {
     pub(super) source_plans: &'a [TablePlan],
     pub(super) table_reports: &'a mut [TableReport],
     pub(super) target_pending_before: &'a [String],
+    pub(super) migration_context: &'a MigrationContext,
     pub(super) progress: &'a ProgressReporter,
 }

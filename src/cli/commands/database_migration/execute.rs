@@ -16,13 +16,16 @@ use super::{
 };
 use crate::cli::common::database::DatabaseAccess;
 use crate::cli::common::database::{backend_name, pending_migrations, redact_database_url};
+use crate::config::{ConfigLocation, MasterKeySetting};
 use crate::errors::{AsterError, Result};
+use aster_drive_migration::MigrationContext;
 use aster_forge_utils::numbers::usize_to_i64;
 use std::time::Instant;
 
 /// Executes an end-to-end cross-database migration or verification flow.
 pub async fn execute_database_migration(
     args: &DatabaseMigrateArgs,
+    config_location: &ConfigLocation,
 ) -> Result<DatabaseMigrationReport> {
     if args.dry_run && args.verify_only {
         return Err(AsterError::validation_error(
@@ -42,6 +45,10 @@ pub async fn execute_database_migration(
         MigrationMode::VerifyOnly
     } else {
         MigrationMode::Apply
+    };
+    let migration_context = match mode {
+        MigrationMode::Apply => Some(migration_context(config_location)?),
+        MigrationMode::DryRun | MigrationMode::VerifyOnly => None,
     };
 
     let started_at = Instant::now();
@@ -189,6 +196,9 @@ pub async fn execute_database_migration(
             });
         }
         MigrationMode::Apply => {
+            let migration_context = migration_context.as_ref().ok_or_else(|| {
+                AsterError::internal_error("apply mode requires a migration context")
+            })?;
             let apply = execute_apply_mode(ApplyModeContext {
                 args,
                 source_db: &source_db,
@@ -196,6 +206,7 @@ pub async fn execute_database_migration(
                 source_plans: &source_plans,
                 table_reports: &mut table_reports,
                 target_pending_before: &target_pending_before,
+                migration_context,
                 progress: &progress,
             })
             .await?;
@@ -290,4 +301,33 @@ pub async fn execute_database_migration(
     };
 
     Ok(report)
+}
+
+const MFA_KEY_ENV_VARS: [&str; 2] = [
+    "ASTER__AUTH__MFA_SECRET_KEY",
+    "ASTER__AUTH__LEGACY_MFA_SECRET_KEY",
+];
+
+/// Builds the product migration context from the instance configuration (`config.toml` and
+/// `ASTER__*` overrides) so target migrations can import legacy TOTP factors; without a
+/// configuration the run keeps no MFA key and the preflight refuses those factors.
+fn migration_context(location: &ConfigLocation) -> Result<MigrationContext> {
+    let clock = aster_drive_migration::system_clock();
+    let configured = location.path().is_file()
+        || location.is_explicit()
+        || MFA_KEY_ENV_VARS
+            .iter()
+            .any(|name| std::env::var_os(name).is_some());
+    if !configured {
+        return Ok(MigrationContext::without_mfa_key(clock));
+    }
+    let config = location.load_read_only(location.is_explicit())?;
+    Ok(MigrationContext::new(
+        config
+            .auth
+            .envelope_master_key(MasterKeySetting::Master)
+            .clone(),
+        config.auth.legacy_mfa_secret_key.clone(),
+        clock,
+    ))
 }

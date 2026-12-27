@@ -17,12 +17,12 @@ use aster_drive::db::repository::{
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, contact_verification_token, follower_enrollment_session,
-    managed_follower, master_binding, passkey, storage_policy, user_invitation,
+    managed_follower, master_binding, passkey, storage_policy,
 };
 use aster_drive_model::types::{
     EntityType, MfaFirstFactor, MfaPersistentFactorMethod, RemoteDownloadStrategy,
     RemoteUploadStrategy, StoredPasskeyCredential, StoredStoragePolicyAllowedTypes, TagScopeType,
-    UserInvitationStatus, VerificationChannel, VerificationPurpose,
+    VerificationChannel, VerificationPurpose,
 };
 use chrono::{Duration, Utc};
 use sea_orm::{

@@ -4,9 +4,8 @@
 //! `may_administer_in`), the local address policy, the new account's profile row, and that
 //! invitations need mail delivery and a public site URL.
 //!
-//! The legacy `user_invitations` table is no longer read or written here: pending invitations
-//! were cleared by the account adoption migration, while accepted, revoked and expired rows stay
-//! as upgrade history.
+//! Drive's legacy `user_invitations` table is gone: Forge's account adoption migrations clear
+//! pending legacy rows and then drop the table; Forge owns invitations from the adoption on.
 
 use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
 use aster_forge_auth::AccountId;

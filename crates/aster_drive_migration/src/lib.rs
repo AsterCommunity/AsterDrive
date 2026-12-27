@@ -113,6 +113,7 @@ mod m20261227_000003_import_external_identities;
 mod m20261227_000004_session_extras;
 mod m20261227_000005_remote_request_nonces;
 mod m20261227_000006_import_totp_factors;
+mod m20261227_000007_drop_user_invitations;
 mod migration_context;
 mod totp_import;
 
@@ -326,6 +327,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000004_session_extras::Migration),
             Box::new(m20261227_000005_remote_request_nonces::Migration),
             Box::new(m20261227_000006_import_totp_factors::Migration),
+            Box::new(m20261227_000007_drop_user_invitations::Migration),
         ]
     }
 }
@@ -498,6 +500,7 @@ mod tests {
             "background_tasks",
             "users",
             "user_profiles",
+            "user_invitations",
             "auth_sessions",
             "external_auth_identities",
         ] {
