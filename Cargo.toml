@@ -128,7 +128,6 @@ inquire = { version = "0.9.5", default-features = false }
 oem_cp = "2"
 governor = "0.10"
 hkdf = "0.13"
-hmac = "0.13"
 http = "1"
 httparse = "1"
 image = { version = "0.25", default-features = false }
@@ -298,7 +297,7 @@ aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "redis-rustls", "runtime-component"] }
 aster_forge_config = { workspace = true, features = ["config-migrations", "db", "generated-secrets", "redis-pubsub", "store"] }
-aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac", "password"] }
+aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac", "password", "serde"] }
 aster_forge_db = { workspace = true, features = ["rustls-aws-lc-rs"] }
 aster_forge_db_migration = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
@@ -348,7 +347,6 @@ futures = { workspace = true }
 aster-fs = { workspace = true, features = ["sync"] }
 emojis = { workspace = true }
 hex = { workspace = true }
-hmac = { workspace = true }
 http = { workspace = true }
 httparse = { workspace = true }
 http-body.workspace = true

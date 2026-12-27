@@ -324,7 +324,7 @@ pub(crate) async fn finish_authorization_callback(
                 state
                     .config()
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 &policy,
                 &descriptor,
                 callback.credential_payload,

@@ -21,7 +21,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
         crate::storage::connectors::persist_credential(
             context.registry.connectors(),
             &txn,
-            KEY,
+            &test_support::credential_sealer(KEY),
             context.policy.id,
             &config,
             input(value),
@@ -30,7 +30,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
         .unwrap();
         aster_forge_db::transaction::commit(txn).await.unwrap();
         let stored = decode(
-            KEY,
+            &test_support::credential_sealer(KEY),
             &repo::find_by_policy(&context.db, context.policy.id)
                 .await
                 .unwrap()
@@ -57,7 +57,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
             crate::storage::connectors::persist_credential(
                 context.registry.connectors(),
                 &txn,
-                KEY,
+                &test_support::credential_sealer(KEY),
                 context.policy.id,
                 &config,
                 input(value)
@@ -81,7 +81,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
     crate::storage::connectors::persist_credential(
         context.registry.connectors(),
         &txn,
-        KEY,
+        &test_support::credential_sealer(KEY),
         context.policy.id,
         &config,
         input(json!({"client_id":"different","client_secret":"new-secret"})),
@@ -90,7 +90,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
     .unwrap();
     aster_forge_db::transaction::commit(txn).await.unwrap();
     let stored = decode(
-        KEY,
+        &test_support::credential_sealer(KEY),
         &repo::find_by_policy(&context.db, context.policy.id)
             .await
             .unwrap()
@@ -108,7 +108,7 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
         crate::storage::connectors::persist_credential(
             context.registry.connectors(),
             &txn,
-            KEY,
+            &test_support::credential_sealer(KEY),
             context.policy.id,
             &config,
             input(json!({"client_id":"client"}))
@@ -187,7 +187,7 @@ async fn exchange_rejects_authenticated_but_malformed_application_snapshot_and_d
     let mut flow = flow(&context).await;
     let mut saved: GoogleDriveFlowContext = serde_json::from_str(&flow.context).unwrap();
     saved.application_ciphertext = crypto::encrypt_token(
-        KEY,
+        &test_support::credential_sealer(KEY),
         flow_aad(context.policy.id, &flow.state_hash).as_bytes(),
         "{not-json",
     )
@@ -293,7 +293,7 @@ async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_pe
             .unwrap();
         let saved = crate::storage::connectors::persist_authorization_callback(
             &txn,
-            KEY,
+            &test_support::credential_sealer(KEY),
             &context.policy,
             &GoogleDriveConnector.descriptor(),
             callback.credential_payload,
@@ -303,7 +303,10 @@ async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_pe
         .unwrap();
         aster_forge_db::transaction::commit(txn).await.unwrap();
         assert!(!saved.ciphertext.contains("fresh-"));
-        let auth = decode(KEY, &saved).unwrap().authorization.unwrap();
+        let auth = decode(&test_support::credential_sealer(KEY), &saved)
+            .unwrap()
+            .authorization
+            .unwrap();
         assert_eq!(auth.access_token, "fresh-access");
         assert!(auth.authorized_at.is_some());
         assert_eq!(auth.status, StorageCredentialStatus::Authorized);
@@ -331,7 +334,7 @@ async fn invalid_flow_binding_and_changed_application_are_rejected_without_netwo
                 changed.application.client_id = "new-client".into();
                 crate::storage::connectors::persist_connector_credential_payload(
                     &context.db,
-                    KEY,
+                    &test_support::credential_sealer(KEY),
                     context.policy.id,
                     &ConnectorId::new(GoogleDriveConnector::ID),
                     1,
@@ -529,7 +532,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
             changed.application.client_id = "winner-client".into();
             crate::storage::connectors::persist_connector_credential_payload(
                 &context.db,
-                KEY,
+                &test_support::credential_sealer(KEY),
                 context.policy.id,
                 &ConnectorId::new(GoogleDriveConnector::ID),
                 1,
@@ -575,7 +578,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
             assert!(
                 crate::storage::connectors::persist_authorization_callback(
                     &txn,
-                    KEY,
+                    &test_support::credential_sealer(KEY),
                     &context.policy,
                     &GoogleDriveConnector.descriptor(),
                     callback.credential_payload,
@@ -591,7 +594,10 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
             .unwrap()
             .unwrap();
         assert_eq!(
-            decode(KEY, &row).unwrap().application.client_id,
+            decode(&test_support::credential_sealer(KEY), &row)
+                .unwrap()
+                .application
+                .client_id,
             "winner-client"
         );
         assert_eq!(row.revision, 2);
@@ -674,7 +680,7 @@ async fn final_authorization_persistence_rejects_pool_changes_and_deleted_creden
         assert!(
             crate::storage::connectors::persist_authorization_callback(
                 &txn,
-                KEY,
+                &test_support::credential_sealer(KEY),
                 &context.policy,
                 &GoogleDriveConnector.descriptor(),
                 callback.credential_payload,
@@ -725,7 +731,7 @@ async fn authorization_result_rolls_back_with_the_callers_transaction() {
         .unwrap();
     crate::storage::connectors::persist_authorization_callback(
         &txn,
-        KEY,
+        &test_support::credential_sealer(KEY),
         &context.policy,
         &GoogleDriveConnector.descriptor(),
         callback.credential_payload,

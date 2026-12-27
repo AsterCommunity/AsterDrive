@@ -1807,11 +1807,17 @@ async fn setup_with_database_url_and_pool_size(
             auth.bootstrap_insecure_cookies = true;
             auth.set_envelope_key(
                 aster_drive::config::MasterKeySetting::Master,
-                "test-mfa-secret-key-for-integration-tests",
+                aster_forge_crypto::MasterKey::new(
+                    "test-mfa-secret-key-for-integration-tests".to_owned(),
+                )
+                .expect("test MFA master key"),
             );
             auth.set_envelope_key(
                 aster_drive::config::MasterKeySetting::StorageCredential,
-                "test-storage-credential-secret-key-for-integration-tests",
+                aster_forge_crypto::MasterKey::new(
+                    "test-storage-credential-secret-key-for-integration-tests".to_owned(),
+                )
+                .expect("test storage credential master key"),
             );
             auth
         },

@@ -78,7 +78,7 @@ pub(super) struct GoogleTokenProvider {
     // Runtime uses the authoritative encrypted row; cleanup uses an encrypted snapshot
     // decoded by the connector after the policy and its credential row have been removed.
     persistence: Option<OauthCredentialPersistence>,
-    key: String,
+    sealer: aster_forge_crypto::SecretSealer,
     policy_id: i64,
     cache: Mutex<GoogleDriveCredentialV1>,
     token_url: String,
@@ -97,14 +97,14 @@ impl std::fmt::Debug for GoogleTokenProvider {
 impl GoogleTokenProvider {
     pub(super) fn new(
         persistence: Option<OauthCredentialPersistence>,
-        key: String,
+        sealer: aster_forge_crypto::SecretSealer,
         policy_id: i64,
         payload: GoogleDriveCredentialV1,
         usage: CredentialUse,
     ) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             persistence,
-            key,
+            sealer,
             policy_id,
             cache: Mutex::new(payload),
             token_url: super::GOOGLE_TOKEN.into(),
@@ -158,7 +158,7 @@ impl GoogleTokenProvider {
                         )
                     })?;
                 *cache = super::super::decode_typed_connector_credential(
-                    &self.key,
+                    &self.sealer,
                     &row,
                     &ConnectorId::new(GoogleDriveConnector::ID),
                     1,
@@ -236,7 +236,7 @@ impl GoogleTokenProvider {
                     if let (Some(db), Some(row)) = (
                         self.persistence.as_ref().map(|persistence| &persistence.db),
                         row.as_ref(),
-                    ) && !persist(db, &self.key, row, &failed).await?
+                    ) && !persist(db, &self.sealer, row, &failed).await?
                     {
                         continue;
                     }
@@ -282,7 +282,7 @@ impl GoogleTokenProvider {
             if let (Some(db), Some(row)) = (
                 self.persistence.as_ref().map(|persistence| &persistence.db),
                 row.as_ref(),
-            ) && !persist(db, &self.key, row, &updated).await?
+            ) && !persist(db, &self.sealer, row, &updated).await?
             {
                 continue;
             }
@@ -356,14 +356,14 @@ pub(super) async fn classify_token_failure(response: reqwest::Response) -> Token
 
 async fn persist(
     db: &sea_orm::DatabaseConnection,
-    key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     row: &aster_drive_model::entities::storage_policy_connector_credential::Model,
     payload: &GoogleDriveCredentialV1,
 ) -> Result<bool> {
     let plaintext = serde_json::to_string(payload)
         .map_err(|_| AsterError::internal_error("serialize Google Drive credential"))?;
     let ciphertext = crypto::encrypt_connector_credential(
-        key,
+        sealer,
         row.policy_id,
         GoogleDriveConnector::ID,
         1,

@@ -96,7 +96,8 @@ async fn resolve_share_owner_info(
     state: &impl SharedRuntimeState,
     share: &share::Model,
 ) -> Result<SharePublicOwnerInfo> {
-    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), share.user_id).await?;
+    let user =
+        user_repo::find_by_id(state.reader_db(), state.account_store(), share.user_id).await?;
     let profile = account_profile_repo::find_by_id(state.reader_db(), share.user_id).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
 
@@ -133,13 +134,7 @@ const SHARE_COOKIE_CLOCK_SKEW_SECS: i64 = 60;
 
 /// 用 HMAC-SHA256 对分享 token 签名作为密码验证 cookie。
 ///
-/// 之前是 `SHA256("share_verified:" + secret + ":" + token)` 的手写拼接，虽然把
-/// secret 放在前缀缓解了 length-extension，但这是自己 roll 的 KDF 结构。
-/// 换用 `hmac` crate 的 HMAC-SHA256 后语义干净：
-/// - 抗 length-extension（HMAC 内置 ipad/opad 双轮）
-/// - 验证用 `Mac::verify_slice` 的恒等时间比较，避免侧信道
-///
-/// MAC 输入还绑定两个时效/版本因子：
+/// MAC 输入绑定两个时效/版本因子：
 /// - 签发时间戳 `issued_at`：截获的 cookie 值无法永久重放；
 /// - 当前分享密码 hash：密码变更后所有已发 cookie 立即失效。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,10 +193,6 @@ fn share_cookie_message(
 /// `password_hash` 传入分享当前的密码 hash（无密码分享传 None），使密码
 /// 变更后已发 cookie 立即失效。
 #[expect(
-    clippy::expect_used,
-    reason = "HMAC-SHA256 accepts keys of every length, so signing with secret bytes is infallible"
-)]
-#[expect(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
@@ -210,20 +201,16 @@ pub fn sign_share_cookie(
     binding: &ShareCookieBinding,
     password_hash: Option<&str>,
     secret: &str,
-) -> String {
+) -> Result<String> {
+    let key = aster_forge_crypto::HmacSha256Key::new(secret.as_bytes())
+        .ok_or_else(|| AsterError::config_error("auth.share_cookie_secret must not be empty"))?;
     let issued_at = Utc::now().timestamp();
     let message =
         share_cookie_message(token, binding, password_hash.unwrap_or_default(), issued_at);
-    let tag = aster_forge_crypto::hmac_sign(
-        aster_forge_crypto::HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-    )
-    .expect("HMAC accepts any key length");
-    format!(
+    Ok(format!(
         "{issued_at}.{}",
-        aster_forge_crypto::bytes_to_hex(tag.as_bytes())
-    )
+        key.mac_hex(&[message.as_bytes()])
+    ))
 }
 
 /// 校验分享密码 cookie 值；`now` 由调用方传入以便测试。
@@ -251,19 +238,16 @@ pub fn verify_share_cookie(
     }
     // hex 解码失败（长度不对、非法字符）一律视为不匹配，
     // 解码成功后用 HMAC 的恒等时间比较。
+    let Some(key) = aster_forge_crypto::HmacSha256Key::new(secret.as_bytes()) else {
+        return false;
+    };
     let mut decoded = [0u8; 32];
     if hex::decode_to_slice(signature, &mut decoded).is_err() {
         return false;
     }
     let message =
         share_cookie_message(token, binding, password_hash.unwrap_or_default(), issued_at);
-    aster_forge_crypto::hmac_verify(
-        aster_forge_crypto::HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-        &decoded,
-    )
-    .is_ok()
+    key.verify(&[message.as_bytes()], &decoded).is_ok()
 }
 
 /// Enforces password protection on a share using the verification cookie.
@@ -464,7 +448,7 @@ pub async fn verify_password_and_sign(
             binding,
             Some(&effective_hash),
             &state.config().auth.share_cookie_secret,
-        ),
+        )?,
     })
 }
 
@@ -481,6 +465,7 @@ mod tests {
 
     fn sign(token: &str, binding: &ShareCookieBinding) -> String {
         sign_share_cookie(token, binding, Some(PASSWORD_HASH), SECRET)
+            .expect("test share cookie should sign")
     }
 
     fn verify(token: &str, value: &str, binding: &ShareCookieBinding, now: i64) -> bool {
@@ -497,6 +482,17 @@ mod tests {
             expected,
             "share_verified:abc123xyz:ua:006becd6e943d751b9e00bc976dd4a54f9e71e2a674891acd75d49b4772ef3d6:ip:203.0.113.0/24:pw:$argon2id$v=19$m=65536,t=3,p=4$test$saltvalue:at:100"
         );
+        let long_secret =
+            "long-secret-key-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        assert!(verify_share_cookie(
+            "abc123xyz",
+            "100.67f172862bcea52eb9a15e4e8e25b08e3ca0a525880ee3bd86d8a20c6b63c67f",
+            &binding(),
+            Some(PASSWORD_HASH),
+            100,
+            long_secret
+        ));
+        assert!(sign_share_cookie("abc123xyz", &binding(), None, "").is_err());
     }
 
     #[test]
@@ -572,7 +568,8 @@ mod tests {
             &binding,
             Some(PASSWORD_HASH),
             "dedicated-share-cookie-secret",
-        );
+        )
+        .expect("test share cookie should sign");
 
         assert!(!verify_share_cookie(
             token,
@@ -674,11 +671,13 @@ mod tests {
     fn verify_share_cookie_rejects_value_signed_with_different_password_hash() {
         let token = "token";
         let binding = binding();
-        let cookie = sign_share_cookie(token, &binding, Some("old-password-hash"), SECRET);
+        let cookie = sign_share_cookie(token, &binding, Some("old-password-hash"), SECRET)
+            .expect("test share cookie should sign");
 
         // 分享者改密码后，旧 cookie 必须立即失效
         assert!(!verify(token, &cookie, &binding, Utc::now().timestamp()));
-        let new_hash_cookie = sign_share_cookie(token, &binding, Some("new-password-hash"), SECRET);
+        let new_hash_cookie = sign_share_cookie(token, &binding, Some("new-password-hash"), SECRET)
+            .expect("test share cookie should sign");
         assert!(!verify_share_cookie(
             token,
             &new_hash_cookie,

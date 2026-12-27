@@ -304,6 +304,11 @@ fn shared_payload_message(
     )
 }
 
+fn share_stream_key(secret: &str) -> Result<aster_forge_crypto::HmacSha256Key> {
+    aster_forge_crypto::HmacSha256Key::new(secret.as_bytes())
+        .ok_or_else(|| AsterError::config_error("auth.direct_link_secret must not be empty"))
+}
+
 fn sign_shared_payload(
     share: &share::Model,
     file: &file::Model,
@@ -311,12 +316,8 @@ fn sign_shared_payload(
     secret: &str,
 ) -> Result<String> {
     let message = shared_payload_message(share, file, payload_segment);
-    let tag = aster_forge_crypto::hmac_sign(
-        aster_forge_crypto::HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-    )?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
+    let tag = share_stream_key(secret)?.mac(&[message.as_bytes()]);
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&tag[..]))
 }
 
 fn verify_shared_payload(
@@ -329,14 +330,11 @@ fn verify_shared_payload(
     let Ok(decoded) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(signature) else {
         return false;
     };
+    let Ok(key) = share_stream_key(secret) else {
+        return false;
+    };
     let message = shared_payload_message(share, file, payload_segment);
-    aster_forge_crypto::hmac_verify(
-        aster_forge_crypto::HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-        &decoded,
-    )
-    .is_ok()
+    key.verify(&[message.as_bytes()], &decoded).is_ok()
 }
 
 #[cfg(test)]
@@ -459,6 +457,20 @@ mod tests {
         assert_eq!(signature, "RXJgu2nl1XTCk7YrjNWIIpCXjJyyrdDgyr7O1Nlt6Hw");
         assert!(verify_shared_payload(
             &share, &file, "payload", &signature, "secret"
+        ));
+        let long_secret =
+            "long-secret-key-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let long_signature = sign_shared_payload(&share, &file, "payload", long_secret).unwrap();
+        assert_eq!(
+            long_signature,
+            "HiOaq3hIj2Gvr28eP2FzihpkI5QZeRWGMG4FepKguE8"
+        );
+        assert!(verify_shared_payload(
+            &share,
+            &file,
+            "payload",
+            &long_signature,
+            long_secret
         ));
     }
 

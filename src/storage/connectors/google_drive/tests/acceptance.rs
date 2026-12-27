@@ -68,7 +68,7 @@ async fn google_drive_real_provider_acceptance() {
         .unwrap();
     let saved = crate::storage::connectors::persist_connector_credential_value(
         &context.db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         &validated.credential,
         validated.credential_payload,
     )

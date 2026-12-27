@@ -535,7 +535,9 @@ mod tests {
         let mut config = crate::config::Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            "native-qiniu-cleanup-test-master-key".to_string(),
+            crate::storage::connectors::test_support::master_key(
+                "native-qiniu-cleanup-test-master-key",
+            ),
         );
         let registry = crate::storage::DriverRegistry::noop().unwrap();
         let runtime = crate::config::RuntimeConfig::new();
@@ -548,7 +550,7 @@ mod tests {
             &db,
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             policy.id,
             &ConnectorId::new(QiniuConnector::ID),
             1,

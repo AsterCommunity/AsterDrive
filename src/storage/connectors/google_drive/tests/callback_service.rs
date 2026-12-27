@@ -213,7 +213,7 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
         .unwrap();
     assert_eq!(row.revision, before.revision + 1);
     assert_eq!(
-        decode(KEY, &row)
+        decode(&test_support::credential_sealer(KEY), &row)
             .unwrap()
             .authorization
             .unwrap()

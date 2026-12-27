@@ -29,7 +29,7 @@ pub(crate) fn encrypt_provider_session(
         state
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         provider_session_aad(upload_id).as_bytes(),
         &plaintext,
     )?;
@@ -56,7 +56,7 @@ pub(crate) fn decrypt_provider_session(
         state
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         provider_session_aad(&session.id).as_bytes(),
         ciphertext,
     )?;

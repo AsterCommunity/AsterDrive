@@ -167,7 +167,7 @@ impl AccountKernel {
         let master_key = config
             .auth
             .envelope_master_key(MasterKeySetting::Master)
-            .map_err(|error| AsterError::config_error(format!("auth.mfa_secret_key: {error}")))?;
+            .clone();
         let domain = JwtDomain::new(JWT_ISSUER, JWT_AUDIENCE).map_err(|error| {
             AsterError::config_error(format!("token domain is invalid: {error}"))
         })?;

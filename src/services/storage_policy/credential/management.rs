@@ -103,7 +103,7 @@ pub async fn validate_policy_credential(
                     state
                         .config()
                         .auth
-                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                        .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                     &credential,
                     payload,
                 )
@@ -140,7 +140,7 @@ pub async fn validate_policy_credential(
         state
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         &validation.credential,
         validation.credential_payload,
     )

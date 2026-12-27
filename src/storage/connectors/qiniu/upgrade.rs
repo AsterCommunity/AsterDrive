@@ -44,7 +44,7 @@ pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<
         db,
         config
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         &OfficialResolver,
     )
     .await
@@ -56,7 +56,7 @@ pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<
 )]
 async fn convert_with(
     db: &DatabaseConnection,
-    key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     resolver: &dyn NativeUpgradeResolver,
 ) -> Result<()> {
     if !aster_drive_migration::qiniu_online_upgrade_schema_ready(db).await? {
@@ -259,7 +259,7 @@ async fn convert_with(
                         }
                     }
                 };
-                let plaintext=crate::services::storage_policy::credential::crypto::decrypt_connector_credential(key,policy_id,CONNECTOR,1,&credential.ciphertext).map_err(|_|failure(table,id,"cannot decrypt stored credentials"))?;
+                let plaintext=crate::services::storage_policy::credential::crypto::decrypt_connector_credential(sealer,policy_id,CONNECTOR,1,&credential.ciphertext).map_err(|_|failure(table,id,"cannot decrypt stored credentials"))?;
                 let credentials: Credentials = serde_json::from_str(&plaintext)
                     .map_err(|_| failure(table, id, "invalid stored credentials"))?;
                 let cache_key = (
@@ -445,6 +445,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     const KEY: &str = "qiniu-online-upgrade-master-key-32bytes";
 
+    fn test_sealer(key: &str) -> aster_forge_crypto::SecretSealer {
+        crate::storage::connectors::test_support::credential_sealer(key)
+    }
+
     struct Resolver {
         calls: AtomicUsize,
         fail: Option<usize>,
@@ -506,7 +510,7 @@ mod tests {
 
     fn encrypted(id: i64) -> String {
         crate::services::storage_policy::credential::crypto::encrypt_connector_credential(
-            KEY,
+            &test_sealer(KEY),
             id,
             CONNECTOR,
             1,
@@ -597,7 +601,9 @@ mod tests {
         .await
         .unwrap();
         let resolver = resolver(None);
-        convert_with(&db, KEY, &resolver).await.unwrap();
+        convert_with(&db, &test_sealer(KEY), &resolver)
+            .await
+            .unwrap();
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 3);
         let policy: Value = serde_json::from_str(
             &read_string(&db, "storage_policies", "storage_config", "id", 1)
@@ -655,7 +661,9 @@ mod tests {
             "native-deleted-alias"
         );
         assert_eq!(task["temp_keys"], snapshot["temp_keys"]);
-        convert_with(&db, KEY, &resolver).await.unwrap();
+        convert_with(&db, &test_sealer(KEY), &resolver)
+            .await
+            .unwrap();
         assert_eq!(
             resolver.calls.load(Ordering::SeqCst),
             3,
@@ -718,7 +726,9 @@ mod tests {
             .await
             .unwrap();
             let resolver = resolver(None);
-            let error = convert_with(&db, KEY, &resolver).await.unwrap_err();
+            let error = convert_with(&db, &test_sealer(KEY), &resolver)
+                .await
+                .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -767,7 +777,7 @@ mod tests {
         let db = db().await;
         let original = insert(&db, "storage_policies", 1, "first").await;
         let target = insert(&db, "remote_storage_targets", 2, "second").await;
-        let error = convert_with(&db, KEY, &resolver(Some(2)))
+        let error = convert_with(&db, &test_sealer(KEY), &resolver(Some(2)))
             .await
             .unwrap_err();
         assert!(!error.to_string().contains("secret-SK"));
@@ -810,7 +820,7 @@ mod tests {
             .await
             .unwrap();
             let resolver = resolver(None);
-            let result = convert_with(&db, KEY, &resolver).await;
+            let result = convert_with(&db, &test_sealer(KEY), &resolver).await;
             match status {
                 "failed" | "completed" => {
                     result.unwrap();
@@ -843,15 +853,23 @@ mod tests {
             .await
             .unwrap();
         let resolver = resolver(None);
-        assert!(convert_with(&db, KEY, &resolver).await.is_err());
+        assert!(
+            convert_with(&db, &test_sealer(KEY), &resolver)
+                .await
+                .is_err()
+        );
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
         db.execute_unprepared("DELETE FROM upload_sessions")
             .await
             .unwrap();
         assert!(
-            convert_with(&db, "wrong encryption key but long enough", &resolver)
-                .await
-                .is_err()
+            convert_with(
+                &db,
+                &test_sealer("wrong encryption key but long enough"),
+                &resolver,
+            )
+            .await
+            .is_err()
         );
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
         assert_eq!(
@@ -895,7 +913,7 @@ mod tests {
         let db = db().await;
         insert(&db, "storage_policies", 1, "first").await;
         assert!(
-            convert_with(&db, KEY, &ConcurrentChange { db: db.clone() })
+            convert_with(&db, &test_sealer(KEY), &ConcurrentChange { db: db.clone() })
                 .await
                 .is_err()
         );
@@ -935,7 +953,9 @@ mod tests {
         .await
         .unwrap();
         let resolver = resolver(None);
-        convert_with(&db, KEY, &resolver).await.unwrap();
+        convert_with(&db, &test_sealer(KEY), &resolver)
+            .await
+            .unwrap();
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
         assert_eq!(
             read_string(&db, "background_tasks", "payload_json", "id", 8)
@@ -971,7 +991,9 @@ mod tests {
         .await
         .unwrap();
         let resolver = resolver(None);
-        let error = convert_with(&db, KEY, &resolver).await.unwrap_err();
+        let error = convert_with(&db, &test_sealer(KEY), &resolver)
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("legacy S3 multipart cleanup"));
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
         assert_eq!(
@@ -1027,7 +1049,7 @@ mod tests {
             let original = insert(&db, "storage_policies", 1, "alias").await;
             let error = convert_with(
                 &db,
-                KEY,
+                &test_sealer(KEY),
                 &CredentialMutation {
                     db: db.clone(),
                     identity,
@@ -1101,7 +1123,11 @@ mod tests {
             .await
             .unwrap();
             let resolver = resolver(None);
-            assert!(convert_with(&db, KEY, &resolver).await.is_err());
+            assert!(
+                convert_with(&db, &test_sealer(KEY), &resolver)
+                    .await
+                    .is_err()
+            );
             assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
         }
         let db = db().await;
@@ -1113,7 +1139,7 @@ mod tests {
         .unwrap();
         let resolver = resolver(None);
         assert!(
-            convert_with(&db, KEY, &resolver)
+            convert_with(&db, &test_sealer(KEY), &resolver)
                 .await
                 .unwrap_err()
                 .to_string()

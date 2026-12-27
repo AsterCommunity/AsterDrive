@@ -27,7 +27,7 @@ async fn database() -> (sea_orm::DatabaseConnection, i64) {
 async fn store(db: &sea_orm::DatabaseConnection, id: i64, payload: &GoogleDriveCredentialV1) {
     crate::storage::connectors::persist_connector_credential_payload(
         db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         id,
         &ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -61,7 +61,7 @@ async fn new_provider(
 ) -> Arc<GoogleTokenProvider> {
     let mut provider = GoogleTokenProvider::new(
         Some(test_support::credential_persistence(db).await),
-        KEY.to_string(),
+        test_support::credential_sealer(KEY),
         id,
         payload,
         CredentialUse::Runtime,
@@ -100,7 +100,7 @@ async fn refresh_is_single_flight_and_persists_rotated_tokens_encrypted() {
     let row = repo::find_by_policy(&db, id).await.unwrap().unwrap();
     assert_eq!(row.revision, 2);
     assert!(!row.ciphertext.contains("rotated-"));
-    let auth = super::super::decode(KEY, &row)
+    let auth = super::super::decode(&test_support::credential_sealer(KEY), &row)
         .unwrap()
         .authorization
         .unwrap();
@@ -207,7 +207,7 @@ async fn oauth_error_codes_and_http_failures_have_distinct_durable_effects() {
         assert_eq!(error.kind(), kind, "HTTP {status} {code:?}");
         assert!(!error.to_string().contains("private-secret"));
         let row = repo::find_by_policy(&db, id).await.unwrap().unwrap();
-        let auth = super::super::decode(KEY, &row)
+        let auth = super::super::decode(&test_support::credential_sealer(KEY), &row)
             .unwrap()
             .authorization
             .unwrap();
@@ -250,7 +250,7 @@ async fn unknown_gateway_errors_remain_retryable_without_reauthorization() {
     let row = repo::find_by_policy(&db, id).await.unwrap().unwrap();
     assert_eq!(row.revision, 2);
     assert_eq!(
-        super::super::decode(KEY, &row)
+        super::super::decode(&test_support::credential_sealer(KEY), &row)
             .unwrap()
             .authorization
             .unwrap()
@@ -279,11 +279,13 @@ async fn missing_rotation_fields_preserve_existing_refresh_token_and_scopes() {
                 .unwrap(),
             "new-access"
         );
-        let auth =
-            super::super::decode(KEY, &repo::find_by_policy(&db, id).await.unwrap().unwrap())
-                .unwrap()
-                .authorization
-                .unwrap();
+        let auth = super::super::decode(
+            &test_support::credential_sealer(KEY),
+            &repo::find_by_policy(&db, id).await.unwrap().unwrap(),
+        )
+        .unwrap()
+        .authorization
+        .unwrap();
         assert_eq!(auth.refresh_token.as_deref(), Some("private-refresh"));
         assert_eq!(auth.scopes, ["https://www.googleapis.com/auth/drive"]);
         peer.stop().await;
@@ -302,8 +304,11 @@ async fn refreshed_scopes_replace_the_old_projection_and_survive_provider_recrea
         .access_token()
         .await
         .unwrap();
-    let stored =
-        super::super::decode(KEY, &repo::find_by_policy(&db, id).await.unwrap().unwrap()).unwrap();
+    let stored = super::super::decode(
+        &test_support::credential_sealer(KEY),
+        &repo::find_by_policy(&db, id).await.unwrap().unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         stored.authorization.as_ref().unwrap().scopes,
         ["https://www.googleapis.com/auth/drive.appdata", "openid"]
@@ -403,7 +408,7 @@ async fn in_flight_refresh_cannot_overwrite_a_new_application_or_grant() {
         let row = repo::find_by_policy(&db, id).await.unwrap().unwrap();
         assert_eq!(row.revision, 2);
         assert_eq!(
-            super::super::decode(KEY, &row)
+            super::super::decode(&test_support::credential_sealer(KEY), &row)
                 .unwrap()
                 .application
                 .client_id,
@@ -497,8 +502,14 @@ async fn cleanup_snapshot_refreshes_without_a_live_policy_row() {
     let payload = save(&db, id).await;
     repo::delete_by_policy(&db, id).await.unwrap();
     let peer = HttpFixture::new([HttpReply::json(200, token())]).await;
-    let mut provider =
-        GoogleTokenProvider::new(None, KEY.into(), id, payload, CredentialUse::Runtime).unwrap();
+    let mut provider = GoogleTokenProvider::new(
+        None,
+        test_support::credential_sealer(KEY),
+        id,
+        payload,
+        CredentialUse::Runtime,
+    )
+    .unwrap();
     Arc::get_mut(&mut provider).unwrap().token_url = format!("{}/token", peer.base);
     assert_eq!(provider.access_token().await.unwrap(), "rotated-access");
     assert_eq!(provider.access_token().await.unwrap(), "rotated-access");
@@ -570,7 +581,7 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
     drop(listener);
     let mut provider = GoogleTokenProvider::new(
         Some(persistence.clone()),
-        KEY.to_string(),
+        test_support::credential_sealer(KEY),
         id,
         payload.clone(),
         CredentialUse::Runtime,
@@ -585,7 +596,7 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
     let peer = HttpFixture::new([HttpReply::json(200, token()).gated(gate.clone())]).await;
     let mut provider = GoogleTokenProvider::new(
         Some(persistence.clone()),
-        KEY.to_string(),
+        test_support::credential_sealer(KEY),
         id,
         payload,
         CredentialUse::Runtime,
@@ -653,7 +664,7 @@ async fn explicit_validation_can_probe_repaired_permissions_without_enabling_run
         assert!(runtime.access_token().await.is_err());
         let mut probe = GoogleTokenProvider::new(
             Some(persistence.clone()),
-            KEY.to_string(),
+            test_support::credential_sealer(KEY),
             id,
             payload,
             CredentialUse::Validation,
@@ -664,7 +675,7 @@ async fn explicit_validation_can_probe_repaired_permissions_without_enabling_run
         assert!(runtime.access_token().await.is_err());
         let row = repo::find_by_policy(&db, id).await.unwrap().unwrap();
         assert_eq!(
-            super::super::decode(KEY, &row)
+            super::super::decode(&test_support::credential_sealer(KEY), &row)
                 .unwrap()
                 .authorization
                 .unwrap()

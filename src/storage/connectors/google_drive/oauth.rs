@@ -62,12 +62,12 @@ impl GoogleDriveConnector {
         }
         let f: GoogleDriveFlowContext = serde_json::from_str(&flow.context)
             .map_err(|_| AsterError::database_operation("invalid Google OAuth flow context"))?;
-        let key = context
+        let sealer = context
             .config()
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential);
         let plaintext = crypto::decrypt_token(
-            key,
+            sealer,
             flow_aad(policy.id, &flow.state_hash).as_bytes(),
             &f.application_ciphertext,
         )?;
