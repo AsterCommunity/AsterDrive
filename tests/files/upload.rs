@@ -3593,9 +3593,6 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
 /// 真正的 race winner 才能成功，loser 收到 storage_quota_exceeded。
 #[actix_web::test]
 async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
-    use aster_drive_model::entities::user;
-    use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
-
     let state = common::setup().await;
     let registered =
         common::create_test_account(&state, "quotaov", "quotaov@test.com", "password123")
@@ -3603,14 +3600,7 @@ async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
             .unwrap();
 
     // 设 quota = 100 字节，并发提交 20 个 +10 字节请求（总需求 200，超额一倍）
-    let model = user::Entity::find_by_id(registered.id)
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut active = model.into_active_model();
-    active.storage_quota = Set(100);
-    active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), registered.id, 100).await;
 
     let mut tasks = JoinSet::new();
     for _ in 0..20 {
@@ -3637,33 +3627,27 @@ async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
     assert_eq!(succeeded, 10, "exactly 10 requests should fit in quota=100");
     assert_eq!(quota_exceeded, 10, "remaining 10 must be rejected");
 
-    let final_state = user_repo::find_by_id(state.writer_db(), state.account_store(), registered.id)
-        .await
-        .unwrap();
+    let final_state =
+        user_repo::find_by_id(state.writer_db(), state.account_store(), registered.id)
+            .await
+            .unwrap();
     assert_eq!(final_state.storage_used, 100, "must not exceed quota");
 }
 
 /// 验证 check_quota 对 i64 加法溢出有防护（之前会 wrap 成负数反而通过校验）
 #[actix_web::test]
 async fn test_check_quota_rejects_integer_overflow() {
-    use aster_drive_model::entities::user;
-    use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
-
     let state = common::setup().await;
     let registered = common::create_test_account(&state, "ovflu", "ovflu@test.com", "password123")
         .await
         .unwrap();
 
     // 把 storage_used 调到接近 i64::MAX，再传一个会触发溢出的 delta
-    let model = user::Entity::find_by_id(registered.id)
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut active = model.into_active_model();
-    active.storage_used = Set(i64::MAX - 100);
-    active.storage_quota = Set(0); // 不限，证明检查的是溢出本身而非配额
-    active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), registered.id, |active| {
+        active.storage_used = sea_orm::Set(i64::MAX - 100);
+        active.storage_quota = sea_orm::Set(0); // 不限，证明检查的是溢出本身而非配额
+    })
+    .await;
 
     // 不限配额下，i64 加法溢出本来会 wrap 成负数通过 check，现在必须明确拒绝
     let result = aster_drive::db::repository::account_profile_repo::check_quota(
@@ -4803,10 +4787,9 @@ async fn test_concurrent_chunked_complete_same_user_commits_all_quota_and_sessio
 
 #[actix_web::test]
 async fn test_concurrent_chunked_complete_same_user_quota_boundary_rolls_back_loser() {
-    use aster_drive::db::repository::{file_repo, upload_session_repo, user_repo};
+    use aster_drive::db::repository::{file_repo, upload_session_repo};
     use aster_drive::services::files::upload;
-    use aster_drive_model::entities::user;
-    use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
+    use sea_orm::{EntityTrait, PaginatorTrait};
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -4835,12 +4818,7 @@ async fn test_concurrent_chunked_complete_same_user_quota_boundary_rolls_back_lo
     ];
 
     let single_file_size = i64::try_from(TEST_CHUNK_SIZE * 2).unwrap();
-    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap()
-        .into();
-    active.storage_quota = Set(single_file_size);
-    active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), user.id, single_file_size).await;
 
     let quota_guard = hold_personal_quota_row(&state, user.id).await;
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(upload_ids.len()));
@@ -6783,9 +6761,10 @@ async fn test_complete_upload_is_idempotent_after_completion() {
     let second = upload::complete_upload(&state, &upload_id, user.id, None)
         .await
         .unwrap();
-    let user_after_second = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap();
+    let user_after_second =
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
+            .await
+            .unwrap();
 
     assert_eq!(second.id, first.id);
     assert_eq!(second.blob_id, first.blob_id);
@@ -6831,9 +6810,7 @@ async fn test_complete_upload_is_idempotent_after_completion() {
 async fn test_complete_chunked_upload_quota_failure_does_not_complete_session_or_charge_quota() {
     use aster_drive::db::repository::{upload_session_repo, user_repo};
     use aster_drive::services::files::upload;
-    use aster_drive_model::entities::user;
     use aster_drive_model::types::UploadSessionStatus;
-    use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
     let user =
@@ -6867,12 +6844,7 @@ async fn test_complete_chunked_upload_quota_failure_does_not_complete_session_or
         .await
         .unwrap();
 
-    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap()
-        .into();
-    active.storage_quota = Set(1);
-    active.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), user.id, 1).await;
 
     let err = upload::complete_upload(&state, &upload_id, user.id, None)
         .await
@@ -7480,6 +7452,17 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
         local::issue_tokens_for_session(&state, user.id, user.session_version, None, None)
             .await
             .unwrap();
+    // Revoke the live Forge session while the writer is free; the queued authentication
+    // future below must still wait for the held writer and then reject this old token.
+    let (claims, _) = local::authenticate_access_token(&state, &access_token)
+        .await
+        .expect("issued access token should be live before revocation");
+    assert!(
+        local::revoke_auth_session(&state, user.id, &claims.sid, Some(claims.sid.as_str()))
+            .await
+            .unwrap(),
+        "live browser session should be revoked"
+    );
     let upload_id = new_test_upload_id();
     create_upload_session(
         &state,
@@ -7497,7 +7480,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    txn.execute_unprepared("UPDATE users SET updated_at = updated_at WHERE id = -1")
+    txn.execute_unprepared("UPDATE account_profiles SET updated_at = updated_at WHERE id = -1")
         .await
         .unwrap();
 
@@ -7529,13 +7512,11 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     assert!(futures::poll!(&mut progress).is_pending());
 
     {
-        let profile =
-            aster_drive::db::repository::account_profile_repo::lock_by_id(&txn, user.id)
-                .await
-                .unwrap()
-                .expect("user profile");
-        let mut active: aster_drive_model::entities::account_profile::ActiveModel =
-            profile.into();
+        let profile = aster_drive::db::repository::account_profile_repo::lock_by_id(&txn, user.id)
+            .await
+            .unwrap()
+            .expect("user profile");
+        let mut active: aster_drive_model::entities::account_profile::ActiveModel = profile.into();
         active.updated_at = sea_orm::Set(chrono::Utc::now());
         aster_drive::db::repository::account_profile_repo::update(&txn, active)
             .await
@@ -9496,18 +9477,15 @@ impl aster_drive_metrics::MetricsRecorder for AdmissionMetrics {
 
 #[actix_web::test]
 async fn test_metrics_quota_rejection_is_reported_once_without_a_session() {
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     let mut state = common::setup().await;
     let user =
         common::create_test_account(&state, "metricquota", "metricquota@test.com", "password123")
             .await
             .unwrap();
-    let mut active = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap()
-        .into_active_model();
-    active.storage_quota = Set(2);
-    active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.storage_quota = sea_orm::Set(2);
+    })
+    .await;
     let metrics = Arc::new(AdmissionMetrics::default());
     state.metrics = metrics.clone();
     let error = aster_drive::services::files::upload::init_upload(
@@ -9541,11 +9519,14 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .unwrap()
-            .unwrap();
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let container = GenericImage::new("rustfs/rustfs", RUSTFS_TEST_IMAGE_TAG)
         .with_exposed_port(testcontainers::core::IntoContainerPort::tcp(9000))
         .with_env_var("RUSTFS_ACCESS_KEY", "rustfsadmin")

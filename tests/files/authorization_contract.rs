@@ -8,10 +8,20 @@ use aster_forge_api::NullablePatch;
 
 #[actix_web::test]
 async fn personal_root_listing_rechecks_actor_lifecycle_without_http_middleware() {
+    use aster_drive::services::user::account::{self, UpdateUserInput};
     use aster_drive_model::types::UserStatus;
-    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
+    // The first fixture account becomes the initial administrator; a second account is a
+    // regular member that the administrator hook allows disabling.
+    let _admin = common::create_test_account(
+        &state,
+        "listing-admin",
+        "listing-admin@example.test",
+        "password123",
+    )
+    .await
+    .unwrap();
     let user = common::create_test_account(
         &state,
         "listing-auth",
@@ -25,13 +35,20 @@ async fn personal_root_listing_rechecks_actor_lifecycle_without_http_middleware(
     folder::list(&state, user.id, None, &params).await.unwrap();
 
     let user_id = user.id;
-    let mut disabled =
-        aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
-            .await
-            .unwrap()
-            .into_active_model();
-    disabled.status = Set(UserStatus::Disabled);
-    disabled.update(state.writer_db()).await.unwrap();
+    account::update(
+        &state,
+        UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .expect("administrator should disable a regular account");
     let error = match folder::list(&state, user_id, None, &params).await {
         Err(error) => error,
         Ok(_) => panic!("a disabled actor cannot read personal root through a direct service call"),

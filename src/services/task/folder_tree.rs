@@ -666,14 +666,15 @@ async fn finalize_operation(
                                 crate::services::workspace::scope::WorkspaceOperation::Restore
                             }
                         };
-                        let access = crate::services::workspace::scope::authorize_workspace_on(
-                            txn,
-                            scope,
-                            operation,
-                            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(
-                            ),
-                        )
-                        .await?;
+                        let access =
+                            crate::services::workspace::scope::authorize_workspace_mutation_on(
+                                txn,
+                                scope,
+                                operation,
+                                &crate::services::workspace::scope::WorkspaceAccessConstraints::default(
+                                ),
+                            )
+                            .await?;
                         let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
                         ensure_root_scope(&root, scope)?;
                         enforce_task_root_lock(txn, &root, &lock_tokens).await?;

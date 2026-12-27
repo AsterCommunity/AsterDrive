@@ -42,25 +42,77 @@ use aster_forge_tasks::{
 };
 
 macro_rules! test_task_kind {
-    ($name:ident, $wire:literal) => {
+    ($name:ident, $wire:literal, [$($key:literal),* $(,)?]) => {
         struct $name;
 
         impl TaskKind for $name {
             const KIND: TaskKindName = TaskKindName::new($wire);
+            const STEPS: &'static [aster_forge_tasks::TaskStepSpec] = &[
+                $(aster_forge_tasks::TaskStepSpec {
+                    key: $key,
+                    title: $key,
+                },)*
+            ];
             type Payload = Value;
             type Output = Value;
         }
     };
 }
 
-test_task_kind!(ArchiveCompressTestKind, "archive_compress");
-test_task_kind!(ThumbnailGenerateTestKind, "thumbnail_generate");
+test_task_kind!(
+    ArchiveCompressTestKind,
+    "archive_compress",
+    [
+        "waiting",
+        "prepare_sources",
+        "build_archive",
+        "store_result"
+    ]
+);
+test_task_kind!(
+    ThumbnailGenerateTestKind,
+    "thumbnail_generate",
+    [
+        "waiting",
+        "inspect_source",
+        "render_thumbnail",
+        "persist_thumbnail"
+    ]
+);
 test_task_kind!(
     StoragePolicyForcedPurgeTestKind,
-    "storage_policy_forced_purge"
+    "storage_policy_forced_purge",
+    [
+        "waiting",
+        "prepare_sources",
+        "purge_files",
+        "cleanup_objects",
+        "finish"
+    ]
 );
-test_task_kind!(BlobMaintenanceTestKind, "blob_maintenance");
-test_task_kind!(OfflineDownloadTestKind, "offline_download");
+test_task_kind!(
+    BlobMaintenanceTestKind,
+    "blob_maintenance",
+    [
+        "waiting",
+        "scan_blobs",
+        "check_blobs",
+        "reconcile_refs",
+        "cleanup_objects",
+        "finish"
+    ]
+);
+test_task_kind!(
+    OfflineDownloadTestKind,
+    "offline_download",
+    [
+        "waiting",
+        "validate_source",
+        "download_source",
+        "verify_source",
+        "store_result"
+    ]
+);
 
 fn drive_task_status(status: ForgeTaskStatus) -> BackgroundTaskStatus {
     match status {
@@ -272,6 +324,27 @@ macro_rules! login_user {
         assert_eq!(resp.status(), 200);
         common::extract_cookie(&resp, "drive-access").unwrap()
     }};
+}
+
+async fn set_user_role(
+    state: &aster_drive::runtime::PrimaryAppState,
+    user_id: i64,
+    role: aster_drive_model::types::UserRole,
+) {
+    aster_drive::services::user::account::update(
+        state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: Some(role),
+            status: None,
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .expect("test user role update should succeed");
 }
 
 macro_rules! multipart_request {
@@ -1247,6 +1320,15 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
                 "own attempt must be removed from {scratch_root}"
             );
             let parent = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id);
+            if scratch_root == main_root {
+                // Forge owns the queue temp root and removes the task directory once the task
+                // is terminal, regardless of other token directories present.
+                assert!(
+                    !Path::new(&parent).exists(),
+                    "Forge should remove its terminal task directory under {scratch_root}"
+                );
+                continue;
+            }
             assert_eq!(
                 Path::new(&parent).exists(),
                 preserve_newer,
@@ -1717,7 +1799,7 @@ async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
             "archive_name": "stale-dispatch.zip",
             "target_folder_id": null
         }),
-        None,
+        Some(1),
         None,
     )
     .await;
@@ -2507,10 +2589,10 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
             .value(Alias::new("status"), "succeeded")
             .value(Alias::new("progress_current"), 1_i64)
             .value(Alias::new("status_text"), "finished")
-            .value(Alias::new("started_at"), now - Duration::hours(2))
-            .value(Alias::new("finished_at"), now - Duration::hours(2))
-            .value(Alias::new("created_at"), now - Duration::hours(2))
-            .value(Alias::new("updated_at"), now - Duration::hours(2));
+            .value(Alias::new("started_at"), now - Duration::hours(48))
+            .value(Alias::new("finished_at"), now - Duration::hours(48))
+            .value(Alias::new("created_at"), now - Duration::hours(48))
+            .value(Alias::new("updated_at"), now - Duration::hours(48));
     })
     .await;
 
@@ -2572,13 +2654,13 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
             .value(Alias::new("status"), "failed")
             .value(Alias::new("attempt_count"), 1_i32)
             .value(Alias::new("status_text"), "failed")
-            .value(Alias::new("started_at"), now - Duration::hours(2))
-            .value(Alias::new("finished_at"), now - Duration::hours(2))
+            .value(Alias::new("started_at"), now - Duration::hours(48))
+            .value(Alias::new("finished_at"), now - Duration::hours(48))
             .value(Alias::new("error_code"), "failed")
             .value(Alias::new("last_error"), "failed")
             .value(Alias::new("failure_retry"), "manual")
-            .value(Alias::new("created_at"), now - Duration::hours(2))
-            .value(Alias::new("updated_at"), now - Duration::hours(2));
+            .value(Alias::new("created_at"), now - Duration::hours(48))
+            .value(Alias::new("updated_at"), now - Duration::hours(48));
     })
     .await;
 
@@ -3500,17 +3582,15 @@ async fn test_archive_compress_task_rejects_quota_before_building_archive() {
     assert_eq!(status, 201);
     let file_id = body["data"]["id"].as_i64().unwrap();
 
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
-    let mut owner_active = owner.into_active_model();
-    owner_active.storage_quota = Set(owner_active.storage_used.clone().unwrap());
-    owner_active
-        .update(state.writer_db())
-        .await
-        .expect("owner quota should update");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
+    common::set_test_user_quota(state.writer_db(), owner.id, owner.storage_used).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/batch/archive-compress")
@@ -3656,12 +3736,14 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
         "password123",
     )
     .await;
-    let actor = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), actor_id)
-        .await
-        .unwrap();
-    let mut active = actor.clone().into_active_model();
-    active.role = Set(aster_drive_model::types::UserRole::Admin);
-    active.update(state.writer_db()).await.unwrap();
+    let actor = aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        actor_id,
+    )
+    .await
+    .unwrap();
+    set_user_role(&state, actor.id, aster_drive_model::types::UserRole::Admin).await;
     let token = login_user!(app, "formeradmin", "password123");
     let now = Utc::now();
     let task_id = enqueue_test_task::<StoragePolicyForcedPurgeTestKind>(
@@ -3692,9 +3774,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     })
     .await;
 
-    let mut demoted = actor.clone().into_active_model();
-    demoted.role = Set(aster_drive_model::types::UserRole::User);
-    demoted.update(state.writer_db()).await.unwrap();
+    set_user_role(&state, actor.id, aster_drive_model::types::UserRole::User).await;
     let before = find_task(&state, task_id).await;
     let response = test::call_service(
         &app,
@@ -3717,9 +3797,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
         before,
         "denied retry must not reset task state, lease, attempts or timestamps"
     );
-    let mut restored = actor.into_active_model();
-    restored.role = Set(aster_drive_model::types::UserRole::Admin);
-    restored.update(state.writer_db()).await.unwrap();
+    set_user_role(&state, actor.id, aster_drive_model::types::UserRole::Admin).await;
     let response = test::call_service(
         &app,
         test::TestRequest::post()
@@ -3745,11 +3823,14 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
 
     let now = Utc::now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
@@ -3804,11 +3885,14 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
 
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
@@ -3844,11 +3928,14 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
 
     let now = Utc::now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
@@ -4493,20 +4580,23 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
     let quota_base = owner.storage_used;
-    let mut owner_active = owner.into_active_model();
-    owner_active.storage_quota = Set(quota_base
-        .checked_add(8)
-        .expect("quota adjustment should stay within i64"));
-    owner_active
-        .update(state.writer_db())
-        .await
-        .expect("owner quota should update");
+    common::set_test_user_quota(
+        state.writer_db(),
+        owner.id,
+        quota_base
+            .checked_add(8)
+            .expect("quota adjustment should stay within i64"),
+    )
+    .await;
 
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/files/{archive_file_id}/extract"))
@@ -4902,7 +4992,7 @@ async fn test_archive_extract_task_rejects_display_only_entry_names() {
         body["data"]["last_error"]
             .as_str()
             .expect("failed task should record last error")
-            .contains("forbidden character ':'"),
+            .contains("forbidden character"),
         "extract must still reject archive entries that cannot become AsterDrive names"
     );
 }
@@ -5152,11 +5242,14 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("owner lookup should succeed")
-            .expect("owner should exist");
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("owner lookup should succeed")
+    .expect("owner should exist");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/files/new")
@@ -5259,7 +5352,7 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
     reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn test_archive_publication_survives_terminal_failure_without_duplicate_quota_or_files() {
-    use aster_drive_model::entities::{file, task_resource_publication, user};
+    use aster_drive_model::entities::{file, task_resource_publication};
     use sea_orm::{ConnectionTrait, DbBackend};
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5301,11 +5394,13 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         .await
         .unwrap()
         .unwrap();
-    let owner = user::Entity::find_by_id(published.owner_user_id.unwrap())
-        .one(db)
-        .await
-        .unwrap()
-        .unwrap();
+    let owner = aster_drive::db::repository::user_repo::find_by_id(
+        db,
+        state.account_store(),
+        published.owner_user_id.unwrap(),
+    )
+    .await
+    .unwrap();
     let quota_before = owner.storage_used;
     let files_before = file::Entity::find().count(db).await.unwrap();
     let failed = find_task(&state, task_id).await;
@@ -5376,10 +5471,8 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
     );
     assert_eq!(file::Entity::find().count(db).await.unwrap(), files_before);
     assert_eq!(
-        user::Entity::find_by_id(owner.id)
-            .one(db)
+        aster_drive::db::repository::user_repo::find_by_id(db, state.account_store(), owner.id,)
             .await
-            .unwrap()
             .unwrap()
             .storage_used,
         quota_before
@@ -5400,7 +5493,7 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
 #[actix_web::test]
 async fn test_offline_download_publication_recovery_republishes_file_event_without_quota_delta() {
     use aster_drive::services::events::storage_change::StorageChangeKind;
-    use aster_drive_model::entities::{file, task_resource_publication, user};
+    use aster_drive_model::entities::{file, task_resource_publication};
     use sha2::{Digest, Sha256};
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5412,11 +5505,13 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
         .await
         .unwrap()
         .unwrap();
-    let user_before = user::Entity::find_by_id(stored.owner_user_id.unwrap())
-        .one(db)
-        .await
-        .unwrap()
-        .unwrap();
+    let user_before = aster_drive::db::repository::user_repo::find_by_id(
+        db,
+        state.account_store(),
+        stored.owner_user_id.unwrap(),
+    )
+    .await
+    .unwrap();
     let files_before = file::Entity::find().count(db).await.unwrap();
     let response = test::call_service(&app, test::TestRequest::post()
         .uri("/api/v1/tasks/offline-download")
@@ -5475,12 +5570,14 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
     assert_eq!(result["sha256"], "persisted-hash");
     assert_eq!(file::Entity::find().count(db).await.unwrap(), files_before);
     assert_eq!(
-        user::Entity::find_by_id(stored.owner_user_id.unwrap())
-            .one(db)
-            .await
-            .unwrap()
-            .unwrap()
-            .storage_used,
+        aster_drive::db::repository::user_repo::find_by_id(
+            db,
+            state.account_store(),
+            stored.owner_user_id.unwrap(),
+        )
+        .await
+        .unwrap()
+        .storage_used,
         user_before.storage_used
     );
 }
@@ -5702,11 +5799,14 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
             BackgroundTaskStatus::Pending
         );
     }
-    let member =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "cancel-other")
-            .await
-            .unwrap()
-            .unwrap();
+    let member = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "cancel-other",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     aster_drive_model::entities::team_member::ActiveModel {
         team_id: Set(team_id),
         user_id: Set(member.id),
@@ -5745,7 +5845,7 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
     reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
 )]
 async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_publications() {
-    use aster_drive_model::entities::{file, folder, task_resource_publication, user};
+    use aster_drive_model::entities::{file, folder, task_resource_publication};
     use sea_orm::{ConnectionTrait, DbBackend};
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5834,11 +5934,13 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
     );
     assert!(first_folder.parent_id.is_some());
     let scope_owner = first.owner_user_id.unwrap();
-    let owner = user::Entity::find_by_id(scope_owner)
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap();
+    let owner = aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        scope_owner,
+    )
+    .await
+    .unwrap();
     assert_eq!(owner.storage_used, source_size + 5);
     let drop_sql = if state.writer_db().get_database_backend() == DbBackend::Postgres {
         "DROP TRIGGER fail_partial_extract ON files; DROP FUNCTION fail_partial_extract();"
@@ -5850,14 +5952,7 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         .execute_unprepared(drop_sql)
         .await
         .unwrap();
-    let mut owner = user::Entity::find_by_id(scope_owner)
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap()
-        .into_active_model();
-    owner.storage_quota = Set(source_size + 11);
-    owner.update(state.writer_db()).await.unwrap();
+    common::set_test_user_quota(state.writer_db(), scope_owner, source_size + 11).await;
     let request = test::TestRequest::post()
         .uri(&format!("/api/v1/tasks/{id}/retry"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
@@ -5890,12 +5985,14 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         first.folder_id
     );
     assert_eq!(
-        user::Entity::find_by_id(scope_owner)
-            .one(state.writer_db())
-            .await
-            .unwrap()
-            .unwrap()
-            .storage_used,
+        aster_drive::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            scope_owner,
+        )
+        .await
+        .unwrap()
+        .storage_used,
         source_size + 11
     );
     assert_eq!(

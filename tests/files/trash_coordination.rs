@@ -413,10 +413,11 @@ async fn team_scope_blocks_every_member_but_not_other_workspaces() {
         "password123",
     )
     .await;
-    let member = user_repo::find_by_username(state.writer_db(), state.account_store(), "othermember")
-        .await
-        .unwrap()
-        .unwrap();
+    let member =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "othermember")
+            .await
+            .unwrap()
+            .unwrap();
     let now = Utc::now();
     team_member::ActiveModel {
         team_id: Set(teams[0]),
@@ -485,6 +486,12 @@ async fn team_scope_blocks_every_member_but_not_other_workspaces() {
         .status(),
         200
     );
+    // Forge keeps a cancel-requested task in `canceling` until a lane consumer acknowledges it;
+    // one dispatch acknowledges both queued cancellations so the scope is released.
+    for task_id in [purge, second] {
+        let stats = common::drain_task_to_terminal(&state, task_id).await;
+        assert_eq!(stats.failed, 0, "cancel acknowledgment: {stats:?}");
+    }
     assert_eq!(
         request!(
             app,
@@ -1200,10 +1207,11 @@ async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
         .all(state.writer_db())
         .await
         .unwrap();
-    let before_user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .unwrap();
+    let before_user =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
+            .await
+            .unwrap()
+            .unwrap();
     while events.try_recv().is_ok() {}
     let trigger = match state.writer_db().get_database_backend() {
         DbBackend::Sqlite => {
@@ -1363,10 +1371,11 @@ async fn deletion_enqueue_race(team: bool, permanent: bool) {
             );
         }
         if !team {
-            let owner = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-                .await
-                .unwrap()
-                .unwrap();
+            let owner =
+                user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
+                    .await
+                    .unwrap()
+                    .unwrap();
             let active_bytes: i64 = file::Entity::find()
                 .filter(file::Column::DeletedAt.is_null())
                 .all(state.writer_db())

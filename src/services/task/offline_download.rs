@@ -232,7 +232,8 @@ impl TaskHandler for OfflineDownloadHandler {
                 .source_display_url
                 .clone()
                 .unwrap_or_else(|| redact_url_for_display(&source_url));
-            let task_dir = aster_forge_tasks::task_temp_dir(Path::new(&temp_root), view.id());
+            let task_dir = aster_forge_tasks::task_temp_dir(Path::new(&temp_root), view.id())
+                .join(view.lifecycle().token.get().to_string());
             tokio::fs::create_dir_all(&task_dir)
                 .await
                 .map_err(|error| {
@@ -399,7 +400,12 @@ impl TaskHandler for OfflineDownloadHandler {
             .await?;
             // Keep result metadata, but close the sealed source before directory cleanup (Windows).
             drop(downloaded.source.take());
-            cleanup_task_scratch_roots(&scratch_roots, view.id()).await;
+            cleanup_task_scratch_roots(
+                &scratch_roots,
+                view.id(),
+                view.lifecycle().token.get(),
+            )
+            .await;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_STORE_RESULT,
@@ -435,7 +441,12 @@ impl TaskHandler for OfflineDownloadHandler {
                 if !super::is_task_lease_lost(&error)
                     && !super::is_task_lease_renewal_timed_out(&error)
                 {
-                    cleanup_task_scratch_roots(&scratch_roots, view.id()).await;
+                    cleanup_task_scratch_roots(
+                        &scratch_roots,
+                        view.id(),
+                        view.lifecycle().token.get(),
+                    )
+                    .await;
                 }
                 Err(error)
             }
@@ -489,9 +500,13 @@ pub(crate) async fn create_offline_download_task_in_scope(
     get_task_in_scope(state, scope, task.id()).await
 }
 
-async fn cleanup_task_scratch_roots(roots: &[&str], task_id: i64) {
+async fn cleanup_task_scratch_roots(roots: &[&str], task_id: i64, processing_token: i64) {
     for root in roots {
-        aster_forge_tasks::cleanup_task_temp_dir_for_task(Path::new(root), task_id).await;
+        let task_root = aster_forge_tasks::task_temp_dir(Path::new(root), task_id);
+        let attempt_root = task_root.join(processing_token.to_string());
+        aster_forge_utils::fs::cleanup_temp_dir(&attempt_root).await;
+        // Only an empty task parent may go: a newer claim's token directory must survive.
+        let _ = tokio::fs::remove_dir(&task_root).await;
     }
 }
 

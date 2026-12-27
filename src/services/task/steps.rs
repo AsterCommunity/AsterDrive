@@ -1,6 +1,99 @@
 //! Stable step keys stored in a task's `steps_json`. Forge owns the step state
 //! transitions (`set_task_step_*`) and the JSON snapshot.
 
+use std::future::Future;
+
+use aster_forge_db::transaction::TransactionRef;
+use aster_forge_tasks::{
+    TaskContext, TaskEnd, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskProgress, TaskRun,
+    TaskStepSpec, TaskView, mark_active_step_failed,
+};
+
+use crate::errors::AsterError;
+
+/// A Drive task handler that records the active step as failed before returning a handler error.
+///
+/// Forge's `TaskChange::Fail` keeps the stored steps; without this wrapper a failing archive,
+/// media or maintenance task leaves its active step `active` forever. Queue stops (lease loss,
+/// shutdown, cancellation) keep Forge's own handling and do not rewrite steps.
+pub(crate) struct StepFailureReporting<H> {
+    state: crate::runtime::PrimaryAppState,
+    inner: H,
+}
+
+impl<H> StepFailureReporting<H> {
+    pub(crate) const fn new(state: crate::runtime::PrimaryAppState, inner: H) -> Self {
+        Self { state, inner }
+    }
+}
+
+impl<H: TaskHandler<Error = AsterError>> TaskKind for StepFailureReporting<H> {
+    const KIND: TaskKindName = H::KIND;
+    const STEPS: &'static [TaskStepSpec] = H::STEPS;
+    type Payload = H::Payload;
+    type Output = H::Output;
+}
+
+impl<H: TaskHandler<Error = AsterError>> TaskHandler for StepFailureReporting<H> {
+    const LANE: aster_forge_tasks::TaskLaneName = H::LANE;
+    const MAX_ATTEMPTS: std::num::NonZeroU32 = H::MAX_ATTEMPTS;
+    type Error = AsterError;
+
+    fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        ctx: &TaskContext,
+    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send {
+        let view = task.task().clone();
+        async move {
+            match self.inner.run(task, ctx).await {
+                Ok(output) => Ok(output),
+                Err(error) => {
+                    if error.task_stop().is_none() {
+                        // The handler's own progress writes persist its active step; read the
+                        // stored task back so the failed step is the one actually running.
+                        let fresh = self.state.task_queue().find(view.id()).await.ok().flatten();
+                        let latest = fresh.as_ref().unwrap_or(&view);
+                        if let Ok(mut steps) = latest.steps() {
+                            let now = self
+                                .state
+                                .clock()
+                                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                                .map_err(|clock_error| {
+                                    AsterError::internal_error(clock_error.to_string())
+                                })?;
+                            mark_active_step_failed(&mut steps, Some(&error.to_string()), now);
+                            let (current, total) = latest.progress();
+                            ctx.progress(TaskProgress {
+                                current,
+                                total,
+                                text: latest.status_text(),
+                                steps: Some(&steps),
+                            })
+                            .await
+                            .map_err(AsterError::from)?;
+                        }
+                    }
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    fn failure(&self, error: &Self::Error) -> TaskFailure {
+        self.inner.failure(error)
+    }
+
+    fn on_finished_in(
+        &self,
+        txn: TransactionRef<'_>,
+        task: &TaskView,
+        end: TaskEnd<'_, Self::Output>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.inner.on_finished_in(txn, task, end)
+    }
+}
+
 pub(super) const TASK_STEP_WAITING: &str = "waiting";
 pub(super) const TASK_STEP_PREPARE_SOURCES: &str = "prepare_sources";
 pub(super) const TASK_STEP_BUILD_ARCHIVE: &str = "build_archive";

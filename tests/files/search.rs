@@ -749,7 +749,6 @@ async fn test_search_only_own_files() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
     let app = create_test_app!(state);
 
     // Register user1 (first user = admin)
@@ -766,21 +765,16 @@ async fn test_search_only_own_files() {
     )
     .await;
 
-    // Register user2 (non-admin)
-    let req = test::TestRequest::post()
-        .uri("/api/v1/auth/register")
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
-        .set_json(serde_json::json!({
-            "username": "user2",
-            "email": "user2@example.com",
-            "password": "password123"
-        }))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 201);
-    common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender, "password123");
+    // Register user2 (non-admin) through the production register + verification lifecycle.
+    common::create_test_account_via_api(
+        &app,
+        &db,
+        &mail_sender,
+        "user2",
+        "user2@example.com",
+        "password123",
+    )
+    .await;
 
     // Login as user2
     let req = test::TestRequest::post()

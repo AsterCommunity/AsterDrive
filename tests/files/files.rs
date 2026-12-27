@@ -454,7 +454,7 @@ async fn test_file_preview_link_supports_public_inline_access_without_request_li
         .as_str()
         .expect("preview link path should exist")
         .to_string();
-    assert!(preview_path.starts_with("/pv/"));
+    assert!(preview_path.starts_with("http://localhost:8080/pv/"));
     assert!(body["data"].get("max_uses").is_none());
     let preview_etag = body["data"]["etag"]
         .as_str()

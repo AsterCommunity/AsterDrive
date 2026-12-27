@@ -2846,8 +2846,6 @@ async fn test_property_batch_insert_empty_and_chunk_boundaries() {
 
 #[actix_web::test]
 async fn test_folder_copy_quota_failure_does_not_create_descendants() {
-    use sea_orm::{ActiveModelTrait, Set};
-
     let state = common::setup().await;
     let db = state.writer_db().clone();
 
@@ -2876,13 +2874,7 @@ async fn test_folder_copy_quota_failure_does_not_create_descendants() {
     .await;
 
     let storage_before_copy = user_storage_used(&state, user.id).await;
-    let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), user.id)
-            .await
-            .unwrap()
-            .into();
-    user_active.storage_quota = Set(storage_before_copy);
-    user_active.update(&db).await.unwrap();
+    common::set_test_user_quota(&db, user.id, storage_before_copy).await;
 
     let err = aster_drive::services::files::folder::copy_folder(&state, root.id, user.id, None)
         .await
