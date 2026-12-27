@@ -3,12 +3,13 @@
 //! 这组模块负责外部认证 provider 管理、登录回调、邮箱补验、账号绑定和清理任务。
 //! 对外仍通过 `crate::services::auth::external::*` 暴露，避免 route 层感知拆分。
 
+mod flow_tables;
+mod kernel;
+mod link_page;
 mod links;
 mod login;
 mod normalize;
-mod password_link;
 mod providers;
-mod resolution;
 mod verification;
 
 use chrono::Utc;
@@ -24,27 +25,24 @@ use aster_forge_external_auth::provider::{
     ExternalAuthProtocol, ExternalAuthProviderKind, ExternalAuthProviderOptions,
 };
 
+pub use kernel::{DriveAccountFlows, DriveExternalFlows, DriveExternalHooks, ExternalAuthKernel};
+pub use link_page::{
+    ExternalLinkAddress, ExternalLinkDescription, ExternalLinkStatus, complete_link, decline_link,
+    describe_link,
+};
 pub use links::{cleanup_expired_flows, delete_link, list_links};
 pub use login::{finish_callback, start_login};
 pub use normalize::callback_redirect_uri;
-pub use password_link::link_with_password;
 pub use providers::{
     create_provider, delete_provider, get_admin_provider, list_admin_providers,
     list_provider_kinds, list_provider_kinds_with_origin, list_public_providers,
     list_public_providers_by_kind, test_provider, test_provider_params, update_provider,
 };
-pub(crate) use verification::complete_pending_link;
 pub use verification::{confirm_email_verification, start_email_verification};
 
-const FLOW_TTL_SECS: u64 = 300;
-const BROWSER_BINDING_SECRET_BYTES: usize = 32;
-const EMAIL_VERIFICATION_FLOW_TTL_SECS: u64 = 1_800;
 const REDACTED_SECRET: &str = "***REDACTED***";
-const EXTERNAL_AUTH_USER_PASSWORD_BYTES: usize = 48;
 const EXTERNAL_AUTH_IDENTITY_NAMESPACE_MAX_LEN: usize = 512;
 const EXTERNAL_AUTH_URL_MAX_LEN: usize = 2048;
-const USERNAME_MAX_LEN: usize = 16;
-const USERNAME_MIN_LEN: usize = 4;
 
 /// Anonymous-facing projection of one enabled external auth provider for login screens.
 #[derive(Clone, Debug, Serialize)]
@@ -178,26 +176,6 @@ pub struct ExternalAuthStartLoginResponse {
     pub authorization_url: String,
 }
 
-/// Data the route layer turns into a short-lived browser binding cookie for one login flow.
-/// The cookie is keyed by the OAuth `state` and must be presented again on the callback, so
-/// an authorization response cannot be replayed from a different browser.
-pub struct ExternalAuthBrowserBinding {
-    /// OAuth `state` value of this flow; also derives the binding cookie name.
-    pub state: String,
-    /// Random secret persisted only as a hash in the login flow and carried in the cookie.
-    pub secret: String,
-    /// Cookie lifetime in seconds; equals the login flow TTL.
-    pub max_age_secs: i64,
-}
-
-/// Service result of starting an external login: the redirect target plus the cookie payload.
-pub struct ExternalAuthStartLoginResult {
-    /// Authorization URL returned to the client.
-    pub response: ExternalAuthStartLoginResponse,
-    /// Binding data the route layer persists as a cookie alongside the response.
-    pub browser_binding: ExternalAuthBrowserBinding,
-}
-
 /// Callback URL shape the browser used, checked against the flow's stored provider
 /// so a legacy callback cannot be swapped onto another provider's flow.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,22 +196,39 @@ pub enum ExternalAuthCallbackRoute {
 #[derive(Debug, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
 pub struct ExternalAuthEmailVerificationStartRequest {
-    /// Flow token issued when the callback deferred the login to email verification.
-    pub flow_token: String,
+    /// Pending sign-in id issued when the callback deferred the login to email verification.
+    pub pending: String,
     /// Email address the verification link should be sent to.
     pub email: String,
 }
 
-/// Body of the request that links an external identity using password proof as the first factor.
+/// Body that confirms the emailed verification link in the browser that started the sign-in.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
-pub struct ExternalAuthPasswordLinkRequest {
-    /// Flow token issued when the callback deferred the login to email verification.
-    pub flow_token: String,
-    /// Local account identifier (username or email) of the account to link.
-    pub identifier: String,
-    /// Account password verified as the first factor before any identity is written.
-    pub password: String,
+pub struct ExternalAuthEmailVerificationConfirmRequest {
+    /// Pending sign-in id the mailed link named.
+    pub pending: String,
+    /// One-time link secret from the mail's URL fragment.
+    pub token: String,
+}
+
+/// Query naming a pending sign-in on the link page.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(utoipa::IntoParams, utoipa::ToSchema)
+)]
+pub struct ExternalAuthPendingSignInQuery {
+    /// The pending sign-in's public id.
+    pub pending: String,
+}
+
+/// Body naming a pending sign-in on the link page.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
+pub struct ExternalAuthPendingSignInRequest {
+    /// The pending sign-in's public id.
+    pub pending: String,
 }
 
 /// Response acknowledging that the verification email was queued.
@@ -242,17 +237,6 @@ pub struct ExternalAuthPasswordLinkRequest {
 pub struct ExternalAuthEmailVerificationStartResponse {
     /// Generic confirmation message safe to show to the user.
     pub message: String,
-}
-
-/// Query parameters carried by the emailed verification link.
-#[derive(Debug, Deserialize)]
-#[cfg_attr(
-    all(debug_assertions, feature = "openapi"),
-    derive(utoipa::IntoParams, utoipa::ToSchema)
-)]
-pub struct ExternalAuthEmailVerificationConfirmQuery {
-    /// One-time verification token from the email link; required to complete the flow.
-    pub token: Option<String>,
 }
 
 /// Query parameters the OAuth provider appends to the callback redirect (RFC 6749).
@@ -307,44 +291,59 @@ pub struct ExternalAuthLinkInfo {
     pub last_login_at: Option<chrono::DateTime<Utc>>,
 }
 
-/// No credential is included in Debug or public JSON. Construction follows browser proof and
-/// first-factor verification; the final transaction independently checks the persisted flow.
-#[derive(Clone)]
-pub struct PendingExternalLink {
-    /// Email-verification flow row that will carry the identity insert once committed.
-    pub flow_id: i64,
-    /// Raw browser binding proof re-verified against the flow's stored hash at completion.
-    pub browser_pfoxum: String,
-}
-impl std::fmt::Debug for PendingExternalLink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PendingExternalLink")
-            .field("flow_id", &self.flow_id)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Fully authenticated primary login produced by an external auth flow, consumed by the
-/// route layer to create the session inside one transaction together with any pending link.
-#[derive(Debug, Clone)]
-pub struct ExternalAuthPrimaryLogin {
-    /// Local account the external identity resolved, linked or auto-provisioned to.
+/// What a successful external sign-in produced, ready for Drive's session and MFA path.
+#[derive(Debug)]
+pub struct ExternalAuthSignedIn {
+    /// Local account the external identity resolved, linked or created.
     pub user: user::Model,
     /// In-app path to redirect to after the session is established; defaults to `/`.
     pub return_path: String,
     /// Key of the provider instance that performed the login.
     pub provider_key: String,
-    /// Identity namespace of the provider (issuer URL, or fixed namespace for dedicated kinds).
+    /// Identity namespace of the provider.
     pub issuer: String,
     /// Subject claim value identifying the account at the provider.
     pub subject: String,
-    /// Whether the identity link was committed within this login transaction; deferred
-    /// links (still awaiting the account's MFA) stay false until that completion runs.
-    pub linked: bool,
-    /// Whether this login created the local account as a new auto-provisioned user.
-    pub auto_provisioned: bool,
-    /// Pending association is committed by the authenticated completion transaction only.
-    pub pending_link: Option<PendingExternalLink>,
+    /// Whether this callback created the account.
+    pub created: bool,
+    /// Forge's proof for issuing the session's cookies on this callback; dropped when a second
+    /// factor is due (TODO(#878): pass to `BrowserSessions::issue` once Drive sessions are Forge's).
+    pub checked: aster_forge_auth::browser::SourceChecked,
+}
+
+/// What confirming the mailed verification link produced.
+#[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one-shot service-to-route result; boxing would add a heap allocation without shrinking retained state"
+)]
+pub enum ExternalAuthEmailConfirmOutcome {
+    /// The account was created and signed in.
+    SignedIn(ExternalAuthSignedInWithoutProof),
+    /// An account has the address: sign in, then link on the link page.
+    SignInToLink {
+        /// Where the browser goes after.
+        return_path: String,
+    },
+    /// The link was opened elsewhere, or it or its sign-in is gone.
+    PasteInStartingWindow,
+}
+
+/// A signed-in account from a request whose source the product already checked.
+#[derive(Debug)]
+pub struct ExternalAuthSignedInWithoutProof {
+    /// Local account the external identity resolved.
+    pub user: user::Model,
+    /// In-app path to redirect to after a sign-in.
+    pub return_path: String,
+    /// Key of the provider instance.
+    pub provider_key: String,
+    /// Identity namespace of the provider.
+    pub issuer: String,
+    /// Subject claim value at the provider.
+    pub subject: String,
+    /// Whether this confirmation created the account.
+    pub created: bool,
 }
 
 /// Full administrator-facing projection of one configured external auth provider.
@@ -664,48 +663,52 @@ pub struct ExternalAuthProviderAuditDetails<'a> {
     pub require_email_verified: bool,
 }
 
-/// Pending email-verification flow handed to the route layer when an external login cannot
-/// finish without proving the email. Carries no credential; only opaque tokens.
-pub struct PendingExternalAuthEmailVerification {
-    /// Email-verification flow row that the follow-up requests operate on.
-    pub flow_id: i64,
-    /// Raw browser binding proof to re-verify against the flow's stored hash.
-    pub browser_pfoxum: String,
-    /// Opaque flow token the browser presents to start the email verification.
-    pub flow_token: String,
-    /// In-app path to return to after the flow completes; defaults to `/`.
-    pub return_path: String,
-}
-
-/// Result of confirming the emailed verification token: a fully authenticated login whose
-/// pending link, if any, is committed by the route layer's completion transaction.
-pub struct ExternalAuthEmailVerificationConfirmResult {
-    /// Primary login established by the confirmed flow.
-    pub primary_login: ExternalAuthPrimaryLogin,
-}
-
-/// Result of the password first factor: a fully authenticated login whose pending link is
-/// committed by the route layer only after the account's required MFA succeeds.
-pub struct ExternalAuthPasswordLinkResult {
-    /// Primary login established by the password-verified flow.
-    pub primary_login: ExternalAuthPrimaryLogin,
-}
-
-/// Outcome of processing an OAuth callback: a completed login, or a pending flow that
-/// must first complete the email verification step.
+/// Outcome of processing an OAuth callback on Forge's external flows.
 #[expect(
     clippy::large_enum_variant,
     reason = "one-shot service-to-route result; boxing would add a heap allocation without shrinking retained state"
 )]
 pub enum ExternalAuthCallbackOutcome {
-    /// Callback resolved into a fully authenticated primary login.
-    Login(ExternalAuthCallbackResult),
-    /// Callback deferred the login to email verification; the pending flow is handed back.
-    EmailVerificationRequired(PendingExternalAuthEmailVerification),
+    /// Callback signed the account in (or created it): continue with MFA and session issuance.
+    SignedIn(ExternalAuthSignedIn),
+    /// An account has the address the provider vouches for: its owner signs in, then links on the
+    /// link page.
+    SignInToLink {
+        /// The pending sign-in.
+        pending: aster_forge_auth::external::sign_in::PendingLink,
+        /// Where the browser goes after.
+        return_path: String,
+    },
+    /// The address must be confirmed by mail first.
+    VerificationRequired {
+        /// The pending sign-in.
+        pending: aster_forge_auth::external::sign_in::PendingLink,
+        /// Where the browser goes after.
+        return_path: String,
+    },
 }
 
-/// Successful callback wrapper handed back to the route layer.
-pub struct ExternalAuthCallbackResult {
-    /// Primary login established by the callback.
-    pub primary_login: ExternalAuthPrimaryLogin,
+/// Maps a Forge external flow error into Drive's error type, preserving the product hook's own
+/// error and Forge's typed provider/store mapping.
+pub(super) fn map_external_flow_error(
+    error: aster_forge_auth::external::sign_in::ExternalFlowError<AsterError>,
+) -> AsterError {
+    use aster_forge_auth::external::sign_in::ExternalFlowError as E;
+    match error {
+        E::Hook(error) => error,
+        E::Driver(error) => AsterError::from(error),
+        E::Database(error) => AsterError::from(error),
+        E::Accounts(aster_forge_auth::accounts::AccountStoreError::Database(error))
+        | E::Store(aster_forge_auth::external::store::ExternalAuthStoreError::Database(error))
+        | E::Tokens(aster_forge_auth::verification::VerificationStoreError::Database(error))
+        | E::Cooldowns(aster_forge_auth::verification::CooldownStoreError::Database(error)) => {
+            AsterError::from(error)
+        }
+        E::Flow(aster_forge_auth::flows::FlowError::Hook(error)) => error,
+        E::Flow(aster_forge_auth::flows::FlowError::NoPublicOrigin) => validation_error_with_code(
+            ApiErrorCode::ExternalAuthCallbackRedirectUriRequired,
+            "cannot build external auth link; configure public_site_url",
+        ),
+        other => AsterError::database_operation(format!("external auth flow failed: {other}")),
+    }
 }

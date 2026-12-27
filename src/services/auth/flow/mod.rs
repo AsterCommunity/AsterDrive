@@ -13,8 +13,7 @@ mod snapshots;
 pub use coordinator::new_primary_flow;
 pub use snapshots::{
     AuthSessionLifecycleState, AuthSessionSnapshot, auth_session_snapshot,
-    contact_verification_snapshot, external_login_snapshot, external_recovery_snapshot,
-    invitation_snapshot,
+    contact_verification_snapshot, invitation_snapshot,
 };
 
 /// Typed category of an authentication flow; selects the legal state machine in
@@ -27,8 +26,6 @@ pub enum AuthFlowKind {
     PasskeyRegistration,
     /// Discoverable-credential WebAuthn login flow.
     PasskeyLogin,
-    /// Login completed through an external identity provider.
-    ExternalLogin,
     /// Second-factor challenge issued after a validated first factor.
     MfaLogin,
     /// Email token that activates a freshly registered account.
@@ -39,8 +36,6 @@ pub enum AuthFlowKind {
     PasswordReset,
     /// Email token confirming a pending email address change.
     EmailChange,
-    /// Email token verifying an address claimed through external sign-in.
-    ExternalEmailVerification,
 }
 
 /// Lifecycle state of a flow. Terminal states reject every further transition.
@@ -277,7 +272,7 @@ const fn transition_allowed(kind: AuthFlowKind, from: AuthFlowState, to: AuthFlo
             (AuthFlowState::FirstFactorPending, AuthFlowState::Processing)
                 | (AuthFlowState::Processing, AuthFlowState::Completed)
         ),
-        AuthFlowKind::PasskeyLogin | AuthFlowKind::ExternalLogin => matches!(
+        AuthFlowKind::PasskeyLogin => matches!(
             (from, to),
             (AuthFlowState::FirstFactorPending, AuthFlowState::Processing)
                 | (
@@ -295,8 +290,7 @@ const fn transition_allowed(kind: AuthFlowKind, from: AuthFlowState, to: AuthFlo
         AuthFlowKind::RegistrationActivation
         | AuthFlowKind::InvitationAcceptance
         | AuthFlowKind::PasswordReset
-        | AuthFlowKind::EmailChange
-        | AuthFlowKind::ExternalEmailVerification => matches!(
+        | AuthFlowKind::EmailChange => matches!(
             (from, to),
             (AuthFlowState::RecoveryPending, AuthFlowState::Processing)
                 | (AuthFlowState::Processing, AuthFlowState::Completed)
@@ -342,14 +336,6 @@ mod tests {
                     AuthFlowState::Authenticated,
                 ],
             ),
-            (
-                AuthFlowKind::ExternalLogin,
-                AuthFlowState::Processing,
-                vec![
-                    AuthFlowState::SecondFactorPending,
-                    AuthFlowState::Authenticated,
-                ],
-            ),
         ] {
             for to in targets {
                 let result = plan_transition(
@@ -379,11 +365,6 @@ mod tests {
             (
                 AuthFlowKind::PasswordReset,
                 AuthFlowState::RecoveryPending,
-                AuthFlowState::Authenticated,
-            ),
-            (
-                AuthFlowKind::ExternalLogin,
-                AuthFlowState::FirstFactorPending,
                 AuthFlowState::Authenticated,
             ),
         ] {
@@ -469,10 +450,7 @@ mod tests {
     #[test]
     fn revision_and_terminal_guards_are_stable() {
         let now = Utc::now();
-        let flow = snapshot(
-            AuthFlowKind::ExternalEmailVerification,
-            AuthFlowState::RecoveryPending,
-        );
+        let flow = snapshot(AuthFlowKind::PasswordReset, AuthFlowState::RecoveryPending);
         assert_eq!(
             plan_transition(
                 &flow,

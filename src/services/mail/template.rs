@@ -811,6 +811,11 @@ fn password_reset_link(runtime_config: &RuntimeConfig, token: &str) -> String {
 }
 
 fn external_auth_email_verification_link(runtime_config: &RuntimeConfig, token: &str) -> String {
+    // New rows store Forge's complete mail-step URL (its page plus `#token=...&pending=...`);
+    // legacy rows store the bare token and keep the old confirmation route.
+    if token.starts_with("http://") || token.starts_with("https://") {
+        return token.to_string();
+    }
     site_url::public_app_url_or_path(
         runtime_config,
         &format!(

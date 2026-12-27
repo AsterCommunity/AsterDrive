@@ -60,7 +60,7 @@ mod tests {
     fn executable_primary_boundary_requires_processing_before_completion() {
         let now = Utc::now();
         let flow = new_primary_flow(
-            AuthFlowKind::ExternalLogin,
+            AuthFlowKind::PasskeyLogin,
             "external-login:1",
             now + Duration::minutes(5),
             now,

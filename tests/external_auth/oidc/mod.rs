@@ -342,7 +342,15 @@ where
         .insert_header(("Cookie", external_auth_binding_cookie_header(state_value)))
         .peer_addr("127.0.0.1:12345".parse().unwrap())
         .to_request();
-    test::call_service(app, req).await
+    let resp = test::call_service(app, req).await;
+    if let Some(location) = resp
+        .headers()
+        .get("Location")
+        .and_then(|value| value.to_str().ok())
+    {
+        super::remember_pending_binding(location, state_value);
+    }
+    resp
 }
 
 pub async fn finish_microsoft_callback<S, B, E>(
@@ -367,7 +375,15 @@ where
         .insert_header(("Cookie", external_auth_binding_cookie_header(state_value)))
         .peer_addr("127.0.0.1:12345".parse().unwrap())
         .to_request();
-    test::call_service(app, req).await
+    let resp = test::call_service(app, req).await;
+    if let Some(location) = resp
+        .headers()
+        .get("Location")
+        .and_then(|value| value.to_str().ok())
+    {
+        super::remember_pending_binding(location, state_value);
+    }
+    resp
 }
 
 pub fn assert_oidc_error_redirect<B>(resp: &ServiceResponse<B>) {
@@ -393,22 +409,11 @@ pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
     assert!(common::extract_cookie(resp, "aster_access").is_none());
     assert!(common::extract_cookie(resp, "aster_refresh").is_none());
     let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
-    let token = parsed
+    parsed
         .query_pairs()
-        .find(|(key, _)| key == "flow")
+        .find(|(key, _)| key == "pending")
         .map(|(_, value)| value.into_owned())
-        .expect("email required redirect should include flow token");
-    if let Some(cookie) = resp
-        .response()
-        .cookies()
-        .find(|c| c.name().starts_with("aster_external_recovery_"))
-    {
-        super::remember_recovery_cookie(
-            &aster_forge_crypto::sha256_hex(token.as_bytes()),
-            format!("{}={}", cookie.name(), cookie.value()),
-        );
-    }
-    token
+        .expect("email required redirect should include pending sign-in id")
 }
 
 pub async fn start_oidc_email_verification<S, B, E>(
@@ -427,13 +432,10 @@ where
 {
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/external-auth/email-verification/start")
-        .insert_header((
-            "Cookie",
-            super::recovery_cookie(&aster_forge_crypto::sha256_hex(flow_token.as_bytes())),
-        ))
+        .insert_header(("Cookie", external_auth_binding_cookie_header(flow_token)))
         .insert_header(("Origin", TEST_BROWSER_ORIGIN))
         .set_json(serde_json::json!({
-            "flow_token": flow_token,
+            "pending": flow_token,
             "email": email
         }))
         .to_request();
@@ -472,44 +474,15 @@ where
     B: MessageBody,
     E: std::fmt::Debug,
 {
-    let req = test::TestRequest::get()
-        .uri(&format!(
-            "/api/v1/auth/external-auth/email-verification/confirm?token={}",
-            urlencoding::encode(token)
-        ))
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
-        .insert_header(("Cookie", super::recovery_cookie(token)))
-        .to_request();
-    test::call_service(app, req).await
-}
-
-pub async fn link_oidc_with_password<S, B, E>(
-    app: &S,
-    flow_token: &str,
-    identifier: &str,
-    password: &str,
-) -> ServiceResponse<B>
-where
-    S: actix_web::dev::Service<
-            actix_http::Request,
-            Response = actix_web::dev::ServiceResponse<B>,
-            Error = E,
-        >,
-    B: MessageBody,
-    E: std::fmt::Debug,
-{
+    let (pending, cookie) = super::recovery_pending_cookie(token);
     let req = test::TestRequest::post()
-        .uri("/api/v1/auth/external-auth/password-link")
-        .insert_header((
-            "Cookie",
-            super::recovery_cookie(&aster_forge_crypto::sha256_hex(flow_token.as_bytes())),
-        ))
-        .insert_header(("Origin", TEST_BROWSER_ORIGIN))
+        .uri("/api/v1/auth/external-auth/email-verification/confirm")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .insert_header(("Cookie", cookie))
+        .insert_header(("Origin", TEST_BROWSER_ORIGIN))
         .set_json(serde_json::json!({
-            "flow_token": flow_token,
-            "identifier": identifier,
-            "password": password
+            "pending": pending,
+            "token": token,
         }))
         .to_request();
     test::call_service(app, req).await
@@ -523,13 +496,31 @@ pub async fn latest_oidc_email_verification_token(
     let message = mailbox
         .last_message()
         .expect("OIDC email verification email should be sent");
-    let token = common::extract_token_from_mail_message(
-        &message,
-        "/api/v1/auth/external-auth/email-verification/confirm?token=",
-    )
-    .expect("OIDC email verification token should be present");
-    let flow = aster_drive::db::repository::external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(state.writer_db(), &aster_forge_crypto::sha256_hex(token.as_bytes()), chrono::Utc::now()).await.unwrap().unwrap();
-    super::remember_recovery_cookie(&token, super::recovery_cookie(&flow.flow_token_hash));
+    let content = if message.text_body.contains("#token=") {
+        &message.text_body
+    } else {
+        &message.html_body
+    };
+    let token = common::extract_token_from_mail_message(&message, "#token=")
+        .expect("OIDC verification mail should carry the Forge link token")
+        .trim_end_matches(|c: char| !c.is_ascii_hexdigit())
+        .to_string();
+    let pending = content
+        .find("pending=")
+        .map(|at| {
+            let rest = &content[at + "pending=".len()..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+            rest[..end].to_string()
+        })
+        .unwrap_or_default();
+    let cookie = if pending.is_empty() {
+        String::new()
+    } else {
+        external_auth_binding_cookie_header(&pending).to_string()
+    };
+    super::remember_recovery_cookie(&token, (pending, cookie));
     token
 }
 

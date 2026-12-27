@@ -127,37 +127,9 @@ impl fmt::Debug for Model {
     }
 }
 
-/// Declared database relations for this entity.
+/// No relations: the external identity and flow tables moved to Forge and are keyed independently.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {
-    /// Email-verification flows opened under this provider.
-    #[sea_orm(has_many = "super::external_auth_email_verification_flow::Entity")]
-    ExternalAuthEmailVerificationFlows,
-    /// Local accounts linked through this provider.
-    #[sea_orm(has_many = "super::external_auth_identity::Entity")]
-    ExternalAuthIdentities,
-    /// Sign-in flows started against this provider.
-    #[sea_orm(has_many = "super::external_auth_login_flow::Entity")]
-    ExternalAuthLoginFlows,
-}
-
-impl Related<super::external_auth_email_verification_flow::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ExternalAuthEmailVerificationFlows.def()
-    }
-}
-
-impl Related<super::external_auth_identity::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ExternalAuthIdentities.def()
-    }
-}
-
-impl Related<super::external_auth_login_flow::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ExternalAuthLoginFlows.def()
-    }
-}
+pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
 

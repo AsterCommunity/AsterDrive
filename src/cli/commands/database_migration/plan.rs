@@ -55,7 +55,6 @@ pub(super) const PRODUCT_TABLE_ORDER: &[&str] = &[
     "upload_session_parts",
     "contact_verification_tokens",
     "external_auth_providers",
-    "external_auth_email_verification_flows",
     "master_bindings",
     "remote_storage_targets",
     "remote_storage_target_credentials",

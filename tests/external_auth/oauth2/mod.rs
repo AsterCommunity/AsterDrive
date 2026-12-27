@@ -176,7 +176,15 @@ where
         .insert_header(("Cookie", external_auth_binding_cookie_header(state_value)))
         .peer_addr("127.0.0.1:12345".parse().unwrap())
         .to_request();
-    test::call_service(app, req).await
+    let resp = test::call_service(app, req).await;
+    if let Some(location) = resp
+        .headers()
+        .get("Location")
+        .and_then(|value| value.to_str().ok())
+    {
+        crate::external_auth::remember_pending_binding(location, state_value);
+    }
+    resp
 }
 
 pub fn assert_oauth2_error_redirect<B>(resp: &ServiceResponse<B>) {
@@ -204,9 +212,9 @@ pub fn oauth2_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
     let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
     parsed
         .query_pairs()
-        .find(|(key, _)| key == "flow")
+        .find(|(key, _)| key == "pending")
         .map(|(_, value)| value.into_owned())
-        .expect("email required redirect should include flow token")
+        .expect("email required redirect should include pending sign-in id")
 }
 
 pub fn external_auth_provider_model(

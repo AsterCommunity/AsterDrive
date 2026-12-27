@@ -130,7 +130,6 @@ pub async fn complete_primary_login_or_start_mfa(
     return_path: Option<&str>,
     ip_address: Option<&str>,
     user_agent: Option<&str>,
-    pending_link: Option<&crate::services::auth::external::PendingExternalLink>,
 ) -> Result<PrimaryLoginCompletion> {
     let methods = available_challenge_methods(state.writer_db(), state, user).await?;
     if methods.is_empty() {
@@ -154,19 +153,6 @@ pub async fn complete_primary_login_or_start_mfa(
             ));
         }
         let password_change_required = local::password_change_required_for_login(state, &current);
-        if let Some(pending) = pending_link {
-            crate::services::auth::external::complete_pending_link(
-                state,
-                &txn,
-                pending,
-                &current,
-                &AuditRequestInfo {
-                    ip_address: ip_address.map(str::to_string),
-                    user_agent: user_agent.map(str::to_string),
-                },
-            )
-            .await?;
-        }
         let (access_token, refresh_token) =
             local::issue_tokens_for_user(&txn, state, &current, ip_address, user_agent).await?;
         transaction::commit(txn).await?;
@@ -189,7 +175,6 @@ pub async fn complete_primary_login_or_start_mfa(
                 user_agent: user_agent.map(str::to_string),
             },
             methods,
-            pending_link,
         )
         .await?,
     ))
@@ -226,7 +211,6 @@ pub async fn create_login_flow(
     return_path: Option<&str>,
     audit_info: &AuditRequestInfo,
     methods: Vec<MfaMethod>,
-    pending_link: Option<&crate::services::auth::external::PendingExternalLink>,
 ) -> Result<MfaChallengeStart> {
     let flow_token = format!("mfa_{}", aster_forge_utils::id::new_short_token());
     let now = Utc::now();
@@ -238,8 +222,8 @@ pub async fn create_login_flow(
             user_id: Set(user.id),
             user_session_version: Set(user.session_version),
             first_factor: Set(first_factor),
-            external_recovery_flow_id: Set(pending_link.map(|p| p.flow_id)),
-            browser_binding_hash: Set(pending_link.map(|p| crypto::token_hash(&p.browser_pfoxum))),
+            external_recovery_flow_id: Set(None),
+            browser_binding_hash: Set(None),
             return_path: Set(return_path.map(str::to_string)),
             ip_address: Set(audit_info.ip_address.clone()),
             user_agent: Set(audit_info.user_agent.clone()),
@@ -257,9 +241,7 @@ pub async fn create_login_flow(
         flow_token,
         expires_in: MFA_LOGIN_FLOW_TTL_SECS,
         methods,
-        browser_binding: pending_link.map(|p| MfaBrowserBinding {
-            secret: p.browser_pfoxum.clone(),
-        }),
+        browser_binding: None,
     })
 }
 
@@ -690,19 +672,6 @@ pub async fn verify_challenge(
             return Err(flow_invalid("MFA flow has already been consumed"));
         }
 
-        if let Some(flow_id) = flow.external_recovery_flow_id {
-            crate::services::auth::external::complete_pending_link(
-                state,
-                &txn,
-                &crate::services::auth::external::PendingExternalLink {
-                    flow_id,
-                    browser_pfoxum: browser_proof.unwrap_or_default().to_string(),
-                },
-                &user,
-                audit_info,
-            )
-            .await?;
-        }
         let password_change_required = local::password_change_required_for_login(state, &user);
         let (access_token, refresh_token) = local::issue_tokens_for_user(
             &txn,

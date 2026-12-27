@@ -5,17 +5,13 @@ use crate::{common, external_auth};
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::auth_runtime;
-use aster_drive::db::repository::{
-    config_repo, external_auth_identity_repo, external_auth_login_flow_repo,
-    external_auth_provider_repo,
-};
-use aster_drive::services::auth::{external, mfa::totp};
+use aster_drive::db::repository::{config_repo, external_auth_provider_repo};
+use aster_drive::services::auth::mfa::totp;
 use aster_drive_model::entities::{
-    audit_log, external_auth_email_verification_flow, external_auth_identity,
-    external_auth_login_flow, external_auth_provider, user,
+    audit_log, external_auth_provider, forge_external_auth_identities, user,
 };
 use aster_drive_model::types::AuditAction;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use external_auth::oidc::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -1042,10 +1038,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let binding_set_cookie = external_auth::external_auth_binding_set_cookie(&resp);
-    assert_eq!(
-        binding_set_cookie.path(),
-        Some("/api/v1/auth/external-auth")
-    );
+    assert_eq!(binding_set_cookie.path(), Some("/"));
     assert!(binding_set_cookie.http_only().unwrap_or(false));
     assert_eq!(
         binding_set_cookie.same_site(),
@@ -1053,7 +1046,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
     );
     assert_eq!(
         binding_set_cookie.max_age().map(|age| age.whole_seconds()),
-        Some(300)
+        Some(4_200)
     );
     let binding_cookie = format!(
         "{}={}",
@@ -1061,7 +1054,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
         binding_set_cookie.value()
     );
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(binding_set_cookie.value().len(), 43);
+    assert_eq!(binding_set_cookie.value().len(), 64);
     assert!(!body.to_string().contains(binding_set_cookie.value()));
     let auth_url = body["data"]["authorization_url"]
         .as_str()
@@ -1070,12 +1063,10 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
 
     request_mock_authorize(auth_url).await;
     let authorize_request = mock_provider.last_authorize_request();
-    assert_eq!(
-        binding_set_cookie.name(),
-        format!(
-            "aster_external_auth_{}",
-            aster_forge_crypto::sha256_hex(authorize_request.state.as_bytes())
-        )
+    assert!(
+        binding_set_cookie
+            .name()
+            .starts_with("drive-external-sign-in-")
     );
     assert_eq!(authorize_request.response_type, "code");
     assert_eq!(authorize_request.client_id, TEST_CLIENT_ID);
@@ -1094,45 +1085,34 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
             .as_deref()
             .is_some_and(|value| !value.is_empty())
     );
+    external_auth::remember_external_auth_binding(&authorize_request.state, binding_cookie);
 
-    let flows = external_auth_login_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("flows should query");
-    assert_eq!(flows.len(), 1);
-    assert_eq!(flows[0].return_path.as_deref(), Some("/files?view=grid"));
-    assert_ne!(flows[0].state_hash, authorize_request.state);
-    let browser_binding_hash = flows[0]
-        .browser_binding_hash
-        .as_deref()
-        .expect("browser binding hash should be persisted");
-    let binding_secret = binding_cookie
-        .split_once('=')
-        .map(|(_, value)| value)
-        .expect("browser binding cookie should contain a value");
-    assert_eq!(
-        browser_binding_hash,
-        aster_forge_crypto::sha256_hex(binding_secret.as_bytes())
+    let callback = format!(
+        "/api/v1/auth/external-auth/callback?code=mock-code&state={}",
+        authorize_request.state
     );
+    let req = test::TestRequest::get()
+        .uri(&callback)
+        .insert_header((
+            "Cookie",
+            external_auth::external_auth_binding_cookie_header(&authorize_request.state),
+        ))
+        .to_request();
+    let first = test::call_service(&app, req).await;
+    assert_eq!(first.status(), 302);
+    assert!(common::extract_cookie(&first, "aster_access").is_some());
+    external_auth::assert_external_auth_binding_cookie_cleared(&first);
 
-    let consumed = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        &aster_forge_crypto::sha256_hex(authorize_request.state.as_bytes()),
-        browser_binding_hash,
-        Utc::now(),
-    )
-    .await
-    .expect("flow consume should succeed");
-    assert!(consumed.is_some());
-    let replay = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        &aster_forge_crypto::sha256_hex(authorize_request.state.as_bytes()),
-        browser_binding_hash,
-        Utc::now(),
-    )
-    .await
-    .expect("flow replay should query");
-    assert!(replay.is_none());
+    let req = test::TestRequest::get()
+        .uri(&callback)
+        .insert_header((
+            "Cookie",
+            external_auth::external_auth_binding_cookie_header(&authorize_request.state),
+        ))
+        .to_request();
+    let replay = test::call_service(&app, req).await;
+    assert_oidc_error_redirect(&replay);
+    assert!(common::extract_cookie(&replay, "aster_access").is_none());
 
     server.stop(true).await;
 }
@@ -1220,53 +1200,6 @@ async fn callback_mode_switch_preserves_in_flight_redirect_uri_snapshots() {
 }
 
 #[actix_web::test]
-async fn legacy_unbound_login_flow_cannot_be_consumed() {
-    let state = common::setup().await;
-    let provider = external_auth_provider_repo::create(
-        state.writer_db(),
-        external_auth_provider_model("legacy-unbound", "http://legacy.example.test", true),
-    )
-    .await
-    .expect("provider should create");
-    let now = Utc::now();
-    external_auth_login_flow_repo::create(
-        state.writer_db(),
-        external_auth_login_flow::ActiveModel {
-            provider_id: Set(provider.id),
-            state_hash: Set(aster_forge_crypto::sha256_hex(b"legacy-state")),
-            browser_binding_hash: Set(None),
-            nonce: Set(Some("legacy-nonce".to_string())),
-            pkce_verifier: Set(Some("legacy-verifier".to_string())),
-            redirect_uri: Set("http://localhost/callback".to_string()),
-            return_path: Set(Some("/".to_string())),
-            created_at: Set(now),
-            expires_at: Set(now + Duration::minutes(5)),
-            consumed_at: Set(None),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("legacy flow should create");
-
-    let consumed = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        &aster_forge_crypto::sha256_hex(b"legacy-state"),
-        &aster_forge_crypto::sha256_hex(b"browser-secret"),
-        Utc::now(),
-    )
-    .await
-    .expect("legacy flow consume should query");
-    assert!(consumed.is_none());
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist");
-    assert!(flow.consumed_at.is_none());
-}
-
-#[actix_web::test]
 async fn finish_callback_verifies_jwks_and_issues_asterdrive_cookies() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     let state = common::setup().await;
@@ -1292,7 +1225,7 @@ async fn finish_callback_verifies_jwks_and_issues_asterdrive_cookies() {
     assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
     external_auth::assert_external_auth_binding_cookie_cleared(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -1387,13 +1320,6 @@ async fn finish_callback_requires_the_starting_browser_binding_cookie() {
     assert!(common::extract_cookie(&resp, "aster_access").is_none());
     assert!(common::extract_cookie(&resp, "aster_refresh").is_none());
 
-    let flows = external_auth_login_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("flows should query");
-    assert_eq!(flows.len(), 1);
-    assert!(flows[0].consumed_at.is_none());
-
     server.stop(true).await;
 }
 
@@ -1461,13 +1387,6 @@ async fn another_login_flows_binding_cookie_is_rejected_without_consuming_either
         Some(0)
     );
 
-    let flows = external_auth_login_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("flows should query");
-    assert_eq!(flows.len(), 2);
-    assert!(flows.iter().all(|flow| flow.consumed_at.is_none()));
-
     server.stop(true).await;
 }
 
@@ -1503,118 +1422,6 @@ async fn tampered_state_is_rejected_without_consuming_the_original_flow() {
     assert_oidc_error_redirect(&resp);
     external_auth::assert_external_auth_binding_cookie_cleared(&resp);
 
-    let flows = external_auth_login_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("flows should query");
-    assert_eq!(flows.len(), 1);
-    assert!(flows[0].consumed_at.is_none());
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn expired_browser_bound_flow_is_rejected_and_cookie_is_cleared() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let provider_key =
-        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, true)
-            .await;
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist");
-    let mut flow = flow.into_active_model();
-    flow.expires_at = Set(Utc::now() - Duration::seconds(1));
-    flow.update(state.writer_db())
-        .await
-        .expect("flow should expire");
-
-    let resp = external_auth::finish_unified_external_auth_callback(&app, &state_value).await;
-    assert_oidc_error_redirect(&resp);
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should remain for cleanup");
-    assert!(flow.consumed_at.is_none());
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn provider_error_callback_consumes_flow_and_clears_binding() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let provider_key =
-        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, true)
-            .await;
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-    let binding_cookie = external_auth::external_auth_binding_cookie_header(&state_value);
-
-    let callback = format!(
-        "/api/v1/auth/external-auth/oidc/{provider_key}/callback?error=access_denied&error_description=user_cancelled&state={state_value}"
-    );
-    let req = test::TestRequest::get()
-        .uri(&callback)
-        .insert_header(("Cookie", binding_cookie))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_oidc_error_redirect(&resp);
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist");
-    assert!(flow.consumed_at.is_some());
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn callback_missing_code_consumes_flow_and_clears_binding() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let provider_key =
-        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, true)
-            .await;
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-    let binding_cookie = external_auth::external_auth_binding_cookie_header(&state_value);
-
-    let callback =
-        format!("/api/v1/auth/external-auth/oidc/{provider_key}/callback?state={state_value}");
-    let req = test::TestRequest::get()
-        .uri(&callback)
-        .insert_header(("Cookie", binding_cookie))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_oidc_error_redirect(&resp);
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist");
-    assert!(flow.consumed_at.is_some());
-
     server.stop(true).await;
 }
 
@@ -1644,13 +1451,6 @@ async fn callback_missing_state_does_not_clear_unrelated_binding_cookie() {
             .cookies()
             .all(|cookie| !cookie.name().starts_with("aster_external_auth_"))
     );
-
-    let flow = external_auth_login_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist");
-    assert!(flow.consumed_at.is_none());
 
     server.stop(true).await;
 }
@@ -1724,117 +1524,11 @@ async fn microsoft_callback_missing_email_uses_local_email_verification_flow() {
     let flow_token = oidc_email_required_flow(&resp);
     assert!(!flow_token.is_empty());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert!(identities.is_empty());
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn finish_callback_auto_links_verified_email_to_existing_user() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("auto-link-subject");
-    mock_provider.set_email("linked@example.com");
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let linked_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "linked-user",
-        "linked@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions {
-            auto_link_verified_email_enabled: true,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    assert_eq!(resp.status(), 302);
-    assert_eq!(
-        resp.headers()
-            .get("Location")
-            .and_then(|value| value.to_str().ok()),
-        Some("http://localhost:8080/files")
-    );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
-    assert_eq!(identities[0].identity_namespace, mock_provider.issuer);
-    assert_eq!(identities[0].subject, "auto-link-subject");
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn finish_callback_falls_back_to_manual_binding_for_unverified_auto_link_email() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("unverified-link-subject");
-    mock_provider.set_email("unverified@example.com");
-    mock_provider.set_email_verified(false);
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let linked_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "unverified-user",
-        "unverified@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions {
-            auto_link_verified_email_enabled: true,
-            require_email_verified: false,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert!(identities.is_empty());
-
-    let resp = link_oidc_with_password(&app, &flow_token, "unverified-user", "password123").await;
-    assert_eq!(resp.status(), 200);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
-    assert_eq!(identities[0].subject, "unverified-link-subject");
-    assert_eq!(identities[0].email_snapshot.as_deref(), None);
 
     server.stop(true).await;
 }
@@ -1862,20 +1556,16 @@ async fn finish_callback_rejects_disabled_user_with_existing_identity() {
     let provider_id = created["data"]["id"]
         .as_i64()
         .expect("provider id should be returned");
-    external_auth_identity_repo::create_identity(
+    external_auth::insert_forge_identity(
         state.writer_db(),
-        external_auth_identity_repo::CreateExternalAuthIdentityInput {
-            user_id: disabled_user_id,
-            provider_id,
-            identity_namespace: &mock_provider.issuer,
-            subject: "disabled-subject",
-            email_snapshot: Some("disabled@example.com"),
-            display_name_snapshot: Some("Disabled User"),
-            now: Utc::now(),
-        },
+        disabled_user_id,
+        provider_id,
+        &mock_provider.issuer,
+        "disabled-subject",
+        Some("disabled@example.com"),
+        Some("Disabled User"),
     )
-    .await
-    .expect("identity should create");
+    .await;
     disable_user(&state, disabled_user_id).await;
 
     let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
@@ -1908,20 +1598,16 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
     let provider_id = created["data"]["id"]
         .as_i64()
         .expect("provider id should be returned");
-    external_auth_identity_repo::create_identity(
+    external_auth::insert_forge_identity(
         state.writer_db(),
-        external_auth_identity_repo::CreateExternalAuthIdentityInput {
-            user_id: linked_user_id,
-            provider_id,
-            identity_namespace: &mock_provider.issuer,
-            subject: "linked-no-email-subject",
-            email_snapshot: None,
-            display_name_snapshot: Some("Linked No Email"),
-            now: Utc::now(),
-        },
+        linked_user_id,
+        provider_id,
+        &mock_provider.issuer,
+        "linked-no-email-subject",
+        None,
+        Some("Linked No Email"),
     )
-    .await
-    .expect("identity should create");
+    .await;
 
     // This positive compatibility case explicitly opts out of provider email restrictions.
     // Existing subject bindings can sign in without a fresh email where the product allows it.
@@ -1943,129 +1629,6 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
         Some("http://localhost:8080/files")
     );
     assert!(common::extract_cookie(&resp, "aster_access").is_some());
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn finish_callback_falls_back_to_manual_binding_when_auto_provision_disabled() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("unlinked-subject");
-    mock_provider.set_email("unlinked@example.com");
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let linked_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "manual-link-user",
-        "manual-link@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions::mock(&mock_provider.issuer),
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert!(identities.is_empty());
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 2);
-
-    let resp = link_oidc_with_password(&app, &flow_token, "manual-link-user", "password123").await;
-    assert_eq!(resp.status(), 200);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
-    assert_eq!(identities[0].subject, "unlinked-subject");
-    assert_eq!(identities[0].email_snapshot.as_deref(), None);
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn finish_callback_respects_global_registration_setting_for_auto_provision() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("registration-closed-subject");
-    mock_provider.set_email("registration-closed@example.com");
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let existing_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "reg-closed",
-        "existing-registration-closed@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions {
-            auto_provision_enabled: true,
-            auto_link_verified_email_enabled: true,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
-    )
-    .await;
-    state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_ALLOW_USER_REGISTRATION_KEY,
-        "false",
-    ));
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert!(identities.is_empty());
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 2);
-
-    let resp = link_oidc_with_password(&app, &flow_token, "reg-closed", "password123").await;
-    assert_eq!(resp.status(), 200);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, existing_user_id);
-    assert_eq!(identities[0].subject, "registration-closed-subject");
-    assert_eq!(identities[0].email_snapshot.as_deref(), None);
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 2);
 
     server.stop(true).await;
 }
@@ -2101,7 +1664,7 @@ async fn manual_binding_respects_global_registration_setting_only_when_email_ver
             .await;
     assert_eq!(resp.status(), 403);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2111,63 +1674,6 @@ async fn manual_binding_respects_global_registration_setting_only_when_email_ver
         .await
         .expect("users should query");
     assert_eq!(users.len(), 1);
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn finish_callback_auto_link_by_verified_email_ignores_global_registration_setting() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("registration-closed-auto-link-subject");
-    mock_provider.set_email("auto-link-registration-closed@example.com");
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let linked_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "reg-auto-link",
-        "auto-link-registration-closed@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions {
-            auto_provision_enabled: true,
-            auto_link_verified_email_enabled: true,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
-    )
-    .await;
-    state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_ALLOW_USER_REGISTRATION_KEY,
-        "false",
-    ));
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    assert_eq!(resp.status(), 302);
-    assert_eq!(
-        resp.headers()
-            .get("Location")
-            .and_then(|value| value.to_str().ok()),
-        Some("http://localhost:8080/files")
-    );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
-    assert_eq!(
-        identities[0].subject,
-        "registration-closed-auto-link-subject"
-    );
 
     server.stop(true).await;
 }
@@ -2215,12 +1721,12 @@ async fn no_email_claim_can_register_after_local_email_verification() {
         .expect("user should query")
         .expect("OIDC verified email should create user");
     assert!(user.email_verified_at.is_some());
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, user.id);
+    assert_eq!(identities[0].account_id, user.id);
     assert_eq!(identities[0].subject, "fallback-provision-subject");
     assert_eq!(
         identities[0].email_snapshot.as_deref(),
@@ -2266,13 +1772,13 @@ async fn auto_provision_retries_username_collision_with_random_suffix() {
     assert!(user.username.starts_with("oidctest-"));
     assert!(user.username.len() <= 16);
 
-    let identities = external_auth_identity::Entity::find()
-        .filter(external_auth_identity::Column::Subject.eq("username-collision-subject"))
+    let identities = forge_external_auth_identities::Entity::find()
+        .filter(forge_external_auth_identities::Column::Subject.eq("username-collision-subject"))
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, user.id);
+    assert_eq!(identities[0].account_id, user.id);
     assert!(
         state
             .policy_snapshot
@@ -2326,12 +1832,12 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
     );
     assert!(common::extract_cookie(&resp, "aster_access").is_some());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
+    assert_eq!(identities[0].account_id, linked_user_id);
     assert_eq!(identities[0].subject, "fallback-link-subject");
 
     server.stop(true).await;
@@ -2378,173 +1884,17 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
     );
     assert!(common::extract_cookie(&resp, "aster_access").is_some());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
+    assert_eq!(identities[0].account_id, linked_user_id);
     assert_eq!(identities[0].subject, "manual-email-link-subject");
     assert_eq!(
         identities[0].email_snapshot.as_deref(),
         Some("manual-email-link@example.com")
     );
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn no_email_claim_can_link_after_local_password_login() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("fallback-password-link-subject");
-    mock_provider.clear_email();
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let linked_user_id = admin_create_user!(
-        app,
-        admin_token,
-        "pwd-link-user",
-        "password-link@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions::mock(&mock_provider.issuer),
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let resp = link_oidc_with_password(&app, &flow_token, "pwd-link-user", "password123").await;
-    assert_eq!(resp.status(), 200);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
-    assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
-    let body: Value = test::read_body_json(resp).await;
-    assert!(body["data"]["expires_in"].as_u64().is_some());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert_eq!(identities.len(), 1);
-    assert_eq!(identities[0].user_id, linked_user_id);
-    assert_eq!(identities[0].subject, "fallback-password-link-subject");
-    assert_eq!(identities[0].email_snapshot.as_deref(), None);
-
-    let resp = link_oidc_with_password(&app, &flow_token, "pwd-link-user", "password123").await;
-    assert_eq!(resp.status(), 400);
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn password_link_flow_is_rejected_without_consumption_when_password_login_is_disabled() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("disabled-password-link-subject");
-    mock_provider.clear_email();
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    admin_create_user!(
-        app,
-        admin_token,
-        "disabledpwdlink",
-        "disabled-password-link@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions::mock(&mock_provider.issuer),
-    )
-    .await;
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    state.runtime_config.apply(common::system_config_model(
-        auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-        "false",
-    ));
-    let resp = link_oidc_with_password(&app, &flow_token, "disabledpwdlink", "password123").await;
-    assert_eq!(resp.status(), 403);
-    let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "auth.password_login_disabled");
-    assert!(
-        external_auth_identity::Entity::find()
-            .all(state.writer_db())
-            .await
-            .unwrap()
-            .is_empty()
-    );
-
-    state.runtime_config.apply(common::system_config_model(
-        auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-        "true",
-    ));
-    let resp = link_oidc_with_password(&app, &flow_token, "disabledpwdlink", "password123").await;
-    assert_eq!(
-        resp.status(),
-        200,
-        "rejected link flow must remain reusable"
-    );
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn oidc_password_link_rejects_wrong_password_without_sending_email() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("fallback-password-link-wrong-subject");
-    mock_provider.clear_email();
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    admin_create_user!(
-        app,
-        admin_token,
-        "pwd-link-wrong",
-        "password-link-wrong@example.com",
-        "password123"
-    );
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions::mock(&mock_provider.issuer),
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let resp = link_oidc_with_password(&app, &flow_token, "pwd-link-wrong", "wrong-password").await;
-    assert_eq!(resp.status(), 401);
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
-
-    let identities = external_auth_identity::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("identities should query");
-    assert!(identities.is_empty());
-    let email_flows = external_auth_email_verification_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("email verification flows should query");
-    assert_eq!(email_flows.len(), 1);
-    assert!(email_flows[0].verification_token_hash.is_none());
-    assert!(email_flows[0].consumed_at.is_none());
 
     server.stop(true).await;
 }
@@ -2587,7 +1937,7 @@ async fn oidc_email_verification_respects_global_registration_setting() {
         .await
         .expect("users should query");
     assert_eq!(users.len(), 1);
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2672,52 +2022,11 @@ async fn oidc_email_verification_rejects_replay() {
         "http://localhost:8080/login?external_auth=email_verification_invalid"
     );
     assert!(common::extract_cookie(&resp, "aster_access").is_none());
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert_eq!(identities.len(), 1);
-
-    server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn oidc_email_verification_rejects_expired_pending_flow() {
-    let (mock_provider, server) = start_mock_external_auth_provider().await;
-    mock_provider.set_subject("fallback-expired-subject");
-    mock_provider.clear_email();
-
-    let state = common::setup().await;
-    configure_oidc_public_site_url(&state);
-    let app = create_test_app!(state.clone());
-    let (admin_token, _) = register_and_login!(app);
-    let provider_key = create_external_auth_provider_with_key(
-        &app,
-        &admin_token,
-        TestOidcProviderOptions {
-            auto_provision_enabled: true,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
-    )
-    .await;
-
-    let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
-    let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-    let mut flow = external_auth_email_verification_flow::Entity::find()
-        .one(state.writer_db())
-        .await
-        .expect("flow should query")
-        .expect("flow should exist")
-        .into_active_model();
-    flow.expires_at = Set(Utc::now() - Duration::minutes(1));
-    flow.update(state.writer_db())
-        .await
-        .expect("flow should update");
-
-    let resp =
-        start_oidc_email_verification(&app, &flow_token, "fallback-expired@example.com").await;
-    assert_eq!(resp.status(), 400);
 
     server.stop(true).await;
 }
@@ -2750,7 +2059,7 @@ async fn finish_callback_rejects_flow_after_provider_disabled() {
 
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_oidc_error_redirect(&resp);
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2776,7 +2085,7 @@ async fn finish_callback_rejects_audience_mismatch() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2802,7 +2111,7 @@ async fn finish_callback_rejects_oversized_subject_before_db_write() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2827,7 +2136,7 @@ async fn finish_callback_rejects_nonce_mismatch() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2851,7 +2160,7 @@ async fn finish_callback_rejects_provider_key_mismatch() {
     let resp = finish_oidc_callback(&app, "other", &state_value).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2884,7 +2193,7 @@ async fn legacy_callback_rejects_provider_kind_mismatch() {
     let resp = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2918,7 +2227,7 @@ async fn finish_callback_enforces_allowed_domains() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_oidc_error_redirect(&resp);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -2985,7 +2294,7 @@ async fn oidc_links_can_be_listed_and_deleted_after_login() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"].as_array().unwrap().len(), 0);
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
@@ -3037,163 +2346,13 @@ async fn finish_callback_rejects_issuer_mismatch_after_id_token_verification() {
     assert!(location.starts_with("http://localhost:8080/login?external_auth=error"));
     assert!(common::extract_cookie(&resp, "aster_access").is_none());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert!(identities.is_empty());
 
     server.stop(true).await;
-}
-
-#[actix_web::test]
-async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() {
-    let state = common::setup().await;
-    let provider_a = external_auth_provider_repo::create(
-        state.writer_db(),
-        external_auth_provider_model("a", "http://issuer.example.test", true),
-    )
-    .await
-    .expect("provider a should create");
-    let provider_b = external_auth_provider_repo::create(
-        state.writer_db(),
-        external_auth_provider_model("b", "http://issuer.example.test", true),
-    )
-    .await
-    .expect("provider b should create");
-    let (admin_token, _) = {
-        let app = create_test_app!(state.clone());
-        register_and_login!(app)
-    };
-    let claims = aster_drive::services::auth::local::verify_token(
-        &admin_token,
-        &state.config.auth.jwt_secret,
-    )
-    .expect("admin token should verify");
-
-    external_auth_identity_repo::create_identity(
-        state.writer_db(),
-        external_auth_identity_repo::CreateExternalAuthIdentityInput {
-            user_id: claims.user_id,
-            provider_id: provider_a.id,
-            identity_namespace: provider_a
-                .issuer_url
-                .as_deref()
-                .expect("issuer url should exist"),
-            subject: "shared-subject",
-            email_snapshot: Some("a@example.com"),
-            display_name_snapshot: Some("Provider A"),
-            now: Utc::now(),
-        },
-    )
-    .await
-    .expect("identity should create");
-
-    let found = external_auth_identity_repo::find_by_identity_namespace_subject(
-        state.writer_db(),
-        provider_b
-            .issuer_url
-            .as_deref()
-            .expect("issuer url should exist"),
-        "shared-subject",
-    )
-    .await
-    .expect("identity lookup should succeed")
-    .expect("identity should be found by identity namespace+subject");
-    assert_eq!(found.provider_id, provider_a.id);
-
-    let duplicate = external_auth_identity_repo::create_identity(
-        state.writer_db(),
-        external_auth_identity_repo::CreateExternalAuthIdentityInput {
-            user_id: claims.user_id,
-            provider_id: provider_b.id,
-            identity_namespace: provider_b
-                .issuer_url
-                .as_deref()
-                .expect("issuer url should exist"),
-            subject: "shared-subject",
-            email_snapshot: Some("b@example.com"),
-            display_name_snapshot: Some("Provider B"),
-            now: Utc::now(),
-        },
-    )
-    .await;
-    assert!(duplicate.is_err());
-}
-
-#[actix_web::test]
-async fn cleanup_expired_flows_removes_only_expired_rows() {
-    let state = common::setup().await;
-    let provider = external_auth_provider_repo::create(
-        state.writer_db(),
-        external_auth_provider_model("cleanup", "http://cleanup.example.test", true),
-    )
-    .await
-    .expect("provider should create");
-    let now = Utc::now();
-    for (state_hash, expires_at) in [
-        ("expired", now - Duration::minutes(1)),
-        ("active", now + Duration::minutes(5)),
-    ] {
-        external_auth_login_flow_repo::create(
-            state.writer_db(),
-            external_auth_login_flow::ActiveModel {
-                provider_id: Set(provider.id),
-                state_hash: Set(state_hash.to_string()),
-                nonce: Set(Some(format!("{state_hash}-nonce"))),
-                pkce_verifier: Set(Some(format!("{state_hash}-verifier"))),
-                redirect_uri: Set("http://localhost/callback".to_string()),
-                return_path: Set(Some("/".to_string())),
-                created_at: Set(now),
-                expires_at: Set(expires_at),
-                consumed_at: Set(None),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("flow should create");
-    }
-    for (flow_token_hash, expires_at) in [
-        ("expired-email-flow", now - Duration::minutes(1)),
-        ("active-email-flow", now + Duration::minutes(5)),
-    ] {
-        external_auth_email_verification_flow::ActiveModel {
-            provider_id: Set(provider.id),
-            identity_namespace: Set("http://cleanup.example.test".to_string()),
-            subject: Set(format!("{flow_token_hash}-subject")),
-            target_email: Set(None),
-            display_name_snapshot: Set(None),
-            preferred_username_snapshot: Set(None),
-            return_path: Set(Some("/".to_string())),
-            flow_token_hash: Set(flow_token_hash.to_string()),
-            verification_token_hash: Set(None),
-            email_requested_at: Set(None),
-            created_at: Set(now),
-            expires_at: Set(expires_at),
-            consumed_at: Set(None),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
-        .await
-        .expect("email verification flow should create");
-    }
-
-    let removed = external::cleanup_expired_flows(&state)
-        .await
-        .expect("cleanup should succeed");
-    assert_eq!(removed, 2);
-    let flows = external_auth_login_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("flows should query");
-    assert_eq!(flows.len(), 1);
-    assert_eq!(flows[0].state_hash, "active");
-    let email_flows = external_auth_email_verification_flow::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("email verification flows should query");
-    assert_eq!(email_flows.len(), 1);
-    assert_eq!(email_flows[0].flow_token_hash, "active-email-flow");
 }
 
 /// Dex 容器端到端 smoke：真实 discovery/JWKS/auth-code/token 交换链路。
@@ -3271,7 +2430,7 @@ async fn dex_container_authorization_code_login_e2e() {
     assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
     assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
 
-    let identities = external_auth_identity::Entity::find()
+    let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
