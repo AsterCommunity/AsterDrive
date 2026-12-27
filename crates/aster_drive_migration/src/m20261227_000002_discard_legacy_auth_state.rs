@@ -9,8 +9,8 @@
 //!   are deleted; consumed rows stay as history. Outstanding links stop working and users ask for
 //!   new ones.
 //! - `external_auth_login_flows` and `external_auth_email_verification_flows` are discarded
-//!   through Forge's `external::store::legacy::{login_flows, pending_flows}`: sign-ins in progress
-//!   start again.
+//!   through Forge's `external::store::legacy::{login_flows, pending_flows}`, which drop both
+//!   legacy tables in full (not only unfinished rows); sign-ins in progress start again.
 //! - `auth_once_states`: only the passkey challenge rows are cleared (their payload is JSON);
 //!   the remote-node request nonces keep an empty payload and stay. New reservations use
 //!   `remote_request_nonces` (`m20261227_000005_remote_request_nonces`), and these rows expire

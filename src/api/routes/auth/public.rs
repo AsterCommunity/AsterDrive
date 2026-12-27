@@ -26,7 +26,7 @@ fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
         .and_then(|origin| cors::normalize_origin(origin, false).ok())
 }
 
-async fn promote_secure_auth_cookies_for_https_setup(
+async fn promote_secure_share_cookies_for_https_setup(
     state: &PrimaryAppState,
     origin: &str,
     user_id: i64,
@@ -38,7 +38,10 @@ async fn promote_secure_auth_cookies_for_https_setup(
     }
 
     match config::set(state, auth_runtime::AUTH_COOKIE_SECURE_KEY, "true", user_id).await {
-        Ok(_) => tracing::info!(origin, "enabled secure auth cookies for HTTPS setup"),
+        Ok(_) => tracing::info!(
+            origin,
+            "enabled secure share verification cookies for HTTPS setup"
+        ),
         Err(error) => tracing::warn!(
             origin,
             error = %error,
@@ -78,7 +81,7 @@ async fn bootstrap_runtime_config_from_setup(
         return;
     };
 
-    promote_secure_auth_cookies_for_https_setup(state, &origin, user_id).await;
+    promote_secure_share_cookies_for_https_setup(state, &origin, user_id).await;
     bootstrap_public_site_url_from_setup(state, &origin, user_id).await;
 }
 

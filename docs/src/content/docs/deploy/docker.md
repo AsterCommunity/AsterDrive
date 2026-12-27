@@ -98,7 +98,7 @@ temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
 
-修改完成后，重启容器即可生效。`bootstrap_insecure_cookies` 是例外：它只在数据库第一次初始化前有意义，已有实例请在后台系统设置中修改 Cookie 安全要求。
+修改完成后，重启容器即可生效。`bootstrap_insecure_cookies` 是例外：它只在数据库第一次初始化前有意义，决定分享密码验证 Cookie 的 `auth_cookie_secure` 初始值；登录/会话 Cookie 按请求来源自动标记 Secure。已有实例请在后台系统设置中修改分享验证 Cookie 的安全要求。
 
 ## 3. Compose 示例
 

@@ -482,9 +482,14 @@ impl SharedServices {
         let database_url = test_database.url().to_string();
         let database = test_database.connect().await;
         if seed_database {
-            Migrator::run(&database, aster_drive_migration::system_clock())
-                .await
-                .expect("apply migrations to isolated multi-primary database");
+            Migrator::run(
+                &database,
+                aster_drive_migration::MigrationContext::without_mfa_key(
+                    aster_drive_migration::system_clock(),
+                ),
+            )
+            .await
+            .expect("apply migrations to isolated multi-primary database");
             let forge = forge_stores(&database).await;
             create_multi_primary_s3_policy(&database, "E2E Shared Object Storage", 0, true).await;
             aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(

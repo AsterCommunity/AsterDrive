@@ -61,6 +61,7 @@ const DISCARD_LEGACY_AUTH_STATE_MIGRATION: &str = "m20261227_000002_discard_lega
 const IMPORT_EXTERNAL_IDENTITIES_MIGRATION: &str = "m20261227_000003_import_external_identities";
 const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
 const REMOTE_REQUEST_NONCES_MIGRATION: &str = "m20261227_000005_remote_request_nonces";
+const IMPORT_TOTP_MIGRATION: &str = "m20261227_000006_import_totp_factors";
 
 #[expect(
     clippy::disallowed_methods,
@@ -2154,9 +2155,14 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
     .await
     .expect("fixture should reserve the production index name");
 
-    let error = Migrator::run(&db, aster_drive_migration::system_clock())
-        .await
-        .expect_err("production migration coordinator should surface the rebuild failure");
+    let error = Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect_err("production migration coordinator should surface the rebuild failure");
     let detail = error.operator_detail().to_string();
     assert!(
         detail.contains("idx_storage_policies_remote_node_id"),
@@ -2217,9 +2223,14 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
         .await
         .expect("fixture should restore foreign-key enforcement before migration");
 
-    let error = Migrator::run(&db, aster_drive_migration::system_clock())
-        .await
-        .expect_err("foreign-key validation should reject the rebuilt schema");
+    let error = Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect_err("foreign-key validation should reject the rebuilt schema");
     assert!(
         error.to_string().contains("foreign-key check") && error.to_string().contains("violation"),
         "failure should identify the integrity check: {error}"
@@ -4033,9 +4044,14 @@ async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
         ),
     ] {
         db.execute_unprepared(invalid_sql).await.unwrap();
-        let error = Migrator::run(db, aster_drive_migration::system_clock())
-            .await
-            .expect_err("the production migration entry must refuse the invalid rows");
+        let error = Migrator::run(
+            db,
+            aster_drive_migration::MigrationContext::without_mfa_key(
+                aster_drive_migration::system_clock(),
+            ),
+        )
+        .await
+        .expect_err("the production migration entry must refuse the invalid rows");
         let detail = error.operator_detail().to_string();
         assert!(detail.contains(expected), "{detail}");
         assert!(
@@ -4473,6 +4489,22 @@ impl MigratorTrait for PreAccountAdoptionMigrator {
     }
 }
 
+/// The product migrations up to the remote request nonce migration, excluding the later
+/// irreversible TOTP factor import.
+struct MigratorBeforeTotpImport;
+
+impl MigratorTrait for MigratorBeforeTotpImport {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let mut migrations = CurrentMigrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|migration| migration.name() == IMPORT_TOTP_MIGRATION)
+            .expect("TOTP factor import migration should be registered");
+        migrations.truncate(position);
+        migrations
+    }
+}
+
 /// Seeds the legacy account/auth rows the 20261227 adoption migrations import, reshape or clear.
 async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
@@ -4693,7 +4725,14 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     .expect("legacy Drive schema should apply");
     seed_legacy_account_adoption_fixture(&db).await;
 
-    if let Err(error) = Migrator::run(&db, aster_drive_migration::system_clock()).await {
+    if let Err(error) = Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    {
         panic!(
             "account adoption migrations should apply: {}: {}",
             error.kind().as_str(),
@@ -4938,7 +4977,7 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database helper adoption; migrate in the owning flow"
 )]
 async fn remote_request_nonces_migration_is_registered_and_reversible() {
-    let migrations = CurrentMigrator::migrations();
+    let migrations = MigratorBeforeTotpImport::migrations();
     let position = migrations
         .iter()
         .position(|migration| migration.name() == REMOTE_REQUEST_NONCES_MIGRATION)
@@ -4949,9 +4988,14 @@ async fn remote_request_nonces_migration_is_registered_and_reversible() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite memory database should connect");
-    CurrentMigrator::up(&db, None)
-        .await
-        .expect("fresh migrations should apply");
+    aster_forge_db_migration::run_product_migrations::<MigratorBeforeTotpImport>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("fresh migrations before the TOTP import should apply");
     assert!(sqlite_table_exists(&db, "remote_request_nonces").await);
     let columns = sqlite_table_columns(&db, "remote_request_nonces").await;
     for expected in ["key_hash", "expires_at"] {
@@ -4991,9 +5035,14 @@ async fn remote_request_nonces_migration_is_registered_and_reversible() {
         .expect("remote request nonce migration should roll back");
     assert!(!sqlite_table_exists(&db, "remote_request_nonces").await);
 
-    CurrentMigrator::up(&db, Some(rollback_steps))
-        .await
-        .expect("remote request nonce migration should reapply");
+    aster_forge_db_migration::run_product_migrations::<MigratorBeforeTotpImport>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("remote request nonce migration should reapply");
     assert!(sqlite_table_exists(&db, "remote_request_nonces").await);
     assert_eq!(
         migration_scalar_i64(&db, "SELECT COUNT(*) FROM remote_request_nonces").await,

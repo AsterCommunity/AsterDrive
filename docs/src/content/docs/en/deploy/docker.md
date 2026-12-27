@@ -98,7 +98,7 @@ temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
 
-Restart the container after editing for changes to take effect. `bootstrap_insecure_cookies` is the exception: it only matters before the database is initialized for the first time. For an existing instance, change the cookie security requirement in the admin system settings.
+Restart the container after editing for changes to take effect. `bootstrap_insecure_cookies` is the exception: it only matters before the database is initialized for the first time and sets the initial `auth_cookie_secure` value for share password verification cookies; login and session cookies derive `Secure` from the request origin. For an existing instance, change the share verification cookie security requirement in the admin system settings.
 
 ## 3. Compose Example
 
