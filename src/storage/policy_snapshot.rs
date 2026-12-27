@@ -1141,12 +1141,7 @@ mod tests {
         let user_default_group =
             create_group(&db, "User Default Group", user_default.id, false, 0, 0).await;
 
-        let user = create_user(
-            &state,
-            "policy_snapshot_user",
-            "policy_snapshot_user@example.com",
-        )
-        .await;
+        let user = create_user(&state, "policyuser", "policy_snapshot_user@example.com").await;
         set_user_policy_group(&db, user.id, Some(user_default_group.id)).await;
 
         let snapshot = PolicySnapshot::new();
