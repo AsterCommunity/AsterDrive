@@ -4,10 +4,12 @@ use crate::common;
 
 use actix_web::test;
 use aster_drive::config::{auth_runtime, local_email_policy, site_url};
-use aster_drive_model::entities::{audit_log, user_invitation};
+use aster_drive::runtime::PrimaryAppState;
+use aster_drive::services::mail::template::MailTemplate;
+use aster_drive_model::entities::user_invitation;
 use aster_drive_model::types::{AuditAction, UserInvitationStatus};
-use aster_forge_db::mail_outbox;
-use aster_forge_mail::MailTemplateCode;
+use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
+use aster_forge_mail::{MailOutboxEntry, MailOutboxStatus};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
@@ -115,14 +117,45 @@ async fn count_invitations_by_status(
         .expect("invitation count should succeed")
 }
 
-async fn latest_invitation_outbox(db: &sea_orm::DatabaseConnection) -> mail_outbox::Model {
-    mail_outbox::Entity::find()
-        .filter(mail_outbox::Column::TemplateCode.eq(MailTemplateCode::UserInvitation))
-        .order_by_desc(mail_outbox::Column::Id)
-        .one(db)
+/// The latest invitation row queued in Forge's mail outbox store.
+async fn latest_invitation_outbox(state: &PrimaryAppState) -> MailOutboxEntry {
+    state
+        .mail_outbox_store()
+        .find_latest(&[MailTemplate::UserInvitation.code()])
         .await
         .expect("mail outbox lookup should succeed")
         .expect("user invitation outbox row should exist")
+}
+
+/// Persisted audit entries for `actions`, oldest first, read through the Forge audit store.
+async fn audit_entries_for(state: &PrimaryAppState, actions: &[AuditAction]) -> Vec<AuditLogEntry> {
+    let mut entries = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = state
+            .audit_store()
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: AuditLogFilter::default(),
+                order: AuditLogOrder {
+                    key: aster_forge_audit::AuditLogSortKey::Id,
+                    direction: aster_forge_api::SortOrder::Asc,
+                },
+                limit: aster_forge_api::PageLimit::new(500, 500),
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .expect("audit query should succeed");
+        entries.extend(
+            page.items
+                .into_iter()
+                .filter(|entry| actions.iter().any(|action| action.as_str() == entry.action)),
+        );
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    entries
 }
 
 async fn expire_invitation(db: &sea_orm::DatabaseConnection, id: i64) {
@@ -141,7 +174,7 @@ async fn expire_invitation(db: &sea_orm::DatabaseConnection, id: i64) {
 
 #[actix_web::test]
 async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let runtime_config = state.runtime_config.clone();
     let mail_sender = state.mail_sender.clone();
@@ -149,7 +182,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
         site_url::PUBLIC_SITE_URL_KEY,
         r#"["https://drive.example.test"]"#,
     ));
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
     let invitation = create_invitation!(app, admin_token, " Invited@Example.COM ");
@@ -169,9 +202,10 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
         .expect("new pending invitation should be listed");
     assert!(listed.get("invitation_url").is_none());
 
-    let outbox = latest_invitation_outbox(&db).await;
+    let outbox = latest_invitation_outbox(&state).await;
     assert_eq!(outbox.to_address, "invited@example.com");
-    assert_eq!(outbox.template_code, MailTemplateCode::UserInvitation);
+    assert_eq!(outbox.template_code, MailTemplate::UserInvitation.code());
+    assert_eq!(outbox.status, MailOutboxStatus::Pending);
     assert!(
         outbox.payload_json.as_ref().contains(&token),
         "stored payload should contain the plaintext token only for mail delivery"
@@ -180,8 +214,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     assert_ne!(pending_row.token_hash, token);
 
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let message = memory_sender
         .last_message()
         .expect("invitation email should be sent");
@@ -223,12 +256,11 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
 #[actix_web::test]
 async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     state.runtime_config.apply(common::system_config_model(
         auth_runtime::AUTH_USER_INVITATION_TTL_SECS_KEY,
         "3600",
     ));
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
     let invitation = create_invitation!(app, admin_token, "ttl@example.com");
@@ -240,7 +272,7 @@ async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
         .with_timezone(&Utc);
     assert_eq!(expires_at - created_at, Duration::seconds(3600));
 
-    let outbox = latest_invitation_outbox(&db).await;
+    let outbox = latest_invitation_outbox(&state).await;
     let payload: Value =
         serde_json::from_str(outbox.payload_json.as_ref()).expect("payload should be JSON");
     assert_eq!(payload["expires_in"], "1 hour");
@@ -336,7 +368,6 @@ async fn test_invitation_revoke_blocks_accept_and_rejects_non_pending_revoke() {
 #[actix_web::test]
 async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
@@ -356,19 +387,18 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let entries = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in([
+    let entries = audit_entries_for(
+        &state,
+        &[
             AuditAction::AdminCreateInvitation,
             AuditAction::AdminRevokeInvitation,
-        ]))
-        .order_by_asc(audit_log::Column::Id)
-        .all(&db)
-        .await
-        .expect("audit log query should succeed");
+        ],
+    )
+    .await;
 
     let create = entries
         .iter()
-        .find(|entry| entry.action == AuditAction::AdminCreateInvitation)
+        .find(|entry| entry.action == AuditAction::AdminCreateInvitation.as_str())
         .expect("create invitation audit should be recorded");
     assert_eq!(create.entity_type, "invitation");
     assert_eq!(create.entity_id, Some(invitation_id));
@@ -379,7 +409,7 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
 
     let revoke = entries
         .iter()
-        .find(|entry| entry.action == AuditAction::AdminRevokeInvitation)
+        .find(|entry| entry.action == AuditAction::AdminRevokeInvitation.as_str())
         .expect("revoke invitation audit should be recorded");
     assert_eq!(revoke.entity_type, "invitation");
     assert_eq!(revoke.entity_id, Some(invitation_id));

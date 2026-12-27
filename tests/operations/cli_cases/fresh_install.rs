@@ -11,7 +11,7 @@ async fn connect(database_url: &str) -> DatabaseConnection {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap()
@@ -100,10 +100,8 @@ async fn assert_current_schema(database_url: &str) {
                 .unwrap()
         );
     }
-    let rows = aster_forge_db::system_config::Entity::find()
-        .all(&database)
-        .await
-        .unwrap();
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(&database).await;
+    let rows = forge.system_config.list_all().await.unwrap();
     let config = rows
         .iter()
         .find(|row| row.key == "audit_log_recorded_actions")

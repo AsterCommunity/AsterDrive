@@ -8,12 +8,13 @@ use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::api::pagination::AdminAuditLogSortBy;
 use aster_drive::config::branding::DEFAULT_BRANDING_TITLE;
-use aster_drive::db::repository::{audit_log_repo, auth_session_repo, passkey_repo, user_repo};
+use aster_drive::db::repository::{auth_session_repo, passkey_repo, user_repo};
 use aster_drive::runtime::SharedRuntimeState;
 use aster_drive::services::auth::local;
 use aster_drive_model::entities::passkey;
 use aster_drive_model::types::{AuditAction, UserStatus};
 use aster_forge_api::SortOrder;
+use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
 use base64::Engine as _;
 use serde_json::Value;
 use std::io::Cursor;
@@ -28,6 +29,39 @@ const TEST_BROWSER_ORIGIN: &str = "http://localhost:8080";
 const TEST_PUBLIC_SITE_ORIGIN: &str = "https://pan.example.com";
 const TEST_HTTP_SETUP_ORIGIN: &str = "http://192.0.2.10:3000";
 const ONE_SECOND_WINDOW_ELAPSED: Duration = Duration::from_millis(1100);
+
+/// Reads audit entries for the admin-list filters `filter`, newest first, through the Forge
+/// audit store (the replaced `audit_log_repo::find_with_filters`).
+async fn forge_audit_entries(
+    state: &impl SharedRuntimeState,
+    filter: AuditLogFilter<'_>,
+    sort_by: AdminAuditLogSortBy,
+    sort_order: SortOrder,
+) -> Vec<AuditLogEntry> {
+    let key = match sort_by {
+        AdminAuditLogSortBy::Id => aster_forge_audit::AuditLogSortKey::Id,
+        AdminAuditLogSortBy::CreatedAt => aster_forge_audit::AuditLogSortKey::CreatedAt,
+        AdminAuditLogSortBy::UserId => aster_forge_audit::AuditLogSortKey::UserId,
+        AdminAuditLogSortBy::Action => aster_forge_audit::AuditLogSortKey::Action,
+        AdminAuditLogSortBy::EntityType => aster_forge_audit::AuditLogSortKey::EntityType,
+        AdminAuditLogSortBy::EntityName => aster_forge_audit::AuditLogSortKey::EntityName,
+        AdminAuditLogSortBy::IpAddress => aster_forge_audit::AuditLogSortKey::IpAddress,
+    };
+    let page = state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter,
+            order: AuditLogOrder {
+                key,
+                direction: sort_order,
+            },
+            limit: aster_forge_api::PageLimit::new(100, aster_forge_audit::PAGE_LIMIT_MAX),
+            cursor: None,
+        })
+        .await
+        .expect("audit query should succeed");
+    page.items
+}
 
 macro_rules! login_user_with_credentials {
     ($app:expr, $identifier:expr, $password:expr) => {{
@@ -674,11 +708,9 @@ async fn test_legacy_user_password_rehashes_once_without_overwriting_newer_hash(
     )
     .await
     .unwrap();
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
-        "legacy-password",
-        &common::test_password_hash_policy(8),
-    )
-    .unwrap();
+    let legacy_hash =
+        aster_forge_crypto::hash_password("legacy-password", &common::test_password_hash_policy(8))
+            .unwrap();
     let mut active = user_repo::find_by_id(state.writer_db(), user.id)
         .await
         .unwrap()
@@ -713,8 +745,8 @@ async fn test_legacy_user_password_rehashes_once_without_overwriting_newer_hash(
         .verify_password("legacy-password", &upgraded.password_hash)
         .await
         .unwrap();
-    assert!(verification.is_valid);
-    assert!(!verification.needs_rehash);
+    assert!(verification.is_valid());
+    assert!(!verification.needs_rehash());
 
     let stale_update = user_repo::update_password_hash_if_current(
         state.writer_db(),
@@ -994,7 +1026,7 @@ async fn assert_concurrent_setup_across_independent_connections(database_url: St
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("second SQLite writer connection should open");
@@ -1064,18 +1096,18 @@ async fn test_concurrent_setup_across_independent_mysql_connections_creates_one_
 
 #[actix_web::test]
 async fn test_setup_fails_closed_when_lock_config_is_missing() {
-    use aster_forge_db::system_config;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
     let state = common::setup().await;
-    system_config::Entity::delete_many()
-        .filter(
-            system_config::Column::Key
-                .eq(aster_drive::config::definitions::AUTH_ALLOW_USER_REGISTRATION_KEY),
-        )
-        .exec(state.writer_db())
-        .await
-        .expect("setup lock fixture should delete");
+    // The Forge system-config store refuses deleting system rows; the fixture removes the setup
+    // lock row directly from the Forge-owned table.
+    use sea_orm::ConnectionTrait as _;
+    let db = state.writer_db();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "DELETE FROM aster_forge_system_config WHERE key = ?",
+        [aster_drive::config::definitions::AUTH_ALLOW_USER_REGISTRATION_KEY.into()],
+    ))
+    .await
+    .expect("setup lock fixture should delete");
 
     let error = local::setup(&state, "adminuser", "admin@example.com", "secret123")
         .await
@@ -1935,7 +1967,7 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
     assert_eq!(resp.status(), 201);
 
     let stored = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
     )
     .await
@@ -1945,7 +1977,7 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
     assert_eq!(stored.updated_by, Some(1));
 
     let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
     )
     .await
@@ -1997,7 +2029,7 @@ async fn test_http_setup_keeps_auth_cookies_http_compatible() {
     assert_eq!(resp.status(), 201);
 
     let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
     )
     .await
@@ -2061,7 +2093,7 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     assert_eq!(resp.status(), 201);
 
     let stored = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
     )
     .await
@@ -2070,7 +2102,7 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     assert_eq!(stored.value, r#"["https://pan-cloudreve.example.com"]"#);
 
     let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
     )
     .await
@@ -2540,7 +2572,7 @@ async fn test_admin_create_user_bypasses_local_email_policy() {
 
 #[actix_web::test]
 async fn test_register_requires_activation_until_confirmed() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2575,8 +2607,7 @@ async fn test_register_requires_activation_until_confirmed() {
     assert_eq!(body["code"], "auth.credentials_failed");
     assert_eq!(body["msg"], "Invalid Credentials");
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_verification_token(
         &memory_sender
             .last_message()
@@ -2604,7 +2635,7 @@ async fn test_register_requires_activation_until_confirmed() {
 
 #[actix_web::test]
 async fn test_register_skips_activation_when_register_activation_is_disabled() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2631,8 +2662,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
     assert_eq!(body["data"]["email_verified"], true);
 
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert!(memory_sender.messages().is_empty());
 
     let (_access, _refresh) = login_user!(app, "directuser", "password123");
@@ -2640,7 +2670,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
 
 #[actix_web::test]
 async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2715,14 +2745,13 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
 #[actix_web::test]
 async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2776,14 +2805,13 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
     );
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 2);
 }
 
 #[actix_web::test]
 async fn test_email_change_confirmation_redirects_and_notifies_previous_email() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2803,8 +2831,7 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_verification_token(
         &memory_sender
             .last_message()
@@ -2896,7 +2923,7 @@ async fn test_local_email_policy_applies_to_email_change_request() {
 
 #[actix_web::test]
 async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2947,7 +2974,7 @@ async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
 
 #[actix_web::test]
 async fn test_email_change_resend_returns_generic_success_during_cooldown() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2981,15 +3008,13 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
     );
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
 #[actix_web::test]
 async fn test_password_reset_request_is_generic_for_unknown_email() {
-    let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
 
     let req = test::TestRequest::post()
@@ -3004,17 +3029,13 @@ async fn test_password_reset_request_is_generic_for_unknown_email() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert!(memory_sender.messages().is_empty());
 }
 
 #[actix_web::test]
 async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_logs() {
-    use aster_drive_model::entities::audit_log;
-    use sea_orm::EntityTrait;
-
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3032,8 +3053,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3111,20 +3131,35 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let actions: Vec<String> = audit_log::Entity::find()
-        .all(&db)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|entry| entry.action.to_string())
-        .collect();
+    let mut actions = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = state
+            .audit_store()
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: AuditLogFilter::default(),
+                order: AuditLogOrder {
+                    key: aster_forge_audit::AuditLogSortKey::Id,
+                    direction: SortOrder::Asc,
+                },
+                limit: aster_forge_api::PageLimit::new(500, 500),
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .unwrap();
+        actions.extend(page.items.into_iter().map(|entry| entry.action));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
     assert!(actions.contains(&"user_request_password_reset".to_string()));
     assert!(actions.contains(&"user_confirm_password_reset".to_string()));
 }
 
 #[actix_web::test]
 async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabled() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3139,7 +3174,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender).unwrap();
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(&memory_sender.last_message().unwrap());
 
     state.runtime_config.apply(common::system_config_model(
@@ -3175,7 +3210,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
 
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_reused_token() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3193,8 +3228,7 @@ async fn test_password_reset_confirm_rejects_reused_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3231,7 +3265,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
     use aster_drive_model::entities::contact_verification_token;
     use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3249,8 +3283,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3284,7 +3317,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
 
 #[actix_web::test]
 async fn test_contact_verification_confirm_rejects_password_reset_token() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3302,8 +3335,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3328,7 +3360,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
 
 #[actix_web::test]
 async fn test_password_reset_request_cooldown_returns_generic_success() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3352,8 +3384,7 @@ async fn test_password_reset_request_cooldown_returns_generic_success() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
@@ -3974,24 +4005,20 @@ async fn test_storage_events_stream_closes_after_session_revocation() {
 async fn test_storage_events_stream_closes_on_server_shutdown() {
     let state = common::setup().await;
     let shutdown_token = CancellationToken::new();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let app = {
         use actix_web::{App, test, web};
 
         let db = state.writer_db().clone();
         test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(shutdown_token.clone()))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await
@@ -4018,24 +4045,20 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
 async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
     let state = common::setup().await;
     let shutdown_token = CancellationToken::new();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let app = {
         use actix_web::{App, test, web};
 
         let db = state.writer_db().clone();
         test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(shutdown_token.clone()))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await
@@ -4611,7 +4634,8 @@ async fn test_disable_user_rejects_old_tokens_with_memory_cache() {
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
     )
-    .await;
+    .await
+    .expect("memory cache should build");
 
     let base = common::setup().await;
     let state = aster_drive::runtime::PrimaryAppState {
@@ -5133,23 +5157,18 @@ async fn test_forced_password_change_restricts_session_and_clears_after_update()
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let (admin_updates, _) = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
-            user_id: None,
+    let admin_updates = forge_audit_entries(
+        &state,
+        AuditLogFilter {
             action: Some(AuditAction::AdminUpdateUser.as_str()),
             entity_type: Some(aster_drive_model::types::AuditEntityType::User.as_str()),
             entity_id: Some(user_id),
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: AdminAuditLogSortBy::CreatedAt,
-            sort_order: SortOrder::Desc,
+            ..AuditLogFilter::default()
         },
+        AdminAuditLogSortBy::CreatedAt,
+        SortOrder::Desc,
     )
-    .await
-    .unwrap();
+    .await;
     assert!(
         admin_updates.iter().any(|entry| entry
             .details
@@ -5436,23 +5455,18 @@ async fn test_forced_password_change_restricts_session_and_clears_after_update()
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let (password_changes, _) = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
+    let password_changes = forge_audit_entries(
+        &state,
+        AuditLogFilter {
             user_id: Some(user_id),
             action: Some(AuditAction::UserChangePassword.as_str()),
             entity_type: Some(aster_drive_model::types::AuditEntityType::User.as_str()),
-            entity_id: None,
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: AdminAuditLogSortBy::CreatedAt,
-            sort_order: SortOrder::Desc,
+            ..AuditLogFilter::default()
         },
+        AdminAuditLogSortBy::CreatedAt,
+        SortOrder::Desc,
     )
-    .await
-    .unwrap();
+    .await;
     assert_eq!(
         password_changes.len(),
         1,
@@ -5524,23 +5538,18 @@ async fn test_admin_can_clear_forced_password_change_before_next_login() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let (admin_updates, _) = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
-            user_id: None,
+    let admin_updates = forge_audit_entries(
+        &state,
+        AuditLogFilter {
             action: Some(AuditAction::AdminUpdateUser.as_str()),
             entity_type: Some(aster_drive_model::types::AuditEntityType::User.as_str()),
             entity_id: Some(user_id),
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: AdminAuditLogSortBy::CreatedAt,
-            sort_order: SortOrder::Desc,
+            ..AuditLogFilter::default()
         },
+        AdminAuditLogSortBy::CreatedAt,
+        SortOrder::Desc,
     )
-    .await
-    .unwrap();
+    .await;
     assert!(
         admin_updates.iter().any(|entry| entry
             .details
@@ -5852,12 +5861,9 @@ async fn test_avatar_upload_and_source_switch() {
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     let user_id = body["data"]["id"].as_i64().unwrap();
-    let (_, background_task_count_before) =
-        aster_drive::db::repository::background_task_repo::find_paginated_all(
-            state.writer_db(),
-            1,
-            0,
-        )
+    let background_task_count_before = state
+        .task_queue()
+        .count(&aster_forge_tasks::TaskFilter::default())
         .await
         .unwrap();
 
@@ -5882,12 +5888,9 @@ async fn test_avatar_upload_and_source_switch() {
         body["data"]["profile"]["avatar"]["url_512"],
         "/auth/profile/avatar/512?v=1"
     );
-    let (_, background_task_count_after) =
-        aster_drive::db::repository::background_task_repo::find_paginated_all(
-            state.writer_db(),
-            1,
-            0,
-        )
+    let background_task_count_after = state
+        .task_queue()
+        .count(&aster_forge_tasks::TaskFilter::default())
         .await
         .unwrap();
     assert_eq!(background_task_count_after, background_task_count_before);
@@ -6838,23 +6841,16 @@ async fn test_passkey_rename_and_delete_enforce_ownership_and_not_found() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let (renames, _) = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
-            user_id: None,
+    let renames = forge_audit_entries(
+        &state,
+        AuditLogFilter {
             action: Some(AuditAction::UserPasskeyRename.as_str()),
-            entity_type: None,
-            entity_id: None,
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: AdminAuditLogSortBy::CreatedAt,
-            sort_order: SortOrder::Desc,
+            ..AuditLogFilter::default()
         },
+        AdminAuditLogSortBy::CreatedAt,
+        SortOrder::Desc,
     )
-    .await
-    .unwrap();
+    .await;
     assert!(
         renames.iter().any(|entry| entry
             .details
@@ -7113,11 +7109,9 @@ async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
 
     let mut state = login_rejection_fixture().await;
     common::configure_test_password_hash_policy(&mut state, 16).await;
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
-        "password123",
-        &common::test_password_hash_policy(8),
-    )
-    .unwrap();
+    let legacy_hash =
+        aster_forge_crypto::hash_password("password123", &common::test_password_hash_policy(8))
+            .unwrap();
     for username in ["active", "disabled"] {
         let mut user = user_repo::find_by_username(state.writer_db(), username)
             .await

@@ -27,14 +27,10 @@ const PAUSE_POINT: &str = "webdav.put.before_final_transaction";
 
 async fn test_state_and_user(name: &str) -> (PrimaryAppState, i64) {
     let state = common::setup().await;
-    let user = common::create_test_account(
-        &state,
-        name,
-        &format!("{name}@example.com"),
-        "pass1234",
-    )
-    .await
-    .expect("test user should be created");
+    let user =
+        common::create_test_account(&state, name, &format!("{name}@example.com"), "pass1234")
+            .await
+            .expect("test user should be created");
     (state, user.id)
 }
 
@@ -44,11 +40,7 @@ fn credentials(user_id: i64) -> DavMutationCredentials {
     ))
 }
 
-async fn open_unconditional(
-    dav_fs: &AsterDavFs,
-    path: &str,
-    user_id: i64,
-) -> AsterDavWriteHandle {
+async fn open_unconditional(dav_fs: &AsterDavFs, path: &str, user_id: i64) -> AsterDavWriteHandle {
     let target = dav_fs
         .resolve(&DavPath::new(path).expect("test path should parse"))
         .await
@@ -67,7 +59,12 @@ async fn open_unconditional(
 }
 
 /// Seeds a file through the REST service without going through WebDAV.
-async fn seed_file(state: &PrimaryAppState, user_id: i64, name: &str, contents: &'static str) -> i64 {
+async fn seed_file(
+    state: &PrimaryAppState,
+    user_id: i64,
+    name: &str,
+    contents: &'static str,
+) -> i64 {
     let dir = std::env::temp_dir().join(format!(
         "asterdrive-webdav-unconditional-{}",
         uuid::Uuid::new_v4()
@@ -140,10 +137,11 @@ async fn test_unconditional_put_replaces_content_changed_during_upload() {
     .await;
     assert!(result.is_ok(), "the PUT should succeed: {result:?}");
 
-    let current = file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "changed.txt")
-        .await
-        .expect("lookup")
-        .expect("file should exist");
+    let current =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "changed.txt")
+            .await
+            .expect("lookup")
+            .expect("file should exist");
     assert_eq!(current.id, original_id, "the PUT replaces the same file id");
     assert_eq!(current.size, "put wins".len() as i64);
 }
@@ -169,10 +167,11 @@ async fn test_unconditional_put_recreates_file_deleted_during_upload() {
     .await;
     assert!(result.is_ok(), "the PUT should succeed: {result:?}");
 
-    let current = file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "deleted.txt")
-        .await
-        .expect("lookup")
-        .expect("file should exist again");
+    let current =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "deleted.txt")
+            .await
+            .expect("lookup")
+            .expect("file should exist again");
     assert_ne!(current.id, original_id, "a deleted file is created anew");
     assert_eq!(current.size, "recreated".len() as i64);
 }
@@ -195,10 +194,11 @@ async fn test_unconditional_put_replaces_file_appearing_during_upload() {
     .await;
     assert!(result.is_ok(), "the PUT should succeed: {result:?}");
 
-    let current = file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "appeared.txt")
-        .await
-        .expect("lookup")
-        .expect("file should exist");
+    let current =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "appeared.txt")
+            .await
+            .expect("lookup")
+            .expect("file should exist");
     assert_eq!(current.size, "put wins".len() as i64);
     assert_eq!(
         file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "appeared.txt")
@@ -324,10 +324,11 @@ async fn test_conditional_put_keeps_its_precondition_during_upload() {
         matches!(result, Err(DavWriteError::PreconditionFailed)),
         "a changed file should fail the precondition, got {result:?}"
     );
-    let current = file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "conditional.txt")
-        .await
-        .expect("lookup")
-        .expect("file should exist");
+    let current =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "conditional.txt")
+            .await
+            .expect("lookup")
+            .expect("file should exist");
     assert_eq!(current.size, "edited during upload".len() as i64);
 }
 

@@ -735,7 +735,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .unwrap();
@@ -767,10 +767,17 @@ mod tests {
         config.deployment.internal_endpoint = "http://primary-a:3000".to_string();
         config.deployment.internal_proxy_secret =
             "proxy-secret-for-tests-at-least-32-bytes".to_string();
-        let directory =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-a")
-                .unwrap()
-                .unwrap();
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+        let directory = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            &config.deployment,
+            aster_forge_utils::id::RuntimeId::parse(&format!("runtime-{:032x}", 7))
+                .expect("proxy test runtime id should parse"),
+            forge_stores.runtime_lease_store,
+            forge_stores.clock,
+        )
+        .unwrap()
+        .unwrap();
         directory.try_claim(7).await.unwrap();
         directory
     }

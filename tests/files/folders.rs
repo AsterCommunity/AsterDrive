@@ -2,20 +2,19 @@
 
 use crate::common;
 
+use crate::task_support;
 use actix_web::test;
 use aster_drive::db::repository::{
-    background_task_repo, file_repo, folder_repo, folder_tree_operation_repo, lock_repo,
-    policy_repo, user_repo,
+    file_repo, folder_repo, folder_tree_operation_repo, lock_repo, policy_repo, user_repo,
 };
 use aster_drive::services::events::storage_change::StorageChangeKind;
-use aster_drive_model::entities::{background_task, file, file_blob, folder as folder_entity};
-use aster_drive_model::types::{
-    BackgroundTaskKind, BackgroundTaskStatus, EntityType, StoredTaskPayload,
-};
+use aster_drive_model::entities::{file, file_blob, folder as folder_entity};
+use aster_drive_model::types::EntityType;
 use aster_forge_file_classification::FileCategory;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    sea_query::{Alias, Expr, Query},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -588,13 +587,14 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
     let stats = aster_drive::services::task::drain(&state)
         .await
         .expect("large folder delete task should drain");
-    let delete_task = background_task_repo::find_by_id(state.writer_db(), delete_task_id)
+    let delete_task = task_support::find(&state, delete_task_id)
         .await
         .expect("large folder delete task should still exist");
     assert_eq!(
-        stats.failed, 0,
+        stats.failed,
+        0,
         "large folder delete task failed: {:?}",
-        delete_task.last_error
+        delete_task.error()
     );
     assert_eq!(stats.succeeded, 1);
     assert_folder_tree_task_result(&app, &token, None, delete_task_id, FILE_COUNT, 1).await;
@@ -771,50 +771,27 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
 
 #[actix_web::test]
 async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() {
+    use sea_orm::sea_query::ExprTrait;
+
     let state = common::setup().await;
-    let now = Utc::now();
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::FolderTreeMutation),
-            status: Set(BackgroundTaskStatus::Pending),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("folder-tree staging cascade fixture".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"folder_id":1,"operation":"delete"}"#.to_string(),
-            )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(None),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + chrono::Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("folder-tree task fixture should insert");
+    let task_id = state
+        .task_queue()
+        .ensure(
+            aster_forge_tasks::NewTask::<task_support::FolderTreeMutation>::new(
+                "folder-tree staging cascade fixture",
+                serde_json::json!({"folder_id":1,"operation":"delete"}),
+            )
+            .target("folder-tree-staging-cascade"),
+        )
+        .await
+        .expect("folder-tree task fixture should insert")
+        .into_task()
+        .id();
 
     assert_eq!(
         folder_tree_operation_repo::stage_ids(
             state.writer_db(),
-            task.id,
+            task_id,
             EntityType::Folder,
             &[41, 41],
         )
@@ -825,7 +802,7 @@ async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() 
     assert_eq!(
         folder_tree_operation_repo::stage_ids(
             state.writer_db(),
-            task.id,
+            task_id,
             EntityType::Folder,
             &[41],
         )
@@ -834,24 +811,29 @@ async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() 
         0
     );
     assert_eq!(
-        folder_tree_operation_repo::count(state.writer_db(), task.id)
+        folder_tree_operation_repo::count(state.writer_db(), task_id)
             .await
             .unwrap(),
         1
     );
     assert_eq!(
-        folder_tree_operation_repo::stage_ids(state.writer_db(), task.id, EntityType::Folder, &[],)
+        folder_tree_operation_repo::stage_ids(state.writer_db(), task_id, EntityType::Folder, &[],)
             .await
             .expect("empty staging batch should report no newly inserted members"),
         0
     );
 
-    background_task::Entity::delete_by_id(task.id)
-        .exec(state.writer_db())
+    let delete = Query::delete()
+        .from_table(Alias::new("aster_forge_tasks"))
+        .and_where(Expr::col(Alias::new("id")).eq(task_id))
+        .to_owned();
+    state
+        .writer_db()
+        .execute(&delete)
         .await
         .expect("task fixture should delete");
     assert_eq!(
-        folder_tree_operation_repo::count(state.writer_db(), task.id)
+        folder_tree_operation_repo::count(state.writer_db(), task_id)
             .await
             .unwrap(),
         0,

@@ -533,6 +533,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use crate::services::task::execution::TestTaskExecution;
     use crate::services::task::{
         is_task_lease_renewal_timed_out, is_task_worker_shutdown_requested,
     };

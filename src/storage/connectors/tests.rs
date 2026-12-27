@@ -867,7 +867,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("cleanup snapshot test database");

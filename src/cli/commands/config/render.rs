@@ -325,10 +325,9 @@ mod tests {
         );
         let key = crate::config::definitions::CONFIG_REGISTRY
             .definitions()
-            .iter()
-            .find(|definition| definition.value_type.is_string_array())
+            .find(|definition| definition.value_type().is_string_array())
             .unwrap()
-            .key;
+            .key();
         let parsed = super::super::values::parse_cli_config_value(key, &rendered).unwrap();
         assert_eq!(
             serde_json::to_value(parsed).unwrap(),

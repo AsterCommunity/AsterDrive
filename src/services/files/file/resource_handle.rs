@@ -575,7 +575,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("resource handle database should connect");
@@ -650,6 +650,10 @@ mod tests {
         );
 
         let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+        let outbox_dispatcher = forge_stores.mail_outbox(
+            runtime_config.clone(),
+            sender::runtime_sender(runtime_config.clone()),
+        );
         let state = PrimaryAppState {
             audit_writer: forge_stores.audit_writer.clone(),
             clock: forge_stores.clock.clone(),
@@ -670,7 +674,6 @@ mod tests {
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
             storage_event_streams: Default::default(),
-            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
             mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),

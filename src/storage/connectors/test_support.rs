@@ -26,6 +26,17 @@ pub(crate) async fn migrate_current_storage_test_schema(database: &DatabaseConne
         .expect("test database migrations should succeed");
 }
 
+/// The OAuth credential persistence handle over a migrated test database, with a
+/// running audit writer bound to the same schema.
+pub(crate) async fn credential_persistence(
+    database: &DatabaseConnection,
+) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
+    crate::services::storage_policy::credential::OauthCredentialPersistence {
+        db: database.clone(),
+        audit_writer: crate::runtime::test_support::audit_writer(database).await,
+    }
+}
+
 pub(crate) fn persisted_connector_config<T: Serialize>(
     connector_id: &'static str,
     schema_version: u32,

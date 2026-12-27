@@ -299,7 +299,7 @@ async fn build_deletion_test_state() -> (
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("deletion test DB should connect");
@@ -339,14 +339,14 @@ async fn build_deletion_test_state() -> (
 
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(
-            &CacheConfig {
-                ..Default::default()
-            },
-            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
-            aster_forge_cache::CacheMetrics::disabled(),
-        )
-        .await
-        .expect("test memory cache should build");
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("test memory cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -366,6 +366,10 @@ async fn build_deletion_test_state() -> (
     );
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let outbox_dispatcher = forge_stores.mail_outbox(
+        runtime_config.clone(),
+        sender::runtime_sender(runtime_config.clone()),
+    );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),
@@ -386,7 +390,6 @@ async fn build_deletion_test_state() -> (
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),

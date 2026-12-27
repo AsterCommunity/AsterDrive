@@ -754,8 +754,8 @@ use utoipa::{Modify, OpenApi};
             aster_drive_model::types::ProviderDownloadStrategy,
             aster_drive_model::types::ProviderDownloadFilenameMode,
             aster_drive_model::types::RemoteDownloadStrategy,
-            aster_forge_config::ConfigSource,
-            aster_forge_config::ConfigValueType,
+            aster_forge_config::system::ConfigSource,
+            aster_forge_config::system::ConfigValueType,
 
             // api::routes::shares / api::routes::share_public / services::{share,files::lock}：分享、公开访问和锁持有者模型。
             crate::services::share::ShareInfo,

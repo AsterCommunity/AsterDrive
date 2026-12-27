@@ -2,8 +2,10 @@
 
 use crate::common;
 
-use aster_forge_webdav::ports::backend::{DavBackendErrorKind, DavRepresentation, DavResolve, DavWriteHandle};
 use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{
+    DavBackendErrorKind, DavRepresentation, DavResolve, DavWriteHandle,
+};
 use bytes::Bytes;
 
 async fn resolve_target(
@@ -156,12 +158,14 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let file_path = DavPath::new("/quota-props.txt").unwrap();
 
-    assert!(dav_fs
-        .get_props_many(std::slice::from_ref(&file_path), false)
-        .await
-        .unwrap()
-        .get(&file_path)
-        .is_none_or(Vec::is_empty));
+    assert!(
+        dav_fs
+            .get_props_many(std::slice::from_ref(&file_path), false)
+            .await
+            .unwrap()
+            .get(&file_path)
+            .is_none_or(Vec::is_empty)
+    );
 
     let (used, total) = dav_fs.get_quota().await.unwrap();
     assert_eq!(used, content.len() as u64);
@@ -197,12 +201,14 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
         .unwrap();
     assert_eq!(set_results.len(), 1);
     assert_eq!(set_results[0].0, http::StatusCode::OK);
-    assert!(dav_fs
-        .get_props_many(std::slice::from_ref(&file_path), false)
-        .await
-        .unwrap()
-        .get(&file_path)
-        .is_some_and(|props| !props.is_empty()));
+    assert!(
+        dav_fs
+            .get_props_many(std::slice::from_ref(&file_path), false)
+            .await
+            .unwrap()
+            .get(&file_path)
+            .is_some_and(|props| !props.is_empty())
+    );
 
     let stored_file = aster_drive::db::repository::file_repo::find_by_name_in_folder(
         state.writer_db(),
@@ -262,7 +268,10 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
         .expect("stored property XML should parse");
     assert_eq!(color_prop.name(), "color");
     assert_eq!(color_prop.namespace(), Some("urn:aster:test"));
-    assert_eq!(color_prop.as_str(), "<A:color xmlns:A=\"urn:aster:test\">blue</A:color>");
+    assert_eq!(
+        color_prop.as_str(),
+        "<A:color xmlns:A=\"urn:aster:test\">blue</A:color>"
+    );
 
     let remove_results = dav_fs
         .patch_properties(
@@ -282,12 +291,14 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
         .unwrap();
     assert_eq!(remove_results.len(), 1);
     assert_eq!(remove_results[0].0, http::StatusCode::OK);
-    assert!(dav_fs
-        .get_props_many(std::slice::from_ref(&file_path), false)
-        .await
-        .unwrap()
-        .get(&file_path)
-        .is_none_or(Vec::is_empty));
+    assert!(
+        dav_fs
+            .get_props_many(std::slice::from_ref(&file_path), false)
+            .await
+            .unwrap()
+            .get(&file_path)
+            .is_none_or(Vec::is_empty)
+    );
 
     let missing_path = DavPath::new("/missing.txt").unwrap();
     assert!(matches!(

@@ -8,12 +8,6 @@
 //! `(hash, policy_id, backing, adoptable)`; NULLs are distinct on SQLite,
 //! PostgreSQL and MySQL, so any number of claimed generations can coexist with
 //! the one live generation that owns the deduplication key.
-#![expect(
-    clippy::disallowed_methods,
-    reason = "shipped migration: its DDL is released"
-)]
-
-use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::Statement;
 
@@ -58,7 +52,7 @@ impl MigrationTrait for Migration {
         }
         manager
             .get_connection()
-            .execute_sql(&format!(
+            .execute_unprepared(&format!(
                 "UPDATE file_blobs SET adoptable = NULL WHERE ref_count = {CLAIMED_REF_COUNT}"
             ))
             .await?;

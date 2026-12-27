@@ -165,7 +165,7 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     let mut config = crate::config::Config::default();
     config.auth.set_envelope_key(
         crate::config::MasterKeySetting::StorageCredential,
-        "qiniu-cors-tests-encryption-master-key-32".into(),
+        "qiniu-cors-tests-encryption-master-key-32".to_string(),
     );
     let registry = crate::storage::DriverRegistry::noop().unwrap();
     let runtime = runtime(r#"["https://drive.test"]"#);

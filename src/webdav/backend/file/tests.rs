@@ -17,7 +17,9 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind, DavWriteHandle};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavWriteError, DavWriteHandle,
+};
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
@@ -178,7 +180,7 @@ async fn build_s3_direct_test_state() -> (
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("test database connection should succeed");
@@ -222,15 +224,21 @@ async fn build_s3_direct_test_state() -> (
     .expect("test user should be inserted");
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
-        .await
-        .expect("policy groups should be seeded for direct S3 test");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        &forge_stores.system_config,
+        &db,
+    )
+    .await
+    .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+        &CacheConfig::default(),
+        cache::CacheBackendFailurePolicy::ReturnError,
+        cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("webdav file test memory cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -251,6 +259,10 @@ async fn build_s3_direct_test_state() -> (
     );
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let outbox_dispatcher = forge_stores.mail_outbox(
+        runtime_config.clone(),
+        sender::runtime_sender(runtime_config.clone()),
+    );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),
@@ -274,7 +286,6 @@ async fn build_s3_direct_test_state() -> (
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
@@ -516,7 +527,10 @@ async fn known_size_write_rejects_unrepresentable_content_length() {
         Some(u64::MAX),
     )
     .await;
-    assert_eq!(result.unwrap_err().kind, DavBackendErrorKind::PayloadTooLarge);
+    assert_eq!(
+        result.unwrap_err().kind,
+        DavBackendErrorKind::PayloadTooLarge
+    );
 }
 
 #[tokio::test]
@@ -576,6 +590,9 @@ async fn known_size_write_prechecks_global_limit_without_creating_upload() {
         Some(9),
     )
     .await;
-    assert_eq!(result.unwrap_err().kind, DavBackendErrorKind::PayloadTooLarge);
+    assert_eq!(
+        result.unwrap_err().kind,
+        DavBackendErrorKind::PayloadTooLarge
+    );
     assert_eq!(driver.put_reader_calls(), 0);
 }

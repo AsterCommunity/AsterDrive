@@ -36,15 +36,16 @@ impl ProfileDriver {
     fn new(kind: Kind) -> Self {
         Self {
             kind,
-            reply: Arc::new(Mutex::new(Ok(ExternalAuthProfile {
-                email: Some("provider-user@example.com".into()),
-                email_verification: EmailVerification::Verified,
-                display_name: Some("Provider User".into()),
-                preferred_username: Some("provider-user".into()),
-                ..ExternalAuthProfile::new(
+            reply: Arc::new(Mutex::new(Ok({
+                let mut profile = ExternalAuthProfile::new(
                     format!("provider://{}", kind.as_str()),
                     "stable-subject".into(),
-                )
+                );
+                profile.email = Some("provider-user@example.com".into());
+                profile.email_verification = EmailVerification::Verified;
+                profile.display_name = Some("Provider User".into());
+                profile.preferred_username = Some("provider-user".into());
+                profile
             }))),
             exchanges: Arc::new(AtomicUsize::new(0)),
             probes: Arc::new(AtomicUsize::new(0)),

@@ -33,30 +33,35 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     seed_runtime_coordination_fixture(state.writer_db()).await;
     seed_admin_content_access_fixture(state.writer_db(), file_id).await;
     // A nonempty receipt proves migration preserves recovery state, not just its table.
-    let now = Utc::now();
-    let task = aster_drive_model::entities::background_task::ActiveModel {
-        kind: Set(aster_drive_model::types::BackgroundTaskKind::ArchiveCompress),
-        status: Set(aster_drive_model::types::BackgroundTaskStatus::Canceled),
-        display_name: Set("migration publication fixture".to_string()),
-        payload_json: Set(aster_drive_model::types::StoredTaskPayload(
-            "{}".to_string(),
-        )),
-        progress_current: Set(0),
-        progress_total: Set(0),
-        attempt_count: Set(1),
-        max_attempts: Set(3),
-        processing_token: Set(2),
-        next_run_at: Set(now),
-        expires_at: Set(now + Duration::hours(24)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let payload = aster_drive::services::task::types::ArchiveCompressTaskPayload {
+        file_ids: vec![file_id],
+        folder_ids: Vec::new(),
+        archive_name: "migration-publication-fixture.zip".to_string(),
+        target_folder_id: None,
+    };
+    let task_id = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        let enqueued = state
+            .task_queue()
+            .enqueue_in(
+                txn,
+                aster_forge_tasks::NewTask::<MigrationPublicationTask>::new(
+                    "migration publication fixture",
+                    payload,
+                ),
+            )
+            .await?;
+        let view = match enqueued {
+            aster_forge_tasks::Enqueued::Created(view)
+            | aster_forge_tasks::Enqueued::Deduplicated(view) => view,
+        };
+        let _ = state.task_queue().cancel_in(txn, view.id()).await?;
+        Ok::<_, aster_drive::errors::AsterError>(view.id())
+    })
     .await
     .unwrap();
+    common::drain_task_to_terminal(&state, task_id).await;
     aster_drive_model::entities::task_resource_publication::ActiveModel {
-        task_id: Set(task.id),
+        task_id: Set(task_id),
         entry_key: Set("a".repeat(64)),
         resource_snapshot: Set(
             serde_json::json!({"version":1,"fixture_file_id":file_id,"unicode":"迁移产物"})
@@ -68,6 +73,18 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     .unwrap();
 
     file_id
+}
+
+/// A task kind over Forge's queue for the migration fixture: the released
+/// archive-compress kind, so the product consumers claim and acknowledge its
+/// cancellation without running the handler.
+struct MigrationPublicationTask;
+
+impl aster_forge_tasks::TaskKind for MigrationPublicationTask {
+    const KIND: aster_forge_tasks::TaskKindName =
+        aster_forge_tasks::TaskKindName::new("archive_compress");
+    type Payload = aster_drive::services::task::types::ArchiveCompressTaskPayload;
+    type Output = aster_drive::services::task::types::ArchiveCompressTaskResult;
 }
 
 async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64) {
@@ -142,32 +159,43 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     let last_finished_at = created_at + Duration::minutes(20);
     let next_run_at = created_at + Duration::hours(1);
 
-    aster_forge_db::scheduled_task::ActiveModel {
-        task_id: Set(MIGRATION_SCHEDULED_TASK_ID.to_string()),
-        namespace: Set("aster_drive".to_string()),
-        task_name: Set("migration_fixture".to_string()),
-        display_name: Set("Migration fixture".to_string()),
-        next_run_at: Set(next_run_at),
-        claim_owner_id: Set(None),
-        claim_expires_at: Set(None),
-        last_claimed_at: Set(Some(last_claimed_at)),
-        last_finished_at: Set(Some(last_finished_at)),
-        created_at: Set(created_at),
-        updated_at: Set(last_finished_at),
-    }
-    .insert(db)
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO aster_forge_scheduled_tasks (
+            task_id, namespace, task_name, display_name, next_run_at, claim_owner_id,
+            claim_expires_at, last_claimed_at, last_finished_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        vec![
+            MIGRATION_SCHEDULED_TASK_ID.into(),
+            "com.astercosm.drive".into(),
+            "migration_fixture".into(),
+            "Migration fixture".into(),
+            next_run_at.into(),
+            Option::<String>::None.into(),
+            Option::<chrono::DateTime<Utc>>::None.into(),
+            Some(last_claimed_at).into(),
+            Some(last_finished_at).into(),
+            created_at.into(),
+            last_finished_at.into(),
+        ],
+    ))
     .await
     .unwrap();
 
-    aster_forge_db::runtime_lease::ActiveModel {
-        lease_id: Set(MIGRATION_RUNTIME_LEASE_ID.to_string()),
-        owner_id: Set("old-runtime".to_string()),
-        expires_at: Set(created_at + Duration::hours(2)),
-        last_renewed_at: Set(created_at + Duration::minutes(30)),
-        created_at: Set(created_at),
-        updated_at: Set(created_at + Duration::minutes(30)),
-    }
-    .insert(db)
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO aster_forge_runtime_leases (
+            lease_id, owner_id, expires_at, last_renewed_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)",
+        vec![
+            MIGRATION_RUNTIME_LEASE_ID.into(),
+            "old-runtime".into(),
+            (created_at + Duration::hours(2)).into(),
+            (created_at + Duration::minutes(30)).into(),
+            created_at.into(),
+            (created_at + Duration::minutes(30)).into(),
+        ],
+    ))
     .await
     .unwrap();
 }
@@ -479,7 +507,7 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -546,7 +574,7 @@ pub(super) async fn assert_migrated_fixture(
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -560,18 +588,28 @@ pub(super) async fn assert_migrated_fixture(
         serde_json::from_str::<Value>(&publication.resource_snapshot).unwrap(),
         serde_json::json!({"version":1,"fixture_file_id":file_id,"unicode":"迁移产物"})
     );
-    let producer =
-        aster_drive_model::entities::background_task::Entity::find_by_id(publication.task_id)
-            .one(&target_db)
-            .await
-            .unwrap()
-            .unwrap();
+    let producer = target_db
+        .query_one_raw(Statement::from_string(
+            target_backend,
+            format!(
+                "SELECT status, processing_token FROM aster_forge_tasks WHERE id = {}",
+                publication.task_id
+            ),
+        ))
+        .await
+        .unwrap()
+        .expect("task row of the publication receipt should migrate");
     assert_eq!(
-        producer.status,
-        aster_drive_model::types::BackgroundTaskStatus::Canceled
+        producer.try_get::<String>("", "status").unwrap(),
+        "canceled"
     );
-    assert_eq!(producer.processing_token, 2);
-    let users = scalar_i64(&target_db, target_backend, "SELECT COUNT(*) FROM users").await;
+    assert_eq!(producer.try_get::<i64>("", "processing_token").unwrap(), 1);
+    let account_profiles = scalar_i64(
+        &target_db,
+        target_backend,
+        "SELECT COUNT(*) FROM account_profiles",
+    )
+    .await;
     let folders = scalar_i64(&target_db, target_backend, "SELECT COUNT(*) FROM folders").await;
     let files = scalar_i64(&target_db, target_backend, "SELECT COUNT(*) FROM files").await;
     let accesses = admin_content_access::Entity::find()
@@ -764,20 +802,30 @@ pub(super) async fn assert_migrated_fixture(
         &format!("SELECT color FROM tags WHERE name = '{MIGRATION_TAG_NAME}'"),
     )
     .await;
-    let scheduled_task =
-        aster_forge_db::scheduled_task::Entity::find_by_id(MIGRATION_SCHEDULED_TASK_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("scheduled task catalog row should migrate");
-    let runtime_lease =
-        aster_forge_db::runtime_lease::Entity::find_by_id(MIGRATION_RUNTIME_LEASE_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("runtime lease row should migrate");
+    let scheduled_task = target_db
+        .query_one_raw(Statement::from_string(
+            target_backend,
+            format!(
+                "SELECT namespace, task_name, next_run_at, last_finished_at \
+                 FROM aster_forge_scheduled_tasks WHERE task_id = '{MIGRATION_SCHEDULED_TASK_ID}'"
+            ),
+        ))
+        .await
+        .unwrap()
+        .expect("scheduled task catalog row should migrate");
+    let runtime_lease = target_db
+        .query_one_raw(Statement::from_string(
+            target_backend,
+            format!(
+                "SELECT owner_id, expires_at, last_renewed_at \
+                 FROM aster_forge_runtime_leases WHERE lease_id = '{MIGRATION_RUNTIME_LEASE_ID}'"
+            ),
+        ))
+        .await
+        .unwrap()
+        .expect("runtime lease row should migrate");
 
-    assert_eq!(users, 1);
+    assert_eq!(account_profiles, 1);
     assert_eq!(folders, 1);
     assert_eq!(files, 1);
     assert_eq!(file_create_idempotencies, 1);
@@ -825,31 +873,48 @@ pub(super) async fn assert_migrated_fixture(
         MIGRATION_MASTER_STORAGE_NAMESPACE
     );
     assert_eq!(migrated_tag_color, MIGRATION_TAG_COLOR);
-    assert_eq!(scheduled_task.namespace, "aster_drive");
-    assert_eq!(scheduled_task.task_name, "migration_fixture");
     assert_eq!(
-        scheduled_task.next_run_at,
+        scheduled_task.try_get::<String>("", "namespace").unwrap(),
+        "com.astercosm.drive"
+    );
+    assert_eq!(
+        scheduled_task.try_get::<String>("", "task_name").unwrap(),
+        "migration_fixture"
+    );
+    assert_eq!(
+        scheduled_task
+            .try_get::<chrono::DateTime<Utc>>("", "next_run_at")
+            .unwrap(),
         chrono::DateTime::parse_from_rfc3339("2026-07-13T02:00:00Z")
             .unwrap()
             .with_timezone(&Utc)
     );
     assert_eq!(
-        scheduled_task.last_finished_at,
+        scheduled_task
+            .try_get::<Option<chrono::DateTime<Utc>>>("", "last_finished_at")
+            .unwrap(),
         Some(
             chrono::DateTime::parse_from_rfc3339("2026-07-13T01:20:00Z")
                 .unwrap()
                 .with_timezone(&Utc)
         )
     );
-    assert_eq!(runtime_lease.owner_id, "old-runtime");
     assert_eq!(
-        runtime_lease.expires_at,
+        runtime_lease.try_get::<String>("", "owner_id").unwrap(),
+        "old-runtime"
+    );
+    assert_eq!(
+        runtime_lease
+            .try_get::<chrono::DateTime<Utc>>("", "expires_at")
+            .unwrap(),
         chrono::DateTime::parse_from_rfc3339("2026-07-13T03:00:00Z")
             .unwrap()
             .with_timezone(&Utc)
     );
     assert_eq!(
-        runtime_lease.last_renewed_at,
+        runtime_lease
+            .try_get::<chrono::DateTime<Utc>>("", "last_renewed_at")
+            .unwrap(),
         chrono::DateTime::parse_from_rfc3339("2026-07-13T01:30:00Z")
             .unwrap()
             .with_timezone(&Utc)

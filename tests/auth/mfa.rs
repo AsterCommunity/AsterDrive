@@ -2,19 +2,20 @@ use crate::common;
 
 use actix_web::{body::MessageBody, http::StatusCode, test};
 use aster_drive::config::{auth_runtime, mail};
+use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::auth::mfa::totp;
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::entities::{mfa_factor, mfa_totp_used_step};
 use aster_drive_model::types::AuditAction;
+use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
     QueryOrder, Set,
 };
 use serde_json::Value;
-use std::{any::Any, sync::Arc};
+use std::sync::Arc;
 
-#[derive(Default)]
+/// Every delivery fails permanently, the way an SMTP server refusing every mail does.
 struct FailingMailSender;
 
 #[async_trait::async_trait]
@@ -23,13 +24,13 @@ impl aster_forge_mail::MailSender for FailingMailSender {
         &self,
         _message: aster_forge_mail::MailMessage,
     ) -> aster_forge_mail::MailSendResult<()> {
-        Err(aster_forge_mail::MailDeliveryError::Delivery(
-            "forced mail delivery failure".to_string(),
+        Err(aster_forge_mail::MailDeliveryError::Smtp(
+            aster_forge_mail::SmtpFailure::refused(550).expect("550 is a permanent refusal"),
         ))
     }
 
-    fn as_any(&self) -> &dyn Any {
-        self
+    fn send_timeout(&self) -> aster_forge_mail::MailSendTimeout {
+        aster_forge_mail::MailSendTimeout::DEFAULT
     }
 }
 
@@ -248,24 +249,38 @@ async fn find_mfa_flow_by_token(
         .unwrap()
 }
 
-async fn audit_entries(
-    db: &sea_orm::DatabaseConnection,
-    action: AuditAction,
-) -> Vec<audit_log::Model> {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_asc(audit_log::Column::Id)
-        .all(db)
-        .await
-        .expect("audit query should succeed")
+/// Persisted audit entries for `action`, oldest first, read through the Forge audit store.
+async fn audit_entries(state: &PrimaryAppState, action: AuditAction) -> Vec<AuditLogEntry> {
+    let mut entries = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = state
+            .audit_store()
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: AuditLogFilter {
+                    action: Some(action.as_str()),
+                    ..AuditLogFilter::default()
+                },
+                order: AuditLogOrder {
+                    key: aster_forge_audit::AuditLogSortKey::Id,
+                    direction: aster_forge_api::SortOrder::Asc,
+                },
+                limit: aster_forge_api::PageLimit::new(200, 200),
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .expect("audit query should succeed");
+        entries.extend(page.items);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    entries
 }
 
-async fn audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
-        .await
-        .expect("audit count should succeed")
+async fn audit_count(state: &PrimaryAppState, action: AuditAction) -> u64 {
+    u64::try_from(audit_entries(state, action).await.len()).expect("audit count should fit")
 }
 
 async fn account_budget(
@@ -285,7 +300,7 @@ async fn account_budget(
 
 #[actix_web::test]
 async fn mfa_account_login_budget_survives_new_flows_and_recovers_after_cooldown() {
-    let mut state = common::setup().await;
+    let (mut state, _mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -340,7 +355,7 @@ async fn mfa_account_login_budget_survives_new_flows_and_recovers_after_cooldown
 
 #[actix_web::test]
 async fn mfa_sensitive_budget_is_shared_by_actions_but_independent_of_login() {
-    let mut state = common::setup().await;
+    let (mut state, _mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -414,11 +429,10 @@ async fn mfa_sensitive_budget_is_shared_by_actions_but_independent_of_login() {
 
 #[actix_web::test]
 async fn mfa_email_send_cooldown_is_account_scoped_and_serializes_parallel_flows() {
-    let mut state = common::setup_with_pool_size(4).await;
+    let (mut state, mailbox) = common::setup_with_pool_size_with_mailbox(4).await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state.clone());
     register_user(
         &app,
@@ -452,7 +466,7 @@ async fn mfa_email_send_cooldown_is_account_scoped_and_serializes_parallel_flows
             .count(),
         1
     );
-    let sender = aster_forge_mail::memory_sender_ref(&mail_sender).unwrap();
+    let sender = &mailbox;
     // Registration mail, if present, is irrelevant: only one MFA code was sent.
     let user_id = find_mfa_flow_by_token(&db, &first).await.user_id;
     let active = aster_drive_model::entities::mfa_email_code::Entity::find()
@@ -488,7 +502,7 @@ async fn mfa_email_send_cooldown_is_account_scoped_and_serializes_parallel_flows
 
 #[actix_web::test]
 async fn mfa_account_budget_parallel_new_flows_cannot_multiply_attempts() {
-    let mut state = common::setup_with_pool_size(4).await;
+    let (mut state, _mailbox) = common::setup_with_pool_size_with_mailbox(4).await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -545,7 +559,7 @@ async fn mfa_account_budget_parallel_new_flows_cannot_multiply_attempts() {
 
 #[actix_web::test]
 async fn mfa_account_budget_window_expires_and_success_resets_only_its_scope() {
-    let mut state = common::setup().await;
+    let (mut state, _mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -604,7 +618,7 @@ async fn mfa_account_budget_window_expires_and_success_resets_only_its_scope() {
 #[actix_web::test]
 async fn mfa_sensitive_budget_parallel_actions_share_the_last_attempt() {
     use aster_drive::services::auth::mfa::{self, MfaSensitiveActionRequest};
-    let mut state = common::setup_with_pool_size(4).await;
+    let (mut state, _mailbox) = common::setup_with_pool_size_with_mailbox(4).await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let app = create_test_app!(state.clone());
     register_user(
@@ -678,7 +692,7 @@ async fn mfa_sensitive_budget_parallel_actions_share_the_last_attempt() {
 
 #[tokio::test]
 async fn test_password_login_without_mfa_still_sets_cookies() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "plainuser", "plain@example.com", "password123").await;
 
@@ -692,7 +706,7 @@ async fn test_password_login_without_mfa_still_sets_cookies() {
 
 #[tokio::test]
 async fn test_email_code_login_requires_auth_toggle_and_mail_configuration() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let app = create_test_app!(state);
     register_user(&app, "defaultoff", "defaultoff@example.com", "password123").await;
@@ -703,7 +717,7 @@ async fn test_email_code_login_requires_auth_toggle_and_mail_configuration() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "authenticated");
 
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     state.runtime_config.apply(common::system_config_model(
         auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
         "true",
@@ -720,7 +734,7 @@ async fn test_email_code_login_requires_auth_toggle_and_mail_configuration() {
 
 #[tokio::test]
 async fn test_email_code_login_requires_verified_email() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     let (admin_access, _) = register_and_login!(app);
     let user_id = admin_create_user!(
@@ -751,8 +765,7 @@ async fn test_email_code_login_requires_verified_email() {
 
 #[tokio::test]
 async fn test_email_code_send_rejects_missing_invalid_and_unavailable_flows() {
-    let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     register_user(
         &app,
@@ -791,16 +804,14 @@ async fn test_email_code_send_rejects_missing_invalid_and_unavailable_flows() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body:#?}");
     assert_eq!(body["code"], "auth.mfa_factor_required");
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert!(memory_sender.messages().is_empty());
 }
 
 #[tokio::test]
 async fn test_email_code_login_send_and_verify_sets_cookies() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(&app, "emailmfa", "emailmfa@example.com", "password123").await;
 
@@ -822,8 +833,7 @@ async fn test_email_code_login_send_and_verify_sets_cookies() {
     assert!(expires_in > 0, "{body:#?}");
     assert_eq!(body["data"]["resend_after"], 60);
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let messages = memory_sender.messages();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].to.address, "emailmfa@example.com");
@@ -856,7 +866,7 @@ async fn test_email_code_login_send_and_verify_sets_cookies() {
 
 #[tokio::test]
 async fn test_email_code_send_records_mail_delivery_and_security_audits() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -875,7 +885,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let mail_entries = audit_entries(&db, AuditAction::MailSend).await;
+    let mail_entries = audit_entries(&state, AuditAction::MailSend).await;
     assert_eq!(mail_entries.len(), 1);
     let mail_entry = &mail_entries[0];
     assert_eq!(mail_entry.user_id, flow.user_id);
@@ -889,7 +899,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     assert!(details.get("attempt_count").is_none());
     assert!(details.get("error").is_none());
 
-    let security_entries = audit_entries(&db, AuditAction::UserMfaEmailCodeSend).await;
+    let security_entries = audit_entries(&state, AuditAction::UserMfaEmailCodeSend).await;
     assert_eq!(security_entries.len(), 1);
     assert_eq!(security_entries[0].user_id, flow.user_id);
     assert_eq!(security_entries[0].entity_type, "mfa_factor");
@@ -898,9 +908,8 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
 
 #[tokio::test]
 async fn test_email_code_verify_requires_prior_send_without_consuming_flow() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -922,8 +931,7 @@ async fn test_email_code_verify_requires_prior_send_without_consuming_flow() {
 
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
 
     let resp = verify_mfa(&app, &flow_token, "email_code", &code).await;
@@ -933,9 +941,8 @@ async fn test_email_code_verify_requires_prior_send_without_consuming_flow() {
 
 #[tokio::test]
 async fn test_email_code_wrong_code_keeps_code_available_until_attempt_limit() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(&app, "emailwrong", "emailwrong@example.com", "password123").await;
 
@@ -945,8 +952,7 @@ async fn test_email_code_wrong_code_keeps_code_available_until_attempt_limit() {
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
     let wrong_code = different_email_code(&code);
 
@@ -964,11 +970,10 @@ async fn test_email_code_wrong_code_keeps_code_available_until_attempt_limit() {
 
 #[tokio::test]
 async fn test_email_code_rotation_rejects_old_code_and_keeps_new_code_available() {
-    let mut state = common::setup().await;
+    let (mut state, mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -984,8 +989,7 @@ async fn test_email_code_rotation_rejects_old_code_and_keeps_new_code_available(
 
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let old_code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
 
     let flow = find_mfa_flow_by_token(&db, &flow_token).await;
@@ -1028,10 +1032,9 @@ async fn test_email_code_rotation_rejects_old_code_and_keeps_new_code_available(
 
 #[tokio::test]
 async fn test_concurrent_email_code_verification_has_one_winner() {
-    let mut state = common::setup().await;
+    let (mut state, mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     apply_email_code_login_config(&state, false);
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -1046,8 +1049,7 @@ async fn test_concurrent_email_code_verification_has_one_winner() {
     let flow_token = body["data"]["flow_token"].as_str().unwrap().to_string();
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
 
     let (first, second) = tokio::join!(
@@ -1073,9 +1075,8 @@ async fn test_concurrent_email_code_verification_has_one_winner() {
 
 #[tokio::test]
 async fn test_email_code_wrong_attempt_limit_consumes_flow() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -1091,8 +1092,7 @@ async fn test_email_code_wrong_attempt_limit_consumes_flow() {
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
     let wrong_code = different_email_code(&code);
 
@@ -1117,7 +1117,7 @@ async fn test_email_code_wrong_attempt_limit_consumes_flow() {
 
 #[tokio::test]
 async fn test_email_code_resend_is_rate_limited() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
     let app = create_test_app!(state);
     register_user(&app, "cooldown", "cooldown@example.com", "password123").await;
@@ -1138,10 +1138,9 @@ async fn test_email_code_resend_is_rate_limited() {
 
 #[tokio::test]
 async fn test_expired_email_code_returns_email_code_expired_code() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
-    let mail_sender = state.mail_sender.clone();
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -1157,8 +1156,7 @@ async fn test_expired_email_code_returns_email_code_expired_code() {
     let resp = send_email_code(&app, &flow_token).await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let code = extract_email_code_from_message(&memory_sender.last_message().unwrap());
     let flow = find_mfa_flow_by_token(&db, &flow_token).await;
     let code_row = aster_drive_model::entities::mfa_email_code::Entity::find()
@@ -1194,11 +1192,11 @@ async fn test_expired_email_code_returns_email_code_expired_code() {
 
 #[tokio::test]
 async fn test_email_code_delivery_failure_consumes_created_code() {
-    let mut state = common::setup().await;
+    let (mut state, _mailbox) = common::setup_with_mailbox().await;
     apply_email_code_login_config(&state, false);
     state.mail_sender = Arc::new(FailingMailSender);
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     register_user(&app, "emailfail", "emailfail@example.com", "password123").await;
 
     let resp = login_raw(&app, "emailfail", "password123").await;
@@ -1220,7 +1218,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         .unwrap();
     assert!(code_row.consumed_at.is_some());
 
-    let failed_entries = audit_entries(&db, AuditAction::MailDeliveryFailed).await;
+    let failed_entries = audit_entries(&state, AuditAction::MailDeliveryFailed).await;
     assert_eq!(failed_entries.len(), 1);
     let details: Value =
         serde_json::from_str(failed_entries[0].details.as_deref().unwrap()).unwrap();
@@ -1228,15 +1226,18 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     assert_eq!(details["template_code"], "login_email_code");
     assert_eq!(
         details["error"],
-        "Mail Delivery Failed: forced mail delivery failure"
+        "Mail Delivery Failed: the SMTP server refused the mail permanently (reply 550)"
     );
-    assert_eq!(audit_count(&db, AuditAction::MailSend).await, 0);
-    assert_eq!(audit_count(&db, AuditAction::UserMfaEmailCodeSend).await, 0);
+    assert_eq!(audit_count(&state, AuditAction::MailSend).await, 0);
+    assert_eq!(
+        audit_count(&state, AuditAction::UserMfaEmailCodeSend).await,
+        0
+    );
 }
 
 #[tokio::test]
 async fn test_password_login_requires_mfa_without_setting_cookies_then_totp_completes() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "mfauser", "mfa@example.com", "password123").await;
     let (access, _) = login_user!(app, "mfauser", "password123");
@@ -1270,7 +1271,7 @@ async fn restricted_mfa_session_issuance_shares_flow_transaction_and_rolls_back_
     use sea_orm::ConnectionTrait;
 
     for inject_failure in [false, true] {
-        let state = common::setup().await;
+        let (state, _mailbox) = common::setup_with_mailbox().await;
         if inject_failure && state.writer_db().get_database_backend() != sea_orm::DbBackend::Sqlite
         {
             continue; // The rollback trigger is deliberately SQLite-specific.
@@ -1358,7 +1359,7 @@ async fn restricted_mfa_session_issuance_shares_flow_transaction_and_rolls_back_
 
 #[tokio::test]
 async fn password_first_factor_mfa_flow_rechecks_hot_updated_login_policy() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     register_user(&app, "mfapolicy", "mfapolicy@example.com", "password123").await;
     let (access, _) = login_user!(app, "mfapolicy", "password123");
@@ -1394,7 +1395,7 @@ async fn password_first_factor_mfa_flow_rechecks_hot_updated_login_policy() {
 
 #[tokio::test]
 async fn test_totp_user_email_code_fallback_requires_separate_policy() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     register_user(
         &app,
@@ -1429,7 +1430,7 @@ async fn test_totp_user_email_code_fallback_requires_separate_policy() {
 
 #[tokio::test]
 async fn test_mfa_wrong_totp_attempts_eventually_consume_flow() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "attempts", "attempts@example.com", "password123").await;
     let (access, _) = login_user!(app, "attempts", "password123");
@@ -1453,7 +1454,7 @@ async fn test_mfa_wrong_totp_attempts_eventually_consume_flow() {
 
 #[tokio::test]
 async fn test_expired_mfa_flow_cannot_login() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
     register_user(&app, "expiredmfa", "expiredmfa@example.com", "password123").await;
@@ -1484,7 +1485,7 @@ async fn test_expired_mfa_flow_cannot_login() {
 
 #[tokio::test]
 async fn test_recovery_code_can_be_used_once() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "recovery", "recovery@example.com", "password123").await;
     let (access, _) = login_user!(app, "recovery", "password123");
@@ -1506,7 +1507,7 @@ async fn test_recovery_code_can_be_used_once() {
 
 #[tokio::test]
 async fn test_concurrent_recovery_code_verification_has_one_winner_across_flows() {
-    let mut state = common::setup().await;
+    let (mut state, _mailbox) = common::setup_with_mailbox().await;
     common::configure_test_password_hash_runtime(&mut state, 8, 2).await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
@@ -1564,7 +1565,7 @@ async fn test_concurrent_recovery_code_verification_has_one_winner_across_flows(
 
 #[tokio::test]
 async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
     register_user(
@@ -1632,7 +1633,7 @@ async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
 
 #[tokio::test]
 async fn test_totp_method_with_recovery_code_returns_mfa_code_invalid() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -1657,7 +1658,7 @@ async fn test_totp_method_with_recovery_code_returns_mfa_code_invalid() {
 
 #[tokio::test]
 async fn test_regenerate_recovery_codes_accepts_recovery_code_without_password() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "regen", "regen@example.com", "password123").await;
     let (access, _) = login_user!(app, "regen", "password123");
@@ -1679,7 +1680,7 @@ async fn test_regenerate_recovery_codes_accepts_recovery_code_without_password()
 
 #[tokio::test]
 async fn test_regenerate_recovery_codes_wrong_code_returns_mfa_error_code() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "regenbad", "regenbad@example.com", "password123").await;
     let (access, _) = login_user!(app, "regenbad", "password123");
@@ -1702,7 +1703,7 @@ async fn test_regenerate_recovery_codes_wrong_code_returns_mfa_error_code() {
 
 #[tokio::test]
 async fn test_delete_mfa_factor_accepts_totp_without_password() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
     register_user(&app, "disablemfa", "disablemfa@example.com", "password123").await;
@@ -1730,7 +1731,7 @@ async fn test_delete_mfa_factor_accepts_totp_without_password() {
 
 #[tokio::test]
 async fn test_old_mfa_flow_cannot_login_after_password_reset() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
     let (admin_access, _) = register_and_login!(app);
@@ -1773,7 +1774,7 @@ async fn test_old_mfa_flow_cannot_login_after_password_reset() {
 
 #[tokio::test]
 async fn test_disabled_user_cannot_exchange_existing_mfa_flow() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     let (admin_access, _) = register_and_login!(app);
     let user_id = admin_create_user!(
@@ -1808,7 +1809,7 @@ async fn test_disabled_user_cannot_exchange_existing_mfa_flow() {
 
 #[tokio::test]
 async fn test_admin_reset_mfa_clears_factors_and_revokes_sessions() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state);
     let (admin_access, _) = register_and_login!(app);
@@ -1846,7 +1847,7 @@ async fn test_admin_reset_mfa_clears_factors_and_revokes_sessions() {
 
 #[tokio::test]
 async fn test_totp_sensitive_confirmation_rejects_code_replay() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "totpreplay", "totpreplay@example.com", "password123").await;
     let (access, _) = login_user!(app, "totpreplay", "password123");
@@ -1899,7 +1900,7 @@ async fn test_totp_sensitive_confirmation_rejects_code_replay() {
 
 #[tokio::test]
 async fn test_totp_sensitive_confirmation_allows_only_one_concurrent_code_consumer() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(&app, "tsenscon", "tsenscon@example.com", "password123").await;
     let (access, _) = login_user!(app, "tsenscon", "password123");
@@ -1939,7 +1940,7 @@ async fn test_totp_sensitive_confirmation_allows_only_one_concurrent_code_consum
 
 #[tokio::test]
 async fn test_totp_login_challenge_rejects_cross_flow_code_replay() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -1974,7 +1975,7 @@ async fn test_totp_login_challenge_rejects_cross_flow_code_replay() {
 
 #[tokio::test]
 async fn test_totp_login_challenge_allows_only_one_concurrent_code_consumer() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     register_user(
         &app,
@@ -2024,7 +2025,7 @@ async fn test_totp_login_challenge_allows_only_one_concurrent_code_consumer() {
 
 #[tokio::test]
 async fn test_totp_used_steps_cascade_when_factor_is_deleted() {
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     register_user(
         &app,
@@ -2077,7 +2078,7 @@ async fn test_totp_used_step_unique_conflicts_are_replays_and_other_errors_propa
     use aster_drive::db::repository::mfa_totp_used_step_repo::record_used_step;
     use sea_orm::ConnectionTrait;
 
-    let state = common::setup().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state.clone());
     register_user(&app, "totpreplay", "totpreplay@example.com", "password123").await;
     let (access, _) = login_user!(app, "totpreplay", "password123");

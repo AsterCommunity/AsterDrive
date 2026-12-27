@@ -1,8 +1,4 @@
 //! Remove target-level upload size limits from remote storage targets.
-#![expect(
-    clippy::disallowed_methods,
-    reason = "shipped migration: its DDL is released"
-)]
 
 use sea_orm_migration::prelude::*;
 

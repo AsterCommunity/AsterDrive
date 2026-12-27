@@ -58,7 +58,7 @@ async fn run_with_write_after_first_query<T>(
     operation: impl Future<Output = T>,
     write: impl Future<Output = ()>,
 ) -> T {
-    let blocker = aster_forge_db::transaction::begin(state.writer_db())
+    let blocker = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     let (result, (), ()) = tokio::join!(operation, write, async {

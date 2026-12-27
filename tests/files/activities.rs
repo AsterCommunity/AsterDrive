@@ -145,9 +145,9 @@ async fn activity_is_mandatory_when_optional_audit_is_disabled() {
 
 #[actix_web::test]
 async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
-    let state = common::setup().await;
-    let app = create_test_app!(state.clone());
+    let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
     let id = common::create_empty_file_via_api(&app, &token, "before.txt", None).await;
     let destination =
         common::create_empty_file_via_api(&app, &token, "overwrite-target.txt", None).await;
@@ -221,19 +221,20 @@ async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
         .unwrap()
         .is_none()
     );
-    use aster_forge_webdav::{DavFileSystem, DavPath};
-    let fs = aster_drive::webdav::backend::AsterDavFs::new(
-        state.clone(),
-        before.owner_user_id.unwrap(),
-        None,
-    );
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::with_uri("/webdav/before.txt")
+            .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
+            .insert_header(("Authorization", auth))
+            .insert_header(("Destination", "/webdav/overwrite-target.txt"))
+            .insert_header(("Overwrite", "T"))
+            .to_request(),
+    )
+    .await;
     assert!(
-        fs.copy(
-            &DavPath::new("/before.txt").unwrap(),
-            &DavPath::new("/overwrite-target.txt").unwrap()
-        )
-        .await
-        .is_err()
+        resp.status() == StatusCode::MULTI_STATUS || resp.status().is_server_error(),
+        "a failed overwrite-delete activity must fail the copy, got {}",
+        resp.status()
     );
     assert_eq!(
         file_repo::find_by_id(state.writer_db(), destination)
@@ -976,32 +977,32 @@ async fn buffered_content_update_records_edit_instead_of_upload() {
 }
 
 #[actix_web::test]
-async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
-    use aster_forge_webdav::{DavFileSystem, DavMutationCredentials, DavPath};
-    let state = common::setup().await;
-    let app = create_test_app!(state.clone());
+async fn generic_webdav_mutations_keep_source_and_overwrite_copy_activity() {
+    let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
     let id = common::create_empty_file_via_api(&app, &token, "dav-source.txt", None).await;
     let overwritten = common::create_empty_file_via_api(&app, &token, "dav-copy.txt", None).await;
-    let file = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
-    let fs = aster_drive::webdav::backend::AsterDavFs::new(
-        state.clone(),
-        file.created_by_user_id.unwrap(),
-        None,
-    );
-    fs.copy(
-        &DavPath::new("/dav-source.txt").unwrap(),
-        &DavPath::new("/dav-copy.txt").unwrap(),
+    let copy = test::call_service(
+        &app,
+        test::TestRequest::with_uri("/webdav/dav-source.txt")
+            .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", "/webdav/dav-copy.txt"))
+            .insert_header(("Overwrite", "T"))
+            .to_request(),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(copy.status().is_success(), "COPY failed: {}", copy.status());
+    // COPY onto an existing file updates it in place (RFC 3253 §1.7), so the overwritten file
+    // records a file_copy activity from the WebDAV source instead of a delete and recreate.
     assert_eq!(
         events(&state, "file", overwritten)
             .await
             .last()
             .unwrap()
             .action,
-        "file_delete"
+        "file_copy"
     );
     assert_eq!(
         events(&state, "file", overwritten)
@@ -1011,30 +1012,34 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
             .source,
         "webdav"
     );
-    fs.rename(
-        &DavPath::new("/dav-source.txt").unwrap(),
-        &DavPath::new("/dav-renamed.txt").unwrap(),
-    )
-    .await
-    .unwrap();
-    fs.remove_file(&DavPath::new("/dav-renamed.txt").unwrap())
-        .await
-        .unwrap();
-    fs.create_dir(
-        &DavPath::new("/dav-folder").unwrap(),
-        DavMutationCredentials::default(),
-    )
-    .await
-    .unwrap();
-    fs.rename(
-        &DavPath::new("/dav-folder").unwrap(),
-        &DavPath::new("/dav-folder-renamed").unwrap(),
-    )
-    .await
-    .unwrap();
-    fs.remove_dir(&DavPath::new("/dav-folder-renamed").unwrap())
-        .await
-        .unwrap();
+    for (method, uri, destination) in [
+        (
+            "MOVE",
+            "/webdav/dav-source.txt",
+            Some("/webdav/dav-renamed.txt"),
+        ),
+        ("DELETE", "/webdav/dav-renamed.txt", None),
+        ("MKCOL", "/webdav/dav-folder/", None),
+        (
+            "MOVE",
+            "/webdav/dav-folder/",
+            Some("/webdav/dav-folder-renamed/"),
+        ),
+        ("DELETE", "/webdav/dav-folder-renamed/", None),
+    ] {
+        let mut req = test::TestRequest::with_uri(uri)
+            .method(actix_web::http::Method::from_bytes(method.as_bytes()).unwrap())
+            .insert_header(("Authorization", auth.clone()));
+        if let Some(destination) = destination {
+            req = req.insert_header(("Destination", destination));
+        }
+        let resp = test::call_service(&app, req.to_request()).await;
+        assert!(
+            resp.status().is_success(),
+            "{method} {uri} failed: {}",
+            resp.status()
+        );
+    }
     let rows = workspace_activity::Entity::find()
         .filter(workspace_activity::Column::Source.eq("webdav"))
         .all(state.writer_db())
@@ -1042,10 +1047,10 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
         .unwrap();
     for action in [
         "file_copy",
-        "file_rename",
+        "file_move",
         "file_delete",
         "folder_create",
-        "folder_rename",
+        "folder_move",
         "folder_delete",
     ] {
         assert!(
@@ -1194,7 +1199,7 @@ async fn audit_configuration_schema_and_legacy_values_exclude_workspace_mutation
     );
     assert_eq!(status, 400);
     aster_drive::db::repository::config_repo::upsert_with_actor(
-        state.writer_db(),
+        state.system_config(),
         "audit_log_recorded_actions",
         r#"["file_upload","user_login"]"#,
         None,

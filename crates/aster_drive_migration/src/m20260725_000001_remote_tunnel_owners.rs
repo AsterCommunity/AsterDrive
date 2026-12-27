@@ -1,10 +1,5 @@
 //! Shared reverse-tunnel owner directory for multi-primary deployments.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "shipped migration: its DDL is released"
-)]
-
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

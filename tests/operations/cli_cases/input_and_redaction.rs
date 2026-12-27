@@ -71,7 +71,13 @@ async fn cli_terminal_input_visibility_retry_keep_cancel_selection_and_hashing()
     assert!(!hashes.is_empty(), "PTY harness returned no verifier cases");
     for (password, hash) in hashes {
         assert!(
-            aster_forge_crypto::verify_password(&password, &hash).unwrap(),
+            aster_forge_crypto::verify_password(
+                &password,
+                &hash,
+                &aster_forge_crypto::PasswordHashPolicy::default()
+            )
+            .unwrap()
+            .is_valid(),
             "interactive verifier did not preserve the entered credential"
         );
     }
@@ -319,7 +325,15 @@ fn hash_password_reads_stdin_offline_and_rejects_invalid_input_without_echoing_i
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(stdout.lines().count(), 1);
         assert!(stdout.starts_with("$argon2id$"));
-        assert!(aster_forge_crypto::verify_password(&password, stdout.trim()).unwrap());
+        assert!(
+            aster_forge_crypto::verify_password(
+                &password,
+                stdout.trim(),
+                &aster_forge_crypto::PasswordHashPolicy::default()
+            )
+            .unwrap()
+            .is_valid()
+        );
         assert!(output.stderr.is_empty());
     }
     for password in [

@@ -263,13 +263,29 @@ mod tests {
         deployment.internal_endpoint = "http://primary-a:3000".into();
         deployment.internal_proxy_secret = "cluster-fixture-key-with-at-least-32-bytes".into();
         // Construction must not claim a lease or perform database I/O.
+        let migration_db = crate::runtime::test_support::open_migrated_database().await;
+        let forge_stores =
+            crate::runtime::test_support::TestForgeStores::connect(&migration_db).await;
         let db = sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::Sqlite).into_connection();
+        let observed = db.clone();
+        let runtime_id = aster_forge_utils::id::RuntimeId::parse(&format!("runtime-{:032x}", 9))
+            .expect("runtime test id should parse");
         runtime
-            .configure_tunnel_owner_directory(db, &deployment, "runtime-a")
+            .configure_tunnel_owner_directory(
+                db,
+                &deployment,
+                runtime_id.clone(),
+                forge_stores.runtime_lease_store,
+                forge_stores.clock,
+            )
             .unwrap();
+        assert!(
+            observed.into_transaction_log().is_empty(),
+            "constructing the tunnel owner directory must not perform database I/O"
+        );
         assert_eq!(
             runtime.tunnel_owner_directory().unwrap().runtime_id(),
-            "runtime-a"
+            runtime_id.as_str()
         );
         let node = build_node(RemoteNodeTransportMode::Auto, "");
         let client = runtime.client_for_node(&node).unwrap();

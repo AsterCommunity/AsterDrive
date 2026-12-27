@@ -19,10 +19,13 @@ impl DriveDavCapabilityProvider {
     pub(crate) fn declaration_for(target: &DriveDavTarget) -> DavCapabilityDeclaration {
         let reserved_unmapped = target.reserved();
         let (resource, versioning) = match target.state() {
-            DriveDavTargetState::Root => (DavResourceState::MountRoot, DavVersioningState::Unsupported),
-            DriveDavTargetState::Folder(_) => {
-                (DavResourceState::Collection, DavVersioningState::Unsupported)
+            DriveDavTargetState::Root => {
+                (DavResourceState::MountRoot, DavVersioningState::Unsupported)
             }
+            DriveDavTargetState::Folder(_) => (
+                DavResourceState::Collection,
+                DavVersioningState::Unsupported,
+            ),
             DriveDavTargetState::File { versioning, .. } => (DavResourceState::File, *versioning),
             DriveDavTargetState::DeltavRevision(_) => {
                 (DavResourceState::File, DavVersioningState::Version)
@@ -207,22 +210,22 @@ impl DavCapabilityProvider for DriveDavCapabilityProvider {
 #[cfg(test)]
 mod tests {
     use super::DriveDavCapabilityProvider;
-    use aster_forge_webdav::discovery::capability::DavCapabilityProvider;
+    use aster_forge_webdav::discovery::capability::{DavCapabilityProfile, DavCapabilityProvider};
     use aster_forge_webdav::discovery::extension::DavExtensionPackage;
+
+    type Profile = <DriveDavCapabilityProvider as DavCapabilityProvider>::Profile;
 
     #[test]
     fn static_profile_allows_the_drive_extensions() {
-        assert!(<DriveDavCapabilityProvider as DavCapabilityProvider>::Profile::CLASS1);
-        assert!(<DriveDavCapabilityProvider as DavCapabilityProvider>::Profile::CLASS2);
+        assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS1);
+        assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS2);
+        assert!(!<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS3);
         assert!(
-            !<DriveDavCapabilityProvider as DavCapabilityProvider>::Profile::CLASS3
-        );
-        assert!(
-            <DriveDavCapabilityProvider as DavCapabilityProvider>::Profile::EXTENSIONS
+            <Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::EXTENSIONS
                 .contains(DavExtensionPackage::Quota)
         );
         assert!(
-            <DriveDavCapabilityProvider as DavCapabilityProvider>::Profile::EXTENSIONS
+            <Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::EXTENSIONS
                 .contains(DavExtensionPackage::VersionControl)
         );
     }

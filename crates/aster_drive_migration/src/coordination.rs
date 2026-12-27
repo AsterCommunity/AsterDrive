@@ -51,7 +51,6 @@ pub fn database_migration_lock_options() -> MigrationLockOptions {
 
 /// The Forge domains Drive uses, one migration set each. Dropping a domain whose entries
 /// already ran is refused at startup as an unknown Forge history.
-#[must_use]
 pub fn forge_migrations() -> ForgeMigrations {
     ForgeMigrations::new()
         .extend(aster_forge_runtime::migrations())

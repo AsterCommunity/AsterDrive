@@ -4,10 +4,10 @@ use crate::common;
 
 use std::io::{Cursor, Write};
 
+use crate::task_support;
 use actix_web::http::StatusCode;
 use actix_web::test;
 use aster_drive::db::repository::property_repo;
-use aster_drive_model::entities::background_task;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, EntityType};
 use serde_json::Value;
 
@@ -266,15 +266,10 @@ where
 
 async fn archive_preview_tasks(
     state: &aster_drive::runtime::PrimaryAppState,
-) -> Vec<background_task::Model> {
+) -> Vec<aster_forge_tasks::TaskView> {
     let mut tasks =
-        aster_drive::db::repository::background_task_repo::list_recent(state.writer_db(), 50)
-            .await
-            .expect("task list should load")
-            .into_iter()
-            .filter(|task| task.kind == BackgroundTaskKind::ArchivePreviewGenerate)
-            .collect::<Vec<_>>();
-    tasks.sort_by_key(|task| task.id);
+        task_support::list_kind(state, BackgroundTaskKind::ArchivePreviewGenerate, 50).await;
+    tasks.sort_by_key(|task| task.id());
     tasks
 }
 
@@ -363,57 +358,50 @@ async fn test_archive_preview_returns_manifest_and_caches_it() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-    let tasks =
-        aster_drive::db::repository::background_task_repo::list_recent(state.writer_db(), 10)
-            .await
-            .expect("task list should load");
-    let task = tasks
-        .iter()
-        .find(|task| task.kind == BackgroundTaskKind::ArchivePreviewGenerate)
+    let task = archive_preview_tasks(&state)
+        .await
+        .into_iter()
+        .next()
         .expect("archive preview task should be created");
-    assert_eq!(task.status, BackgroundTaskStatus::Pending);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Pending
+    );
 
     aster_drive::services::task::drain(&state)
         .await
         .expect("archive preview task should drain");
-    let tasks =
-        aster_drive::db::repository::background_task_repo::list_recent(state.writer_db(), 10)
-            .await
-            .expect("task list should load");
-    let task = tasks
-        .iter()
-        .find(|task| task.kind == BackgroundTaskKind::ArchivePreviewGenerate)
+    let task = archive_preview_tasks(&state)
+        .await
+        .into_iter()
+        .next()
         .expect("archive preview task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
-    assert_eq!(task.progress_current, 4);
-    assert_eq!(task.progress_total, 4);
-    assert_eq!(task.status_text.as_deref(), Some("Archive preview ready"));
-    let task_result: Value = serde_json::from_str(
-        task.result_json
-            .as_ref()
-            .expect("archive preview task should store result")
-            .as_ref(),
-    )
-    .expect("archive preview task result should parse");
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
+    let (progress_current, progress_total) = task.progress();
+    assert_eq!(progress_current, 4);
+    assert_eq!(progress_total, 4);
+    assert_eq!(task.status_text(), Some("Archive preview ready"));
+    let task_result: Value = task
+        .output::<task_support::ArchivePreviewGenerate>()
+        .expect("archive preview task result should decode")
+        .expect("archive preview task should store result");
     assert_eq!(task_result["file_id"], file_id);
     assert_eq!(task_result["entry_count"], 3);
     assert_eq!(task_result["file_count"], 2);
     assert_eq!(task_result["directory_count"], 1);
     assert_eq!(task_result["truncated"], false);
-    let steps: Value = serde_json::from_str(
-        task.steps_json
-            .as_ref()
-            .expect("archive preview task should store steps")
-            .as_ref(),
-    )
-    .expect("archive preview task steps should parse");
-    let steps = steps.as_array().expect("task steps should be an array");
+    let steps = task
+        .steps()
+        .expect("archive preview task steps should decode");
     assert_eq!(
         steps
             .iter()
             .map(|step| (
-                step["key"].as_str().unwrap(),
-                step["status"].as_str().unwrap()
+                step.key.as_str(),
+                task_support::step_status_str(step.status)
             ))
             .collect::<Vec<_>>(),
         vec![
@@ -632,8 +620,15 @@ async fn test_archive_preview_reuses_pending_task_for_repeated_requests() {
         1,
         "repeated cache-miss requests should reuse the pending task"
     );
-    assert_eq!(tasks[0].status, BackgroundTaskStatus::Pending);
-    assert!(tasks[0].display_name.contains(&format!("file #{file_id}")));
+    assert_eq!(
+        task_support::drive_status(&tasks[0]),
+        BackgroundTaskStatus::Pending
+    );
+    assert!(
+        tasks[0]
+            .display_name()
+            .contains(&format!("file #{file_id}"))
+    );
 
     aster_drive::services::task::drain(&state)
         .await
@@ -644,7 +639,10 @@ async fn test_archive_preview_reuses_pending_task_for_repeated_requests() {
         1,
         "successful generation should not create another task"
     );
-    assert_eq!(tasks[0].status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&tasks[0]),
+        BackgroundTaskStatus::Succeeded
+    );
 
     let resp = request_personal_archive_preview(&app, &token, file_id).await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -697,7 +695,10 @@ async fn test_archive_preview_limit_reduction_keeps_generated_cache() {
         1,
         "cache hit should not enqueue a replacement task after limits are reduced"
     );
-    assert_eq!(tasks[0].status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&tasks[0]),
+        BackgroundTaskStatus::Succeeded
+    );
 }
 
 #[actix_web::test]
@@ -833,26 +834,23 @@ async fn test_archive_preview_failed_task_is_reused_as_friendly_error_without_re
     let tasks = archive_preview_tasks(&state).await;
     assert_eq!(tasks.len(), 1);
     let task = &tasks[0];
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
-    assert_eq!(task.failure_can_retry, Some(false));
+    assert_eq!(
+        task_support::drive_status(task),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(
+        task.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Never)
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .is_some_and(|error| error.contains("invalid archive"))
     );
-    let steps: Value = serde_json::from_str(
-        task.steps_json
-            .as_ref()
-            .expect("failed archive preview task should store steps")
-            .as_ref(),
-    )
-    .expect("failed task steps should parse");
+    let steps = task.steps().expect("failed task steps should decode");
     assert!(
-        steps
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|step| { step["key"] == "scan_archive" && step["status"] == "failed" }),
+        steps.iter().any(|step| step.key == "scan_archive"
+            && task_support::step_status_str(step.status) == "failed"),
         "scan step should be marked failed"
     );
 
@@ -969,7 +967,10 @@ async fn test_archive_preview_caps_high_manifest_limit_to_cache_storage_limit() 
         .expect("archive preview task should drain");
     let tasks = archive_preview_tasks(&state).await;
     assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&tasks[0]),
+        BackgroundTaskStatus::Succeeded
+    );
 
     let resp = request_personal_archive_preview(&app, &token, file_id).await;
     assert_eq!(resp.status(), StatusCode::OK);

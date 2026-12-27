@@ -171,6 +171,20 @@ pub struct DavMutationConditions<'a> {
     pub(crate) credentials: &'a DavMutationCredentials,
 }
 
+impl<'a> DavMutationConditions<'a> {
+    /// Builds the conditions of a mutation with the lock tokens it submitted and its credentials.
+    #[must_use]
+    pub const fn new(
+        submitted_tokens: &'a [String],
+        credentials: &'a DavMutationCredentials,
+    ) -> Self {
+        Self {
+            submitted_tokens,
+            credentials,
+        }
+    }
+}
+
 /// Why a WebDAV mutation step a product port runs was refused or failed.
 #[derive(Debug)]
 pub enum AsterDavMutationError {
@@ -1784,7 +1798,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("WebDAV backend test database should connect")

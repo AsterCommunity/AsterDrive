@@ -1177,7 +1177,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("image preview route database should connect");
@@ -1324,10 +1324,9 @@ mod tests {
             cache,
             config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
-            mail_sender: sender::runtime_sender(runtime_config),
+            mail_sender: sender::runtime_sender(runtime_config.clone()),
             storage_change_bus,
             storage_event_streams: Default::default(),
-            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
             mail_outbox: forge_stores.mail_outbox(
                 runtime_config.clone(),

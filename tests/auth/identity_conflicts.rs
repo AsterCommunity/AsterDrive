@@ -112,7 +112,7 @@ async fn find_identity_conflict_reports_the_committed_identity_a_new_account_col
     }
     // Inside a transaction PostgreSQL and MySQL take a shared lock on the match. The fixture
     // pool has one connection, so the transaction runs after the plain lookups.
-    let txn = aster_forge_db::transaction::begin(db).await.unwrap();
+    let txn = aster_forge_db::transaction::begin_write(db).await.unwrap();
     for (username, email, expected) in cases {
         assert_eq!(
             user_repo::find_identity_conflict(&txn, username, email)
@@ -521,15 +521,15 @@ async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_c
     .insert(state.writer_db())
     .await
     .unwrap();
-    let blocker = aster_forge_db::transaction::begin(state.writer_db())
+    let blocker = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     use sea_orm::EntityTrait;
-    contact_verification_token::Entity::find_by_id(seeded.id)
+    let locked = contact_verification_token::Entity::find_by_id(seeded.id)
         .one_for_update(&blocker)
         .await
-        .unwrap()
         .unwrap();
+    assert!(matches!(locked, aster_forge_db::lock::LockedOne::Found(_)));
 
     let (change, (registration, ())) = tokio::join!(
         local::request_email_change(&state, alice.id, "contested@example.com"),
@@ -582,7 +582,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
     let state = claimed_fixture(4).await;
     let alice = find_user(&state, "alice").await.unwrap();
     // The registration's account row and email claim, in its still open transaction.
-    let winner = aster_forge_db::transaction::begin(state.writer_db())
+    let winner = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     let now = chrono::Utc::now();
@@ -634,13 +634,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
         None
     );
     // The failed request queued no confirmation mail.
-    assert_eq!(
-        aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
-            .count_active()
-            .await
-            .unwrap(),
-        0
-    );
+    assert_eq!(state.mail_outbox_store().count_active().await.unwrap(), 0);
 }
 
 /// A pending change reserves its address until it is replaced or confirmed; confirming moves the

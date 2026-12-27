@@ -96,7 +96,7 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
         let webdav_config = webdav_config.clone();
         App::new()
             .wrap(actix_web::middleware::Compress::default())
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
@@ -152,8 +152,11 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     webdav_account::ActiveModel {
         user_id: Set(user.id),
         username: Set(username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&password)
-            .expect("real WebDAV client test password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("real WebDAV client test password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),

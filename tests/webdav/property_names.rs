@@ -31,15 +31,11 @@ async fn test_webdav_propfind_skips_xml_invalid_stored_property_names() {
     let resp = test::call_service(&app, req).await;
     assert!(resp.status() == 201 || resp.status() == 204);
 
-    let file = file_repo::find_by_name_in_folder(
-        state.writer_db(),
-        claims.user_id,
-        None,
-        "xml-names.txt",
-    )
-    .await
-    .expect("file lookup should succeed")
-    .expect("uploaded file should exist");
+    let file =
+        file_repo::find_by_name_in_folder(state.writer_db(), claims.user_id, None, "xml-names.txt")
+            .await
+            .expect("file lookup should succeed")
+            .expect("uploaded file should exist");
     property_repo::upsert(
         state.writer_db(),
         EntityType::File,

@@ -820,7 +820,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        let old_blob = file_repo::find_blob_by_id(state.writer_db(), old.blob_id)
+        let old_blob = file_repo::find_blob_by_id(state.writer_db(), old.file.blob_id)
             .await
             .unwrap();
         let source = root.join("second.bin");
@@ -842,7 +842,7 @@ mod tests {
         .await
         .unwrap();
         let driver = prepared.driver.clone();
-        crate::services::files::file::purge(&state, old.id, user.id)
+        crate::services::files::file::purge(&state, old.file.id, user.id)
             .await
             .unwrap();
         let stale_adoption = publish_temp_store(

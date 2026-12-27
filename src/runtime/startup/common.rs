@@ -417,7 +417,7 @@ mod tests {
                     pool_size: 1,
                     retry_count: 0,
                 },
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
             .unwrap();
@@ -535,14 +535,15 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .unwrap();
         let config = crate::config::Config {
-            auth: crate::config::AuthConfig {
-                bootstrap_insecure_cookies: false,
-                ..Default::default()
+            auth: {
+                let mut auth = crate::config::AuthConfig::default();
+                auth.bootstrap_insecure_cookies = false;
+                auth
             },
             ..Default::default()
         };

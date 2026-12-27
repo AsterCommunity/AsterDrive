@@ -11,7 +11,6 @@ use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::operations::ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY;
 use aster_drive::config::operations::SHARE_STREAM_SESSION_TTL_SECS_KEY;
 use aster_drive::db::repository::share_repo;
-use aster_drive_model::types::BackgroundTaskStatus;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
@@ -458,14 +457,16 @@ async fn test_shared_folder_file_thumbnail_returns_202_until_background_generati
     let stats = aster_drive::services::task::drain(&state).await.unwrap();
     assert_eq!(stats.succeeded, 1);
 
-    let tasks =
-        aster_drive::db::repository::background_task_repo::list_recent(state.writer_db(), 8)
-            .await
-            .unwrap();
     assert!(
-        tasks
-            .iter()
-            .any(|task| task.status == BackgroundTaskStatus::Succeeded)
+        state
+            .task_queue()
+            .count(&aster_forge_tasks::TaskFilter {
+                statuses: &[aster_forge_tasks::TaskStatus::Succeeded],
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            > 0
     );
 
     let req = test::TestRequest::get()
@@ -666,7 +667,7 @@ async fn test_legacy_share_password_rehashes_and_preserves_concurrent_updates() 
     let share_id = body["data"]["id"].as_i64().unwrap();
     let share_token = body["data"]["token"].as_str().unwrap().to_string();
 
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
+    let legacy_hash = aster_forge_crypto::hash_password(
         "legacy-share-password",
         &common::test_password_hash_policy(8),
     )
@@ -1139,7 +1140,7 @@ async fn test_share_download_limit_counter_is_atomic_under_concurrency() {
             retry_count: 0,
         };
         dbs.push(
-            aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+            aster_drive::db::connect_with_metrics(&cfg, &aster_drive_metrics::NoopMetrics::arc())
                 .await
                 .expect("share race test connection should open"),
         );

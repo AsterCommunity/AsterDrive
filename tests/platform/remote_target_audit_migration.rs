@@ -34,6 +34,53 @@ const ACTIONS: &[(&str, &str)] = &[
 const DETAILS: &str =
     r#"{ "target_key": "old-target", "driver_type": "s3", "note": "remote_ingress_profile" }"#;
 
+/// Inserts one historical audit row into the pre-import `audit_logs` table the way the
+/// pre-Forge runtime row helpers wrote it (the `aster_forge_db::create_audit_log_row` helper is
+/// gone on Forge HEAD).
+async fn insert_audit_log_row(
+    db: &DatabaseConnection,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<i64>,
+    entity_name: Option<&str>,
+    details: Option<&str>,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
+) {
+    db.execute(
+        &Query::insert()
+            .into_table(Alias::new("audit_logs"))
+            .columns(
+                [
+                    "user_id",
+                    "action",
+                    "entity_type",
+                    "entity_id",
+                    "entity_name",
+                    "details",
+                    "ip_address",
+                    "user_agent",
+                    "created_at",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                Expr::val(0_i64),
+                Expr::val(action),
+                Expr::val(entity_type),
+                Expr::val(entity_id),
+                Expr::val(entity_name),
+                Expr::val(details),
+                Expr::val(ip_address),
+                Expr::val(user_agent),
+                Expr::val(chrono::Utc::now()),
+            ])
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+}
+
 /// Seed old and current audit identifiers plus action selection before the terminology migration.
 async fn fixture(db: &DatabaseConnection, config: &str) {
     let position = CurrentMigrator::migrations()
@@ -48,40 +95,30 @@ async fn fixture(db: &DatabaseConnection, config: &str) {
             (0_i64, *old, "remote_ingress_profile"),
             (100_i64, *new, "remote_storage_target"),
         ] {
-            aster_forge_db::create_audit_log_row(
+            insert_audit_log_row(
                 db,
-                aster_forge_db::AuditLogCreate {
-                    user_id: 0,
-                    action: action.into(),
-                    entity_type: entity.into(),
-                    entity_id: Some(offset + i64::try_from(index).unwrap()),
-                    entity_name: Some("Historical target snapshot".into()),
-                    details: Some(DETAILS.into()),
-                    ip_address: Some("127.0.0.1".into()),
-                    user_agent: Some("historic-agent".into()),
-                    created_at: chrono::Utc::now(),
-                },
+                action,
+                entity,
+                Some(offset + i64::try_from(index).unwrap()),
+                Some("Historical target snapshot"),
+                Some(DETAILS),
+                Some("127.0.0.1"),
+                Some("historic-agent"),
             )
-            .await
-            .unwrap();
+            .await;
         }
     }
-    aster_forge_db::create_audit_log_row(
+    insert_audit_log_row(
         db,
-        aster_forge_db::AuditLogCreate {
-            user_id: 0,
-            action: "server_start".into(),
-            entity_type: "system_config".into(),
-            entity_id: None,
-            entity_name: None,
-            details: None,
-            ip_address: None,
-            user_agent: None,
-            created_at: chrono::Utc::now(),
-        },
+        "server_start",
+        "system_config",
+        None,
+        None,
+        None,
+        None,
+        None,
     )
-    .await
-    .unwrap();
+    .await;
     db.execute(
         &Query::insert()
             .into_table(Alias::new("system_config"))
@@ -99,12 +136,27 @@ async fn fixture(db: &DatabaseConnection, config: &str) {
     .unwrap();
 }
 
+/// Whether the database still has `table`; the legacy tables exist until the Forge import
+/// migrations move their rows into `aster_forge_*` and drop them.
+async fn table_exists(db: &DatabaseConnection, table: &str) -> bool {
+    aster_drive_migration::SchemaManager::new(db)
+        .has_table(table)
+        .await
+        .unwrap()
+}
+
 /// Read the stored action selection after migration without applying runtime normalization.
+/// Reads the legacy table until the Forge import moves it, then `aster_forge_system_config`.
 async fn read_config(db: &DatabaseConnection) -> String {
+    let table = if table_exists(db, "system_config").await {
+        "system_config"
+    } else {
+        "aster_forge_system_config"
+    };
     db.query_one(
         &Query::select()
             .column(Alias::new("value"))
-            .from(Alias::new("system_config"))
+            .from(Alias::new(table))
             .and_where(Expr::col(Alias::new("key")).eq("audit_log_recorded_actions"))
             .to_owned(),
     )
@@ -116,7 +168,14 @@ async fn read_config(db: &DatabaseConnection) -> String {
 }
 
 /// Read the complete historical audit snapshots for exact before/after preservation assertions.
+/// Reads the legacy table until the Forge import moves it, then `aster_forge_audit_logs`; both
+/// tables carry the same historical columns.
 async fn logs(db: &DatabaseConnection) -> Vec<serde_json::Value> {
+    let table = if table_exists(db, "audit_logs").await {
+        "audit_logs"
+    } else {
+        "aster_forge_audit_logs"
+    };
     db.query_all(
         &Query::select()
             .columns(
@@ -134,7 +193,7 @@ async fn logs(db: &DatabaseConnection) -> Vec<serde_json::Value> {
                 ]
                 .map(Alias::new),
             )
-            .from(Alias::new("audit_logs"))
+            .from(Alias::new(table))
             .order_by(Alias::new("id"), Order::Asc)
             .to_owned(),
     )
@@ -170,7 +229,9 @@ async fn assert_migration(db: &DatabaseConnection) {
     .unwrap();
     fixture(db, &selection).await;
     let before = logs(db).await;
-    Migrator::up(db, None).await.unwrap();
+    // The terminology migration runs before the Forge import migrations that move and drop the
+    // legacy tables, so apply it alone first to verify its own conversion and reverse migration.
+    CurrentMigrator::up(db, Some(1)).await.unwrap();
     let after = logs(db).await;
     assert_eq!(after.len(), before.len());
     for (original, migrated) in before.iter().zip(&after) {
@@ -197,33 +258,41 @@ async fn assert_migration(db: &DatabaseConnection) {
         assert_eq!(action.as_str(), *new);
     }
     assert_eq!(actions.last().unwrap().as_str(), "server_start");
-    Migrator::up(db, None).await.unwrap();
-    assert_eq!(logs(db).await, after);
-    assert_eq!(read_config(db).await, migrated_selection);
-    let migrations = CurrentMigrator::migrations();
-    let position = migrations
-        .iter()
-        .position(|migration| migration.name() == MIGRATION)
-        .unwrap();
-    let steps = u32::try_from(migrations.len() - position).unwrap();
-    CurrentMigrator::down(db, Some(steps)).await.unwrap();
+    CurrentMigrator::down(db, Some(1)).await.unwrap();
     assert_eq!(read_config(db).await, selection);
     let down = logs(db).await;
     for entry in &down[..12] {
         assert_eq!(entry["entity_type"], "remote_ingress_profile");
         assert_eq!(entry["details"], DETAILS);
     }
+    CurrentMigrator::up(db, Some(1)).await.unwrap();
+    assert_eq!(logs(db).await, after);
+    assert_eq!(read_config(db).await, migrated_selection);
+    // Complete the production history: Forge entries run, then the remaining product migrations
+    // import the migrated rows into the Forge tables and drop the legacy tables.
+    Migrator::up(db, None).await.unwrap();
+    assert!(!table_exists(db, "audit_logs").await);
+    assert!(!table_exists(db, "system_config").await);
+    assert_eq!(logs(db).await, after);
+    assert_eq!(read_config(db).await, migrated_selection);
+    // A repeated production run is a no-op.
     Migrator::up(db, None).await.unwrap();
     assert_eq!(logs(db).await, after);
+    assert_eq!(read_config(db).await, migrated_selection);
 }
 
 /// Verify malformed action selection blocks migration without rewriting logs or disclosing its value.
 async fn assert_invalid_config(db: &DatabaseConnection) {
     fixture(db, "invalid-array-do-not-log").await;
     let before = logs(db).await;
-    let error = Migrator::up(db, None).await.unwrap_err().to_string();
-    assert!(error.contains("audit_log_recorded_actions"));
-    assert!(!error.contains("invalid-array-do-not-log"));
+    // The production entry reports the cause through `operator_detail`, never the stored value.
+    let error = Migrator::run(db, aster_drive_migration::system_clock())
+        .await
+        .expect_err("malformed action selection must block the production migration");
+    let detail = error.operator_detail().to_string();
+    assert!(detail.contains("audit_log_recorded_actions"), "{detail}");
+    assert!(!detail.contains("invalid-array-do-not-log"), "{detail}");
+    assert!(!error.to_string().contains("invalid-array-do-not-log"));
     assert_eq!(logs(db).await, before);
     assert_eq!(read_config(db).await, "invalid-array-do-not-log");
 }

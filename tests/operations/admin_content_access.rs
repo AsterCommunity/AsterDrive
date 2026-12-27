@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 async fn enable(state: &aster_drive::runtime::PrimaryAppState) {
     config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "true",
         0,
@@ -131,12 +131,12 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     let uid = me["data"]["id"].as_i64().unwrap();
     enable(&state).await;
     // Optional system logging may be off; administrator access evidence remains compulsory.
-    config_repo::upsert(state.writer_db(), "audit_log_enabled", "false", 0)
+    config_repo::upsert(state.system_config(), "audit_log_enabled", "false", 0)
         .await
         .unwrap();
     state
         .runtime_config()
-        .reload(state.writer_db())
+        .reload(state.system_config())
         .await
         .unwrap();
     let access = grant!(app, token, uid);
@@ -656,7 +656,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
     let access = grant!(app, token, uid);
     let uri = format!("/api/v1/admin/content-access/workspace?access_id={access}");
     config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "false",
         uid,
@@ -1379,7 +1379,7 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
         "recycle-bin reads reuse the two existing personal/team contexts"
     );
     config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "false",
         uid,
@@ -1608,7 +1608,7 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
     );
     // Even cached 304 requests must revalidate the live access authority.
     config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "false",
         uid,

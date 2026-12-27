@@ -62,7 +62,7 @@ async fn test_gravatar_custom_base_url() {
 
     // 设置自定义 gravatar base url
     let config = config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "gravatar_base_url",
         "https://cravatar.cn/avatar",
         user.id,
@@ -97,7 +97,7 @@ async fn test_gravatar_empty_config_fallback() {
             .unwrap();
 
     // 设置空字符串配置
-    let config = config_repo::upsert(state.writer_db(), "gravatar_base_url", "", user.id)
+    let config = config_repo::upsert(state.system_config(), "gravatar_base_url", "", user.id)
         .await
         .unwrap();
     state.runtime_config.apply(config);
@@ -128,7 +128,7 @@ async fn test_gravatar_trailing_slash_normalization() {
 
     // 配置带末尾斜杠
     let config = config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "gravatar_base_url",
         "https://mirror.example.com/avatar/",
         user.id,
@@ -172,7 +172,7 @@ async fn test_gravatar_whitespace_only_config_fallback() {
     .unwrap();
 
     // 配置只有空白字符
-    let config = config_repo::upsert(state.writer_db(), "gravatar_base_url", "   ", user.id)
+    let config = config_repo::upsert(state.system_config(), "gravatar_base_url", "   ", user.id)
         .await
         .unwrap();
     state.runtime_config.apply(config);

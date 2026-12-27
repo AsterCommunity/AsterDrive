@@ -71,9 +71,6 @@ pub struct PrimaryAppState {
     /// Admission registry enforcing per-account and per-instance limits for
     /// storage event streams.
     pub storage_event_streams: crate::services::events::storage_streams::StorageEventStreams,
-    /// Wakeup signal of the product's background task dispatch loop. Task creation and retry
-    /// notify it to interrupt idle backoff.
-    pub background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup,
     /// Remote storage protocol runtime, including reverse tunnel state.
     pub remote_protocol: Arc<RemoteProtocolRuntime>,
 }
@@ -207,9 +204,6 @@ pub trait TaskRuntimeState: SharedRuntimeState {
 
     /// Forge-owned scheduled task catalog store.
     fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore;
-
-    /// Wakeup signal that interrupts background task idle backoff.
-    fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
 
 /// Runtime contract for follower node workflows.
@@ -273,11 +267,6 @@ impl PrimaryAppState {
     /// Process clock shared with the Forge stores.
     pub fn clock(&self) -> &Clock {
         &self.clock
-    }
-
-    /// Wakeup signal of the background task dispatch loop.
-    pub fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
-        &self.background_task_dispatch_wakeup
     }
 
     /// Registry for looking up and building storage connectors.
@@ -456,10 +445,6 @@ impl TaskRuntimeState for PrimaryAppState {
     fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore {
         &self.scheduled_task_store
     }
-
-    fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
-        &self.background_task_dispatch_wakeup
-    }
 }
 
 impl StorageConnectorRuntimeState for FollowerAppState {
@@ -624,7 +609,6 @@ pub mod test_support {
             mail_sender,
             storage_change_bus,
             storage_event_streams: Default::default(),
-            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: super::PrimaryAppState::new_remote_protocol(),
         };
         state

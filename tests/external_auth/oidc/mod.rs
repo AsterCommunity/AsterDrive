@@ -517,11 +517,10 @@ where
 
 pub async fn latest_oidc_email_verification_token(
     state: &aster_drive::runtime::PrimaryAppState,
+    mailbox: &aster_forge_mail::testing::MemoryMailSender,
 ) -> String {
     common::flush_mail_outbox(state).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&state.mail_sender)
-        .expect("memory mail sender should be available in tests");
-    let message = memory_sender
+    let message = mailbox
         .last_message()
         .expect("OIDC email verification email should be sent");
     let token = common::extract_token_from_mail_message(

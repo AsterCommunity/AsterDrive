@@ -41,7 +41,7 @@ impl Fixture {
         let mut config = crate::config::Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            KEY.into(),
+            KEY.to_string(),
         );
         Self {
             db,

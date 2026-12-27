@@ -103,8 +103,7 @@ pub async fn link_with_password(
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_auth::PasswordHashRuntime;
-    use aster_forge_auth::credentials::PasswordHashConcurrency;
+    use aster_forge_auth::credentials::{PasswordHashConcurrency, PasswordHashRuntime};
 
     use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
 

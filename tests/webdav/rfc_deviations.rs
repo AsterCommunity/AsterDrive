@@ -8,7 +8,6 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::revision_repo;
-use sea_orm::ActiveModelTrait;
 
 /// COPY onto an existing file keeps the file's id and history: the copy becomes its next
 /// revision (RFC 3253 §1.7: "an existing resource of the same type MUST NOT be deleted, but
@@ -18,10 +17,11 @@ async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     for (uri, body) in [
         ("/webdav/copy-inplace-source.txt", "source content"),
@@ -92,7 +92,7 @@ async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
 /// of the source).
 #[actix_web::test]
 async fn test_webdav_copy_onto_existing_file_replaces_dead_properties() {
-    let (app, state) = setup_with_webdav!(with_state);
+    let (app, _state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -137,7 +137,11 @@ async fn test_webdav_copy_onto_existing_file_replaces_dead_properties() {
         .insert_header(("Destination", "/webdav/copy-props-target.txt"))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert!(resp.status() == 204, "COPY should answer 204, got {}", resp.status());
+    assert!(
+        resp.status() == 204,
+        "COPY should answer 204, got {}",
+        resp.status()
+    );
 
     let propfind = r#"<?xml version="1.0" encoding="utf-8" ?>
 <D:propfind xmlns:D="DAV:" xmlns:A="urn:aster:">
@@ -172,10 +176,11 @@ async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     for (uri, body) in [
         ("/webdav/copy-locked-source.txt", "copy content"),
@@ -293,7 +298,11 @@ async fn test_webdav_delete_locked_resource_names_the_lock_root() {
         .insert_header(("Authorization", auth))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 423, "DELETE of a locked file must answer 423");
+    assert_eq!(
+        resp.status(),
+        423,
+        "DELETE of a locked file must answer 423"
+    );
     let xml = String::from_utf8_lossy(&test::read_body(resp).await).into_owned();
     assert!(
         xml.contains("lock-token-submitted"),
@@ -317,12 +326,16 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
-    for uri in ["/webdav/auth-before-source.txt", "/webdav/auth-before-target.txt"] {
+    for uri in [
+        "/webdav/auth-before-source.txt",
+        "/webdav/auth-before-target.txt",
+    ] {
         let req = test::TestRequest::put()
             .uri(uri)
             .insert_header(("Authorization", auth.clone()))
@@ -334,20 +347,30 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
         ));
     }
 
-    // Make the WebDAV account read-only: every mutating COPY/MOVE is refused with 403 for the
-    // account-level ceiling, even when the request also has a failing precondition (`If-Match`).
-    let account = aster_drive::db::repository::webdav_account_repo::find_all_by_user(state.writer_db(), user.id)
-        .await
-        .expect("account lookup")
-        .into_iter()
-        .next()
-        .expect("webdav account exists");
-    let mut active: aster_drive_model::entities::webdav_account::ActiveModel = account.into();
-    active.access_mode = sea_orm::Set(aster_drive_model::types::WebdavAccessMode::ReadOnly);
-    active.update(state.writer_db()).await.expect("account update");
-    aster_drive::webdav::auth::invalidate_webdav_auth_for_user(&state, user.id)
-        .await
-        .expect("auth invalidation");
+    // Make the WebDAV account read-only through the product edit route: every mutating COPY/MOVE
+    // is refused with 403 for the account-level ceiling, even when the request also has a failing
+    // precondition (`If-Match`).
+    let account = aster_drive::db::repository::webdav_account_repo::find_all_by_user(
+        state.writer_db(),
+        user.id,
+    )
+    .await
+    .expect("account lookup")
+    .into_iter()
+    .next()
+    .expect("webdav account exists");
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{}", account.id))
+        .insert_header(("Cookie", common::access_cookie_header(&token)))
+        .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "access_mode": "read_only" }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "the WebDAV account should become read-only"
+    );
 
     for method in ["COPY", "MOVE"] {
         let req = test::TestRequest::with_uri("/webdav/auth-before-source.txt")
@@ -375,10 +398,11 @@ async fn test_webdav_move_case_only_renames_file_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     let req = test::TestRequest::put()
         .uri("/webdav/case-rename.txt")
@@ -397,11 +421,9 @@ async fn test_webdav_move_case_only_renames_file_in_place() {
     .expect("lookup")
     .expect("file exists");
 
-    for (overwrite, expected_status) in [
-        (Some("T"), 201_u16),
-        (Some("F"), 201_u16),
-        (None, 201_u16),
-    ] {
+    for (overwrite, expected_status) in
+        [(Some("T"), 201_u16), (Some("F"), 201_u16), (None, 201_u16)]
+    {
         // Recreate the lowercase file for each row.
         let req = test::TestRequest::put()
             .uri("/webdav/case-rename.txt")
@@ -490,10 +512,11 @@ async fn test_webdav_move_unicode_form_only_renames_file_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     // "café" as NFC (U+00E9) and as NFD (e + U+0301).
     let nfc = "/webdav/caf\u{00e9}-form.txt";
@@ -549,7 +572,10 @@ async fn test_webdav_move_unicode_form_only_renames_file_in_place() {
             .insert_header(("Authorization", auth.clone()))
             .insert_header(("Destination", nfc));
         assert!(matches!(
-            test::call_service(&app, back.to_request()).await.status().as_u16(),
+            test::call_service(&app, back.to_request())
+                .await
+                .status()
+                .as_u16(),
             201 | 204
         ));
     }
@@ -562,10 +588,11 @@ async fn test_webdav_same_path_copy_move_is_forbidden() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     let req = test::TestRequest::put()
         .uri("/webdav/same-path.txt")

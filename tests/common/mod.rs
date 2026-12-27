@@ -4,8 +4,6 @@
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
 
-pub mod task_wakeup;
-
 use aster_drive::runtime::PrimaryAppState;
 use aster_forge_test::{
     fixture::{SuiteFixtureLock, SuiteFixtureState},
@@ -569,7 +567,12 @@ pub async fn create_s3_policy_at(
     .expect("S3 test policy should be created");
     state
         .driver_registry
-        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .reload_storage_policy_credentials(
+            &aster_drive::services::storage_policy::credential::OauthCredentialPersistence::of(
+                state,
+            ),
+            state.config(),
+        )
         .await
         .expect("credentials should reload after creating the S3 test policy");
     aster_drive::db::repository::policy_repo::find_by_id(state.writer_db(), created.id)
@@ -706,43 +709,6 @@ fn test_container_suite() -> &'static TestContainerSuite {
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
 }
 
-async fn drop_stale_test_databases(
-    backend: sea_orm::DbBackend,
-    admin_database_url: &str,
-    database_names: &[String],
-) {
-    if database_names.is_empty() {
-        return;
-    }
-
-    use sea_orm::ConnectionTrait;
-
-    let admin_cfg = aster_drive::config::DatabaseConfig {
-        url: admin_database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("stale test database cleanup should connect");
-
-    for database_name in database_names {
-        let drop_sql = format!(
-            "DROP DATABASE IF EXISTS {}",
-            quote_database_identifier(backend, database_name)
-        );
-        admin_db
-            .execute_unprepared(&drop_sql)
-            .await
-            .expect("stale test database should drop");
-    }
-    admin_db
-        .close()
-        .await
-        .expect("stale test database cleanup connection should close");
-}
-
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
     use sea_orm::ConnectionTrait;
 
@@ -752,7 +718,7 @@ async fn configure_mysql_test_user(admin_database_url: &str, username: &str, pas
         retry_count: 0,
     };
     let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("mysql test admin connection should succeed");
 
@@ -886,13 +852,6 @@ fn configured_test_database_backend() -> TestDatabaseBackend {
 async fn start_mysql_test_container() -> MysqlTestContainer {
     let container = MysqlTestContainer::start(test_container_suite()).await;
     configure_mysql_test_user(container.root_url(), "aster", "asterpass").await;
-    drop_stale_test_databases(
-        sea_orm::DbBackend::MySql,
-        container.root_url(),
-        container.stale_resources(),
-    )
-    .await;
-    container.forget_resources(container.stale_resources());
     container
 }
 
@@ -1052,7 +1011,9 @@ async fn provision_isolated_test_database_url_with_template(
             let container = MYSQL_TEST_CONTAINER
                 .get_or_init(start_mysql_test_container)
                 .await;
-            container.remember_resource(&isolated_name);
+            container.remember_resource(&aster_forge_test::state::TestResource::Database(
+                isolated_name.clone(),
+            ));
 
             let admin_cfg = aster_drive::config::DatabaseConfig {
                 url: admin_database_url.into(),
@@ -1061,7 +1022,7 @@ async fn provision_isolated_test_database_url_with_template(
             };
             let admin_db = aster_drive::db::connect_with_metrics(
                 &admin_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
             .expect("MySQL test admin connection should succeed");
@@ -1123,7 +1084,7 @@ async fn fixture_database_is_usable(database_url: &str) -> bool {
         retry_count: 0,
     };
     let Ok(db) =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
     else {
         return false;
@@ -1174,7 +1135,7 @@ async fn ensure_postgres_template_locked(
         retry_count: 0,
     };
     let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("postgres template database connection should succeed");
     use aster_drive_migration::Migrator;
@@ -1247,7 +1208,16 @@ pub async fn mysql_empty_test_database_url() -> String {
 /// 默认使用内存 SQLite。若设置 `ASTER_TEST_DATABASE_BACKEND=postgres|mysql`，
 /// 会自动启动一个共享 testcontainers 容器，并为当前测试实例分配独立数据库。
 pub async fn setup() -> PrimaryAppState {
-    setup_with_pool_size(1).await
+    let (state, _mailbox) = setup_with_mailbox().await;
+    state
+}
+
+/// 构建一个干净的测试 PrimaryAppState，并返回内存邮箱句柄，供断言已发送邮件。
+pub async fn setup_with_mailbox() -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender)
+{
+    init_test_process_state();
+    let database_url = resolve_test_database_url().await;
+    setup_with_database_url_and_pool_size(&database_url, 1).await
 }
 
 /// 构建一个干净的测试 PrimaryAppState，并为支持并发连接的数据库配置 writer pool。
@@ -1255,6 +1225,13 @@ pub async fn setup() -> PrimaryAppState {
 /// SQLite 的生产连接适配器会固定为单 writer connection；PostgreSQL/MySQL 使用调用方
 /// 指定的连接数，以便集成测试覆盖真实并发事务。
 pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
+    setup_with_pool_size_with_mailbox(pool_size).await.0
+}
+
+/// 构建一个干净的测试 PrimaryAppState（指定 writer pool 大小），并返回内存邮箱句柄。
+pub async fn setup_with_pool_size_with_mailbox(
+    pool_size: u32,
+) -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender) {
     init_test_process_state();
     let database_url = resolve_test_database_url().await;
     setup_with_database_url_and_pool_size(&database_url, pool_size).await
@@ -1636,7 +1613,7 @@ async fn ensure_mysql_schema_template_locked(
             };
             let db = aster_drive::db::connect_with_metrics(
                 &db_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
             .expect("mysql schema template connection should succeed");
@@ -1660,7 +1637,7 @@ async fn ensure_mysql_schema_template_locked(
         retry_count: 0,
     };
     let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("mysql schema template connection should succeed");
     aster_drive_migration::Migrator::up(&db, None)
@@ -1728,13 +1705,15 @@ async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
 
 /// 构建一个干净的测试 PrimaryAppState（指定数据库 URL）
 pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
-    setup_with_database_url_and_pool_size(database_url, 1).await
+    setup_with_database_url_and_pool_size(database_url, 1)
+        .await
+        .0
 }
 
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
-) -> PrimaryAppState {
+) -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender) {
     init_test_process_state();
     let pool_size = if database_url.starts_with("sqlite:") {
         1
@@ -1746,7 +1725,7 @@ async fn setup_with_database_url_and_pool_size(
         pool_size,
         retry_count: 0,
     };
-    let writer = aster_drive::db::open(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+    let writer = aster_drive::db::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("test writer should open");
 
@@ -1849,9 +1828,12 @@ async fn setup_with_database_url_and_pool_size(
     .await
     .unwrap();
 
-    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
-        .await
-        .unwrap();
+    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
+        &forge.system_config,
+        &db,
+    )
+    .await
+    .unwrap();
 
     aster_drive::db::repository::config_repo::ensure_system_value_if_missing(
         &forge.system_config,
@@ -1906,7 +1888,8 @@ async fn setup_with_database_url_and_pool_size(
         .reload_policy_snapshot(&policy_snapshot, &db)
         .await
         .unwrap();
-    let mail_sender = aster_forge_mail::testing::MemoryMailSender::default().sender();
+    let mailbox = aster_forge_mail::testing::MemoryMailSender::default();
+    let mail_sender = mailbox.sender();
 
     let storage_change_bus = aster_drive::services::events::storage_change::StorageChangeBus::new(
         aster_drive::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -1917,7 +1900,7 @@ async fn setup_with_database_url_and_pool_size(
     driver_registry.set_remote_protocol(remote_protocol.clone());
 
     let mail_outbox = forge.mail_outbox(runtime_config.clone(), mail_sender.clone());
-    PrimaryAppState {
+    let state = PrimaryAppState {
         db_handles,
         clock: forge.clock.clone(),
         audit_writer: forge.audit_writer.clone(),
@@ -1942,9 +1925,9 @@ async fn setup_with_database_url_and_pool_size(
         mail_sender,
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol,
-    }
+    };
+    (state, mailbox)
 }
 
 /// Drive the worker until one task reaches a terminal state, retaining all dispatch counters.
@@ -2101,8 +2084,8 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
     extract_verification_token_from_outbox(
         db,
         &[
-            aster_forge_mail::MailTemplateCode::RegisterActivation,
-            aster_forge_mail::MailTemplateCode::ContactChangeConfirmation,
+            aster_drive::services::mail::template::MailTemplate::RegisterActivation.code(),
+            aster_drive::services::mail::template::MailTemplate::ContactChangeConfirmation.code(),
         ],
     )
     .await
@@ -2171,6 +2154,7 @@ macro_rules! create_test_app {
         use actix_web::{App, test, web};
         let state = $state;
         let db = state.writer_db().clone();
+        let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = App::new();
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
@@ -2184,7 +2168,7 @@ macro_rules! create_test_app {
                 ))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &Default::default())
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await
@@ -2505,6 +2489,7 @@ macro_rules! setup_with_webdav {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
+        let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
@@ -2515,12 +2500,7 @@ macro_rules! setup_with_webdav {
                 .app_data(web::Data::new(state.clone()))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &Default::default(),
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
                 }),
         )
         .await;
@@ -2540,6 +2520,7 @@ macro_rules! setup_with_webdav_and_mail {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
+        let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
@@ -2550,12 +2531,7 @@ macro_rules! setup_with_webdav_and_mail {
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &Default::default(),
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
                 }),
         )
         .await;
@@ -2687,6 +2663,8 @@ pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, 
 
 /// WebDAV test basic-auth header for one account's credentials.
 pub fn webdav_basic_auth_header(username: &str, password: &str) -> String {
+    use base64::Engine as _;
+
     format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))

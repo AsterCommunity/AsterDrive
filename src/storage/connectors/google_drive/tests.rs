@@ -34,7 +34,7 @@ impl TestContext {
         let mut config = crate::config::Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            KEY.into(),
+            KEY.to_string(),
         );
         if let Some(payload) = credential {
             super::super::persist_connector_credential_payload(
@@ -65,6 +65,12 @@ impl TestContext {
             &self.registry,
             None,
         )
+    }
+
+    async fn persistence(
+        &self,
+    ) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
+        test_support::credential_persistence(&self.db).await
     }
 }
 
@@ -192,10 +198,11 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         .insert(&db)
         .await
         .unwrap();
+    let persistence = test_support::credential_persistence(&db).await;
     let mut config = crate::config::Config::default();
     config.auth.set_envelope_key(
         crate::config::MasterKeySetting::StorageCredential,
-        KEY.into(),
+        KEY.to_string(),
     );
     let mut p = payload();
     p.authorization = None;
@@ -218,7 +225,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     );
     assert!(
         GoogleDriveConnector
-            .load_runtime_credential(&db, &config, &policy, &row)
+            .load_runtime_credential(&persistence, &config, &policy, &row)
             .await
             .unwrap()
             .is_none()
@@ -287,8 +294,8 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
             .is_none()
     );
     let provider = GoogleTokenProvider::new(
-        Some(db.clone()),
-        KEY.into(),
+        Some(persistence.clone()),
+        KEY.to_string(),
         policy.id,
         payload(),
         CredentialUse::Runtime,

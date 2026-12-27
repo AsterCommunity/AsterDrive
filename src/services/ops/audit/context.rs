@@ -96,7 +96,8 @@ mod tests {
 
     fn with_trusted(entries: &[&str]) -> web::Data<TrustedClientNetworks> {
         let config = NetworkTrustConfig {
-            trusted_proxies: entries.iter().map(|s| s.to_string()).collect(),
+            trusted_proxies: aster_forge_utils::net::TrustedProxies::parse(entries)
+                .expect("trusted proxies should parse"),
         };
         web::Data::new(TrustedClientNetworks::from_config(&config))
     }

@@ -14,7 +14,6 @@ use aster_forge_config::system::{
 };
 use aster_forge_webdav::observe::DavEventOutcome;
 use aster_forge_xml::{BorrowedDocument, ElementRef};
-use base64::Engine;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -226,14 +225,14 @@ fn child<'a, S: AsRef<[u8]>>(
     element.child_elements().find(|child| child.name() == name)
 }
 
-fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &str) -> Option<String> {
+fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &'static str) -> Option<String> {
     child(element, name)
         .and_then(|child| child.text())
         .map(|text| text.into_owned())
 }
 
 fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     let mut statuses = Vec::new();
 
     for response in document
@@ -269,7 +268,7 @@ fn propfind_status_for_href_property(
     expected_href: &str,
     property_name: &str,
 ) -> Option<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     for response in document
         .root()
         .child_elements()
@@ -297,7 +296,7 @@ fn propfind_status_for_href_property(
 }
 
 fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     let root = document.root();
     root.child_elements()
         .filter(|element| element.name() == "response")
@@ -315,7 +314,7 @@ fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> 
 }
 
 fn multistatus_hrefs(xml: &str) -> Vec<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     document
         .root()
         .child_elements()
@@ -367,7 +366,7 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
         let webdav_config = webdav_config.clone();
         App::new()
             .wrap(actix_web::middleware::Compress::default())
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
@@ -421,8 +420,11 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     webdav_account::ActiveModel {
         user_id: Set(user.id),
         username: Set(username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&password)
-            .expect("real WebDAV test password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("real WebDAV test password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -490,8 +492,11 @@ async fn seed_real_team_webdav_accounts(
         user_id: Set(user.id),
         team_id: Set(None),
         username: Set(personal_username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&personal_password)
-            .expect("personal WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &personal_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("personal WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -508,8 +513,11 @@ async fn seed_real_team_webdav_accounts(
         user_id: Set(user.id),
         team_id: Set(Some(team.id)),
         username: Set(team_username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&team_password)
-            .expect("team WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &team_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("team WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -577,18 +585,13 @@ async fn setup_with_custom_webdav_config(
 
     test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits);
                 let _ = &limits;
             }),
     )
@@ -740,6 +743,7 @@ async fn setup_webdav_with_runtime_config(
     Error = actix_web::Error,
 > {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     state
         .runtime_config
         .apply(common::system_config_model(key, value));
@@ -749,18 +753,13 @@ async fn setup_webdav_with_runtime_config(
 
     test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await
@@ -857,7 +856,7 @@ async fn test_webdav_propfind_root_custom_dead_property_is_missing() {
         xml.contains("color") && xml.contains("HTTP/1.1 404 Not Found"),
         "root custom dead properties should be reported missing, not persisted: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -883,7 +882,7 @@ async fn test_webdav_propfind_missing_depth_uses_infinity_semantics() {
         xml.contains("propfind-finite-depth"),
         "collection Depth: infinity rejection should include RFC 4918 propfind-finite-depth precondition: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -1555,23 +1554,19 @@ async fn test_webdav_get_supports_binary_range_requests() {
 #[actix_web::test]
 async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -1624,23 +1619,19 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
 #[actix_web::test]
 async fn test_webdav_range_download_audit_is_coalesced_by_default() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -1741,23 +1732,19 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
 #[actix_web::test]
 async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -1985,7 +1972,7 @@ async fn test_webdav_real_http_rclone_propfind_reports_uploaded_size_with_declar
         body.contains("<d:getcontentlength xmlns:d=\"DAV:\">129106</d:getcontentlength>"),
         "PROPFIND response should report uploaded size under the requested DAV prefix: {body}"
     );
-    parse_xml(body);
+    parse_xml(&body);
 
     server.stop().await;
 }
@@ -2594,6 +2581,7 @@ async fn test_webdav_put_below_missing_parent_returns_conflict() {
 #[actix_web::test]
 async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let db1 = state.writer_db().clone();
@@ -2606,12 +2594,7 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2664,6 +2647,7 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
 #[actix_web::test]
 async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let db1 = state.writer_db().clone();
@@ -2676,12 +2660,7 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2728,6 +2707,7 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
 #[actix_web::test]
 async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let upload_temp_dir = state.config.server.upload_temp_dir.clone();
@@ -2741,12 +2721,7 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2803,6 +2778,7 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
     use serde_json::Value;
 
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
@@ -2813,12 +2789,7 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -4245,7 +4216,7 @@ async fn test_webdav_custom_property_preserves_xml_subtree() {
             && xml.contains("beta"),
         "complex dead property XML subtree should roundtrip: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4298,7 +4269,7 @@ async fn test_webdav_dead_property_preserves_xml_lang_on_property_name() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"zh-CN\""), "{xml}");
     assert!(xml.contains("标题"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4351,7 +4322,7 @@ async fn test_webdav_dead_property_inherits_xml_lang_from_prop_container() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"fr\""), "{xml}");
     assert!(xml.contains("Bonjour"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4840,17 +4811,18 @@ async fn test_webdav_propfind_allprop_honors_include() {
         2,
         "include should not duplicate properties already returned by allprop: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
 async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let app = test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(
                 aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
             ))
@@ -4858,12 +4830,7 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &WebDavConfig::default(), &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -5113,7 +5080,7 @@ async fn test_webdav_propfind_collection_does_not_report_getcontentlength() {
         xml.contains("getcontentlength") && xml.contains("HTTP/1.1 404 Not Found"),
         "named getcontentlength on a collection should be reported missing: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5181,7 +5148,7 @@ async fn test_webdav_propfind_depth_one_large_directory_live_props() {
         xml.contains("getlastmodified") && xml.contains("getetag"),
         "live prop response should include requested live metadata: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5276,7 +5243,7 @@ async fn test_webdav_propfind_ignores_unknown_xml_extensions() {
             xml.contains("<D:multistatus") && xml.contains("<D:displayname"),
             "recognized allprop selector should remain active for case {label}: {xml}"
         );
-        parse_xml(xml);
+        parse_xml(&xml);
     }
 }
 
@@ -5313,7 +5280,7 @@ async fn test_webdav_propfind_validates_unknown_subtrees_before_ignoring_them() 
         xml.contains("no-external-entities"),
         "external entity rejection should retain the DAV error condition: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5637,23 +5604,19 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
     use aster_drive::services::auth::local;
 
     let state = common::setup().await;
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         App::new()
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db1,
-                    &Default::default(),
-                    &Default::default(),
-                );
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
     )
     .await;
@@ -5906,7 +5869,7 @@ async fn test_webdav_lock_unlock() {
         xml.contains("lockroot") && xml.contains("/webdav/lockme.txt"),
         "LOCK response should include RFC 4918 lockroot for the locked resource: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 
     // 删除应该失败（被锁了，没提交 token）
     let req = test::TestRequest::delete()
@@ -9640,7 +9603,7 @@ async fn test_webdav_locked_response_includes_lock_token_submitted_error() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-submitted"), "{xml}");
     assert!(xml.contains("/webdav/locked-error-body.txt"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -9688,7 +9651,7 @@ async fn test_webdav_unlock_wrong_uri_includes_lock_token_matches_request_uri_er
     let body = test::read_body(resp).await;
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-matches-request-uri"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -9889,8 +9852,54 @@ async fn test_webdav_activity_lock_null_creation_uses_webdav_source() {
 }
 
 async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
-    use aster_drive_model::{entities::background_task, types::BackgroundTaskStatus};
-    use sea_orm::sea_query::Expr;
+    use aster_drive_model::types::BackgroundTaskStatus;
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+    async fn set_purge_task_status(
+        state: &aster_drive::runtime::PrimaryAppState,
+        task_id: i64,
+        status: BackgroundTaskStatus,
+    ) {
+        let now = chrono::Utc::now();
+        let mut update = Query::update();
+        update
+            .table(Alias::new("aster_forge_tasks"))
+            .value(Alias::new("status"), status.as_str())
+            .value(Alias::new("updated_at"), now)
+            .value(
+                Alias::new("lease_expires_at"),
+                Option::<chrono::DateTime<chrono::Utc>>::None,
+            )
+            .value(
+                Alias::new("finished_at"),
+                Option::<chrono::DateTime<chrono::Utc>>::None,
+            );
+        match status {
+            BackgroundTaskStatus::Processing | BackgroundTaskStatus::Canceling => {
+                update.value(
+                    Alias::new("lease_expires_at"),
+                    Some(now - chrono::Duration::hours(1)),
+                );
+            }
+            BackgroundTaskStatus::Succeeded
+            | BackgroundTaskStatus::Failed
+            | BackgroundTaskStatus::Canceled => {
+                update.value(Alias::new("finished_at"), Some(now));
+                update.value(Alias::new("failure_retry"), Option::<&str>::None);
+            }
+            BackgroundTaskStatus::Pending | BackgroundTaskStatus::Retry => {
+                update.value(Alias::new("next_run_at"), now);
+            }
+        }
+        update.and_where(Expr::col(Alias::new("id")).eq(task_id));
+        state
+            .writer_db()
+            .execute(&update.to_owned())
+            .await
+            .expect("purge task status should update");
+    }
+
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let base = if team_scope {
@@ -9957,12 +9966,7 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
         BackgroundTaskStatus::Retry,
         BackgroundTaskStatus::Canceling,
     ] {
-        background_task::Entity::update_many()
-            .col_expr(background_task::Column::Status, Expr::value(status))
-            .filter(background_task::Column::Id.eq(task_id))
-            .exec(state.writer_db())
-            .await
-            .unwrap();
+        set_purge_task_status(&state, task_id, status).await;
         for url in ["/webdav/kept.txt", "/webdav/kept-folder/"] {
             let response = test::call_service(
                 &app,
@@ -9991,15 +9995,7 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
             assert_eq!(response.status(), 200, "rejected DELETE must retain bytes");
         }
     }
-    background_task::Entity::update_many()
-        .col_expr(
-            background_task::Column::Status,
-            Expr::value(BackgroundTaskStatus::Canceled),
-        )
-        .filter(background_task::Column::Id.eq(task_id))
-        .exec(state.writer_db())
-        .await
-        .unwrap();
+    set_purge_task_status(&state, task_id, BackgroundTaskStatus::Canceled).await;
     for url in ["/webdav/kept.txt", "/webdav/kept-folder/"] {
         let response = test::call_service(
             &app,

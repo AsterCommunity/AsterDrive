@@ -105,7 +105,7 @@ async fn build_webdav_test_state(
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("webdav handler database should connect");
@@ -161,10 +161,13 @@ async fn build_webdav_test_state(
         .expect("webdav handler policy snapshot should reload");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+        &CacheConfig::default(),
+        cache::CacheBackendFailurePolicy::ReturnError,
+        cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("webdav handler test memory cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -175,6 +178,10 @@ async fn build_webdav_test_state(
     );
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let outbox_dispatcher = forge_stores.mail_outbox(
+        runtime_config.clone(),
+        sender::runtime_sender(runtime_config.clone()),
+    );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),
@@ -198,7 +205,6 @@ async fn build_webdav_test_state(
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
@@ -1177,7 +1183,7 @@ async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
         error.to_string().contains("WebDAV response stream failed"),
         "unexpected stream error: {error}"
     );
-    assert_eq!(lock_system.discover_many_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(lock_system.member_lock_calls.load(Ordering::SeqCst), 2);
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -2275,7 +2281,8 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
             .password_hash_runtime()
             .hash_password(password)
             .await
-            .expect("read-only handler password hash should work")),
+            .expect("read-only handler password hash should work")
+            .into_string()),
         root_folder_id: Set(None),
         access_mode: Set(WebdavAccessMode::ReadOnly),
         team_id: Set(None),
@@ -2649,7 +2656,8 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .password_hash_runtime()
             .hash_password(password)
             .await
-            .expect("read-only lock holder password hash should work")),
+            .expect("read-only lock holder password hash should work")
+            .into_string()),
         root_folder_id: Set(None),
         access_mode: Set(WebdavAccessMode::ReadWrite),
         team_id: Set(None),

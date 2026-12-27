@@ -7,7 +7,7 @@ use aster_drive::{
 };
 use aster_drive_model::entities::{contact_verification_token, user};
 use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-use aster_forge_config::ConfigVisibility;
+use aster_forge_config::system::ConfigVisibility;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, Set};
 use std::{future::poll_fn, pin::Pin};
@@ -27,10 +27,11 @@ async fn restricted_optional_identity_never_receives_authenticated_custom_config
         .await
         .unwrap();
     config_repo::upsert_with_options(
-        state.writer_db(),
+        state.system_config(),
         "custom.member_hint",
         "members-only",
         Some(ConfigVisibility::Authenticated),
+        None,
         None,
     )
     .await
@@ -166,7 +167,7 @@ async fn concurrent_password_changes_cannot_both_replace_the_verified_password()
             .verify_password(expected, &updated.password_hash)
             .await
             .unwrap()
-            .is_valid
+            .is_valid()
     );
 }
 
@@ -227,9 +228,16 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
                 },
             ),
         ] {
-            let value = config_repo::upsert_with_options(state.writer_db(), key, value, None, None)
-                .await
-                .unwrap();
+            let value = config_repo::upsert_with_options(
+                state.system_config(),
+                key,
+                value,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
             state.runtime_config.apply(value);
         }
         let result = local::confirm_contact_verification(&state, "contact-proof").await;
