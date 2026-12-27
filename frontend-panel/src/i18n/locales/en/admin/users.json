@@ -30,11 +30,9 @@
 	"invite_user_desc": "Send a registration invitation to an email address. Existing pending invitations for that address will be replaced.",
 	"send_invitation": "Send invitation",
 	"invitation_created": "Invitation created",
-	"invitation_mail_queued": "Email queued",
-	"invitation_copy_link": "Copy invitation link",
 	"invitations": "Invitations",
 	"user_invitations": "Invitation management",
-	"user_invitations_intro": "Manage user invitations, copy registration links, or revoke invitations that are still pending.",
+	"user_invitations_intro": "Manage user invitations and revoke invitations that are still pending.",
 	"invitation_records": "Invitation records",
 	"back_to_users": "Back to users",
 	"invitation_status_pending": "Pending",
@@ -103,5 +101,7 @@
 	"initial_admin_delete_blocked": "The initial admin account cannot be deleted.",
 	"initial_admin_status_blocked": "The initial admin account cannot be disabled.",
 	"initial_admin_email_verification_blocked": "The initial admin account email verification state cannot be changed.",
-	"initial_admin_role_blocked": "The initial admin account cannot be demoted."
+	"initial_admin_role_blocked": "The initial admin account cannot be demoted.",
+	"invitation_email_sent": "Invitation email sent to {{email}}",
+	"invitation_email_not_sent": "Invitation created, but the email was not queued"
 }

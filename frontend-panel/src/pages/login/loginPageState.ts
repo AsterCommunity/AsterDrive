@@ -28,14 +28,7 @@ export interface ExternalAuthRecoveryState {
 	email: string;
 	emailError: string;
 	emailSubmitting: boolean;
-	flowToken: string;
-	mode: "password" | "email";
-	password: string;
-	passwordError: string;
-	passwordIdentifier: string;
-	passwordIdentifierError: string;
-	passwordSubmitting: boolean;
-	returnPath: string;
+	pending: string;
 	sent: boolean;
 }
 
@@ -89,15 +82,6 @@ export type AuthUiFlowEvent =
 	| { type: "set_external_email"; email: string; error: string }
 	| { type: "set_external_email_error"; error: string }
 	| { type: "set_external_email_submitting"; submitting: boolean }
-	| { type: "set_external_mode"; mode: "password" | "email" }
-	| { type: "set_external_password"; password: string; error?: string }
-	| {
-			type: "set_external_password_errors";
-			identifier: string;
-			password: string;
-	  }
-	| { type: "set_external_password_identifier"; identifier: string }
-	| { type: "set_external_password_submitting"; submitting: boolean }
 	| { type: "set_mfa_code"; code: string }
 	| { type: "set_mfa_email_code_error"; error: string }
 	| {
@@ -239,54 +223,6 @@ export function authUiFlowReducer(
 				recovery: {
 					...state.recovery,
 					emailSubmitting: action.submitting,
-				},
-			};
-		case "set_external_mode":
-			if (state.kind !== "external-auth-recovery") return state;
-			return {
-				...state,
-				recovery: { ...state.recovery, mode: action.mode },
-			};
-		case "set_external_password":
-			if (state.kind !== "external-auth-recovery") return state;
-			return {
-				...state,
-				recovery: {
-					...state.recovery,
-					password: action.password,
-					passwordError: action.error ?? state.recovery.passwordError,
-				},
-			};
-		case "set_external_password_errors":
-			if (state.kind !== "external-auth-recovery") return state;
-			return {
-				...state,
-				recovery: {
-					...state.recovery,
-					passwordError: action.password,
-					passwordIdentifierError: action.identifier,
-				},
-			};
-		case "set_external_password_identifier":
-			if (state.kind !== "external-auth-recovery") return state;
-			return {
-				...state,
-				recovery: {
-					...state.recovery,
-					passwordIdentifier: action.identifier,
-					passwordIdentifierError:
-						action.identifier.trim().length > 0
-							? ""
-							: state.recovery.passwordIdentifierError,
-				},
-			};
-		case "set_external_password_submitting":
-			if (state.kind !== "external-auth-recovery") return state;
-			return {
-				...state,
-				recovery: {
-					...state.recovery,
-					passwordSubmitting: action.submitting,
 				},
 			};
 		case "set_mfa_code":

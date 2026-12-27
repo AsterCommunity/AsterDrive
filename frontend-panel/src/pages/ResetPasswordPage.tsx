@@ -8,22 +8,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import {
+	isLinkExpiredAuthError,
+	isLinkInvalidAuthError,
+} from "@/lib/authErrors";
+import { readLinkToken } from "@/lib/linkToken";
 import { passwordSchema } from "@/lib/validation";
 import { authService } from "@/services/authService";
-import { ApiError } from "@/services/http";
-import { ApiErrorCode } from "@/types/api-helpers";
 
 type ResetStatus = "form" | "missing" | "invalid" | "expired";
 
-function readToken(search: string) {
-	return new URLSearchParams(search).get("token")?.trim() ?? "";
-}
-
 export default function ResetPasswordPage() {
 	const { t } = useTranslation(["auth", "core"]);
-	const { search } = useLocation();
+	const { hash } = useLocation();
 	const navigate = useNavigate();
-	const token = useMemo(() => readToken(search), [search]);
+	const token = useMemo(() => readLinkToken(hash), [hash]);
 	const [password, setPassword] = useState("");
 	const [showPassword, setShowPassword] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
@@ -70,15 +69,13 @@ export default function ResetPasswordPage() {
 			});
 			navigate("/login?password_reset=success", { replace: true });
 		} catch (error) {
-			if (error instanceof ApiError) {
-				if (error.code === ApiErrorCode.ContactVerificationInvalid) {
-					setStatus("invalid");
-					return;
-				}
-				if (error.code === ApiErrorCode.ContactVerificationExpired) {
-					setStatus("expired");
-					return;
-				}
+			if (isLinkInvalidAuthError(error)) {
+				setStatus("invalid");
+				return;
+			}
+			if (isLinkExpiredAuthError(error)) {
+				setStatus("expired");
+				return;
 			}
 			handleApiError(error);
 		} finally {

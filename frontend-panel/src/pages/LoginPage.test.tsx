@@ -60,7 +60,9 @@ const mockTranslate = vi.hoisted(
 );
 
 const mockState = vi.hoisted(() => ({
+	activateAccount: vi.fn(),
 	check: vi.fn(),
+	confirmEmailChange: vi.fn(),
 	conditionalPasskeyError: null as Error | null,
 	handleApiError: vi.fn(),
 	allowUserRegistration: true,
@@ -72,8 +74,8 @@ const mockState = vi.hoisted(() => ({
 	finishPasskeyLogin: vi.fn(),
 	getPasskeyCredential: vi.fn(),
 	invalidateSystemSetupState: vi.fn(),
+	isAuthenticated: false,
 	locationAssign: vi.fn(),
-	linkExternalAuthWithPassword: vi.fn(),
 	listExternalAuthProviders: vi.fn(),
 	login: vi.fn(),
 	loggerWarn: vi.fn(),
@@ -249,80 +251,22 @@ vi.mock("@/pages/login/ExternalAuthRecoveryPanel", () => ({
 	ExternalAuthRecoveryPanel: ({
 		email,
 		emailError,
-		identifier,
-		identifierError,
-		mode,
-		passwordLoginEnabled,
 		onBack,
 		onEmailChange,
-		onIdentifierChange,
-		onModeChange,
-		onPasswordChange,
-		password,
-		passwordError,
 		sent,
 		t,
 	}: {
 		email: string;
 		emailError: string;
-		identifier: string;
-		identifierError: string;
-		mode: "password" | "email";
-		passwordLoginEnabled: boolean;
 		onBack: () => void;
 		onEmailChange: (value: string, error: string) => void;
-		onIdentifierChange: (value: string) => void;
-		onModeChange: (mode: "password" | "email") => void;
-		onPasswordChange: (value: string) => void;
-		password: string;
-		passwordError: string;
 		sent: boolean;
 		t: (key: string) => string;
 	}) => (
 		<div>
 			<div>external_auth_email_verification_title</div>
 			<div>{sent ? "external_auth_email_verification_sent_title" : ""}</div>
-			{passwordLoginEnabled ? (
-				<button
-					type="button"
-					role="tab"
-					aria-selected={mode === "password"}
-					onClick={() => onModeChange("password")}
-				>
-					external_auth_password_link_tab
-				</button>
-			) : null}
-			<button
-				type="button"
-				role="tab"
-				aria-selected={mode === "email"}
-				onClick={() => onModeChange("email")}
-			>
-				external_auth_email_verification_tab
-			</button>
-			{mode === "password" && passwordLoginEnabled ? (
-				<div>
-					<label htmlFor="external-auth-password-link-identifier">
-						email_or_username
-					</label>
-					<input
-						id="external-auth-password-link-identifier"
-						value={identifier}
-						onChange={(event) => onIdentifierChange(event.target.value)}
-					/>
-					<div>{identifierError}</div>
-					<label htmlFor="external-auth-password-link-password">password</label>
-					<input
-						id="external-auth-password-link-password"
-						value={password}
-						onChange={(event) => onPasswordChange(event.target.value)}
-					/>
-					<div>{passwordError}</div>
-					<button type="submit">
-						{t("external_auth_password_link_submit")}
-					</button>
-				</div>
-			) : (
+			{!sent ? (
 				<div>
 					<label htmlFor="external-auth-recovery-email">email</label>
 					<input
@@ -340,9 +284,9 @@ vi.mock("@/pages/login/ExternalAuthRecoveryPanel", () => ({
 					<button type="submit">
 						{t("external_auth_email_verification_send")}
 					</button>
-					<div>{sent && email ? `email: ${email}` : ""}</div>
 				</div>
-			)}
+			) : null}
+			<div>{sent && email ? `email: ${email}` : ""}</div>
 			<button type="button" onClick={onBack}>
 				back_to_sign_in
 			</button>
@@ -350,13 +294,44 @@ vi.mock("@/pages/login/ExternalAuthRecoveryPanel", () => ({
 	),
 }));
 
+vi.mock("@/pages/login/ExternalAuthMailStepPanel", () => ({
+	ExternalAuthMailStepPanel: ({
+		pending,
+		token,
+	}: {
+		pending: string;
+		token: string;
+	}) => (
+		<div>
+			mail-step:{pending}:{token}
+		</div>
+	),
+}));
+
+vi.mock("@/pages/login/ExternalAuthLinkPanel", () => ({
+	ExternalAuthLinkPanel: ({
+		pending,
+		returnPath,
+		signedIn,
+	}: {
+		pending: string;
+		returnPath: string;
+		signedIn: boolean;
+	}) => (
+		<div>
+			link-panel:{pending}:{String(signedIn)}:{returnPath}
+		</div>
+	),
+}));
+
 vi.mock("@/services/authService", () => ({
 	authService: {
+		activateAccount: (...args: unknown[]) => mockState.activateAccount(...args),
 		check: (...args: unknown[]) => mockState.check(...args),
+		confirmEmailChange: (...args: unknown[]) =>
+			mockState.confirmEmailChange(...args),
 		finishPasskeyLogin: (...args: unknown[]) =>
 			mockState.finishPasskeyLogin(...args),
-		linkExternalAuthWithPassword: (...args: unknown[]) =>
-			mockState.linkExternalAuthWithPassword(...args),
 		listExternalAuthProviders: (...args: unknown[]) =>
 			mockState.listExternalAuthProviders(...args),
 		login: (...args: unknown[]) => mockState.login(...args),
@@ -382,11 +357,13 @@ vi.mock("@/services/authService", () => ({
 vi.mock("@/stores/authStore", () => ({
 	useAuthStore: (
 		selector: (state: {
+			isAuthenticated: boolean;
 			refreshUser: typeof mockState.refreshUser;
 			syncSession: typeof mockState.syncSession;
 		}) => unknown,
 	) =>
 		selector({
+			isAuthenticated: mockState.isAuthenticated,
 			refreshUser: mockState.refreshUser,
 			syncSession: mockState.syncSession,
 		}),
@@ -462,12 +439,14 @@ describe("LoginPage", () => {
 		mockState.forceEnableDisabledButtons = false;
 		mockState.passkeyLoginEnabled = true;
 		mockState.passwordLoginEnabled = true;
+		mockState.activateAccount.mockReset();
 		mockState.check.mockReset();
+		mockState.confirmEmailChange.mockReset();
 		mockState.finishPasskeyLogin.mockReset();
 		mockState.getPasskeyCredential.mockReset();
 		mockState.handleApiError.mockReset();
+		mockState.isAuthenticated = false;
 		mockState.locationAssign.mockReset();
-		mockState.linkExternalAuthWithPassword.mockReset();
 		mockState.listExternalAuthProviders.mockReset();
 		mockState.login.mockReset();
 		mockState.loggerWarn.mockReset();
@@ -500,10 +479,6 @@ describe("LoginPage", () => {
 		});
 		mockState.getPasskeyCredential.mockResolvedValue({ id: "credential-1" });
 		mockState.listExternalAuthProviders.mockResolvedValue([]);
-		mockState.linkExternalAuthWithPassword.mockResolvedValue({
-			status: "authenticated",
-			expiresIn: 900,
-		});
 		mockState.login.mockResolvedValue({
 			status: "authenticated",
 			expiresIn: 900,
@@ -544,6 +519,69 @@ describe("LoginPage", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it("renders the activation form for an unauthenticated login link", () => {
+		mockState.location = {
+			hash: "#token=activation-token",
+			pathname: "/login",
+			search: "",
+		};
+
+		render(<LoginPage />);
+
+		expect(screen.getByText("activate_account_title")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "activate_account_submit" }),
+		).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
+	});
+
+	it("renders the email-change confirmation for a signed-in login link", () => {
+		mockState.isAuthenticated = true;
+		mockState.location = {
+			hash: "#token=change-token",
+			pathname: "/login",
+			search: "",
+		};
+
+		render(<LoginPage />);
+
+		expect(screen.getByText("email_change_confirm_title")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /email_change_confirm_submit/ }),
+		).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
+	});
+
+	it("routes an external mail-step fragment to the mail-step panel", () => {
+		mockState.location = {
+			hash: "#token=mail-token&pending=pend-1",
+			pathname: "/login",
+			search: "",
+		};
+
+		render(<LoginPage />);
+
+		expect(screen.getByText("mail-step:pend-1:mail-token")).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
+	});
+
+	it("routes link_required to the external auth link panel", () => {
+		mockState.isAuthenticated = true;
+		mockState.location = {
+			hash: "",
+			pathname: "/login",
+			search:
+				"?external_auth=link_required&pending=pend-2&return_path=%2Ffiles",
+		};
+
+		render(<LoginPage />);
+
+		expect(
+			screen.getByText("link-panel:pend-2:true:/files"),
+		).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
 	});
 
 	it("warms the likely login success path after the login page becomes idle", async () => {
@@ -1400,13 +1438,9 @@ describe("LoginPage", () => {
 		);
 		passwordResetView.unmount();
 
-		mockState.location.search = "?external_auth=email_required&flow=flow-token";
+		mockState.location.search =
+			"?external_auth=email_required&pending=flow-token";
 		const externalView = render(<LoginPage />);
-		fireEvent.click(
-			await screen.findByRole("tab", {
-				name: /external_auth_email_verification_tab/,
-			}),
-		);
 		fireEvent.change(await screen.findByLabelText("email"), {
 			target: { value: "invalid" },
 		});
@@ -1502,39 +1536,21 @@ describe("LoginPage", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("keeps only email verification in external auth recovery when password login is disabled", async () => {
-		mockState.passwordLoginEnabled = false;
+	it("renders external auth email verification without password-link UI", async () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
+			search: "?external_auth=email_required&pending=flow-token",
 		};
-		mockState.check.mockResolvedValueOnce({
-			has_users: true,
-			allow_user_registration: true,
-			passkey_login_enabled: true,
-			password_login_enabled: false,
-		});
 
 		render(<LoginPage />);
 
+		expect(await screen.findByLabelText("email")).toBeInTheDocument();
 		expect(
-			await screen.findByRole("tab", {
-				name: /external_auth_email_verification_tab/,
+			screen.queryByRole("button", {
+				name: /external_auth_password_link_submit/,
 			}),
-		).toBeInTheDocument();
-		await waitFor(() => {
-			expect(
-				screen.queryByRole("tab", {
-					name: /external_auth_password_link_tab/,
-				}),
-			).not.toBeInTheDocument();
-			expect(
-				screen.queryByRole("button", {
-					name: /external_auth_password_link_submit/,
-				}),
-			).not.toBeInTheDocument();
-		});
+		).not.toBeInTheDocument();
 	});
 
 	it("handles passkey support detection failures and blocked explicit passkey requests", async () => {
@@ -2003,7 +2019,7 @@ describe("LoginPage", () => {
 			hash: "",
 			pathname: "/login",
 			search:
-				"?external_auth=email_required&flow=flow-token&return_path=%2Fsettings%2Fsecurity",
+				"?external_auth=email_required&pending=flow-token&return_path=%2Fsettings%2Fsecurity",
 		};
 
 		render(<LoginPage />);
@@ -2013,9 +2029,7 @@ describe("LoginPage", () => {
 				name: "external_auth_email_verification_title",
 			}),
 		).toBeInTheDocument();
-		expect(
-			await screen.findByText("external_auth_password_link_tab"),
-		).toBeInTheDocument();
+		expect(await screen.findByLabelText("email")).toBeInTheDocument();
 		expect(mockState.navigate).toHaveBeenCalledWith(
 			{
 				hash: "",
@@ -2026,109 +2040,15 @@ describe("LoginPage", () => {
 		);
 	});
 
-	it("links an external auth flow with an existing password", async () => {
-		mockState.location = {
-			hash: "",
-			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
-		};
-
-		render(<LoginPage />);
-
-		await screen.findByRole("button", {
-			name: /external_auth_password_link_submit/,
-		});
-		const identifierInput = document.querySelector<HTMLInputElement>(
-			"#external-auth-password-link-identifier",
-		);
-		const passwordInput = document.querySelector<HTMLInputElement>(
-			"#external-auth-password-link-password",
-		);
-		if (!identifierInput || !passwordInput) {
-			throw new Error("external auth password-link fields not found");
-		}
-		fireEvent.change(identifierInput, {
-			target: { value: "  user@example.com  " },
-		});
-		fireEvent.change(passwordInput, {
-			target: { value: "secret123" },
-		});
-		const submitButton = screen.getByRole("button", {
-			name: /external_auth_password_link_submit/,
-		});
-		await waitFor(() => {
-			expect(submitButton).toBeEnabled();
-		});
-		fireEvent.click(submitButton);
-
-		await waitFor(() => {
-			expect(mockState.linkExternalAuthWithPassword).toHaveBeenCalledWith({
-				flow_token: "flow-token",
-				identifier: "user@example.com",
-				password: "secret123",
-			});
-		});
-		expect(mockState.syncSession).toHaveBeenCalledWith(900);
-		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
-		expect(mockState.toastSuccess).toHaveBeenCalledWith(
-			"external_auth_password_link_success",
-		);
-
-		await waitFor(() => {
-			expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
-		});
-	});
-
-	it("validates external auth password-link fields before submitting", async () => {
-		mockState.forceEnableDisabledButtons = true;
-		mockState.location = {
-			hash: "",
-			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
-		};
-
-		render(<LoginPage />);
-
-		await screen.findByRole("button", {
-			name: /external_auth_password_link_submit/,
-		});
-		fireEvent.click(
-			screen.getByRole("button", {
-				name: /external_auth_password_link_submit/,
-			}),
-		);
-
-		expect(screen.getAllByText("email_or_username").length).toBeGreaterThan(0);
-		expect(screen.getByText("password-required")).toBeInTheDocument();
-		expect(mockState.linkExternalAuthWithPassword).not.toHaveBeenCalled();
-
-		const identifierInput = document.querySelector<HTMLInputElement>(
-			"#external-auth-password-link-identifier",
-		);
-		if (!identifierInput) {
-			throw new Error("external auth password-link identifier not found");
-		}
-		fireEvent.change(identifierInput, {
-			target: { value: "user@example.com" },
-		});
-	});
-
 	it("sends external auth email verification and shows the sent state", async () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
+			search: "?external_auth=email_required&pending=flow-token",
 		};
 
 		render(<LoginPage />);
 
-		const emailTab = await screen.findByRole("tab", {
-			name: /external_auth_email_verification_tab/,
-		});
-		fireEvent.click(emailTab);
-		await waitFor(() => {
-			expect(emailTab).toHaveAttribute("aria-selected", "true");
-		});
 		const emailInput = await waitFor(() => {
 			const input = document.querySelector<HTMLInputElement>(
 				"#external-auth-recovery-email",
@@ -2149,7 +2069,7 @@ describe("LoginPage", () => {
 			expect(mockState.startExternalAuthEmailVerification).toHaveBeenCalledWith(
 				{
 					email: "verify@example.com",
-					flow_token: "flow-token",
+					pending: "flow-token",
 				},
 			);
 		});
@@ -2168,18 +2088,11 @@ describe("LoginPage", () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
+			search: "?external_auth=email_required&pending=flow-token",
 		};
 
 		render(<LoginPage />);
 
-		const emailTab = await screen.findByRole("tab", {
-			name: /external_auth_email_verification_tab/,
-		});
-		fireEvent.click(emailTab);
-		await waitFor(() => {
-			expect(emailTab).toHaveAttribute("aria-selected", "true");
-		});
 		const emailInput = await waitFor(() => {
 			const input = document.querySelector<HTMLInputElement>(
 				"#external-auth-recovery-email",
@@ -2217,7 +2130,7 @@ describe("LoginPage", () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/login",
-			search: "?external_auth=email_required&flow=flow-token",
+			search: "?external_auth=email_required&pending=flow-token",
 		};
 
 		render(<LoginPage />);

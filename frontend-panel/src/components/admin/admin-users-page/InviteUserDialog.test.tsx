@@ -120,7 +120,6 @@ function invitation(
 		email: "invitee@example.com",
 		expires_at: "2026-06-10T10:00:00Z",
 		id: 101,
-		invitation_url: " https://drive.example.test/invite/token ",
 		invited_by: 1,
 		mail_queued: true,
 		revoked_at: null,
@@ -138,7 +137,6 @@ function renderDialog(
 		errors: {},
 		form: { email: "" },
 		inviting: false,
-		onCopyLink: vi.fn(),
 		onFieldChange: vi.fn(),
 		onFieldValidate: vi.fn(),
 		onOpenChange: vi.fn(),
@@ -218,39 +216,26 @@ describe("InviteUserDialog", () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it("renders created invitation metadata and copies the trimmed link", () => {
-		const onCopyLink = vi.fn();
-
+	it("reports the sent invitation email without exposing a link", () => {
 		renderDialog({
 			createdInvitation: invitation(),
 			form: { email: "invitee@example.com" },
-			onCopyLink,
 		});
 
 		expect(screen.getByText("invitation_created")).toBeInTheDocument();
-		expect(screen.getByText("invitation_mail_queued")).toBeInTheDocument();
+		expect(screen.getByText("invitation_email_sent")).toBeInTheDocument();
 		expect(
-			screen.getByDisplayValue("https://drive.example.test/invite/token"),
-		).toBeInTheDocument();
-
-		fireEvent.click(
-			screen.getByRole("button", { name: "invitation_copy_link" }),
-		);
-
-		expect(onCopyLink).toHaveBeenCalledWith(
-			"https://drive.example.test/invite/token",
-		);
+			screen.queryByDisplayValue(/drive\.example\.test/),
+		).not.toBeInTheDocument();
 	});
 
-	it("hides the copy field when a created invitation has no usable URL", () => {
+	it("reports when the invitation email was not queued", () => {
 		renderDialog({
-			createdInvitation: invitation({ invitation_url: "   " }),
+			createdInvitation: invitation({ mail_queued: false }),
 			form: { email: "invitee@example.com" },
 		});
 
 		expect(screen.getByText("invitation_created")).toBeInTheDocument();
-		expect(
-			screen.queryByRole("button", { name: "invitation_copy_link" }),
-		).not.toBeInTheDocument();
+		expect(screen.getByText("invitation_email_not_sent")).toBeInTheDocument();
 	});
 });

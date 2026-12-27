@@ -71,6 +71,53 @@ export function isSessionAuthFailure(error: unknown): boolean {
 	return status === 401 || status === 403;
 }
 
+function readRawErrorCode(error: unknown): string | null {
+	if (typeof error !== "object" || error === null) {
+		return null;
+	}
+	if ("code" in error && typeof error.code === "string") {
+		return error.code;
+	}
+	if (!("response" in error)) {
+		return null;
+	}
+	const response = error.response;
+	if (
+		typeof response !== "object" ||
+		response === null ||
+		!("data" in response)
+	) {
+		return null;
+	}
+	const data = response.data;
+	if (
+		typeof data === "object" &&
+		data !== null &&
+		"code" in data &&
+		typeof data.code === "string"
+	) {
+		return data.code;
+	}
+	return null;
+}
+
+/**
+ * A dead, used, expired or superseded mailed link. Forge flows answer one
+ * `auth.link_not_valid`; Drive's routes map the same refusal to the contact
+ * verification codes.
+ */
+export function isLinkInvalidAuthError(error: unknown): boolean {
+	const code = readRawErrorCode(error);
+	return (
+		code === ApiErrorCode.ContactVerificationInvalid ||
+		code === "auth.link_not_valid"
+	);
+}
+
+export function isLinkExpiredAuthError(error: unknown): boolean {
+	return readRawErrorCode(error) === ApiErrorCode.ContactVerificationExpired;
+}
+
 export function isStaleRefreshTokenError(error: unknown): boolean {
 	const code = readApiCode(error) ?? readApiResponseCode(error);
 	return code === ApiErrorCode.RefreshTokenStale;
