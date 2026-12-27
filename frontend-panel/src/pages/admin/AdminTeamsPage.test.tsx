@@ -98,8 +98,8 @@ vi.mock("@/components/common/AdminTableList", () => ({
 	),
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: ({
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: ({
 		onNext,
 		onPageSizeChange,
 		onPrevious,
@@ -348,8 +348,8 @@ describe("AdminTeamsPage", () => {
 		);
 	});
 
-	it("wires refresh and pagination changes through managed query state", () => {
-		mockState.searchParams = "offset=20&pageSize=20";
+	it("wires refresh and page size changes through managed query state", () => {
+		mockState.searchParams = "pageSize=20";
 
 		render(<AdminTeamsPage />);
 
@@ -358,18 +358,12 @@ describe("AdminTeamsPage", () => {
 
 		mockState.setSearchParams.mockClear();
 		fireEvent.click(screen.getByText("prev_page"));
-		let nextParams = mockState.setSearchParams.mock.calls.at(-1)?.[0];
-		expect(nextParams).toBeInstanceOf(URLSearchParams);
-		expect((nextParams as URLSearchParams).has("offset")).toBe(false);
-
-		mockState.setSearchParams.mockClear();
 		fireEvent.click(screen.getByText("next_page"));
-		nextParams = mockState.setSearchParams.mock.calls.at(-1)?.[0];
-		expect((nextParams as URLSearchParams).get("offset")).toBe("40");
 
 		mockState.setSearchParams.mockClear();
 		fireEvent.click(screen.getByText("page_size_50"));
-		nextParams = mockState.setSearchParams.mock.calls.at(-1)?.[0];
+		const nextParams = mockState.setSearchParams.mock.calls.at(-1)?.[0];
+		expect(nextParams).toBeInstanceOf(URLSearchParams);
 		expect((nextParams as URLSearchParams).has("offset")).toBe(false);
 		expect((nextParams as URLSearchParams).get("pageSize")).toBe("50");
 	});

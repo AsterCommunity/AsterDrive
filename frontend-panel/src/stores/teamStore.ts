@@ -40,7 +40,7 @@ export const useTeamStore = create<TeamState>((set, get) => ({
 			try {
 				const { teamService } = await import("@/services/teamService");
 				if (generation !== requestGeneration) return;
-				const teams = await teamService.list();
+				const teams = await teamService.listAll();
 				if (generation === requestGeneration) {
 					set({ teams, loading: false, loadedForUserId: userId });
 				}

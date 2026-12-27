@@ -114,7 +114,7 @@ function GlobalSearchDialogContent({
 		const workspaceTagService = createTagService(workspace);
 		setTagLoading(true);
 		workspaceTagService
-			.listTags({ params: { limit: TAG_FILTER_LIMIT, offset: 0 } })
+			.listTags({ params: { limit: TAG_FILTER_LIMIT } })
 			.then((tagPage) => {
 				if (!cancelled) {
 					setTags(tagPage.items);

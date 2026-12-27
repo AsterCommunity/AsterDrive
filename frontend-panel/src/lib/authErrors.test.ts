@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+	isAccessReviewNotDueError,
+	isAccessReviewPendingError,
 	isLinkExpiredAuthError,
 	isLinkInvalidAuthError,
+	isPasswordChangeRequiredError,
 	isSessionAuthFailure,
 	isStaleRefreshTokenError,
 	isTokenAuthError,
@@ -155,5 +158,50 @@ describe("isTokenAuthError", () => {
 				response: { status: 401 },
 			}),
 		).toBe(true);
+	});
+	it("recognizes access-review and forced-password-change auth errors", () => {
+		expect(
+			isAccessReviewPendingError({
+				code: ApiErrorCode.AuthAccessReviewPending,
+			}),
+		).toBe(true);
+		expect(
+			isAccessReviewPendingError({
+				response: { data: { code: ApiErrorCode.AuthAccessReviewPending } },
+			}),
+		).toBe(true);
+		expect(isAccessReviewPendingError(null)).toBe(false);
+
+		expect(
+			isAccessReviewNotDueError({
+				code: ApiErrorCode.AuthAccessReviewNotDue,
+			}),
+		).toBe(true);
+		expect(
+			isAccessReviewNotDueError({
+				response: { data: { code: ApiErrorCode.AuthAccessReviewNotDue } },
+			}),
+		).toBe(true);
+		expect(
+			isAccessReviewNotDueError({
+				code: ApiErrorCode.AuthAccessReviewPending,
+			}),
+		).toBe(false);
+
+		expect(
+			isPasswordChangeRequiredError({
+				code: ApiErrorCode.AuthPasswordChangeRequired,
+			}),
+		).toBe(true);
+		expect(
+			isPasswordChangeRequiredError({
+				response: {
+					data: { code: ApiErrorCode.AuthPasswordChangeRequired },
+				},
+			}),
+		).toBe(true);
+		expect(isPasswordChangeRequiredError({ code: "auth.token_invalid" })).toBe(
+			false,
+		);
 	});
 });

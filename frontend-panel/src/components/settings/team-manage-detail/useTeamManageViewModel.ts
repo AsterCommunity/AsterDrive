@@ -1,22 +1,22 @@
 import type { TFunction } from "i18next";
 import { useMemo } from "react";
 import type { TeamInfo, TeamMemberRole, UserStatus } from "@/types/api";
-import {
-	TEAM_MANAGE_AUDIT_PAGE_SIZE,
-	TEAM_MANAGE_MEMBER_PAGE_SIZE,
-} from "./teamManageDetailState";
 
 interface UseTeamManageViewModelArgs {
 	activeTeamId: number | null;
-	auditOffset: number;
-	auditTotal: number;
+	auditCurrentPage: number;
+	auditTotalPages: number;
 	canAssignOwner: boolean;
 	displayTeam: TeamInfo | null;
-	memberOffset: number;
+	memberCurrentPage: number;
 	memberQuery: string;
 	memberRoleFilter: "__all__" | TeamMemberRole;
 	memberStatusFilter: "__all__" | UserStatus;
-	memberTotal: number;
+	memberTotalPages: number;
+	nextAuditPageDisabled: boolean;
+	nextMemberPageDisabled: boolean;
+	prevAuditPageDisabled: boolean;
+	prevMemberPageDisabled: boolean;
 	roleLabel: (role: TeamMemberRole) => string;
 	t: TFunction<["core", "settings"]>;
 	teamDraft: {
@@ -30,15 +30,19 @@ interface UseTeamManageViewModelArgs {
 
 export function useTeamManageViewModel({
 	activeTeamId,
-	auditOffset,
-	auditTotal,
+	auditCurrentPage,
+	auditTotalPages,
 	canAssignOwner,
 	displayTeam,
-	memberOffset,
+	memberCurrentPage,
 	memberQuery,
 	memberRoleFilter,
 	memberStatusFilter,
-	memberTotal,
+	memberTotalPages,
+	nextAuditPageDisabled,
+	nextMemberPageDisabled,
+	prevAuditPageDisabled,
+	prevMemberPageDisabled,
 	roleLabel,
 	t,
 	teamDraft,
@@ -100,41 +104,20 @@ export function useTeamManageViewModel({
 		memberKeyword.length > 0 ||
 		memberRoleFilter !== "__all__" ||
 		memberStatusFilter !== "__all__";
-	const memberTotalPages = Math.max(
-		1,
-		Math.ceil(memberTotal / TEAM_MANAGE_MEMBER_PAGE_SIZE),
-	);
-	const safeMemberOffset =
-		memberTotal === 0
-			? 0
-			: Math.min(
-					memberOffset,
-					Math.max(0, (memberTotalPages - 1) * TEAM_MANAGE_MEMBER_PAGE_SIZE),
-				);
-	const memberCurrentPage =
-		Math.floor(safeMemberOffset / TEAM_MANAGE_MEMBER_PAGE_SIZE) + 1;
-	const auditTotalPages = Math.max(
-		1,
-		Math.ceil(auditTotal / TEAM_MANAGE_AUDIT_PAGE_SIZE),
-	);
-
 	return {
-		auditCurrentPage: Math.floor(auditOffset / TEAM_MANAGE_AUDIT_PAGE_SIZE) + 1,
+		auditCurrentPage,
 		auditTotalPages,
 		hasMemberFilters,
 		memberCurrentPage,
 		memberFilters,
 		memberTotalPages,
-		nextAuditPageDisabled:
-			auditOffset + TEAM_MANAGE_AUDIT_PAGE_SIZE >= auditTotal,
-		nextMemberPageDisabled:
-			safeMemberOffset + TEAM_MANAGE_MEMBER_PAGE_SIZE >= memberTotal,
-		prevAuditPageDisabled: auditOffset === 0,
-		prevMemberPageDisabled: safeMemberOffset === 0,
+		nextAuditPageDisabled,
+		nextMemberPageDisabled,
+		prevAuditPageDisabled,
+		prevMemberPageDisabled,
 		quota,
 		roleFilterOptions,
 		roleOptions,
-		safeMemberOffset,
 		statusFilterOptions,
 		teamBaseDescription,
 		teamBaseName,

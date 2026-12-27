@@ -7,6 +7,7 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock("@/services/teamService", () => ({
 	teamService: {
+		listAll: (...args: unknown[]) => mockState.list(...args),
 		list: (...args: unknown[]) => mockState.list(...args),
 	},
 }));

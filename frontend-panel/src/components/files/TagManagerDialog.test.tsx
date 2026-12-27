@@ -173,7 +173,25 @@ vi.mock("@/services/tagService", () => ({
 		batchAttachTag: (...args: unknown[]) => mockState.batchAttachTag(...args),
 		batchDetachTag: (...args: unknown[]) => mockState.batchDetachTag(...args),
 		createTag: (...args: unknown[]) => mockState.createTag(...args),
-		listTags: (...args: unknown[]) => mockState.listTags(...args),
+		listTags: (...args: unknown[]) =>
+			Promise.resolve(mockState.listTags(...args)).then(
+				(page: { items: TagInfo[]; next_cursor?: unknown; total: number }) => {
+					const last = page.items.at(-1);
+					return {
+						...page,
+						next_cursor:
+							page.next_cursor !== undefined
+								? page.next_cursor
+								: last && page.items.length < page.total
+									? {
+											id: last.id,
+											name: last.name,
+											sort_order: last.sort_order,
+										}
+									: null,
+					};
+				},
+			),
 		replaceEntityTags: (...args: unknown[]) =>
 			mockState.replaceEntityTags(...args),
 	},
@@ -262,7 +280,7 @@ describe("TagManagerDialog", () => {
 
 		await screen.findByText("Beta");
 		expect(mockState.listTags).toHaveBeenCalledWith({
-			params: { limit: 100, offset: 0 },
+			params: { limit: 100 },
 		});
 
 		fireEvent.click(screen.getByRole("button", { name: /Beta/ }));
@@ -526,7 +544,12 @@ describe("TagManagerDialog", () => {
 
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(2, {
-				params: { limit: 100, offset: 1 },
+				params: {
+					after_id: 1,
+					after_name: "Alpha",
+					after_sort_order: 0,
+					limit: 100,
+				},
 			});
 		});
 		expect(await screen.findByText("Beta")).toBeInTheDocument();
@@ -557,7 +580,7 @@ describe("TagManagerDialog", () => {
 		});
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(2, {
-				params: { limit: 100, offset: 0, q: "ga" },
+				params: { limit: 100, q: "ga" },
 			});
 		});
 		fireEvent.click(
@@ -566,7 +589,13 @@ describe("TagManagerDialog", () => {
 
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(3, {
-				params: { limit: 100, offset: 1, q: "ga" },
+				params: {
+					after_id: 1,
+					after_name: "Alpha",
+					after_sort_order: 0,
+					limit: 100,
+					q: "ga",
+				},
 			});
 		});
 		expect(await screen.findByText("Gamma")).toBeInTheDocument();

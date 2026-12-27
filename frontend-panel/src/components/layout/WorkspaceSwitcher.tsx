@@ -160,12 +160,12 @@ export function WorkspaceSwitcher({
 		const timer = window.setTimeout(() => {
 			teamService
 				.list({ keyword: normalizedTeamQuery, limit: TEAM_SEARCH_LIMIT })
-				.then((nextTeams) => {
+				.then((page) => {
 					if (active) {
 						dispatchTeamSearch({
 							type: "searchSucceeded",
 							query: normalizedTeamQuery,
-							teams: nextTeams,
+							teams: page.items,
 						});
 					}
 				})

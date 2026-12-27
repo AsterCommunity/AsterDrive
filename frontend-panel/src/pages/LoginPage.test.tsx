@@ -71,6 +71,7 @@ const mockState = vi.hoisted(() => ({
 	forceEnableDisabledButtons: false,
 	passkeyLoginEnabled: true,
 	passwordLoginEnabled: true,
+	finishAccessReview: vi.fn(),
 	finishPasskeyLogin: vi.fn(),
 	getPasskeyCredential: vi.fn(),
 	invalidateSystemSetupState: vi.fn(),
@@ -79,6 +80,7 @@ const mockState = vi.hoisted(() => ({
 	listExternalAuthProviders: vi.fn(),
 	login: vi.fn(),
 	loggerWarn: vi.fn(),
+	me: vi.fn(),
 	location: {
 		hash: "",
 		pathname: "/login",
@@ -125,6 +127,8 @@ vi.mock("@/services/http", () => ({
 
 vi.mock("@/types/api-helpers", () => ({
 	ApiErrorCode: {
+		AuthAccessReviewNotDue: "auth.access_review_not_due",
+		AuthAccessReviewPending: "auth.access_review_pending",
 		AuthAccountDisabled: "auth.account_disabled",
 		AuthPasswordChangeRequired: "auth.password_change_required",
 		CredentialsFailed: "auth.credentials_failed",
@@ -330,11 +334,14 @@ vi.mock("@/services/authService", () => ({
 		check: (...args: unknown[]) => mockState.check(...args),
 		confirmEmailChange: (...args: unknown[]) =>
 			mockState.confirmEmailChange(...args),
+		finishAccessReview: (...args: unknown[]) =>
+			mockState.finishAccessReview(...args),
 		finishPasskeyLogin: (...args: unknown[]) =>
 			mockState.finishPasskeyLogin(...args),
 		listExternalAuthProviders: (...args: unknown[]) =>
 			mockState.listExternalAuthProviders(...args),
 		login: (...args: unknown[]) => mockState.login(...args),
+		me: (...args: unknown[]) => mockState.me(...args),
 		requestPasswordReset: (...args: unknown[]) =>
 			mockState.requestPasswordReset(...args),
 		register: (...args: unknown[]) => mockState.register(...args),
@@ -442,6 +449,7 @@ describe("LoginPage", () => {
 		mockState.activateAccount.mockReset();
 		mockState.check.mockReset();
 		mockState.confirmEmailChange.mockReset();
+		mockState.finishAccessReview.mockReset();
 		mockState.finishPasskeyLogin.mockReset();
 		mockState.getPasskeyCredential.mockReset();
 		mockState.handleApiError.mockReset();
@@ -450,6 +458,7 @@ describe("LoginPage", () => {
 		mockState.listExternalAuthProviders.mockReset();
 		mockState.login.mockReset();
 		mockState.loggerWarn.mockReset();
+		mockState.me.mockReset();
 		mockState.invalidateSystemSetupState.mockReset();
 		mockState.location = {
 			hash: "",
@@ -473,6 +482,7 @@ describe("LoginPage", () => {
 		mockState.verifyMfaChallenge.mockReset();
 		mockState.warmupLoginSuccessPath.mockReset();
 		mockState.webAuthnSupported = false;
+		mockState.finishAccessReview.mockResolvedValue({ expiresIn: 900 });
 		mockState.finishPasskeyLogin.mockResolvedValue({
 			status: "authenticated",
 			expiresIn: 900,
@@ -483,6 +493,7 @@ describe("LoginPage", () => {
 			status: "authenticated",
 			expiresIn: 900,
 		});
+		mockState.me.mockResolvedValue({ must_change_password: true });
 		mockState.refreshUser.mockResolvedValue(undefined);
 		mockState.register.mockResolvedValue({ email_verified: false });
 		mockState.requestPasswordReset.mockResolvedValue(undefined);
@@ -657,6 +668,157 @@ describe("LoginPage", () => {
 		expect(mockState.syncSession).toHaveBeenCalledWith(900);
 		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
 		expect(mockState.toastSuccess).not.toHaveBeenCalledWith("login_success");
+	});
+
+	it("routes reset-session password change logins to the access review page", async () => {
+		mockState.login.mockResolvedValueOnce({
+			status: "password_change_required",
+			expiresIn: 900,
+		});
+		mockState.me.mockResolvedValueOnce({ must_change_password: false });
+
+		render(<LoginPage />);
+
+		fireEvent.change(await screen.findByLabelText("email_or_username"), {
+			target: { value: "user@example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret123" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "sign_in" }));
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/reset-password?review=required",
+				{ replace: true },
+			);
+		});
+		expect(mockState.me).toHaveBeenCalledTimes(1);
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+		expect(mockState.refreshUser).not.toHaveBeenCalled();
+		expect(mockState.toastSuccess).not.toHaveBeenCalledWith("login_success");
+	});
+
+	it("routes reset-session MFA completions to the access review page", async () => {
+		mockState.login.mockResolvedValueOnce({
+			status: "mfa_required",
+			flowToken: "mfa-flow",
+			expiresIn: 300,
+			methods: ["totp"],
+		});
+		mockState.verifyMfaChallenge.mockResolvedValueOnce({
+			status: "password_change_required",
+			expiresIn: 900,
+		});
+		mockState.me.mockResolvedValueOnce({ must_change_password: false });
+
+		render(<LoginPage />);
+
+		fireEvent.change(await screen.findByLabelText("email_or_username"), {
+			target: { value: "user@example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret123" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "sign_in" }));
+
+		await screen.findByText("mfa_required_title");
+		fireEvent.change(await screen.findByLabelText("mfa_totp_code_label"), {
+			target: { value: "123456" },
+		});
+		fireEvent.click(await screen.findByRole("button", { name: /mfa_verify/ }));
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/reset-password?review=required",
+				{ replace: true },
+			);
+		});
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+		expect(mockState.refreshUser).not.toHaveBeenCalled();
+	});
+
+	it("finishes a pending access review when the user signs in again", async () => {
+		mockState.login.mockRejectedValueOnce(
+			new MockApiError("auth.access_review_pending", "pending"),
+		);
+		mockState.me.mockResolvedValueOnce({ must_change_password: false });
+
+		render(<LoginPage />);
+
+		fireEvent.change(await screen.findByLabelText("email_or_username"), {
+			target: { value: "user@example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret123" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "sign_in" }));
+
+		await waitFor(() => {
+			expect(mockState.finishAccessReview).toHaveBeenCalledTimes(1);
+		});
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.me).toHaveBeenCalledTimes(1);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+		expect(mockState.toastSuccess).toHaveBeenCalledWith("login_success");
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
+	it("routes a finished pending access review to forced password change", async () => {
+		mockState.login.mockRejectedValueOnce(
+			new MockApiError("auth.access_review_pending", "pending"),
+		);
+		mockState.me.mockResolvedValueOnce({ must_change_password: true });
+
+		render(<LoginPage />);
+
+		fireEvent.change(await screen.findByLabelText("email_or_username"), {
+			target: { value: "user@example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret123" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "sign_in" }));
+
+		await waitFor(() => {
+			expect(mockState.navigate).toHaveBeenCalledWith(
+				"/force-password-change",
+				{ replace: true },
+			);
+		});
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports the pending access review error when finishing it fails", async () => {
+		const pending = new MockApiError("auth.access_review_pending", "pending");
+		mockState.login.mockRejectedValueOnce(pending);
+		mockState.finishAccessReview.mockRejectedValueOnce(
+			new MockApiError("auth.token_invalid", "expired"),
+		);
+
+		render(<LoginPage />);
+
+		fireEvent.change(await screen.findByLabelText("email_or_username"), {
+			target: { value: "user@example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret123" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "sign_in" }));
+
+		await waitFor(() => {
+			expect(mockState.finishAccessReview).toHaveBeenCalledTimes(1);
+		});
+		await waitFor(() => {
+			expect(mockState.handleApiError).toHaveBeenCalledWith(pending);
+		});
+		expect(mockState.navigate).not.toHaveBeenCalled();
+		expect(mockState.syncSession).not.toHaveBeenCalled();
+		expect(mockState.refreshUser).not.toHaveBeenCalled();
 	});
 
 	it("moves password login into the MFA panel and signs in after verification", async () => {

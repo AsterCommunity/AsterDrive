@@ -24,7 +24,6 @@ import {
 	mergeManagedExternalAuthSearchParams,
 	microsoftIssuerUrlForTenant,
 	microsoftTenantFromIssuerUrl,
-	normalizeOffset,
 	parseAllowedDomains,
 	providerAllowedDomainSummary,
 	providerIconSummary,
@@ -1088,17 +1087,19 @@ describe("admin external auth shared helpers", () => {
 				provider({ allowed_domains: [] }),
 			),
 		).toBe("external_auth_provider_allowed_domains_all");
-		expect(normalizeOffset(-3.8)).toBe(0);
-		expect(normalizeOffset(3.8)).toBe(3);
 		expect(
 			buildManagedExternalAuthSearchParams({
-				offset: 20,
 				pageSize: 10,
 			}).toString(),
-		).toBe("offset=20&pageSize=10");
+		).toBe("pageSize=10");
+		expect(
+			buildManagedExternalAuthSearchParams({
+				pageSize: 20,
+			}).toString(),
+		).toBe("");
 		expect(
 			getManagedExternalAuthSearchString(
-				new URLSearchParams("offset=-1&pageSize=999&keep=1"),
+				new URLSearchParams("offset=20&pageSize=999&keep=1"),
 			),
 		).toBe("");
 		expect(
@@ -1106,7 +1107,7 @@ describe("admin external auth shared helpers", () => {
 				new URLSearchParams("offset=20&pageSize=10&keep=1"),
 				new URLSearchParams("pageSize=50"),
 			).toString(),
-		).toBe("keep=1&pageSize=50");
+		).toBe("offset=20&keep=1&pageSize=50");
 	});
 
 	it("formats test results and handles callback copy button state", () => {

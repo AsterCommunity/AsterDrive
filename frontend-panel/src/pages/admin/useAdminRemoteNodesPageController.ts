@@ -3,13 +3,9 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -22,7 +18,7 @@ import { parsePageSizeOption, type SortOrder } from "@/lib/pagination";
 import { adminRemoteNodeService } from "@/services/adminService";
 import { useFrontendConfigStore } from "@/stores/frontendConfigStore";
 import type { AdminRemoteNodeSortBy } from "@/types/adminSort";
-import type { RemoteNodeInfo } from "@/types/api";
+import type { RemoteNodeInfo, StringIdCursor } from "@/types/api";
 
 export const REMOTE_NODE_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_REMOTE_NODE_PAGE_SIZE = 20 as const;
@@ -40,21 +36,18 @@ const DEFAULT_REMOTE_NODE_SORT_BY =
 const DEFAULT_REMOTE_NODE_SORT_ORDER = "desc" as const satisfies SortOrder;
 
 type ManagedRemoteNodeQuery = {
-	offset: number;
 	pageSize: (typeof REMOTE_NODE_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminRemoteNodeSortBy;
 	sortOrder: SortOrder;
 };
 
 const QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_REMOTE_NODE_PAGE_SIZE,
 	sortBy: DEFAULT_REMOTE_NODE_SORT_BY,
 	sortOrder: DEFAULT_REMOTE_NODE_SORT_ORDER,
 } satisfies ManagedRemoteNodeQuery;
 
 const QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		REMOTE_NODE_PAGE_SIZE_OPTIONS,
 		DEFAULT_REMOTE_NODE_PAGE_SIZE,
@@ -77,9 +70,10 @@ export function useAdminRemoteNodesPageController() {
 		searchParams,
 		setSearchParams,
 	});
-	const setOffset = useManagedOffset(setQuery);
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items: remoteNodes,
 		loading,
 		reload,
@@ -87,16 +81,20 @@ export function useAdminRemoteNodesPageController() {
 		prevPageDisabled,
 		total,
 		totalPages,
-	} = useManagedAdminList<RemoteNodeInfo, ManagedRemoteNodeQuery>({
-		loadPage: (currentQuery) =>
+	} = useManagedAdminList<
+		RemoteNodeInfo,
+		ManagedRemoteNodeQuery,
+		StringIdCursor
+	>({
+		loadPage: (currentQuery, cursor) =>
 			adminRemoteNodeService.list({
 				limit: currentQuery.pageSize,
-				offset: currentQuery.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: currentQuery.sortBy,
 				sort_order: currentQuery.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const {
 		pendingId: deletingRemoteNodeId,
@@ -111,8 +109,8 @@ export function useAdminRemoteNodesPageController() {
 			try {
 				await adminRemoteNodeService.delete(id);
 				invalidateAdminRemoteNodeLookup();
-				if (remoteNodes.length === 1 && query.offset > 0) {
-					setOffset(Math.max(0, query.offset - query.pageSize));
+				if (remoteNodes.length === 1 && !prevPageDisabled) {
+					goPreviousPage();
 				} else {
 					await reload();
 				}
@@ -136,9 +134,11 @@ export function useAdminRemoteNodesPageController() {
 				? ""
 				: (remoteNodes.find((node) => node.id === deleteId)?.name ?? ""),
 		deletingRemoteNodeId,
+		goNextPage,
+		goPreviousPage,
 		handlePageSizeChange: (value: string | null) => {
 			const next = parsePageSizeOption(value, REMOTE_NODE_PAGE_SIZE_OPTIONS);
-			if (next != null) setQuery({ offset: 0, pageSize: next });
+			if (next != null) setQuery({ pageSize: next });
 		},
 		handleRefresh: async () => {
 			try {
@@ -149,7 +149,7 @@ export function useAdminRemoteNodesPageController() {
 			}
 		},
 		handleSortChange: (sortBy: AdminRemoteNodeSortBy, sortOrder: SortOrder) =>
-			setQuery({ offset: 0, sortBy, sortOrder }),
+			setQuery({ sortBy, sortOrder }),
 		loading,
 		nextPageDisabled,
 		openCreate: () => {
@@ -169,7 +169,6 @@ export function useAdminRemoteNodesPageController() {
 		prevPageDisabled,
 		remoteNodes,
 		requestConfirm,
-		setOffset,
 		sortBy: query.sortBy,
 		sortOrder: query.sortOrder,
 		t,

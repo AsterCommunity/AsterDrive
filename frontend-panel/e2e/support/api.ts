@@ -48,9 +48,11 @@ export interface E2eFolderContents {
 	folders: E2eFolderListItem[];
 	folders_total: number;
 	next_file_cursor?: { id: number; value: string } | null;
+	next_folder_cursor?: { id: number; value: string } | null;
 }
 
 export interface E2eTaskInfo {
+	entry?: "task" | "undecodable";
 	id: number;
 	kind: string;
 	status: string;
@@ -60,10 +62,10 @@ export interface E2eTaskInfo {
 	steps: unknown[];
 }
 
-export interface E2eOffsetPage<T> {
+export interface E2eCursorPage<T> {
 	items: T[];
 	limit: number;
-	offset: number;
+	next_cursor?: unknown;
 	total: number;
 }
 

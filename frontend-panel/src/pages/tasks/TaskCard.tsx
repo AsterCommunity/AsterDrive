@@ -259,16 +259,6 @@ function summaryParts(
 			}
 			return parts;
 		}
-		case "system_runtime":
-			return [
-				{
-					key: "action",
-					kind: "text",
-					value: t("tasks:summary_system_runtime", {
-						name: displayName,
-					}),
-				},
-			];
 		default:
 			return [{ key: "display-name", kind: "text", value: displayName }];
 	}

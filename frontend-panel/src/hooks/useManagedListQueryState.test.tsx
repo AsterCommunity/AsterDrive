@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	type ManagedListQuerySchema,
 	managedEnumQueryField,
-	managedOffsetQueryField,
 	managedOptionalNumberQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
@@ -16,7 +15,6 @@ import {
 import type { SortOrder } from "@/lib/pagination";
 
 type TestQuery = {
-	offset: number;
 	pageSize: 20 | 50;
 	sortBy: "created_at" | "name";
 	sortOrder: SortOrder;
@@ -33,7 +31,6 @@ type FactoryQuery = {
 };
 
 const TEST_DEFAULTS = {
-	offset: 0,
 	pageSize: 20,
 	sortBy: "created_at",
 	sortOrder: "desc",
@@ -42,7 +39,6 @@ const TEST_DEFAULTS = {
 } satisfies TestQuery;
 
 const TEST_SCHEMA: ManagedListQuerySchema<TestQuery> = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField([20, 50], 20),
 	sortBy: managedSortByQueryField(["created_at", "name"], "created_at"),
 	sortOrder: managedSortOrderQueryField("desc"),
@@ -129,7 +125,7 @@ describe("useManagedListQueryState", () => {
 	it("reads invalid params through schema fallbacks and writes managed params back to the url", async () => {
 		const { result } = renderHook(() => useTestQueryState(), {
 			wrapper: createWrapper(
-				"/admin?tab=files&offset=-2&pageSize=999&sortBy=nope&sortOrder=sideways&q= report ",
+				"/admin?tab=files&pageSize=999&sortBy=nope&sortOrder=sideways&q= report ",
 			),
 		});
 
@@ -140,7 +136,6 @@ describe("useManagedListQueryState", () => {
 
 		act(() => {
 			result.current.setQuery({
-				offset: 40,
 				pageSize: 50,
 				sortBy: "name",
 				sortOrder: "asc",
@@ -152,7 +147,7 @@ describe("useManagedListQueryState", () => {
 		await waitFor(() => {
 			const params = new URLSearchParams(result.current.search);
 			expect(params.get("tab")).toBe("files");
-			expect(params.get("offset")).toBe("40");
+			expect(params.has("offset")).toBe(false);
 			expect(params.get("pageSize")).toBe("50");
 			expect(params.get("sortBy")).toBe("name");
 			expect(params.get("sortOrder")).toBe("asc");
@@ -164,7 +159,7 @@ describe("useManagedListQueryState", () => {
 	it("omits default managed values while preserving unmanaged params", async () => {
 		const { result } = renderHook(() => useTestQueryState(), {
 			wrapper: createWrapper(
-				"/admin?tab=files&offset=20&pageSize=50&sortBy=name&sortOrder=asc&status=active&q=report",
+				"/admin?tab=files&pageSize=50&sortBy=name&sortOrder=asc&status=active&q=report",
 			),
 		});
 

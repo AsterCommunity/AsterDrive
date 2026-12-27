@@ -215,6 +215,17 @@ function formatAuditPresentationMessage(
 			new_root_folder_path: scopeLabel("new"),
 		});
 	}
+	if (
+		prefer === "presentation" &&
+		message.code === "admin_force_delete_user_finished"
+	) {
+		const hasCounts = ["file_count", "folder_count", "share_count"].some(
+			(key) => stringParam(params, key) !== undefined,
+		);
+		if (!hasCounts) {
+			return t("audit_presentation_admin_deleted", { ns: "admin" });
+		}
+	}
 	if (prefer === "presentation" && message.code === "admin_content_access") {
 		const reason = stringParam(params, "reason");
 		const result = stringParam(params, "result");

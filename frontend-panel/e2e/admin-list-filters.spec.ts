@@ -54,7 +54,7 @@ test.describe
 					},
 				},
 			);
-			await gotoAdminPage(page, "/admin/files?offset=20", "Files");
+			await gotoAdminPage(page, "/admin/files?pageSize=20", "Files");
 			await page.getByRole("button", { name: "Filters", exact: true }).click();
 			const calls: string[] = [];
 			page.on("request", (request) => {

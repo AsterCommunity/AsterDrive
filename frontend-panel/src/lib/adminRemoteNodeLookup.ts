@@ -26,7 +26,7 @@ async function listAllRemoteNodes(pageSize: number) {
 	}
 
 	const allRemoteNodes: RemoteNodeInfo[] = [];
-	let offset = 0;
+	let cursor: { id: number; value: string } | null = null;
 	let total = 0;
 	let pageCount = 0;
 	let maxPages = Number.POSITIVE_INFINITY;
@@ -37,25 +37,35 @@ async function listAllRemoteNodes(pageSize: number) {
 			throw new Error("pagination exceeded max iterations");
 		}
 
-		const previousOffset = offset;
 		const previousCount = allRemoteNodes.length;
 		const page = await adminRemoteNodeService.list({
 			limit: pageSize,
-			offset,
+			after_value: cursor?.value,
+			after_id: cursor?.id,
+			sort_by: "id",
+			sort_order: "asc",
 		});
 		allRemoteNodes.push(...page.items);
 		total = Number.isFinite(page.total) ? page.total : allRemoteNodes.length;
 		maxPages = Math.max(1, Math.ceil(total / pageSize)) + 2;
-		offset += page.items.length;
-		if (page.items.length === 0) {
-			if (allRemoteNodes.length < total) {
+		const nextCursor = page.next_cursor ?? null;
+		if (nextCursor == null) {
+			if (allRemoteNodes.length < total && page.items.length === 0) {
 				throw new Error("incomplete pages from adminRemoteNodeService.list");
 			}
 			break;
 		}
-		if (offset <= previousOffset || allRemoteNodes.length <= previousCount) {
+		if (page.items.length === 0 || allRemoteNodes.length <= previousCount) {
 			throw new Error("pagination did not make progress");
 		}
+		if (
+			cursor != null &&
+			nextCursor.value === cursor.value &&
+			nextCursor.id === cursor.id
+		) {
+			throw new Error("pagination did not make progress");
+		}
+		cursor = nextCursor;
 	} while (allRemoteNodes.length < total);
 
 	return allRemoteNodes;

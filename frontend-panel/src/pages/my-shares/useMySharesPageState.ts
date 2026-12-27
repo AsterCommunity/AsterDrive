@@ -1,10 +1,12 @@
 import { useCallback, useReducer } from "react";
-import type { MyShareInfo } from "@/types/api";
+import type { DateTimeIdCursor, MyShareInfo } from "@/types/api";
 
 interface MySharesPageState {
+	cursor: DateTimeIdCursor | null;
+	cursorHistory: Array<DateTimeIdCursor | null>;
 	editTarget: MyShareInfo | null;
 	loading: boolean;
-	page: number;
+	nextCursor: DateTimeIdCursor | null;
 	selectedShareIds: Set<number>;
 	shares: MyShareInfo[];
 	total: number;
@@ -13,18 +15,25 @@ interface MySharesPageState {
 type MySharesPageAction =
 	| { type: "loadStarted" }
 	| { type: "loadFinished" }
-	| { type: "pageLoaded"; items: MyShareInfo[]; total: number }
-	| { type: "pageChanged"; page: number }
-	| { type: "pageUpdated"; updater: (page: number) => number }
+	| {
+			type: "pageLoaded";
+			items: MyShareInfo[];
+			nextCursor: DateTimeIdCursor | null;
+			total: number;
+	  }
+	| { type: "pageNext" }
+	| { type: "pagePrev" }
 	| { type: "selectionCleared" }
 	| { type: "allSelected"; shareIds: number[] }
 	| { type: "shareSelectionToggled"; shareId: number }
 	| { type: "editTargetChanged"; share: MyShareInfo | null };
 
 const initialMySharesPageState: MySharesPageState = {
+	cursor: null,
+	cursorHistory: [],
 	editTarget: null,
 	loading: true,
-	page: 0,
+	nextCursor: null,
 	selectedShareIds: new Set(),
 	shares: [],
 	total: 0,
@@ -42,14 +51,29 @@ function mySharesPageReducer(
 		case "pageLoaded":
 			return {
 				...state,
+				nextCursor: action.nextCursor,
 				selectedShareIds: new Set(),
 				shares: action.items,
 				total: action.total,
 			};
-		case "pageChanged":
-			return { ...state, page: action.page };
-		case "pageUpdated":
-			return { ...state, page: action.updater(state.page) };
+		case "pageNext":
+			return state.nextCursor == null
+				? state
+				: {
+						...state,
+						cursor: state.nextCursor,
+						cursorHistory: [...state.cursorHistory, state.cursor],
+						nextCursor: null,
+					};
+		case "pagePrev": {
+			if (state.cursorHistory.length === 0) return state;
+			return {
+				...state,
+				cursor: state.cursorHistory[state.cursorHistory.length - 1] ?? null,
+				cursorHistory: state.cursorHistory.slice(0, -1),
+				nextCursor: null,
+			};
+		}
 		case "selectionCleared":
 			return { ...state, selectedShareIds: new Set() };
 		case "allSelected":
@@ -81,6 +105,8 @@ export function useMySharesPageState() {
 		() => dispatch({ type: "loadFinished" }),
 		[],
 	);
+	const goNextPage = useCallback(() => dispatch({ type: "pageNext" }), []);
+	const goPreviousPage = useCallback(() => dispatch({ type: "pagePrev" }), []);
 	const selectAll = useCallback(
 		(shareIds: number[]) => dispatch({ type: "allSelected", shareIds }),
 		[],
@@ -90,16 +116,12 @@ export function useMySharesPageState() {
 			dispatch({ type: "editTargetChanged", share }),
 		[],
 	);
-	const setPage = useCallback(
-		(updater: number | ((page: number) => number)) =>
-			typeof updater === "function"
-				? dispatch({ type: "pageUpdated", updater })
-				: dispatch({ type: "pageChanged", page: updater }),
-		[],
-	);
 	const setPageData = useCallback(
-		(items: MyShareInfo[], total: number) =>
-			dispatch({ type: "pageLoaded", items, total }),
+		(
+			items: MyShareInfo[],
+			total: number,
+			nextCursor: DateTimeIdCursor | null,
+		) => dispatch({ type: "pageLoaded", items, nextCursor, total }),
 		[],
 	);
 	const startLoading = useCallback(() => dispatch({ type: "loadStarted" }), []);
@@ -111,10 +133,14 @@ export function useMySharesPageState() {
 	return {
 		...state,
 		clearSelection,
+		currentPage: state.cursorHistory.length + 1,
 		finishLoading,
+		goNextPage,
+		goPreviousPage,
+		nextPageDisabled: state.nextCursor == null,
+		prevPageDisabled: state.cursorHistory.length === 0,
 		selectAll,
 		setEditTarget,
-		setPage,
 		setPageData,
 		startLoading,
 		toggleShareSelection,

@@ -1966,7 +1966,7 @@ describe("AdminSettingsPage", () => {
 			.mockResolvedValueOnce({
 				items: firstPageConfigs,
 				limit: 100,
-				offset: 0,
+				next_cursor: { id: 100 },
 				total: 102,
 			})
 			.mockResolvedValueOnce({
@@ -1985,7 +1985,7 @@ describe("AdminSettingsPage", () => {
 					}),
 				],
 				limit: 100,
-				offset: 100,
+				next_cursor: null,
 				total: 102,
 			});
 		mockState.schema.mockResolvedValueOnce([
@@ -2022,12 +2022,12 @@ describe("AdminSettingsPage", () => {
 			await screen.findByDisplayValue("<p>{{code}}</p>"),
 		).toBeInTheDocument();
 		expect(mockState.listConfigs).toHaveBeenCalledWith({
+			after_id: undefined,
 			limit: 100,
-			offset: 0,
 		});
 		expect(mockState.listConfigs).toHaveBeenCalledWith({
+			after_id: 100,
 			limit: 100,
-			offset: 100,
 		});
 	});
 

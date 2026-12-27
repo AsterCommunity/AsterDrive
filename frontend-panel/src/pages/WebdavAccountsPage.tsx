@@ -32,7 +32,7 @@ export default function WebdavAccountsPage() {
 		items: accounts,
 		loading,
 		reload,
-	} = useApiList(() => webdavAccountService.list({ limit: 200, offset: 0 }));
+	} = useApiList(() => webdavAccountService.list({ limit: 200 }));
 	const [folders, setFolders] = useState<FolderListItem[]>([]);
 	const [webdavPrefix, setWebdavPrefix] = useState("/webdav");
 	const dialogState = useWebdavAccountDialogState();

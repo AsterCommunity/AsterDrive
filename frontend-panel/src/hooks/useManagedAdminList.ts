@@ -1,92 +1,144 @@
-import { type SetStateAction, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useApiList } from "@/hooks/useApiList";
-import type { ManagedListQueryUpdate } from "@/hooks/useManagedListQueryState";
 
 export type ManagedAdminListQuery = {
-	offset: number;
 	pageSize: number;
 };
 
-export type ManagedAdminListPage<Item> = {
+export type ManagedAdminListPage<Item, Cursor = unknown> = {
 	items: Item[];
 	total?: number;
+	next_cursor?: Cursor | null;
 };
 
-type ManagedListQuerySetter<Query extends ManagedAdminListQuery> = (
-	updates: ManagedListQueryUpdate<Query>,
-) => void;
+type CursorPageState<Cursor> = {
+	cursor: Cursor | null;
+	history: Array<Cursor | null>;
+	key: string;
+	nextCursor: Cursor | null;
+};
 
-function normalizeManagedOffset(offset: number) {
-	return Math.max(0, Math.floor(offset));
+function createInitialCursorPageState<Cursor>(
+	key: string,
+): CursorPageState<Cursor> {
+	return {
+		cursor: null,
+		history: [],
+		key,
+		nextCursor: null,
+	};
 }
 
-export function useManagedOffset<Query extends ManagedAdminListQuery>(
-	setQuery: ManagedListQuerySetter<Query>,
-	normalize: (offset: number) => number = normalizeManagedOffset,
-) {
-	return useCallback(
-		(value: SetStateAction<number>) => {
-			setQuery(
-				(current) =>
-					({
-						offset: normalize(
-							typeof value === "function" ? value(current.offset) : value,
-						),
-					}) as Partial<Query>,
-			);
-		},
-		[normalize, setQuery],
-	);
-}
-
-export function useManagedAdminList<Item, Query extends ManagedAdminListQuery>({
+export function useManagedAdminList<
+	Item,
+	Query extends ManagedAdminListQuery,
+	Cursor = unknown,
+>({
 	deps = [],
 	loadPage,
 	query,
-	setOffset,
 }: {
 	// Extra dependencies for loadPage values that are not represented in query.
 	deps?: unknown[];
-	loadPage: (query: Query) => Promise<ManagedAdminListPage<Item>>;
+	loadPage: (
+		query: Query,
+		cursor: Cursor | null,
+	) => Promise<ManagedAdminListPage<Item, Cursor>>;
 	query: Query;
-	setOffset: (value: SetStateAction<number>) => void;
 }) {
-	const reloadDeps = [...Object.values(query), ...deps];
-	const fetchPage = useCallback(
-		() => loadPage(query),
-		// biome-ignore lint/correctness/useExhaustiveDependencies: managed query values plus explicit extra deps define reload boundaries
-		reloadDeps,
+	const reloadValues = [...Object.values(query), ...deps];
+	const queryKey = JSON.stringify(reloadValues);
+	const [storedState, setStoredState] = useState<CursorPageState<Cursor>>(() =>
+		createInitialCursorPageState<Cursor>(queryKey),
 	);
-	const { items, loading, reload, setItems, setTotal, total } = useApiList(
-		fetchPage,
-		reloadDeps,
-	);
-	const { offset, pageSize } = query;
-	const totalPages = Math.max(1, Math.ceil(total / pageSize));
-	const currentPage = Math.floor(offset / pageSize) + 1;
+	const state =
+		storedState.key === queryKey
+			? storedState
+			: createInitialCursorPageState<Cursor>(queryKey);
 
 	useEffect(() => {
-		if (loading || items.length > 0 || total <= 0) {
+		setStoredState((previous) =>
+			previous.key === queryKey
+				? previous
+				: createInitialCursorPageState<Cursor>(queryKey),
+		);
+	}, [queryKey]);
+
+	const requestCursor = state.cursor;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: managed query values, explicit deps and the active cursor define reload boundaries
+	const fetchPage = useCallback(async () => {
+		const page = await loadPage(query, requestCursor);
+		setStoredState((previous) => {
+			if (previous.key !== queryKey || previous.cursor !== requestCursor) {
+				return previous;
+			}
+			return {
+				...previous,
+				nextCursor: page.next_cursor ?? null,
+			};
+		});
+		return {
+			items: page.items,
+			total: page.total,
+		};
+	}, [...reloadValues, queryKey, requestCursor]);
+
+	const { items, loading, reload, setItems, setTotal, total } =
+		useApiList<Item>(fetchPage, [...reloadValues, queryKey, requestCursor]);
+
+	const { history, nextCursor } = state;
+
+	const goNextPage = useCallback(() => {
+		if (loading || nextCursor == null) return;
+		setStoredState({
+			cursor: nextCursor,
+			history: [...history, requestCursor],
+			key: queryKey,
+			nextCursor: null,
+		});
+	}, [history, loading, nextCursor, queryKey, requestCursor]);
+
+	const goPreviousPage = useCallback(() => {
+		if (loading || history.length === 0) return;
+		const previousCursor = history[history.length - 1] ?? null;
+		setStoredState({
+			cursor: previousCursor,
+			history: history.slice(0, -1),
+			key: queryKey,
+			nextCursor: null,
+		});
+	}, [history, loading, queryKey]);
+
+	const goToFirstPage = useCallback(() => {
+		if (history.length === 0 && requestCursor == null) {
+			reload();
 			return;
 		}
+		setStoredState(createInitialCursorPageState<Cursor>(queryKey));
+	}, [history.length, queryKey, reload, requestCursor]);
 
-		const maxOffset = Math.floor((total - 1) / pageSize) * pageSize;
-		if (offset > maxOffset) {
-			setOffset(maxOffset);
+	useEffect(() => {
+		if (loading || items.length > 0 || total <= 0 || history.length === 0) {
+			return;
 		}
-	}, [items.length, loading, offset, pageSize, setOffset, total]);
+		goPreviousPage();
+	}, [goPreviousPage, history.length, items.length, loading, total]);
 
+	const { pageSize } = query;
 	return {
-		currentPage,
+		currentPage: history.length + 1,
+		goNextPage,
+		goPreviousPage,
+		goToFirstPage,
 		items,
 		loading,
-		nextPageDisabled: offset + pageSize >= total,
-		prevPageDisabled: offset === 0,
+		nextPageDisabled: nextCursor == null,
+		prevPageDisabled: history.length === 0,
 		reload,
 		setItems,
 		setTotal,
 		total,
-		totalPages,
+		totalPages: Math.max(1, Math.ceil(total / pageSize)),
 	};
 }
 

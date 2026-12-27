@@ -1161,7 +1161,7 @@ describe("useAdminSettingsData", () => {
 			.mockResolvedValueOnce({
 				items: firstPage,
 				limit: 100,
-				offset: 0,
+				next_cursor: { id: 100 },
 				total: 101,
 			})
 			.mockResolvedValueOnce({
@@ -1174,7 +1174,7 @@ describe("useAdminSettingsData", () => {
 					}),
 				],
 				limit: 100,
-				offset: 100,
+				next_cursor: null,
 				total: 101,
 			});
 
@@ -1183,12 +1183,12 @@ describe("useAdminSettingsData", () => {
 		await waitFor(() => expect(result.current.loading).toBe(false));
 
 		expect(mockState.listConfigs).toHaveBeenCalledWith({
+			after_id: undefined,
 			limit: 100,
-			offset: 0,
 		});
 		expect(mockState.listConfigs).toHaveBeenCalledWith({
+			after_id: 100,
 			limit: 100,
-			offset: 100,
 		});
 		expect(result.current.systemGroups.mail).toEqual(
 			expect.arrayContaining([

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker, useNavigate } from "react-router-dom";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { ExternalAuthProviderPage } from "@/components/admin/admin-external-auth-page/ExternalAuthProviderPage";
 import {
 	ExternalAuthProvidersTableHeader,
@@ -45,6 +45,8 @@ export default function AdminExternalAuthPage({
 		dialogProps,
 		editingProvider,
 		form,
+		goNextPage,
+		goPreviousPage,
 		handlePageSizeChange,
 		loadProviders,
 		loading,
@@ -57,7 +59,6 @@ export default function AdminExternalAuthPage({
 		providers,
 		requestConfirm,
 		setField,
-		setOffset,
 		setProviderKind,
 		submitCreateProvider,
 		submitEditedProvider,
@@ -81,7 +82,7 @@ export default function AdminExternalAuthPage({
 	);
 	const providersPagination = useMemo(
 		() => (
-			<AdminOffsetPagination
+			<AdminPagination
 				total={total}
 				currentPage={currentPage}
 				totalPages={totalPages}
@@ -90,20 +91,19 @@ export default function AdminExternalAuthPage({
 				onPageSizeChange={handlePageSizeChange}
 				prevDisabled={prevPageDisabled}
 				nextDisabled={nextPageDisabled}
-				onPrevious={() =>
-					setOffset((current) => Math.max(0, current - pageSize))
-				}
-				onNext={() => setOffset((current) => current + pageSize)}
+				onPrevious={goPreviousPage}
+				onNext={goNextPage}
 			/>
 		),
 		[
 			currentPage,
+			goNextPage,
+			goPreviousPage,
 			handlePageSizeChange,
 			nextPageDisabled,
 			pageSize,
 			pageSizeOptions,
 			prevPageDisabled,
-			setOffset,
 			total,
 			totalPages,
 		],

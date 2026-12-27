@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { AuthPageShell } from "@/components/auth/AuthPageShell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -9,27 +10,53 @@ import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import {
+	isAccessReviewNotDueError,
 	isLinkExpiredAuthError,
 	isLinkInvalidAuthError,
+	isPasswordChangeRequiredError,
+	isTokenAuthError,
 } from "@/lib/authErrors";
 import { readLinkToken } from "@/lib/linkToken";
 import { passwordSchema } from "@/lib/validation";
 import { authService } from "@/services/authService";
+import { useAuthStore } from "@/stores/authStore";
 
-type ResetStatus = "form" | "missing" | "invalid" | "expired";
+type ResetStatus =
+	| "form"
+	| "missing"
+	| "invalid"
+	| "expired"
+	| "review"
+	| "review-expired";
 
 export default function ResetPasswordPage() {
 	const { t } = useTranslation(["auth", "core"]);
-	const { hash } = useLocation();
+	const { hash, search } = useLocation();
 	const navigate = useNavigate();
+	const refreshUser = useAuthStore((state) => state.refreshUser);
+	const syncSession = useAuthStore((state) => state.syncSession);
 	const token = useMemo(() => readLinkToken(hash), [hash]);
+	const reviewRequired = useMemo(
+		() => new URLSearchParams(search).get("review") === "required",
+		[search],
+	);
 	const [password, setPassword] = useState("");
 	const [showPassword, setShowPassword] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
+	const [finishingReview, setFinishingReview] = useState(false);
 	const [passwordError, setPasswordError] = useState("");
-	const [status, setStatus] = useState<ResetStatus>(token ? "form" : "missing");
+	const [status, setStatus] = useState<ResetStatus>(() => {
+		if (reviewRequired && !token) return "review";
+		return token ? "form" : "missing";
+	});
 
-	usePageTitle(t("reset_password_title"));
+	usePageTitle(
+		status === "review"
+			? t("reset_password_review_title")
+			: status === "review-expired"
+				? t("reset_password_review_expired_title")
+				: t("reset_password_title"),
+	);
 
 	const title =
 		status === "missing"
@@ -38,7 +65,11 @@ export default function ResetPasswordPage() {
 				? t("reset_password_invalid_title")
 				: status === "expired"
 					? t("reset_password_expired_title")
-					: t("reset_password_title");
+					: status === "review"
+						? t("reset_password_review_title")
+						: status === "review-expired"
+							? t("reset_password_review_expired_title")
+							: t("reset_password_title");
 
 	const description =
 		status === "missing"
@@ -47,7 +78,18 @@ export default function ResetPasswordPage() {
 				? t("reset_password_invalid_desc")
 				: status === "expired"
 					? t("reset_password_expired_desc")
-					: t("auth:reset_password_desc");
+					: status === "review"
+						? t("reset_password_review_desc")
+						: status === "review-expired"
+							? t("reset_password_review_expired_desc")
+							: t("auth:reset_password_desc");
+
+	const completeSignIn = async (mustChangePassword: boolean) => {
+		await refreshUser();
+		navigate(mustChangePassword ? "/force-password-change" : "/", {
+			replace: true,
+		});
+	};
 
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
@@ -63,11 +105,38 @@ export default function ResetPasswordPage() {
 
 		try {
 			setSubmitting(true);
-			await authService.confirmPasswordReset({
+			const result = await authService.confirmPasswordReset({
 				token,
 				new_password: password,
 			});
-			navigate("/login?password_reset=success", { replace: true });
+			if (result.status === "mfa_required") {
+				const params = new URLSearchParams({
+					expires_in: String(result.expiresIn),
+					flow: result.flowToken,
+					methods: result.methods.join(","),
+					mfa: "required",
+					return_path: "/reset-password?review=required",
+				});
+				navigate(
+					{ pathname: "/login", search: `?${params.toString()}` },
+					{ replace: true },
+				);
+				return;
+			}
+			if (result.status === "authenticated") {
+				syncSession(result.expiresIn);
+				await refreshUser();
+				toast.success(t("reset_password_success_signed_in"));
+				navigate("/", { replace: true });
+				return;
+			}
+			const user = await authService.me();
+			if (user.must_change_password) {
+				syncSession(result.expiresIn);
+				await completeSignIn(true);
+				return;
+			}
+			setStatus("review");
 		} catch (error) {
 			if (isLinkInvalidAuthError(error)) {
 				setStatus("invalid");
@@ -77,9 +146,53 @@ export default function ResetPasswordPage() {
 				setStatus("expired");
 				return;
 			}
+			if (isTokenAuthError(error)) {
+				setStatus("review-expired");
+				return;
+			}
 			handleApiError(error);
 		} finally {
 			setSubmitting(false);
+		}
+	};
+
+	const handleFinishAccessReview = async () => {
+		if (status !== "review" || finishingReview) {
+			return;
+		}
+		try {
+			setFinishingReview(true);
+			const session = await authService.finishAccessReview();
+			syncSession(session.expiresIn);
+			const user = await authService.me();
+			await completeSignIn(user.must_change_password);
+			toast.success(t("reset_password_review_success"));
+		} catch (error) {
+			if (isAccessReviewNotDueError(error)) {
+				try {
+					const user = await authService.me();
+					await completeSignIn(user.must_change_password);
+					return;
+				} catch (resolveError) {
+					if (isTokenAuthError(resolveError)) {
+						setStatus("review-expired");
+						return;
+					}
+					handleApiError(resolveError);
+					return;
+				}
+			}
+			if (isPasswordChangeRequiredError(error)) {
+				await completeSignIn(true);
+				return;
+			}
+			if (isTokenAuthError(error)) {
+				setStatus("review-expired");
+				return;
+			}
+			handleApiError(error);
+		} finally {
+			setFinishingReview(false);
 		}
 	};
 
@@ -153,6 +266,22 @@ export default function ResetPasswordPage() {
 						{submitting ? t("resetting_password") : t("reset_password_submit")}
 					</Button>
 				</form>
+			) : status === "review" ? (
+				<div className="space-y-3">
+					<Button
+						type="button"
+						className="h-10 w-full"
+						disabled={finishingReview}
+						onClick={() => void handleFinishAccessReview()}
+					>
+						{finishingReview ? (
+							<Icon name="Spinner" className="mr-2 size-4 animate-spin" />
+						) : null}
+						{finishingReview
+							? t("reset_password_review_submitting")
+							: t("reset_password_review_submit")}
+					</Button>
+				</div>
 			) : (
 				<div className="space-y-3">
 					<Button

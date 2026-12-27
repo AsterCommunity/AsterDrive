@@ -17,7 +17,7 @@ describe("useAdminLookup", () => {
 		mocks.get.mockResolvedValue(selected);
 		mocks.search
 			.mockRejectedValueOnce(new Error("offline"))
-			.mockResolvedValue({ items: [selected], total: 1 });
+			.mockResolvedValue({ items: [selected], nextCursor: null, total: 1 });
 		const { result, rerender } = renderLookupHook(
 			({ value }) => useAdminLookup("policies", value, true),
 			{ initialProps: { value: 99 as number | undefined } },
@@ -37,7 +37,7 @@ describe("useAdminLookup", () => {
 		mocks.get
 			.mockRejectedValueOnce(new Error("offline"))
 			.mockResolvedValue(selected);
-		mocks.search.mockResolvedValue({ items: [], total: 0 });
+		mocks.search.mockResolvedValue({ items: [], nextCursor: null, total: 0 });
 		const { result, rerender } = renderLookupHook(
 			({ open }) => useAdminLookup("policies", 99, open),
 			{ initialProps: { open: false } },
@@ -56,10 +56,12 @@ describe("useAdminLookup", () => {
 		mocks.search
 			.mockResolvedValueOnce({
 				items: [{ id: 1, label: "First", description: "#1" }],
+				nextCursor: { id: 1, value: "1" },
 				total: 2,
 			})
 			.mockResolvedValueOnce({
 				items: [{ id: 2, label: "Second", description: "#2" }],
+				nextCursor: null,
 				total: 2,
 			});
 		const { result } = renderLookupHook(() =>
@@ -73,7 +75,7 @@ describe("useAdminLookup", () => {
 		expect(mocks.search).toHaveBeenLastCalledWith(
 			"policies",
 			"",
-			1,
+			{ id: 1, value: "1" },
 			expect.any(AbortSignal),
 		);
 		expect(result.current.hasMore).toBe(false);
@@ -81,6 +83,7 @@ describe("useAdminLookup", () => {
 	it("reuses a completed search across close/reopen and fetches again after retry", async () => {
 		mocks.search.mockResolvedValue({
 			items: [{ id: 1, label: "First", description: "#1" }],
+			nextCursor: { id: 1, value: "1" },
 			total: 1,
 		});
 		const { result, rerender } = renderLookupHook(

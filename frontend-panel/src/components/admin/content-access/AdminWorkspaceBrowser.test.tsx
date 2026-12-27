@@ -66,6 +66,7 @@ const empty: AdminWorkspaceContents = {
 		files_total: 0,
 		folders_total: 0,
 		next_file_cursor: null,
+		next_folder_cursor: null,
 	},
 	ancestors: [],
 	deleted: false,
@@ -129,7 +130,7 @@ beforeEach(() => {
 describe("administrator read-only workspace", () => {
 	it("restores folder and pagination state from URL without creating mutation entry points", async () => {
 		mount(
-			"/admin/users/7/files?folderId=19&folderOffset=50&fileAfterId=9&fileAfterValue=z&sortBy=size&sortOrder=desc",
+			"/admin/users/7/files?folderId=19&folderAfterId=50&folderAfterValue=folder-cursor&fileAfterId=9&fileAfterValue=z&sortBy=size&sortOrder=desc",
 		);
 		expect(await screen.findByText("content_empty")).toBeInTheDocument();
 		expect(mocks.list).toHaveBeenCalledWith(
@@ -137,7 +138,8 @@ describe("administrator read-only workspace", () => {
 				access_id: "personal:7",
 				folder_id: 19,
 				deleted: false,
-				folder_offset: 50,
+				folder_after_id: 50,
+				folder_after_value: "folder-cursor",
 				file_after_id: 9,
 				file_after_value: "z",
 				sort_by: "size",
@@ -152,7 +154,8 @@ describe("administrator read-only workspace", () => {
 			expect(mocks.list).toHaveBeenLastCalledWith(
 				expect.objectContaining({
 					folder_id: undefined,
-					folder_offset: 0,
+					folder_after_id: undefined,
+					folder_after_value: undefined,
 					file_after_id: undefined,
 				}),
 			),
@@ -165,6 +168,7 @@ describe("administrator read-only workspace", () => {
 			contents: {
 				...empty.contents,
 				folders_total: 60,
+				next_folder_cursor: { id: 9, value: "folder-next" },
 				folders: [
 					{
 						id: 19,
@@ -187,13 +191,20 @@ describe("administrator read-only workspace", () => {
 		);
 		await waitFor(() =>
 			expect(mocks.list).toHaveBeenLastCalledWith(
-				expect.objectContaining({ folder_offset: 50 }),
+				expect.objectContaining({
+					folder_after_id: 9,
+					folder_after_value: "folder-next",
+				}),
 			),
 		);
 		fireEvent.click(screen.getByText("nested"));
 		await waitFor(() =>
 			expect(mocks.list).toHaveBeenLastCalledWith(
-				expect.objectContaining({ folder_id: 19, folder_offset: 0 }),
+				expect.objectContaining({
+					folder_id: 19,
+					folder_after_id: undefined,
+					folder_after_value: undefined,
+				}),
 			),
 		);
 	});

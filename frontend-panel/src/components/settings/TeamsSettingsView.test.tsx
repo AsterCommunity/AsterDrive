@@ -112,6 +112,7 @@ vi.mock("@/stores/teamStore", () => ({
 vi.mock("@/services/teamService", () => ({
 	teamService: {
 		list: (...args: unknown[]) => mockState.archivedList(...args),
+		listAll: (...args: unknown[]) => mockState.archivedList(...args),
 		restore: (...args: unknown[]) => mockState.restoreTeam(...args),
 	},
 }));

@@ -7,11 +7,7 @@ import {
 	externalAuthKindIconPath,
 	normalizeExternalAuthIconUrl,
 } from "@/lib/externalAuthProviders";
-import {
-	buildOffsetPaginationSearchParams,
-	parseOffsetSearchParam,
-	parsePageSizeSearchParam,
-} from "@/lib/pagination";
+import { parsePageSizeSearchParam } from "@/lib/pagination";
 import { cn } from "@/lib/utils";
 import type {
 	AdminExternalAuthProviderInfo,
@@ -93,7 +89,7 @@ export const MICROSOFT_CLAIMS = {
 } as const;
 export const EXTERNAL_AUTH_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 export const DEFAULT_EXTERNAL_AUTH_PAGE_SIZE = 20 as const;
-const EXTERNAL_AUTH_MANAGED_QUERY_KEYS = ["offset", "pageSize"] as const;
+const EXTERNAL_AUTH_MANAGED_QUERY_KEYS = ["pageSize"] as const;
 
 export interface ExternalAuthProviderFormData {
 	allowedDomains: string;
@@ -840,29 +836,22 @@ export function providerAllowedDomainSummary(
 		: t("external_auth_provider_allowed_domains_all");
 }
 
-export function normalizeOffset(offset: number) {
-	return Math.max(0, Math.floor(offset));
-}
-
 export function buildManagedExternalAuthSearchParams({
-	offset,
 	pageSize,
 }: {
-	offset: number;
 	pageSize: (typeof EXTERNAL_AUTH_PAGE_SIZE_OPTIONS)[number];
 }) {
-	return buildOffsetPaginationSearchParams({
-		offset,
-		pageSize,
-		defaultPageSize: DEFAULT_EXTERNAL_AUTH_PAGE_SIZE,
-	});
+	const params = new URLSearchParams();
+	if (pageSize !== DEFAULT_EXTERNAL_AUTH_PAGE_SIZE) {
+		params.set("pageSize", String(pageSize));
+	}
+	return params;
 }
 
 export function getManagedExternalAuthSearchString(
 	searchParams: URLSearchParams,
 ) {
 	return buildManagedExternalAuthSearchParams({
-		offset: normalizeOffset(parseOffsetSearchParam(searchParams.get("offset"))),
 		pageSize: parsePageSizeSearchParam(
 			searchParams.get("pageSize"),
 			EXTERNAL_AUTH_PAGE_SIZE_OPTIONS,

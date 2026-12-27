@@ -168,14 +168,16 @@ it("uses the shared user identity and initials fallback when the inspected user 
 
 it("appends directory pages and collapses a loaded nested tree", async () => {
 	mocks.list.mockReset();
-	mocks.list.mockImplementation(async ({ folder_id, folder_offset }) => ({
+	mocks.list.mockImplementation(async ({ folder_id, folder_after_id }) => ({
 		contents: {
 			folders: folder_id
 				? [{ id: 11, name: "child" }]
-				: folder_offset
+				: folder_after_id
 					? [{ id: 10, name: "second" }]
 					: [{ id: 9, name: "first" }],
 			folders_total: folder_id ? 1 : 2,
+			next_folder_cursor:
+				!folder_id && !folder_after_id ? { id: 9, value: "9" } : null,
 		},
 	}));
 	const navigate = vi.fn();
@@ -188,7 +190,11 @@ it("appends directory pages and collapses a loaded nested tree", async () => {
 	).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "first" })).toBeInTheDocument();
 	expect(mocks.list).toHaveBeenCalledWith(
-		expect.objectContaining({ folder_offset: 1, folder_id: undefined }),
+		expect.objectContaining({
+			folder_after_id: 9,
+			folder_after_value: "9",
+			folder_id: undefined,
+		}),
 	);
 	const row = screen
 		.getByRole("button", { name: "first" })

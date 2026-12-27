@@ -16,7 +16,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { handleApiError } from "@/hooks/useApiError";
 import { tagService } from "@/services/tagService";
-import type { TagInfo } from "@/types/api";
+import type { SortOrderNameIdCursor, TagInfo } from "@/types/api";
 import { safeTagColor, TAG_COLOR_PALETTE, tagColorFromName } from "./tagColors";
 
 const TAG_LIBRARY_MANAGER_LIMIT = 50;
@@ -90,6 +90,9 @@ function TagLibraryManagerDialogContent({
 	const { t } = useTranslation(["files", "core"]);
 	const [tags, setTags] = useState<TagInfo[]>([]);
 	const [total, setTotal] = useState(0);
+	const [nextCursor, setNextCursor] = useState<SortOrderNameIdCursor | null>(
+		null,
+	);
 	const [query, setQuery] = useState("");
 	const normalizedQuery = query.trim();
 	const isCurrent = useDialogActivity();
@@ -107,7 +110,7 @@ function TagLibraryManagerDialogContent({
 		setDeleteTarget(null);
 	}
 
-	const hasMore = tags.length < total;
+	const hasMore = nextCursor != null;
 	const editingTag = useMemo(
 		() => tags.find((tag) => tag.id === editingDraft?.id) ?? null,
 		[editingDraft?.id, tags],
@@ -132,11 +135,11 @@ function TagLibraryManagerDialogContent({
 		let cancelled = false;
 		setLoading(true);
 		setLoadingMore(false);
+		setNextCursor(null);
 		tagService
 			.listTags({
 				params: {
 					limit: TAG_LIBRARY_MANAGER_LIMIT,
-					offset: 0,
 					...(normalizedQuery ? { q: normalizedQuery } : {}),
 				},
 			})
@@ -144,6 +147,7 @@ function TagLibraryManagerDialogContent({
 				if (!cancelled) {
 					setTags(sortTags(page.items));
 					setTotal(page.total);
+					setNextCursor(page.next_cursor ?? null);
 				}
 			})
 			.catch((err) => {
@@ -159,26 +163,29 @@ function TagLibraryManagerDialogContent({
 	}, [normalizedQuery, open, isCurrent]);
 
 	const loadMore = useCallback(async () => {
-		if (loadingMore || !hasMore) return;
+		if (loadingMore || nextCursor == null) return;
 
 		setLoadingMore(true);
 		try {
 			const page = await tagService.listTags({
 				params: {
 					limit: TAG_LIBRARY_MANAGER_LIMIT,
-					offset: tags.length,
+					after_sort_order: nextCursor.sort_order,
+					after_name: nextCursor.name,
+					after_id: nextCursor.id,
 					...(normalizedQuery ? { q: normalizedQuery } : {}),
 				},
 			});
 			if (!isQueryCurrent()) return;
 			setTags((current) => sortTags([...current, ...page.items]));
 			setTotal(page.total);
+			setNextCursor(page.next_cursor ?? null);
 		} catch (err) {
 			if (isQueryCurrent()) handleApiError(err);
 		} finally {
 			if (isQueryCurrent()) setLoadingMore(false);
 		}
-	}, [hasMore, loadingMore, normalizedQuery, tags.length, isQueryCurrent]);
+	}, [loadingMore, nextCursor, normalizedQuery, isQueryCurrent]);
 
 	const startEdit = (tag: TagInfo) => {
 		setDeleteTarget(null);

@@ -439,7 +439,12 @@ describe("WorkspaceSwitcher", () => {
 			{ id: 3, name: "Core" },
 			{ id: 9, name: "Design" },
 		];
-		teamServiceMocks.list.mockResolvedValue([{ id: 9, name: "Design" }]);
+		teamServiceMocks.list.mockResolvedValue({
+			items: [{ id: 9, name: "Design" }],
+			limit: 50,
+			next_cursor: null,
+			total: 1,
+		});
 
 		render(<WorkspaceSwitcher />);
 
@@ -475,7 +480,12 @@ describe("WorkspaceSwitcher", () => {
 	it("shows an empty search state when the backend returns no teams", async () => {
 		vi.useFakeTimers();
 		mockState.teams = [{ id: 3, name: "Core" }];
-		teamServiceMocks.list.mockResolvedValue([]);
+		teamServiceMocks.list.mockResolvedValue({
+			items: [],
+			limit: 50,
+			next_cursor: null,
+			total: 0,
+		});
 
 		render(<WorkspaceSwitcher />);
 

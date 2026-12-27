@@ -26,10 +26,8 @@ import type { StorageConnectorDescriptor, StoragePolicy } from "@/types/api";
 const CREATE_LAST_STEP = 2;
 
 interface StoragePolicyEditorListBridge {
-	offset: number;
-	pageSize: number;
+	goToFirstPage: () => void;
 	reload: () => Promise<unknown>;
-	setOffset: (updater: number | ((current: number) => number)) => void;
 	setPolicies: Dispatch<SetStateAction<StoragePolicy[]>>;
 	setTotal: Dispatch<SetStateAction<number>>;
 	total: number;
@@ -169,16 +167,7 @@ export function useStoragePolicyEditorController({
 					);
 					return;
 				}
-				const nextTotal = list.total + 1;
-				const nextLastOffset = Math.max(
-					0,
-					Math.floor((nextTotal - 1) / list.pageSize) * list.pageSize,
-				);
-				if (nextLastOffset !== list.offset) {
-					list.setOffset(nextLastOffset);
-				} else {
-					await list.reload();
-				}
+				list.goToFirstPage();
 				toast.success(t("policy_created"));
 				onCloseDialog();
 			}

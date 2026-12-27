@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { CreateUserDialog } from "@/components/admin/admin-users-page/CreateUserDialog";
 import { GeneratedPasswordDialog } from "@/components/admin/admin-users-page/GeneratedPasswordDialog";
 import { InviteUserDialog } from "@/components/admin/admin-users-page/InviteUserDialog";
@@ -22,13 +22,9 @@ import { useDialogActivity } from "@/components/ui/dialog-lifecycle";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -50,6 +46,7 @@ import type {
 	AdminUserInvitationInfo,
 	CreateUserInvitationRequest,
 	CreateUserReq,
+	StringIdCursor,
 	UserInfo,
 	UserRole,
 	UserStatus,
@@ -80,7 +77,6 @@ const DEFAULT_USER_SORT_ORDER = "desc" as const satisfies SortOrder;
 
 type ManagedUserQuery = {
 	keyword: string;
-	offset: number;
 	pageSize: (typeof USER_PAGE_SIZE_OPTIONS)[number];
 	role: "__all__" | UserRole;
 	sortBy: AdminUserSortBy;
@@ -98,7 +94,6 @@ function parseStatusSearchParam(value: string | null): "__all__" | UserStatus {
 
 const MANAGED_USER_QUERY_DEFAULTS = {
 	keyword: "",
-	offset: 0,
 	pageSize: DEFAULT_USER_PAGE_SIZE,
 	role: "__all__",
 	sortBy: DEFAULT_USER_SORT_BY,
@@ -108,7 +103,6 @@ const MANAGED_USER_QUERY_DEFAULTS = {
 
 const MANAGED_USER_QUERY_SCHEMA = {
 	keyword: managedStringQueryField({ key: "keyword" }),
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		USER_PAGE_SIZE_OPTIONS,
 		DEFAULT_USER_PAGE_SIZE,
@@ -140,7 +134,6 @@ export default function AdminUsersPage() {
 	});
 	const {
 		keyword: debouncedKeyword,
-		offset,
 		pageSize,
 		role: roleFilter,
 		sortBy,
@@ -168,14 +161,13 @@ export default function AdminUsersPage() {
 	});
 	const [createdInvitation, setCreatedInvitation] =
 		useState<AdminUserInvitationInfo | null>(null);
-	const setOffset = useManagedOffset(setQuery);
 
 	useEffect(() => {
 		if (keyword === debouncedKeyword) {
 			return;
 		}
 		const timer = window.setTimeout(() => {
-			setQuery({ keyword, offset: 0 });
+			setQuery({ keyword });
 		}, 300);
 		return () => window.clearTimeout(timer);
 	}, [debouncedKeyword, keyword, setQuery]);
@@ -194,6 +186,8 @@ export default function AdminUsersPage() {
 
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items: users,
 		loading,
 		nextPageDisabled,
@@ -203,11 +197,12 @@ export default function AdminUsersPage() {
 		setTotal,
 		total,
 		totalPages,
-	} = useManagedAdminList<UserInfo, ManagedUserQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<UserInfo, ManagedUserQuery, StringIdCursor>({
+		loadPage: (query, cursor) =>
 			adminUserService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				keyword: query.keyword.trim() || undefined,
 				role: query.role === "__all__" ? undefined : query.role,
 				status: query.status === "__all__" ? undefined : query.status,
@@ -215,7 +210,6 @@ export default function AdminUsersPage() {
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const { pendingId: deletingUserId, runWithPending: runWithDeletingUser } =
 		usePendingId<number>();
@@ -230,13 +224,13 @@ export default function AdminUsersPage() {
 
 	const resetFilters = () => {
 		setKeyword("");
-		setQuery({ keyword: "", offset: 0, role: "__all__", status: "__all__" });
+		setQuery({ keyword: "", role: "__all__", status: "__all__" });
 	};
 
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, USER_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleKeywordChange = (value: string) => {
@@ -245,19 +239,19 @@ export default function AdminUsersPage() {
 
 	const handleRoleFilterChange = (value: string | null) => {
 		if (!value) return;
-		setQuery({ offset: 0, role: value as "__all__" | UserRole });
+		setQuery({ role: value as "__all__" | UserRole });
 	};
 
 	const handleStatusFilterChange = (value: string | null) => {
 		if (!value) return;
-		setQuery({ offset: 0, status: value as "__all__" | UserStatus });
+		setQuery({ status: value as "__all__" | UserStatus });
 	};
 
 	const handleSortChange = (
 		nextSortBy: AdminUserSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const resetCreateForm = () => {
@@ -426,19 +420,15 @@ export default function AdminUsersPage() {
 	const deleteUser = async (id: number) => {
 		await runWithDeletingUser(id, async () => {
 			try {
-				await adminUserService.delete(id);
+				const deleted = await adminUserService.delete(id);
 				const isLastItemOnPage = users.length === 1;
-				const nextOffset =
-					isLastItemOnPage && offset > 0
-						? Math.max(0, offset - pageSize)
-						: offset;
-				if (nextOffset !== offset) {
-					setOffset(nextOffset);
+				if (isLastItemOnPage && !prevPageDisabled) {
+					goPreviousPage();
 				} else {
 					setUsers((prev) => prev.filter((u) => u.id !== id));
 					setTotal((prev) => Math.max(0, prev - 1));
 				}
-				toast.success(t("user_deleted"));
+				toast.success(t("user_deleted_named", { username: deleted.username }));
 			} catch (e) {
 				handleApiError(e);
 			}
@@ -486,7 +476,7 @@ export default function AdminUsersPage() {
 		/>
 	);
 	const usersPagination = (
-		<AdminOffsetPagination
+		<AdminPagination
 			total={total}
 			currentPage={currentPage}
 			totalPages={totalPages}
@@ -495,8 +485,8 @@ export default function AdminUsersPage() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => Math.max(0, current - pageSize))}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goPreviousPage}
+			onNext={goNextPage}
 		/>
 	);
 

@@ -13,7 +13,7 @@ import {
 	useSearchParams,
 } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { PoliciesTable } from "@/components/admin/admin-policies-page/PoliciesTable";
 import { PolicyDialogs } from "@/components/admin/admin-policies-page/PolicyDialogs";
 import { StoragePolicyMigrationDialog } from "@/components/admin/admin-policies-page/StoragePolicyMigrationDialog";
@@ -294,10 +294,8 @@ function useAdminPoliciesPageContent(
 		endpointValidationMessage,
 		form,
 		list: {
-			offset: policyList.offset,
-			pageSize: policyList.pageSize,
+			goToFirstPage: policyList.goToFirstPage,
 			reload: policyList.reload,
-			setOffset: policyList.setOffset,
 			setPolicies: policyList.setPolicies,
 			setTotal: policyList.setTotal,
 			total: policyList.total,
@@ -805,7 +803,7 @@ function useAdminPoliciesPageContent(
 					onSortChange={policyList.handleSortChange}
 				/>
 
-				<AdminOffsetPagination
+				<AdminPagination
 					total={policyList.total}
 					currentPage={policyList.currentPage}
 					totalPages={policyList.totalPages}
@@ -814,14 +812,8 @@ function useAdminPoliciesPageContent(
 					onPageSizeChange={policyList.handlePageSizeChange}
 					prevDisabled={policyList.prevPageDisabled}
 					nextDisabled={policyList.nextPageDisabled}
-					onPrevious={() =>
-						policyList.setOffset((current) =>
-							Math.max(0, current - policyList.pageSize),
-						)
-					}
-					onNext={() =>
-						policyList.setOffset((current) => current + policyList.pageSize)
-					}
+					onPrevious={policyList.goPreviousPage}
+					onNext={policyList.goNextPage}
 				/>
 
 				{policyDialogs}

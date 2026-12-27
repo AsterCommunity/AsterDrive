@@ -16,7 +16,12 @@ import { Input } from "@/components/ui/input";
 import { handleApiError } from "@/hooks/useApiError";
 import { cn } from "@/lib/utils";
 import { tagService } from "@/services/tagService";
-import type { EntityType, TagInfo, TagSummary } from "@/types/api";
+import type {
+	EntityType,
+	SortOrderNameIdCursor,
+	TagInfo,
+	TagSummary,
+} from "@/types/api";
 import { TagChip } from "./TagChips";
 import { TagLibraryManagerDialog } from "./TagLibraryManagerDialog";
 import { safeTagColor, tagColorFromName } from "./tagColors";
@@ -125,7 +130,8 @@ function TagManagerDialogContent({
 }) {
 	const { t } = useTranslation(["files", "core"]);
 	const [tags, setTags] = useState<TagInfo[]>([]);
-	const [tagsTotal, setTagsTotal] = useState(0);
+	const [nextTagCursor, setNextTagCursor] =
+		useState<SortOrderNameIdCursor | null>(null);
 	const [entityTags, setEntityTags] = useState<TagSummary[]>([]);
 	const [batchActions, setBatchActions] = useState<Map<number, BatchTagAction>>(
 		() => new Map(),
@@ -149,7 +155,7 @@ function TagManagerDialogContent({
 	const syncDraftState = (nextTarget: TagManagerTarget | null) => {
 		syncedTargetRef.current = nextTarget;
 		replaceTags([]);
-		setTagsTotal(0);
+		setNextTagCursor(null);
 		setEntityTags(
 			nextTarget?.mode === "entity" ? sortTags(nextTarget.initialTags) : [],
 		);
@@ -176,19 +182,18 @@ function TagManagerDialogContent({
 		setLoading(true);
 		setLoadingMoreTags(false);
 		replaceTags([]);
-		setTagsTotal(0);
+		setNextTagCursor(null);
 		tagService
 			.listTags({
 				params: {
 					limit: TAG_LIBRARY_LIMIT,
-					offset: 0,
 					...(searchTerm ? { q: searchTerm } : {}),
 				},
 			})
 			.then((page) => {
 				if (!cancelled) {
 					replaceTags(page.items);
-					setTagsTotal(page.total);
+					setNextTagCursor(page.next_cursor ?? null);
 				}
 			})
 			.catch((err) => {
@@ -203,7 +208,7 @@ function TagManagerDialogContent({
 		};
 	}, [open, normalizedQuery, replaceTags, target, isCurrent]);
 
-	const hasMoreTags = tags.length < tagsTotal;
+	const hasMoreTags = nextTagCursor != null;
 	const selectedIds = useMemo(
 		() => new Set(entityTags.map((tag) => tag.id)),
 		[entityTags],
@@ -254,14 +259,16 @@ function TagManagerDialogContent({
 	const creating = busyKey === "create";
 
 	const loadMoreTags = useCallback(async () => {
-		if (loadingMoreTags || !hasMoreTags) return;
+		if (loadingMoreTags || nextTagCursor == null) return;
 
 		setLoadingMoreTags(true);
 		try {
 			const page = await tagService.listTags({
 				params: {
 					limit: TAG_LIBRARY_LIMIT,
-					offset: tags.length,
+					after_sort_order: nextTagCursor.sort_order,
+					after_name: nextTagCursor.name,
+					after_id: nextTagCursor.id,
 					...(query.trim() ? { q: query.trim() } : {}),
 				},
 			});
@@ -271,13 +278,13 @@ function TagManagerDialogContent({
 				knownTagIdsRef.current = new Set(next.map((tag) => tag.id));
 				return next;
 			});
-			setTagsTotal(page.total);
+			setNextTagCursor(page.next_cursor ?? null);
 		} catch (err) {
 			if (isQueryCurrent()) handleApiError(err);
 		} finally {
 			if (isQueryCurrent()) setLoadingMoreTags(false);
 		}
-	}, [hasMoreTags, loadingMoreTags, query, tags.length, isQueryCurrent]);
+	}, [loadingMoreTags, nextTagCursor, query, isQueryCurrent]);
 
 	const toggleEntityTag = (tag: TagInfo) => {
 		if (target?.mode !== "entity") return;
@@ -328,7 +335,6 @@ function TagManagerDialogContent({
 		if (!isCurrent()) return;
 		knownTagIdsRef.current.delete(tagId);
 		setTags((current) => current.filter((tag) => tag.id !== tagId));
-		setTagsTotal((current) => Math.max(0, current - 1));
 		setEntityTags((current) => current.filter((tag) => tag.id !== tagId));
 		setBatchActions((current) => {
 			if (!current.has(tagId)) return current;
@@ -344,7 +350,6 @@ function TagManagerDialogContent({
 
 		knownTagIdsRef.current.add(tag.id);
 		setTags((current) => sortTags([...current, tag]));
-		setTagsTotal((current) => current + 1);
 	};
 
 	const handleCreateTag = async () => {
@@ -360,7 +365,6 @@ function TagManagerDialogContent({
 			if (!isCurrent()) return;
 			knownTagIdsRef.current.add(created.id);
 			setTags((current) => sortTags([...current, created]));
-			setTagsTotal((current) => current + 1);
 			setQuery("");
 
 			if (target.mode === "entity") {

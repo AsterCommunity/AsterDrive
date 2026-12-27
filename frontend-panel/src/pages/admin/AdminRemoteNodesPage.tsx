@@ -1,4 +1,4 @@
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { RemoteNodesTable } from "@/components/admin/admin-remote-nodes-page/RemoteNodesTable";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { AdminLayout } from "@/components/layout/AdminLayout";
@@ -17,6 +17,8 @@ export default function AdminRemoteNodesPage() {
 		deleteDialogProps,
 		deleteNodeName,
 		deletingRemoteNodeId,
+		goNextPage,
+		goPreviousPage,
 		handlePageSizeChange,
 		handleRefresh,
 		handleSortChange,
@@ -29,7 +31,6 @@ export default function AdminRemoteNodesPage() {
 		prevPageDisabled,
 		remoteNodes,
 		requestConfirm,
-		setOffset,
 		sortBy,
 		sortOrder,
 		t,
@@ -82,7 +83,7 @@ export default function AdminRemoteNodesPage() {
 					sortOrder={sortOrder}
 					onSortChange={handleSortChange}
 					pagination={
-						<AdminOffsetPagination
+						<AdminPagination
 							total={total}
 							currentPage={currentPage}
 							totalPages={totalPages}
@@ -91,10 +92,8 @@ export default function AdminRemoteNodesPage() {
 							onPageSizeChange={handlePageSizeChange}
 							prevDisabled={prevPageDisabled}
 							nextDisabled={nextPageDisabled}
-							onPrevious={() =>
-								setOffset((current) => Math.max(0, current - pageSize))
-							}
-							onNext={() => setOffset((current) => current + pageSize)}
+							onPrevious={goPreviousPage}
+							onNext={goNextPage}
 						/>
 					}
 				/>

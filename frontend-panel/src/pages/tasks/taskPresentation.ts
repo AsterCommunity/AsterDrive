@@ -48,87 +48,11 @@ function primitivePresentationValues(params: Record<string, unknown>) {
 	return Object.keys(values).length > 0 ? values : undefined;
 }
 
-function runtimeHealthStatusLabel(t: TaskTranslate, status: unknown) {
-	if (typeof status !== "string") {
-		return null;
-	}
-	return translateWithFallback(
-		t,
-		`tasks:runtime_health_status_${status}`,
-		undefined,
-		status,
-	);
-}
-
-function runtimeHealthComponentLabel(t: TaskTranslate, name: unknown) {
-	if (typeof name !== "string") {
-		return null;
-	}
-	const fallback = name.replaceAll("_", " ");
-	return translateWithFallback(
-		t,
-		`tasks:runtime_health_component_${name}`,
-		undefined,
-		fallback,
-	);
-}
-
-function formatRuntimeHealthIssueComponent(
-	t: TaskTranslate,
-	component: unknown,
-) {
-	if (!component || typeof component !== "object") {
-		return null;
-	}
-	const values = component as Record<string, unknown>;
-	const componentLabel = runtimeHealthComponentLabel(t, values.name);
-	const statusLabel = runtimeHealthStatusLabel(t, values.status);
-	if (!componentLabel || !statusLabel) {
-		return null;
-	}
-	const summary = translateWithFallback(
-		t,
-		"tasks:runtime_health_component_status",
-		{ component: componentLabel, status: statusLabel },
-		`${componentLabel} ${statusLabel}`,
-	);
-	const message =
-		typeof values.message === "string" ? values.message.trim() : "";
-	return message ? `${summary}: ${message}` : summary;
-}
-
-function formatRuntimeSystemHealthIssue(
-	t: TaskTranslate,
-	message: TaskPresentationMessage,
-	fallback: string,
-) {
-	const params = presentationParams(message);
-	const components = Array.isArray(params.components)
-		? params.components
-				.map((component) => formatRuntimeHealthIssueComponent(t, component))
-				.filter((component): component is string => Boolean(component))
-		: [];
-	const status = runtimeHealthStatusLabel(t, params.status);
-	const issueText = components.length > 0 ? components.join(", ") : status;
-	if (!issueText) {
-		return fallback;
-	}
-	return translateWithFallback(
-		t,
-		"tasks:runtime_system_health_issue_detail",
-		{ components: issueText },
-		issueText,
-	);
-}
-
 function formatPresentationMessage(
 	t: TaskTranslate,
 	message: TaskPresentationMessage,
 	fallback: string,
 ) {
-	if (message.code === "runtime_system_health_issue_detail") {
-		return formatRuntimeSystemHealthIssue(t, message, fallback);
-	}
 	const params = presentationParams(message);
 	const values = primitivePresentationValues(params);
 	if (Object.keys(params).length > 0 && !values) {

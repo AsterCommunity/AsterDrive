@@ -2,7 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import {
 	AdminTeamsTableHeader,
 	AdminTeamsTableRow,
@@ -21,13 +21,9 @@ import { Button } from "@/components/ui/button";
 import { useDialogActivity } from "@/components/ui/dialog-lifecycle";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -44,7 +40,11 @@ import { parsePageSizeOption, type SortOrder } from "@/lib/pagination";
 import { parseStorageQuotaMbToBytes } from "@/lib/storageQuota";
 import { adminTeamService } from "@/services/adminService";
 import type { AdminTeamSortBy } from "@/types/adminSort";
-import type { AdminTeamInfo, StoragePolicyGroup } from "@/types/api";
+import type {
+	AdminTeamInfo,
+	StoragePolicyGroup,
+	StringIdCursor,
+} from "@/types/api";
 
 const TEAM_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_TEAM_PAGE_SIZE = 20 as const;
@@ -75,7 +75,6 @@ function parseArchivedSearchParam(value: string | null) {
 type ManagedTeamQuery = {
 	archived: boolean;
 	keyword: string;
-	offset: number;
 	pageSize: (typeof TEAM_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminTeamSortBy;
 	sortOrder: SortOrder;
@@ -91,7 +90,6 @@ function createTeamQuotaBytes(value: string) {
 const MANAGED_TEAM_QUERY_DEFAULTS = {
 	archived: false,
 	keyword: "",
-	offset: 0,
 	pageSize: DEFAULT_TEAM_PAGE_SIZE,
 	sortBy: DEFAULT_TEAM_SORT_BY,
 	sortOrder: DEFAULT_TEAM_SORT_ORDER,
@@ -105,7 +103,6 @@ const MANAGED_TEAM_QUERY_SCHEMA = {
 		serialize: (value) => (value ? true : undefined),
 	},
 	keyword: managedStringQueryField({ key: "keyword" }),
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		TEAM_PAGE_SIZE_OPTIONS,
 		DEFAULT_TEAM_PAGE_SIZE,
@@ -183,10 +180,10 @@ export default function AdminTeamsPage() {
 	const [policyGroupsLoading, setPolicyGroupsLoading] = useState(
 		initialPolicyGroups == null,
 	);
-	const setOffset = useManagedOffset(setQuery);
-
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items: teams,
 		loading,
 		nextPageDisabled,
@@ -194,18 +191,18 @@ export default function AdminTeamsPage() {
 		reload,
 		total,
 		totalPages,
-	} = useManagedAdminList<AdminTeamInfo, ManagedTeamQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<AdminTeamInfo, ManagedTeamQuery, StringIdCursor>({
+		loadPage: (query, cursor) =>
 			adminTeamService.list({
 				archived: query.archived,
 				keyword: query.keyword.trim() || undefined,
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 
 	useEffect(() => {
@@ -213,7 +210,7 @@ export default function AdminTeamsPage() {
 			return;
 		}
 		const timer = window.setTimeout(() => {
-			setQuery({ keyword, offset: 0 });
+			setQuery({ keyword });
 		}, 300);
 		return () => window.clearTimeout(timer);
 	}, [debouncedKeyword, keyword, setQuery]);
@@ -342,13 +339,13 @@ export default function AdminTeamsPage() {
 
 	const resetFilters = () => {
 		setKeyword("");
-		setQuery({ archived: false, keyword: "", offset: 0 });
+		setQuery({ archived: false, keyword: "" });
 	};
 
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, TEAM_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleKeywordChange = (value: string) => {
@@ -359,11 +356,11 @@ export default function AdminTeamsPage() {
 		nextSortBy: AdminTeamSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const handleArchivedToggle = () => {
-		setQuery((current) => ({ archived: !current.archived, offset: 0 }));
+		setQuery((current) => ({ archived: !current.archived }));
 	};
 	const openTeam = (team: AdminTeamInfo) => {
 		navigate(`/admin/teams/${team.id}/overview`, {
@@ -384,7 +381,7 @@ export default function AdminTeamsPage() {
 		/>
 	);
 	const teamsPagination = (
-		<AdminOffsetPagination
+		<AdminPagination
 			total={total}
 			currentPage={currentPage}
 			totalPages={totalPages}
@@ -393,8 +390,8 @@ export default function AdminTeamsPage() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => Math.max(0, current - pageSize))}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goPreviousPage}
+			onNext={goNextPage}
 		/>
 	);
 

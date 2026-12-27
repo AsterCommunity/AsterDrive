@@ -400,13 +400,27 @@ describe("AdminPolicyGroupEditPage", () => {
 		mockState.createGroup.mockResolvedValue(createGroup({ id: 99 }));
 		mockState.getGroup.mockResolvedValue(createGroup());
 		mockState.listPolicies.mockImplementation(
-			async (params?: { limit?: number; offset?: number }) => {
+			async (params?: {
+				limit?: number;
+				after_id?: number;
+				after_value?: string;
+			}) => {
 				const limit = params?.limit ?? 100;
-				const offset = params?.offset ?? 0;
+				const start =
+					params?.after_id == null
+						? 0
+						: mockState.policies.findIndex(
+								(item) => item.id === params.after_id,
+							) + 1;
+				const items = mockState.policies.slice(start, start + limit);
+				const last = items.at(-1);
 				return {
-					items: mockState.policies.slice(offset, offset + limit),
+					items,
 					limit,
-					offset,
+					next_cursor:
+						last && start + limit < mockState.policies.length
+							? { id: Number(last.id), value: String(last.id) }
+							: null,
 					total: mockState.policies.length,
 				};
 			},
@@ -574,14 +588,20 @@ describe("AdminPolicyGroupEditPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.listPolicies).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				limit: 100,
-				offset: 0,
+				sort_by: "id",
+				sort_order: "asc",
 			});
 		});
 		await waitFor(() => {
 			expect(mockState.listPolicies).toHaveBeenCalledWith({
+				after_id: 100,
+				after_value: "100",
 				limit: 100,
-				offset: 100,
+				sort_by: "id",
+				sort_order: "asc",
 			});
 		});
 

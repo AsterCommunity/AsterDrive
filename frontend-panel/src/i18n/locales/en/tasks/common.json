@@ -98,5 +98,7 @@
 	"cancel_title": "Cancel this task?",
 	"cancel_description": "Stop further work. Already committed files and changes are retained and will not be rolled back.",
 	"cancel_requested": "Cancellation requested; waiting for the worker",
-	"cancel_success": "Task canceled"
+	"cancel_success": "Task canceled",
+	"undecodable_title": "Unreadable task #{{id}}",
+	"undecodable_desc": "This task record cannot be decoded by the current version."
 }

@@ -54,8 +54,8 @@ vi.mock("sonner", () => ({
 	},
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: ({
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: ({
 		onNext,
 		onPageSizeChange,
 		onPrevious,
@@ -377,12 +377,13 @@ describe("AdminUserInvitationsPage", () => {
 	});
 
 	it("loads invitations from query params and navigates back to users", async () => {
-		renderPage("/admin/users/invitations?offset=20&pageSize=10");
+		renderPage("/admin/users/invitations?pageSize=10");
 
 		await waitFor(() => {
 			expect(mockState.listInvitations).toHaveBeenCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 10,
-				offset: 20,
 			});
 		});
 		expect(screen.getByText("user_invitations")).toBeInTheDocument();
@@ -415,52 +416,47 @@ describe("AdminUserInvitationsPage", () => {
 		expect(mockState.toastSuccess).toHaveBeenCalledWith("invitation_revoked");
 	});
 
-	it("uses URL search params as the pagination source of truth", async () => {
+	it("paginates with backend cursors and keeps page size in the URL", async () => {
 		mockState.listInvitations.mockResolvedValue({
 			items: [createInvitation()],
+			next_cursor: { id: 20, value: "2026-06-07T10:00:00Z" },
 			total: 100,
 		});
 
-		renderPage("/admin/users/invitations?offset=20&pageSize=10");
+		renderPage("/admin/users/invitations?pageSize=10");
 
 		await waitFor(() => {
 			expect(mockState.listInvitations).toHaveBeenCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 10,
-				offset: 20,
 			});
 		});
-
-		fireEvent.click(screen.getByRole("button", { name: "go-to-offset-40" }));
-
-		await waitFor(() => {
-			expect(mockState.listInvitations).toHaveBeenCalledWith({
-				limit: 10,
-				offset: 40,
-			});
-		});
+		expect(screen.getByTestId("location-search").textContent).toBe(
+			"?pageSize=10",
+		);
 
 		fireEvent.click(screen.getByRole("button", { name: "next-page" }));
 
 		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe(
-				"?offset=50&pageSize=10",
-			);
+			expect(mockState.listInvitations).toHaveBeenLastCalledWith({
+				after_created_at: "2026-06-07T10:00:00Z",
+				after_id: 20,
+				limit: 10,
+			});
 		});
-		expect(mockState.listInvitations).toHaveBeenCalledWith({
-			limit: 10,
-			offset: 50,
-		});
+		expect(screen.getByTestId("location-search").textContent).toBe(
+			"?pageSize=10",
+		);
 
 		fireEvent.click(screen.getByRole("button", { name: "prev-page" }));
 
 		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe(
-				"?offset=40&pageSize=10",
-			);
-		});
-		expect(mockState.listInvitations).toHaveBeenCalledWith({
-			limit: 10,
-			offset: 40,
+			expect(mockState.listInvitations).toHaveBeenLastCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
+				limit: 10,
+			});
 		});
 	});
 
@@ -470,12 +466,13 @@ describe("AdminUserInvitationsPage", () => {
 			total: 1,
 		});
 
-		renderPage("/admin/users/invitations?offset=-5&pageSize=999");
+		renderPage("/admin/users/invitations?pageSize=999");
 
 		await waitFor(() => {
 			expect(mockState.listInvitations).toHaveBeenCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 20,
-				offset: 0,
 			});
 		});
 		await waitFor(() => {
@@ -483,38 +480,37 @@ describe("AdminUserInvitationsPage", () => {
 		});
 	});
 
-	it("moves an out-of-range offset back to the last page", async () => {
+	it("returns to the previous cursor page when a later page is empty", async () => {
 		mockState.listInvitations
 			.mockResolvedValueOnce({
-				items: [],
+				items: [createInvitation()],
+				next_cursor: { id: 20, value: "2026-06-07T10:00:00Z" },
 				total: 25,
 			})
 			.mockResolvedValueOnce({
-				items: [createInvitation({ id: 25, email: "last@example.com" })],
+				items: [],
+				next_cursor: null,
+				total: 25,
+			})
+			.mockResolvedValueOnce({
+				items: [createInvitation({ email: "back@example.com" })],
+				next_cursor: { id: 20, value: "2026-06-07T10:00:00Z" },
 				total: 25,
 			});
 
-		renderPage("/admin/users/invitations?offset=40&pageSize=10");
+		renderPage("/admin/users/invitations?pageSize=10");
+		await screen.findByText("invitee@example.com");
+
+		fireEvent.click(screen.getByRole("button", { name: "next-page" }));
 
 		await waitFor(() => {
-			expect(mockState.listInvitations).toHaveBeenCalledWith({
+			expect(mockState.listInvitations).toHaveBeenLastCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 10,
-				offset: 40,
 			});
 		});
-		await waitFor(() => {
-			expect(screen.getByTestId("location-search").textContent).toBe(
-				"?offset=20&pageSize=10",
-			);
-		});
-		await waitFor(() => {
-			expect(mockState.listInvitations).toHaveBeenCalledWith({
-				limit: 10,
-				offset: 20,
-			});
-		});
-		expect(await screen.findByText("last@example.com")).toBeInTheDocument();
-		expect(screen.queryByText("no_invitations")).not.toBeInTheDocument();
+		expect(await screen.findByText("back@example.com")).toBeInTheDocument();
 	});
 
 	it("creates an invitation and refreshes the current list", async () => {
@@ -558,6 +554,7 @@ describe("AdminUserInvitationsPage", () => {
 	it("resets pagination after creating an invitation away from the first page", async () => {
 		mockState.listInvitations.mockResolvedValue({
 			items: [createInvitation()],
+			next_cursor: { id: 20, value: "2026-06-07T10:00:00Z" },
 			total: 50,
 		});
 		mockState.createInvitation.mockResolvedValueOnce(
@@ -566,12 +563,14 @@ describe("AdminUserInvitationsPage", () => {
 			}),
 		);
 
-		renderPage("/admin/users/invitations?offset=20&pageSize=10");
-
+		renderPage("/admin/users/invitations?pageSize=10");
+		await screen.findByText("invitee@example.com");
+		fireEvent.click(screen.getByRole("button", { name: "next-page" }));
 		await waitFor(() => {
-			expect(mockState.listInvitations).toHaveBeenCalledWith({
+			expect(mockState.listInvitations).toHaveBeenLastCalledWith({
+				after_created_at: "2026-06-07T10:00:00Z",
+				after_id: 20,
 				limit: 10,
-				offset: 20,
 			});
 		});
 
@@ -594,9 +593,10 @@ describe("AdminUserInvitationsPage", () => {
 			);
 		});
 		await waitFor(() => {
-			expect(mockState.listInvitations).toHaveBeenCalledWith({
+			expect(mockState.listInvitations).toHaveBeenLastCalledWith({
+				after_created_at: undefined,
+				after_id: undefined,
 				limit: 10,
-				offset: 0,
 			});
 		});
 

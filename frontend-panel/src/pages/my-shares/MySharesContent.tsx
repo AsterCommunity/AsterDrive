@@ -29,19 +29,20 @@ interface MySharesContentProps {
 	onCopy: (share: MyShareInfo) => void;
 	onDelete: (share: MyShareInfo) => void;
 	onEdit: (share: MyShareInfo) => void;
+	nextDisabled: boolean;
 	onNextPage: () => void;
 	onOpen: (share: MyShareInfo) => void;
 	onPrevPage: () => void;
 	onToggleSelect: (shareId: number) => void;
-	page: number;
+	prevDisabled: boolean;
 	selectedShareIds: Set<number>;
 	shares: MyShareInfo[];
-	totalPages: number;
 }
 
 export function MySharesContent({
 	labels,
 	loading,
+	nextDisabled,
 	onCopy,
 	onDelete,
 	onEdit,
@@ -49,10 +50,9 @@ export function MySharesContent({
 	onOpen,
 	onPrevPage,
 	onToggleSelect,
-	page,
+	prevDisabled,
 	selectedShareIds,
 	shares,
-	totalPages,
 }: MySharesContentProps) {
 	if (loading) {
 		return (
@@ -106,7 +106,7 @@ export function MySharesContent({
 					<Button
 						variant="outline"
 						size="sm"
-						disabled={page === 0}
+						disabled={prevDisabled}
 						onClick={onPrevPage}
 					>
 						{labels.prev}
@@ -114,7 +114,7 @@ export function MySharesContent({
 					<Button
 						variant="outline"
 						size="sm"
-						disabled={page + 1 >= totalPages}
+						disabled={nextDisabled}
 						onClick={onNextPage}
 					>
 						{labels.next}
