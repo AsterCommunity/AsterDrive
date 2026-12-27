@@ -25,6 +25,7 @@ Check in this order:
 2. Does `data/config.toml` have write permission? First startup needs to write it.
 3. Are there typoed keys under the `ASTER__` environment variable prefix? Misspelled keys are not ignored; they make loading fail.
 4. Can the database URL be parsed? A wrong SQLite path also falls into this category.
+5. Does the mount holding the configuration keep Unix permissions? FAT / SMB mounts that ignore `chmod` make the service refuse startup with `ConfigFileError::NotPrivate`, and a mount supporting neither rename nor hard link reports `CreateUnsupported`; see [Which Filesystems `config.toml` May Live On](/en/reference/config/#which-filesystems-configtoml-may-live-on).
 
 ### `/health` 200 but `/health/ready` 503
 

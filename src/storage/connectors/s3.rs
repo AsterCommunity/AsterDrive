@@ -68,7 +68,7 @@ pub(super) fn s3_compatible_promotion_descriptor(
     }
     StorageConnectorPromotionDescriptor {
         promotion_id: StorageConnectorPromotionId::declared(input.promotion_id),
-        source_connector_id: aster_drive_storage::ConnectorId::declared(S3Connector::ID),
+        source_connector_id: aster_drive_storage::ConnectorId::new(S3Connector::ID),
         description_key: input.description_key.to_string(),
         confirmation_key: input.confirmation_key.to_string(),
         requirements: input.requirements,
@@ -213,7 +213,7 @@ impl S3Connector {
 impl S3Connector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
             label: "S3-compatible object storage",
             description: "S3-compatible object storage policy",
             ui: StorageConnectorUiDescriptorInput {

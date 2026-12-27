@@ -1,8 +1,6 @@
 //! Add provider-specific options JSON for external auth providers.
 
-use aster_forge_db_migration::{
-    json_text_column_for_final_schema, nullable_json_text_column_for_backfill,
-};
+use aster_forge_db_migration::json_text_column_for_final_schema;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend};
 
@@ -36,7 +34,10 @@ impl MigrationTrait for Migration {
 
 async fn add_provider_options_column(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let options = if manager.get_database_backend() == DbBackend::MySql {
-        nullable_json_text_column_for_backfill(ExternalAuthProviders::Options)
+        // Frozen DDL: the nullable MySQL `text` column this migration always added.
+        let mut column = ColumnDef::new(ExternalAuthProviders::Options);
+        column.text().null();
+        column
     } else {
         json_text_column_for_final_schema(manager, ExternalAuthProviders::Options)
     };

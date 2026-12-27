@@ -8,7 +8,9 @@ use crate::config::RuntimeConfig;
 use crate::config::{mail, site_url};
 use crate::errors::Result;
 use crate::runtime::MailRuntimeState;
-use aster_forge_mail::{MailRecipient, MailSender, RenderedMail};
+use aster_forge_mail::{
+    MailDeliveryError, MailRecipient, MailSendTimeout, MailSender, RenderedMail,
+};
 use aster_forge_utils::id;
 
 /// Builds the default SMTP sender backed by runtime-configured mail settings.
@@ -17,7 +19,10 @@ use aster_forge_utils::id;
 /// from `runtime_config` on every send, so configuration changes take effect
 /// without rebuilding the sender.
 pub fn runtime_sender(runtime_config: Arc<RuntimeConfig>) -> Arc<dyn MailSender> {
-    aster_forge_mail::smtp_sender(move || mail::runtime_mail_settings(&runtime_config))
+    aster_forge_mail::smtp_sender(
+        move || mail::runtime_mail_settings(&runtime_config),
+        MailSendTimeout::DEFAULT,
+    )
 }
 
 /// Sends an already rendered mail immediately, bypassing the outbox queue.
@@ -45,7 +50,28 @@ pub async fn send_rendered_with(
     let settings = mail::runtime_mail_settings(runtime_config);
     aster_forge_mail::send_rendered_with(mail_sender, &settings, to, rendered)
         .await
-        .map_err(Into::into)
+        .map_err(map_mail_delivery_error)
+}
+
+/// Maps a typed mail delivery error to the product error model by variant.
+///
+/// Its `Display` is fixed text with at most an SMTP reply code or timeout, so it is safe to
+/// show; the SMTP server's own reply text never reaches it.
+pub(super) fn map_mail_delivery_error(error: MailDeliveryError) -> crate::errors::AsterError {
+    use crate::errors::AsterError;
+    match &error {
+        MailDeliveryError::NotConfigured(_) => AsterError::mail_not_configured(error.to_string()),
+        MailDeliveryError::InvalidAddress { .. } | MailDeliveryError::Message(_) => {
+            AsterError::validation_error(error.to_string())
+        }
+        MailDeliveryError::Tls(_) => AsterError::config_error(error.to_string()),
+        MailDeliveryError::Smtp(_) | MailDeliveryError::TimedOut { .. } => {
+            AsterError::mail_delivery_failed(error.to_string())
+        }
+        MailDeliveryError::ClaimEnded | MailDeliveryError::NotSent => {
+            AsterError::internal_error(error.to_string())
+        }
+    }
 }
 
 /// Sends an SMTP test email to `email`.

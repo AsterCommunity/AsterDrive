@@ -4,6 +4,7 @@ use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
 use aster_drive_model::types::AuditEntityType;
+use aster_forge_audit::AuditLogFilter;
 
 #[derive(Deserialize)]
 #[cfg_attr(
@@ -47,6 +48,18 @@ pub struct AuditLogFilters {
 }
 
 impl AuditLogFilters {
+    /// The filters as Forge's audit store reads them.
+    pub(super) fn store_filter(&self) -> AuditLogFilter<'_> {
+        AuditLogFilter {
+            user_id: self.user_id,
+            action: self.action.as_deref(),
+            entity_type: self.entity_type.map(AuditEntityType::as_str),
+            entity_id: self.entity_id,
+            after: self.after,
+            before: self.before,
+        }
+    }
+
     /// Converts the raw query filters, parsing the RFC 3339 time bounds.
     ///
     /// Unparseable `after`/`before` values are silently dropped instead of

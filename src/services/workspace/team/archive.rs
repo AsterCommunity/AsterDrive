@@ -11,6 +11,7 @@ use crate::db::repository::{
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::commit_effects::CommitEffects;
+use crate::services::files::upload::temp_layout;
 use crate::services::ops::audit;
 use crate::services::workspace::storage::{WorkspaceResourceScope, WorkspaceStorageScope};
 use aster_drive_model::entities::{team, upload_session};
@@ -47,10 +48,8 @@ async fn cleanup_team_upload_sessions(
         // Older provider-resumable completions kept the permanent object key
         // in this historical field. Completed sessions own no deletion right.
         if session.status == UploadSessionStatus::Completed {
-            let temp_dir = aster_forge_utils::paths::upload_temp_dir(
-                &state.config().server.upload_temp_dir,
-                &session.id,
-            );
+            let temp_dir =
+                temp_layout::session_dir(&state.config().server.upload_temp_dir, &session.id);
             aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
             continue;
         }
@@ -124,10 +123,8 @@ async fn cleanup_team_upload_sessions(
             }
         }
 
-        let temp_dir = aster_forge_utils::paths::upload_temp_dir(
-            &state.config().server.upload_temp_dir,
-            &session.id,
-        );
+        let temp_dir =
+            temp_layout::session_dir(&state.config().server.upload_temp_dir, &session.id);
         aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
     }
 

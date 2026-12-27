@@ -383,7 +383,7 @@ impl HuaweiObsConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
                 label: "Huawei Cloud OBS",
                 description: "Huawei Cloud OBS object storage policy with native OBS signatures",
                 ui: StorageConnectorUiDescriptorInput {

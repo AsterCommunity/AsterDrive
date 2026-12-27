@@ -53,6 +53,10 @@ sudo chown -R 10001:10001 ./data
 
 If you use a named volume (`docker volume create` or a `volumes:` section in Compose), Docker automatically sets the volume owner to the user running inside the container. You do not need to run `chown` manually.
 
+:::caution[Data directory on a NAS or external disk]
+If `./data` comes from a FAT / exFAT / SMB / FUSE mount that ignores Unix permissions, creating or rewriting `config.toml` now stops startup with `ConfigFileError::NotPrivate` instead of silently writing secrets readable by others; a mount that supports neither a no-replace rename nor a hard link reports `CreateUnsupported`. See [Which Filesystems `config.toml` May Live On](/en/reference/config/#which-filesystems-configtoml-may-live-on) for mount options and error meanings.
+:::
+
 :::tip[If this container should run as a follower node]
 Follower nodes now support reading bootstrap ENV during startup and completing enrollment directly.  
 If you want to attach another AsterDrive instance as a follower node with Docker, the old flow of manually running `docker exec ... node enroll` is no longer recommended. See [Docker Follower Node Deployment](/en/deploy/follower-node/) instead.

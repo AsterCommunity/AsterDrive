@@ -139,7 +139,7 @@ On first startup, AsterDrive will automatically:
 - file upload, folder upload, download, rename, move, copy, delete, restore, and purge
 - archive download, online archive compression/extraction, and background task progress
 - thumbnails, browser-native previews, read-only ZIP/7z archive manifest previews, and configurable external preview apps
-- Monaco-based text editing, lock awareness, version history, restore, and version deletion
+- syntax-highlighted text editing, lock awareness, version history, restore, and version deletion
 
 ### Workspaces and sharing
 
@@ -170,7 +170,7 @@ On first startup, AsterDrive will automatically:
 
 - admin overview, users, teams, storage policies, policy groups, remote nodes, shares, tasks, locks, runtime settings, and audit logs
 - schema-driven runtime configuration stored in `system_config`
-- health endpoints: `/health`, `/health/ready`, optional `/health/memory`, and optional `/health/metrics`
+- health endpoints: `/health`, `/health/ready`, optional `/health/metrics`, and a `/health/memory` heap diagnostic registered only in debug builds with the `openapi` feature
 - storage policy and remote-node connection tests
 - background task records for archive jobs, thumbnail generation, mail dispatch, cleanup, and runtime tasks
 - periodic cleanup for uploads, trash, locks, audit logs, teams, WOPI sessions, and orphaned blobs
@@ -241,6 +241,7 @@ src/                             Rust application, services, API, and runtime
 crates/aster_drive_metrics/      Product metrics contracts and AsterForge adapters
 crates/aster_drive_migration/    SeaORM migrations
 crates/aster_drive_model/        Shared product models and SeaORM entities
+crates/aster_drive_outbound/     Outbound HTTP transport policy and shared client profiles
 crates/aster_drive_storage/      Storage contracts, descriptors, and structured errors
 frontend-panel/                  React admin/file panel
 docs/                            Deployment and end-user documentation

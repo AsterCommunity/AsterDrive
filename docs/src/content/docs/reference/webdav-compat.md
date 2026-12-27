@@ -18,6 +18,8 @@ title: "WebDAV 协议兼容"
 | 属性 | `PROPFIND`, `PROPPATCH` | 读取 live properties，并在具体文件或文件夹上保存 dead properties |
 | 锁 | `LOCK`, `UNLOCK` | 数据库持久化的 exclusive/shared write lock，支持 `If` 和 `Lock-Token` |
 
+写入超出工作空间配额时返回 `507 Insufficient Storage` 并带 `DAV:quota-not-exceeded`（RFC 4331 §6）；存储后端的其他空间或大小限制同样返回 `507`，但不带这个前置条件。
+
 `GET` 直接从文件所属存储驱动流式读取。WebDAV 不绕过存储策略：实际数据仍可以位于本地磁盘、S3-compatible 对象存储、Azure Blob、OneDrive 或远程 follower 节点，具体取决于当前工作空间的存储策略。
 
 ## `PROPFIND` 和属性边界
@@ -26,7 +28,7 @@ title: "WebDAV 协议兼容"
 - 对文件夹发送 `Depth: infinity` 会返回 `403 Forbidden` 和 `DAV:propfind-finite-depth`，服务端不会做无界递归枚举。
 - 文件上的 `Depth: infinity` 按单资源处理。
 - `/webdav/` 是虚拟挂载根，不是数据库中的真实文件夹。它支持 `PROPFIND`，但对根的 `PROPPATCH` 返回 `403 Forbidden`。
-- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制。
+- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制，尝试修改受保护属性时 `PROPPATCH` 对该属性返回 `403` 并带 `DAV:cannot-modify-protected-property` 前置条件，其他可写属性的结果照常返回。
 
 客户端要列出目录时应使用 `Depth: 1`。不要把 WebDAV 挂载当作一次请求就能遍历整棵工作空间的无限递归 API。
 
@@ -54,7 +56,13 @@ AsterDrive 支持持久化的 exclusive/shared write lock，也会在移动、�
 
 对文件夹创建 `Depth: infinity` 锁后，这个锁会覆盖它的后代资源。客户端操作后代文件或文件夹时，只要按 WebDAV 规则在 `If` 头里提交同一个锁 token，AsterDrive 会用父文件夹锁自己的 href 校验 token，不会把有效 token 当成无权限操作。
 
-AsterDrive 的文件版本历史是产品能力，不构成 RFC 3253 core versioning resource model。当前 WebDAV capability snapshot 不声明 `version-control`，`REPORT` 和 `VERSION-CONTROL` 对已认证资源返回带资源级 `Allow` 的 `405 Method Not Allowed`。
+AsterDrive 支持 RFC 3253 core versioning 的一个受限子集，版本内容保存在产品的规范版本账本里：
+
+- **能力声明**：文件资源都声明 `version-control` 扩展：未受控的文件状态是 `versionable`，执行 `VERSION-CONTROL` 激活后是 `checked-in`，自动版本策略为 `checkout-checkin`。版本资源也声明 `version-control`。挂载根和文件夹不声明 `version-control`。
+- **版本资源**：激活后的版本位于 `/webdav/.asterdrive-deltav/versions/<uuid>`（按实际 WebDAV 前缀），是只读不可变的资源。对版本资源的 `PUT`、`PROPPATCH`、`MOVE`、`DELETE` 返回版本控制前置条件错误（`cannot-modify-version`、`cannot-rename-version`、`no-version-delete`）。
+- **允许的方法**：`versionable` 文件允许 `OPTIONS`、`GET`、`PUT`、`DELETE`、`COPY`、`MOVE`、`PROPFIND`、`PROPPATCH`、`LOCK`、`UNLOCK` 和 `VERSION-CONTROL`；`checked-in` 文件在此基础上允许 `REPORT`；版本资源允许 `OPTIONS`、`GET`、`COPY`、`PROPFIND` 和 `REPORT`。
+- **报告**：`REPORT` 支持 `version-tree` 和 `expand-property`，可以列出文件的版本、版本属性、`checked-in` 和 `predecessor-set` / `successor-set` 关系。
+- **不在当前范围**：`CHECKOUT`、`CHECKIN`、`UNCHECKOUT`、`MKWORKSPACE`、`UPDATE`、`LABEL`、`MERGE`、`BASELINE-CONTROL`、`MKACTIVITY` 等 RFC 3253 方法，以及 workspace、baseline 和可变 working resource 工作流。
 
 ## 客户端兼容性怎么理解
 
@@ -82,7 +90,9 @@ macOS 的 Finder / WebDAVFS 在挂载后会探测 `._` 前缀的 AppleDouble 元
 | 同层文件/文件夹同名 | 产品层允许，WebDAV 投影有歧义且优先文件夹 | 需要 WebDAV 同步的目录避免这类同名 |
 | collection `PROPFIND Depth: infinity` | `403` + `DAV:propfind-finite-depth` | 列目录使用 `Depth: 1` |
 | 挂载根 `PROPPATCH` | `403` | 只对具体文件/文件夹写自定义属性 |
+| 修改受保护的 `DAV:` 属性 | `403` + `DAV:cannot-modify-protected-property` | 只写自定义 dead properties |
+| 超出工作空间配额 | `507` + `DAV:quota-not-exceeded` | 清理回收站或扩大配额；其他存储限制返回不带该条件的 `507` |
 | 跨服务器 `COPY` / `MOVE` | 目标被拒绝 | 先下载再上传，或用客户端同步 |
 | 目录级递归锁 | `Depth: infinity` 锁覆盖后代，后代操作可提交父文件夹锁 token | 确认客户端会在 `If` 头里继续携带锁 token |
-| RFC 3253 DeltaV | 当前不声明 `version-control`，不开放标准 `REPORT` / `VERSION-CONTROL` | 使用 AsterDrive 网页/API 管理版本历史 |
+| RFC 3253 DeltaV | 文件声明 `version-control`，支持 `VERSION-CONTROL` 和 `REPORT`（`version-tree`、`expand-property`）；版本资源不可修改或删除；不支持 checkout/checkin、workspace 和 baseline | 用 WebDAV 客户端读取版本树，其余版本管理仍可用 AsterDrive 网页/API |
 | macOS `._*` AppleDouble 探测（如 `PROPFIND /webdav/._.`） | `404`（资源不存在，属正常响应） | 客户端行为，可忽略；不要创建这类系统文件 |

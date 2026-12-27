@@ -76,7 +76,7 @@ ASTER__DATABASE__URL="postgres://user:pass@localhost/asterdrive"
 ASTER__WEBDAV__PREFIX=/dav
 ```
 
-If you start the bare binary, the process first reads `.env` in the current working directory, then starts with the same environment variable rules. For long-running deployments, put `.env` in the actual working directory of the service and tighten its permissions.
+AsterDrive reads only `config.toml` and `ASTER__*` environment variables; it does not load `.env` files. Move entries that were in `.env` into `config.toml` or into the service's real environment (systemd `Environment=`, Docker `environment:`). Environment variables that set removed keys (such as the old top-level `[logging]` keys or `[config_sync].topic`) refuse the startup instead of being ignored.
 
 ## Common Environment Variable Categories
 
@@ -170,3 +170,21 @@ Default locations by deployment method:
 :::caution[Use absolute paths for long-running deployments]
 Database paths, local storage paths, and temporary directories should preferably be absolute paths to avoid later surprises from working directory changes.
 :::
+
+## Which Filesystems `config.toml` May Live On
+
+`data/config.toml` may live on a regular disk, a Docker volume, a NAS mount, or a USB disk, but the configuration files the service creates or rewrites (the generated config, its temporary file, lock file, and backup files) must end up owner-only `0600`. The file holds the login signing key and encryption keys.
+
+- **FAT / vfat**: the default mount reports `0755` and ignores `chmod`; mount it with `fmask=0077,umask=0077`.
+- **exFAT**: also ignores Unix permissions; use a filesystem that keeps Unix permissions, or keep the config with its keys on local disk and put only data directories on the share.
+- **SMB / CIFS**: use `file_mode=0600,dir_mode=0700` and make sure the service user can write to the mount; if the mount still reports another mode, startup is refused.
+- **NFS / FUSE**: when a missing `config.toml` is created, the service publishes it with a no-replace rename and falls back to a hard link where the filesystem refuses that rename. A mount that supports neither fails startup with `CreateUnsupported`.
+
+The two startup errors mean:
+
+| Error | Meaning | Fix |
+| --- | --- | --- |
+| `ConfigFileError::NotPrivate` | A file the service created or rewrote did not end up `0600` (the mount ignores `chmod`); startup is refused instead of writing secrets readable by others | Remount with the options above, or move the config to a filesystem that keeps Unix permissions |
+| `ConfigFileError::CreateUnsupported` | `config.toml` is missing and the mount supports neither a no-replace rename nor a hard link | Create the config file on the mount beforehand, or use another filesystem |
+
+When an existing config file is only read and its permissions are too open, the service tries to tighten them; a failure there is a startup warning, not a refused startup. As soon as a start needs to rewrite the file (generating secrets or migrating old config keys), the permission check above refuses startup instead.

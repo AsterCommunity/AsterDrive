@@ -2,17 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 
 use bytes::Bytes;
-use chrono::SecondsFormat;
 use futures::Stream;
-use serde::Serialize;
+use sea_orm::DatabaseConnection;
 
 use crate::api::pagination::AdminAuditLogSortBy;
-use crate::db::repository::{audit_log_repo, user_repo};
+use crate::db::repository::user_repo;
 use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
-use aster_drive_model::entities::audit_log;
+use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use aster_drive_model::types::TeamMemberRole;
 use aster_forge_api::SortOrder;
+use aster_forge_audit::{
+    AuditCsvExport, AuditCsvExportError, AuditCsvLayout, AuditCsvProductColumns, AuditLogColumn,
+    AuditLogEntry as ForgeAuditLogEntry, AuditLogOrder, AuditLogSortKey, AuditLogStoreError,
+};
+use aster_forge_utils::csv::{ByteOrderMark, CsvCell};
 
 use super::AuditLogFilters;
 
@@ -20,28 +23,10 @@ use super::AuditLogFilters;
 /// contain; matching result sets larger than this are rejected before any
 /// bytes are streamed.
 pub const AUDIT_CSV_EXPORT_MAX_ROWS: u64 = 100_000;
-/// Number of audit rows fetched from the database per streaming batch while
-/// a CSV export is being produced.
-pub const AUDIT_CSV_EXPORT_BATCH_SIZE: u64 = 500;
+/// Number of audit rows Forge fetches per streaming batch while a CSV export
+/// is being produced.
+pub const AUDIT_CSV_EXPORT_BATCH_SIZE: u64 = aster_forge_audit::AUDIT_CSV_BATCH_SIZE;
 
-const CSV_HEADERS: [&str; 16] = [
-    "id",
-    "created_at",
-    "actor_user_id",
-    "actor_username",
-    "action",
-    "entity_type",
-    "entity_id",
-    "entity_name",
-    "detail",
-    "ip_address",
-    "user_agent",
-    "member_user_id",
-    "member_username",
-    "role",
-    "previous_role",
-    "next_role",
-];
 
 pub type AuditCsvStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send + 'static>>;
 
@@ -64,6 +49,13 @@ impl AuditExportKind {
             Self::Team { .. } => "team",
         }
     }
+
+    fn team_id(self) -> Option<i64> {
+        match self {
+            Self::Team { team_id } => Some(team_id),
+            Self::System => None,
+        }
+    }
 }
 
 /// Result of preparing an audit CSV export: scope, row count, and the
@@ -79,19 +71,33 @@ pub struct PreparedAuditCsvExport {
     pub stream: AuditCsvStream,
 }
 
-#[derive(Serialize)]
-struct AuditCsvRow {
-    id: i64,
-    created_at: String,
-    actor_user_id: i64,
+/// AsterDrive's own columns of the audit CSV export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditCsvColumn {
+    /// Actor's current username; empty for system events and deleted accounts.
+    ActorUsername,
+    /// Target display name with share names dropped.
+    EntityName,
+    /// Redacted details payload as JSON.
+    Detail,
+    /// Member user id parsed from the details payload.
+    MemberUserId,
+    /// Member username resolved from the member user id.
+    MemberUsername,
+    /// Member role after the action, or the removed role.
+    Role,
+    /// Member role before a role change.
+    PreviousRole,
+    /// Member role after a role change.
+    NextRole,
+}
+
+/// One entry's product-owned values, loaded once per export page.
+#[derive(Debug, Default)]
+struct AuditCsvRowInfo {
     actor_username: Option<String>,
-    action: String,
-    entity_type: String,
-    entity_id: Option<i64>,
     entity_name: Option<String>,
     detail: Option<String>,
-    ip_address: Option<String>,
-    user_agent: Option<String>,
     member_user_id: Option<i64>,
     member_username: Option<String>,
     role: Option<&'static str>,
@@ -99,74 +105,137 @@ struct AuditCsvRow {
     next_role: Option<&'static str>,
 }
 
-struct ExportProgress {
-    kind: AuditExportKind,
-    expected: u64,
-    sent: u64,
-    completed: bool,
-    failed: bool,
+/// What [`AuditCsvColumns::load_batch`] loads for one export page.
+#[derive(Debug, Default)]
+pub struct AuditCsvBatch {
+    rows: HashMap<i64, AuditCsvRowInfo>,
 }
 
-impl Drop for ExportProgress {
-    fn drop(&mut self) {
-        if !self.completed && !self.failed {
-            tracing::warn!(
-                export_kind = self.kind.log_name(),
-                team_id = match self.kind {
-                    AuditExportKind::Team { team_id } => Some(team_id),
-                    AuditExportKind::System => None,
+/// Product columns of the audit CSV export: actor and member usernames, entity names with
+/// share tokens dropped, redacted details, and member roles. Forge owns the encoder, the
+/// Forge-owned columns, the snapshot and keyset paging.
+pub struct AuditCsvColumns {
+    db: DatabaseConnection,
+}
+
+impl AuditCsvColumns {
+    /// Creates the product column loader over the writer connection.
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+impl AuditCsvProductColumns for AuditCsvColumns {
+    type Column = AuditCsvColumn;
+    type Batch = AuditCsvBatch;
+    type Error = AsterError;
+
+    async fn load_batch(&self, entries: &[ForgeAuditLogEntry]) -> Result<Self::Batch> {
+        let mut ids = HashSet::new();
+        let mut parsed = Vec::with_capacity(entries.len());
+        for entry in entries {
+            ids.insert(entry.user_id);
+            let details = parse_raw_details(entry.details.as_deref(), entry.id);
+            if let Some(member_id) = member_user_id(details.as_ref()) {
+                ids.insert(member_id);
+            }
+            parsed.push(details);
+        }
+        let ids: Vec<i64> = ids.into_iter().filter(|id| *id > 0).collect();
+        let usernames: HashMap<i64, String> = user_repo::find_by_ids(&self.db, &ids)
+            .await?
+            .into_iter()
+            .map(|user| (user.id, user.username))
+            .collect();
+
+        let mut rows = HashMap::with_capacity(entries.len());
+        for (entry, details) in entries.iter().zip(parsed.iter()) {
+            let member_user_id = member_user_id(details.as_ref());
+            let role = detail_role(details.as_ref(), "role")
+                .or_else(|| detail_role(details.as_ref(), "removed_role"));
+            rows.insert(
+                entry.id,
+                AuditCsvRowInfo {
+                    actor_username: usernames.get(&entry.user_id).cloned(),
+                    entity_name: super::presentation::sanitize_entity_name(
+                        &entry.entity_type,
+                        entry.entity_name.clone(),
+                    ),
+                    detail: details.as_ref().map(|value| value.to_string()),
+                    member_user_id,
+                    member_username: member_user_id
+                        .and_then(|id| usernames.get(&id).cloned()),
+                    role: role_name(role),
+                    previous_role: role_name(detail_role(details.as_ref(), "previous_role")),
+                    next_role: role_name(detail_role(details.as_ref(), "next_role")),
                 },
-                expected_rows = self.expected,
-                streamed_rows = self.sent,
-                "audit CSV export stream cancelled before completion"
             );
+        }
+        Ok(AuditCsvBatch { rows })
+    }
+
+    fn cell<'a>(
+        &'a self,
+        column: Self::Column,
+        entry: &'a ForgeAuditLogEntry,
+        batch: &'a Self::Batch,
+    ) -> CsvCell<'a> {
+        let row = batch.rows.get(&entry.id);
+        match column {
+            AuditCsvColumn::ActorUsername => {
+                CsvCell::from(row.and_then(|row| row.actor_username.as_deref()))
+            }
+            AuditCsvColumn::EntityName => {
+                CsvCell::from(row.and_then(|row| row.entity_name.as_deref()))
+            }
+            AuditCsvColumn::Detail => CsvCell::from(row.and_then(|row| row.detail.as_deref())),
+            AuditCsvColumn::MemberUserId => {
+                CsvCell::from(row.and_then(|row| row.member_user_id))
+            }
+            AuditCsvColumn::MemberUsername => {
+                CsvCell::from(row.and_then(|row| row.member_username.as_deref()))
+            }
+            AuditCsvColumn::Role => CsvCell::from(row.and_then(|row| row.role)),
+            AuditCsvColumn::PreviousRole => CsvCell::from(row.and_then(|row| row.previous_role)),
+            AuditCsvColumn::NextRole => CsvCell::from(row.and_then(|row| row.next_role)),
         }
     }
 }
 
-fn export_query(
-    filters: AuditLogFilters,
-    sort_by: AdminAuditLogSortBy,
-    sort_order: SortOrder,
-) -> audit_log_repo::AuditLogExportQuery {
-    audit_log_repo::AuditLogExportQuery {
-        user_id: filters.user_id,
-        action: filters.action,
-        entity_type: filters.entity_type.map(|value| value.as_str().to_string()),
-        entity_id: filters.entity_id,
-        after: filters.after,
-        before: filters.before,
-        sort_by,
-        sort_order,
-    }
+fn layout() -> AuditCsvLayout<AuditCsvColumn> {
+    AuditCsvLayout::new(ByteOrderMark::Omit)
+        .forge("id", AuditLogColumn::Id)
+        .forge("created_at", AuditLogColumn::CreatedAt)
+        .forge("actor_user_id", AuditLogColumn::UserId)
+        .product("actor_username", AuditCsvColumn::ActorUsername)
+        .forge("action", AuditLogColumn::Action)
+        .forge("entity_type", AuditLogColumn::EntityType)
+        .forge("entity_id", AuditLogColumn::EntityId)
+        .product("entity_name", AuditCsvColumn::EntityName)
+        .product("detail", AuditCsvColumn::Detail)
+        .forge("ip_address", AuditLogColumn::IpAddress)
+        .forge("user_agent", AuditLogColumn::UserAgent)
+        .product("member_user_id", AuditCsvColumn::MemberUserId)
+        .product("member_username", AuditCsvColumn::MemberUsername)
+        .product("role", AuditCsvColumn::Role)
+        .product("previous_role", AuditCsvColumn::PreviousRole)
+        .product("next_role", AuditCsvColumn::NextRole)
 }
 
-fn csv_header() -> Result<Bytes> {
-    let mut writer = csv::WriterBuilder::new()
-        .has_headers(false)
-        .from_writer(Vec::new());
-    writer
-        .write_record(CSV_HEADERS)
-        .map_err(|error| AsterError::internal_error(format!("write audit CSV header: {error}")))?;
-    writer
-        .into_inner()
-        .map(Bytes::from)
-        .map_err(|error| AsterError::internal_error(format!("finalize audit CSV header: {error}")))
-}
-
-fn csv_chunk(rows: Vec<AuditCsvRow>) -> Result<Bytes> {
-    let mut writer = csv::WriterBuilder::new()
-        .has_headers(false)
-        .from_writer(Vec::new());
-    for row in rows {
-        writer.serialize(row).map_err(|error| {
-            AsterError::internal_error(format!("serialize audit CSV row: {error}"))
-        })?;
+fn audit_log_order(sort_by: AdminAuditLogSortBy, sort_order: SortOrder) -> AuditLogOrder {
+    let key = match sort_by {
+        AdminAuditLogSortBy::Id => AuditLogSortKey::Id,
+        AdminAuditLogSortBy::CreatedAt => AuditLogSortKey::CreatedAt,
+        AdminAuditLogSortBy::UserId => AuditLogSortKey::UserId,
+        AdminAuditLogSortBy::Action => AuditLogSortKey::Action,
+        AdminAuditLogSortBy::EntityType => AuditLogSortKey::EntityType,
+        AdminAuditLogSortBy::EntityName => AuditLogSortKey::EntityName,
+        AdminAuditLogSortBy::IpAddress => AuditLogSortKey::IpAddress,
+    };
+    AuditLogOrder {
+        key,
+        direction: sort_order,
     }
-    writer
-        .into_inner()
-        .map(Bytes::from)
-        .map_err(|error| AsterError::internal_error(format!("finalize audit CSV chunk: {error}")))
 }
 
 fn is_sensitive_detail_key(key: &str) -> bool {
@@ -208,14 +277,6 @@ fn is_sensitive_detail_key(key: &str) -> bool {
     .any(|sensitive| normalized.contains(sensitive))
 }
 
-pub(crate) fn neutralize_csv_formula(value: String) -> String {
-    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{value}")
-    } else {
-        value
-    }
-}
-
 fn redact_sensitive_details(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object) => {
@@ -251,10 +312,6 @@ fn parse_raw_details(raw: Option<&str>, audit_log_id: i64) -> Option<serde_json:
     }
 }
 
-fn parse_details(model: &audit_log::Model) -> Option<serde_json::Value> {
-    parse_raw_details(model.details.as_deref(), model.id)
-}
-
 fn detail_i64(details: Option<&serde_json::Value>, key: &str) -> Option<i64> {
     details?.get(key)?.as_i64()
 }
@@ -272,10 +329,6 @@ fn role_name(role: Option<TeamMemberRole>) -> Option<&'static str> {
     }
 }
 
-fn parsed_details_for_batch(models: &[audit_log::Model]) -> Vec<Option<serde_json::Value>> {
-    models.iter().map(parse_details).collect()
-}
-
 fn ensure_export_size(total: u64) -> Result<()> {
     if total > AUDIT_CSV_EXPORT_MAX_ROWS {
         return Err(AsterError::operation_resource_limit_exceeded(format!(
@@ -289,81 +342,36 @@ fn member_user_id(details: Option<&serde_json::Value>) -> Option<i64> {
     detail_i64(details, "member_user_id")
 }
 
-fn rows_for_batch(
-    models: &[audit_log::Model],
-    parsed_details: &[Option<serde_json::Value>],
-    usernames: &HashMap<i64, String>,
-) -> Vec<AuditCsvRow> {
-    models
-        .iter()
-        .zip(parsed_details)
-        .map(|(model, details)| {
-            let member_user_id = member_user_id(details.as_ref());
-            let role = detail_role(details.as_ref(), "role")
-                .or_else(|| detail_role(details.as_ref(), "removed_role"));
-            AuditCsvRow {
-                id: model.id,
-                created_at: model
-                    .created_at
-                    .to_rfc3339_opts(SecondsFormat::Millis, true),
-                actor_user_id: model.user_id,
-                actor_username: usernames
-                    .get(&model.user_id)
-                    .cloned()
-                    .map(neutralize_csv_formula),
-                action: model.action.as_str().to_string(),
-                entity_type: model.entity_type.clone(),
-                entity_id: model.entity_id,
-                entity_name: super::presentation::sanitize_entity_name(
-                    &model.entity_type,
-                    model.entity_name.clone(),
-                )
-                .map(neutralize_csv_formula),
-                detail: details
-                    .as_ref()
-                    .map(serde_json::Value::to_string)
-                    .map(neutralize_csv_formula),
-                ip_address: model.ip_address.clone().map(neutralize_csv_formula),
-                user_agent: model.user_agent.clone().map(neutralize_csv_formula),
-                member_user_id,
-                member_username: member_user_id
-                    .and_then(|id| usernames.get(&id).cloned())
-                    .map(neutralize_csv_formula),
-                role: role_name(role),
-                previous_role: role_name(detail_role(details.as_ref(), "previous_role")),
-                next_role: role_name(detail_role(details.as_ref(), "next_role")),
-            }
-        })
-        .collect()
+fn export_error(error: AuditCsvExportError<AsterError>) -> AsterError {
+    match error {
+        AuditCsvExportError::NoColumns => {
+            AsterError::internal_error("the audit CSV layout has no columns")
+        }
+        AuditCsvExportError::Store(error) => store_error(error),
+        AuditCsvExportError::Product(error) => error,
+    }
 }
 
-async fn usernames_for_batch(
-    state: &PrimaryAppState,
-    models: &[audit_log::Model],
-    parsed_details: &[Option<serde_json::Value>],
-) -> Result<HashMap<i64, String>> {
-    let mut ids = HashSet::new();
-    for (model, details) in models.iter().zip(parsed_details) {
-        ids.insert(model.user_id);
-        if let Some(id) = member_user_id(details.as_ref()) {
-            ids.insert(id);
+fn store_error(error: AuditLogStoreError) -> AsterError {
+    match error {
+        AuditLogStoreError::InvalidEntry { field, problem } => AsterError::internal_error(
+            format!("audit CSV export filter refused: {field} {problem}"),
+        ),
+        AuditLogStoreError::IdempotencyConflict
+        | AuditLogStoreError::Clock(_)
+        | AuditLogStoreError::AfterInsert(_)
+        | AuditLogStoreError::Database(_) => {
+            AsterError::database_operation(format!("audit CSV export store failed: {error}"))
         }
     }
-    let ids = ids.into_iter().filter(|id| *id > 0).collect::<Vec<_>>();
-    Ok(user_repo::find_by_ids(state.writer_db(), &ids)
-        .await?
-        .into_iter()
-        .map(|user| (user.id, user.username))
-        .collect())
 }
 
 /// Prepares a streaming CSV export of audit log rows under `filters`.
 ///
-/// Flushes buffered audit records first so the export is taken from a
-/// consistent snapshot, and rejects result sets larger than
-/// [`AUDIT_CSV_EXPORT_MAX_ROWS`] before streaming begins. Sensitive detail
-/// keys are redacted, share entity names are dropped, and text fields are
-/// neutralized against CSV formula injection.
+/// Flushes buffered audit records first so the export includes records admitted
+/// just before it, and rejects result sets larger than [`AUDIT_CSV_EXPORT_MAX_ROWS`]
+/// before streaming begins. Encoding, snapshot helpers and keyset paging are Forge's;
+/// the product columns stay in Drive.
 pub async fn prepare_csv_export(
     state: PrimaryAppState,
     kind: AuditExportKind,
@@ -372,9 +380,18 @@ pub async fn prepare_csv_export(
     sort_order: SortOrder,
 ) -> Result<PreparedAuditCsvExport> {
     super::flush(&state).await?;
-    let query = export_query(filters, sort_by, sort_order);
-    let snapshot = audit_log_repo::export_snapshot(state.writer_db(), &query).await?;
-    let total = snapshot.map_or(0, |snapshot| snapshot.total);
+    let product = AuditCsvColumns::new(state.writer_db().clone());
+    let export = state
+        .audit_store()
+        .export_csv(
+            filters.store_filter(),
+            audit_log_order(sort_by, sort_order),
+            layout(),
+            product,
+        )
+        .await
+        .map_err(export_error)?;
+    let total = export.total();
     if let Err(error) = ensure_export_size(total) {
         tracing::warn!(
             export_kind = kind.log_name(),
@@ -385,90 +402,7 @@ pub async fn prepare_csv_export(
         return Err(error);
     }
 
-    let stream = Box::pin(async_stream::try_stream! {
-        let mut progress = ExportProgress {
-            kind,
-            expected: total,
-            sent: 0,
-            completed: false,
-            failed: false,
-        };
-        let header = csv_header().inspect_err(|_| {
-            progress.failed = true;
-        })?;
-        yield header;
-
-        if let Some(snapshot) = snapshot {
-            let mut cursor = None;
-            loop {
-                let models = audit_log_repo::find_export_page(
-                    state.writer_db(),
-                    &query,
-                    snapshot,
-                    cursor.as_ref(),
-                    AUDIT_CSV_EXPORT_BATCH_SIZE,
-                )
-                .await
-                .inspect_err(|error| {
-                    progress.failed = true;
-                    tracing::error!(
-                        export_kind = kind.log_name(),
-                        streamed_rows = progress.sent,
-                        %error,
-                        "audit CSV export database stream failed"
-                    );
-                })?;
-                if models.is_empty() {
-                    break;
-                }
-
-                let parsed_details = parsed_details_for_batch(&models);
-                let usernames = usernames_for_batch(&state, &models, &parsed_details)
-                    .await
-                    .inspect_err(|error| {
-                        progress.failed = true;
-                        tracing::error!(
-                            export_kind = kind.log_name(),
-                            streamed_rows = progress.sent,
-                            %error,
-                            "audit CSV export user lookup failed"
-                        );
-                    })?;
-                let batch_len = u64::try_from(models.len()).map_err(|error| {
-                    progress.failed = true;
-                    AsterError::internal_error(format!("audit CSV batch length overflow: {error}"))
-                })?;
-                cursor = models.last().cloned();
-                let chunk = csv_chunk(rows_for_batch(&models, &parsed_details, &usernames))
-                    .inspect_err(|_| {
-                        progress.failed = true;
-                    })?;
-                yield chunk;
-                progress.sent += batch_len;
-
-                if batch_len < AUDIT_CSV_EXPORT_BATCH_SIZE {
-                    break;
-                }
-            }
-        }
-
-        progress.completed = true;
-        if progress.sent == progress.expected {
-            tracing::info!(
-                export_kind = kind.log_name(),
-                rows = progress.sent,
-                "audit CSV export stream completed"
-            );
-        } else {
-            tracing::warn!(
-                export_kind = kind.log_name(),
-                expected_rows = progress.expected,
-                streamed_rows = progress.sent,
-                "audit CSV export completed after the snapshot changed"
-            );
-        }
-    });
-
+    let stream: AuditCsvStream = Box::pin(export_stream(kind, total, export));
     if total == 0 {
         tracing::info!(
             export_kind = kind.log_name(),
@@ -479,6 +413,53 @@ pub async fn prepare_csv_export(
         kind,
         total,
         stream,
+    })
+}
+
+fn export_stream(
+    kind: AuditExportKind,
+    total: u64,
+    export: AuditCsvExport<AuditCsvColumns>,
+) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
+    use futures::TryStreamExt as _;
+    futures::stream::try_unfold(export, move |mut export| async move {
+        let chunk = export.next_chunk().await.map_err(|error| {
+            let error = export_error(error);
+            tracing::error!(
+                export_kind = kind.log_name(),
+                team_id = kind.team_id(),
+                streamed_rows = export.rows_written(),
+                %error,
+                "audit CSV export stream failed"
+            );
+            error
+        })?;
+        let Some(chunk) = chunk else {
+            if export.rows_written() == total {
+                tracing::info!(
+                    export_kind = kind.log_name(),
+                    rows = export.rows_written(),
+                    "audit CSV export stream completed"
+                );
+            } else {
+                tracing::warn!(
+                    export_kind = kind.log_name(),
+                    team_id = kind.team_id(),
+                    expected_rows = total,
+                    streamed_rows = export.rows_written(),
+                    "audit CSV export completed after the snapshot changed"
+                );
+            }
+            return Ok(None);
+        };
+        Ok(Some((Bytes::from(chunk), export)))
+    })
+    .inspect_err(move |_| {
+        tracing::debug!(
+            export_kind = kind.log_name(),
+            team_id = kind.team_id(),
+            "audit CSV export stream ended with an error"
+        );
     })
 }
 
@@ -513,43 +494,6 @@ mod tests {
     }
 
     #[test]
-    fn csv_writer_preserves_fixed_columns_and_rfc4180_escaping() {
-        let row = AuditCsvRow {
-            id: 1,
-            created_at: "2026-08-20T12:00:00.000Z".to_string(),
-            actor_user_id: 7,
-            actor_username: Some("猫,\"admin\"\nname".to_string()),
-            action: "team_update".to_string(),
-            entity_type: "team".to_string(),
-            entity_id: Some(9),
-            entity_name: Some("A, B".to_string()),
-            detail: Some("{\"note\":\"line 1\\nline 2\"}".to_string()),
-            ip_address: None,
-            user_agent: Some("agent\r\nnext".to_string()),
-            member_user_id: None,
-            member_username: None,
-            role: None,
-            previous_role: None,
-            next_role: None,
-        };
-        let mut bytes = csv_header().unwrap().to_vec();
-        bytes.extend(csv_chunk(vec![row]).unwrap());
-        assert!(!bytes.starts_with(&[0xef, 0xbb, 0xbf]));
-
-        let mut reader = csv::Reader::from_reader(bytes.as_slice());
-        assert_eq!(reader.headers().unwrap().len(), CSV_HEADERS.len());
-        let records = reader
-            .records()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].len(), CSV_HEADERS.len());
-        assert_eq!(records[0].get(3), Some("猫,\"admin\"\nname"));
-        assert_eq!(records[0].get(9), Some(""));
-        assert_eq!(records[0].get(10), Some("agent\r\nnext"));
-    }
-
-    #[test]
     fn export_row_limit_is_inclusive_at_the_boundary() {
         assert!(ensure_export_size(AUDIT_CSV_EXPORT_MAX_ROWS).is_ok());
         let error = ensure_export_size(AUDIT_CSV_EXPORT_MAX_ROWS + 1).unwrap_err();
@@ -561,36 +505,29 @@ mod tests {
     }
 
     #[test]
-    fn csv_formula_prefixes_are_neutralized() {
+    fn parsed_details_extract_member_role_and_redact_sensitive_keys() {
+        let details = parse_raw_details(
+            Some(r#"{"member_user_id": 42, "role": "admin", "token": "secret-value"}"#),
+            1,
+        )
+        .expect("valid details should parse");
+        assert_eq!(member_user_id(Some(&details)), Some(42));
         assert_eq!(
-            neutralize_csv_formula("=HYPERLINK(\"x\")".to_string()),
-            "'=HYPERLINK(\"x\")"
+            role_name(detail_role(Some(&details), "role")),
+            Some("admin")
         );
-        assert_eq!(neutralize_csv_formula("ordinary".to_string()), "ordinary");
+        assert!(!details.to_string().contains("secret-value"));
     }
 
     #[test]
-    fn rows_for_batch_neutralizes_formula_payloads_in_ip_address() {
-        let model = audit_log::Model {
-            id: 1,
-            user_id: 7,
-            action: aster_drive_model::types::AuditAction::AdminCreateUser,
-            entity_type: "user".to_string(),
-            entity_id: None,
-            entity_name: None,
-            details: None,
-            ip_address: Some("=cmd|'/C calc'!A0".to_string()),
-            user_agent: Some("@SUM(1)".to_string()),
-            created_at: chrono::Utc::now(),
-        };
-
-        let rows = rows_for_batch(&[model], &[None], &HashMap::new());
-
+    fn share_entity_names_are_dropped_and_other_names_kept() {
         assert_eq!(
-            rows[0].ip_address.as_deref(),
-            Some("'=cmd|'/C calc'!A0"),
-            "spoofed audit IPs must not export as live spreadsheet formulas"
+            super::super::presentation::sanitize_entity_name("share", Some("token".into())),
+            None
         );
-        assert_eq!(rows[0].user_agent.as_deref(), Some("'@SUM(1)"));
+        assert_eq!(
+            super::super::presentation::sanitize_entity_name("file", Some("a.txt".into())),
+            Some("a.txt".to_string())
+        );
     }
 }

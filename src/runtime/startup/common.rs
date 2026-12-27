@@ -28,8 +28,8 @@ pub(super) async fn prepare_common(
     // Configs built in memory bypass the loader pipeline, so the runtime entry
     // re-runs the loader's exact sequence: section validation, then the root
     // cross-section pass.
-    aster_forge_config::ConfigSections::validate_sections(cfg.as_ref())?;
-    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())?;
+    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())
+        .map_err(config::map_forge_config_error)?;
     crate::services::mail::template::validate_template_registry()?;
     let config_sync = aster_forge_config::build_config_sync_runtime(
         &cfg.config_sync,
@@ -125,6 +125,20 @@ pub async fn initialize_database_state(
     Migrator::up(database, None)
         .await
         .map_aster_err(AsterError::database_operation)?;
+    let legacy_mfa_report = crate::services::auth::mfa::legacy::migrate_legacy_mfa_envelopes(
+        database,
+        cfg.auth
+            .envelope_key(crate::config::MasterKeySetting::Master),
+        cfg.auth.legacy_mfa_secret_key.as_deref(),
+    )
+    .await?;
+    if legacy_mfa_report.migrated > 0 {
+        tracing::info!(
+            migrated = legacy_mfa_report.migrated,
+            "{}",
+            legacy_mfa_report.summary()
+        );
+    }
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {

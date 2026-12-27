@@ -124,7 +124,7 @@ pub(super) async fn execute(
             let result = async {
                 let context = CliContext::existing(&config_location, database_url.as_deref())?;
                 aster_forge_config::ValidatableConfig::validate(&context.config)
-                    .map_err(|error| crate::errors::AsterError::config_error(error.to_string()))?;
+                    .map_err(crate::config::map_forge_config_error)?;
                 config::execute::execute_config_command(&context, &action).await
             }
             .await;

@@ -11,7 +11,7 @@ use aster_drive_model::types::{
     BackgroundTaskKind, BackgroundTaskStatus, EntityType, MfaMethod, MfaPersistentFactorMethod,
     TeamMemberRole, UserRole, UserStatus,
 };
-use aster_forge_config::ConfigVisibility;
+use aster_forge_config::system::ConfigVisibility;
 
 /// Audit details for a system config key update.
 #[derive(Serialize)]
@@ -58,6 +58,11 @@ pub struct MailAuditDetails<'a> {
     /// Delivery failure error message; only set for failure audits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<&'a str>,
+    /// The outbox row's idempotency key, derived from the request-side audit entry that queued
+    /// the mail: entries sharing it belong to one request. Absent on direct sends (SMTP test)
+    /// and on entries written before the outbox carried it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<&'a str>,
 }
 
 /// Audit details for a user created by an administrator.

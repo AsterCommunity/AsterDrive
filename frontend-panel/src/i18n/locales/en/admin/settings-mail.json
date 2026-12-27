@@ -88,5 +88,7 @@
 	"settings_item_mail_template_user_invitation_html_label": "User invitation HTML body",
 	"settings_item_mail_template_user_invitation_html_desc": "HTML template for emails inviting new users to join the site. A complete HTML document is recommended for best client compatibility.",
 	"settings_item_mail_outbox_dispatch_interval_secs_label": "Mail outbox queue scan interval",
-	"settings_item_mail_outbox_dispatch_interval_secs_desc": "How often the server checks pending transactional email and tries to dispatch messages that are ready to send. Lower values send queued mail sooner but increase polling frequency."
+	"settings_item_mail_outbox_dispatch_interval_secs_desc": "How often the server checks pending transactional email and tries to dispatch messages that are ready to send. Lower values send queued mail sooner but increase polling frequency.",
+	"settings_item_mail_outbox_retention_days_label": "Finished mail retention window",
+	"settings_item_mail_outbox_retention_days_desc": "How many days delivered, failed or superseded mail outbox rows are kept before they are permanently deleted. Set to 0 to keep them forever."
 }

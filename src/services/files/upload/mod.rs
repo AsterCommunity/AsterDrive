@@ -9,6 +9,7 @@ mod complete;
 mod ingest;
 pub(crate) mod plan;
 mod session;
+pub mod temp_layout;
 
 pub(crate) use cleanup::cleanup_detached_upload_session;
 pub use cleanup::{

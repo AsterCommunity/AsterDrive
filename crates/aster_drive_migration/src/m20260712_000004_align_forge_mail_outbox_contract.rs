@@ -67,7 +67,7 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_table(aster_forge_db::create_mail_outbox_table(
+        .create_table(aster_forge_mail::legacy::create_mail_outbox_table(
             DatabaseBackend::Sqlite,
         ))
         .await?;
@@ -110,13 +110,13 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_index(aster_forge_db::create_mail_outbox_due_index())
+        .create_index(aster_forge_mail::legacy::create_mail_outbox_due_index())
         .await?;
     manager
-        .create_index(aster_forge_db::create_mail_outbox_processing_index())
+        .create_index(aster_forge_mail::legacy::create_mail_outbox_processing_index())
         .await?;
     manager
-        .create_index(aster_forge_db::create_mail_outbox_sent_at_index())
+        .create_index(aster_forge_mail::legacy::create_mail_outbox_sent_at_index())
         .await
 }
 

@@ -15,7 +15,6 @@ mod transfer;
 use std::future::Future;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState, StorageChangeRuntimeState};
@@ -135,9 +134,9 @@ pub(crate) async fn create_empty_in_scope_with_audit(
             "asterdrive:create-empty:v1\\0{scope_fingerprint}\\0{folder_id:?}\\0{name_mode:?}\\0{name}\\0{}",
             canonical_relative_path,
         );
-        hex::encode(Sha256::digest(material.as_bytes()))
+        aster_forge_crypto::sha256_hex(material.as_bytes())
     });
-    let key_hash = idempotency_key.map(|key| hex::encode(Sha256::digest(key.as_bytes())));
+    let key_hash = idempotency_key.map(|key| aster_forge_crypto::sha256_hex(key.as_bytes()));
     let idempotency = key_hash.as_deref().zip(request_fingerprint.as_deref());
     let created = match parsed_path {
         Some(parsed) => {

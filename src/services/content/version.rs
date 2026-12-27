@@ -92,7 +92,7 @@ async fn restore_version_inner(
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
     let now = Utc::now();
-    let (updated, _, target_blob_was_changed) = transaction::with_effects(
+    let (updated, _, target_blob_was_changed) = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -224,7 +224,7 @@ async fn delete_version_inner(
     file: &aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<()> {
-    transaction::with_effects(
+    transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -527,7 +527,7 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
     // One revision per transaction keeps each write short; every retirement
     // publishes its own event and releases its blob once it commits.
     loop {
-        let retired = transaction::with_effects(
+        let retired = transaction::with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(state),
             async |txn, effects| {

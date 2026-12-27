@@ -2,11 +2,11 @@
 //! 失效目标的描述条目，供前端渲染配置编辑器。
 
 use crate::config::definitions::{
-    ALL_CONFIGS, AUDIT_LOG_RECORDED_ACTIONS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY,
+    AUDIT_LOG_RECORDED_ACTIONS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY,
     AUTH_PASSKEY_LOGIN_ENABLED_KEY, AUTH_PASSWORD_LOGIN_ENABLED_KEY, BRANDING_DESCRIPTION_KEY,
     BRANDING_FAVICON_URL_KEY, BRANDING_TITLE_KEY, BRANDING_WORDMARK_DARK_URL_KEY,
-    BRANDING_WORDMARK_LIGHT_URL_KEY, MAIL_SMTP_HOST_KEY, MEDIA_METADATA_ENABLED_KEY,
-    MEDIA_METADATA_MAX_SOURCE_BYTES_KEY, PUBLIC_SITE_URL_KEY,
+    BRANDING_WORDMARK_LIGHT_URL_KEY, CONFIG_REGISTRY, MAIL_SMTP_HOST_KEY,
+    MEDIA_METADATA_ENABLED_KEY, MEDIA_METADATA_MAX_SOURCE_BYTES_KEY, PUBLIC_SITE_URL_KEY,
 };
 use crate::config::media_processing::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 use crate::config::operations::{
@@ -16,7 +16,7 @@ use crate::config::operations::{
 };
 use crate::config::preview_apps::PREVIEW_APPS_CONFIG_KEY;
 use aster_drive_model::types::AuditAction;
-use aster_forge_config::ConfigValueType;
+use aster_forge_config::system::ConfigValueType;
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -116,20 +116,20 @@ pub enum ConfigInvalidationTarget {
 
 /// Builds the schema for every registered system config entry.
 pub fn get_schema() -> Vec<ConfigSchemaItem> {
-    ALL_CONFIGS
-        .iter()
+    CONFIG_REGISTRY
+        .definitions()
         .map(|def| ConfigSchemaItem {
-            key: def.key.to_string(),
-            label_i18n_key: def.label_i18n_key.to_string(),
-            description_i18n_key: def.description_i18n_key.to_string(),
-            value_type: def.value_type,
-            category: def.category.to_string(),
-            description: def.description.to_string(),
-            requires_restart: def.requires_restart,
-            is_sensitive: def.is_sensitive,
-            options: config_schema_options(def.key),
-            actions: config_schema_actions(def.key),
-            invalidates: config_schema_invalidates(def.key),
+            key: def.key().to_string(),
+            label_i18n_key: def.label_i18n_key().to_string(),
+            description_i18n_key: def.description_i18n_key().to_string(),
+            value_type: def.value_type(),
+            category: def.category().to_string(),
+            description: def.description().to_string(),
+            requires_restart: def.requires_restart(),
+            is_sensitive: def.is_sensitive(),
+            options: config_schema_options(def.key()),
+            actions: config_schema_actions(def.key()),
+            invalidates: config_schema_invalidates(def.key()),
         })
         .collect()
 }

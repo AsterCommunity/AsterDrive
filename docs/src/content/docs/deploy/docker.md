@@ -53,6 +53,10 @@ sudo chown -R 10001:10001 ./data
 
 如果你用 named volume（`docker volume create` 或 compose 里的 `volumes:` 段），Docker 会自动把卷的属主设成容器内运行用户，不需要手动 chown。
 
+:::caution[把数据目录放在 NAS 或外接盘上]
+如果 `./data` 来自 FAT / exFAT / SMB / FUSE 等挂载，而该挂载忽略 Unix 权限，服务创建或重写 `config.toml` 时会以 `ConfigFileError::NotPrivate` 拒绝启动（不再悄悄写出他人可读的密钥）；挂载点既不支持不覆盖 rename 也不支持硬链接时还会报 `CreateUnsupported`。挂载选项和错误含义见 [配置文件放在什么文件系统上](/reference/config/#配置文件放在什么文件系统上)。
+:::
+
 :::tip[如果这个容器要跑成从节点]
 现在 follower 已经支持在启动时直接读取 bootstrap ENV 完成 enroll。  
 如果你想用 Docker 把另一台 AsterDrive 接成远程节点，不再建议沿用旧流程手动 `docker exec` 执行 `node enroll`，直接看 [Docker 部署从节点](/deploy/follower-node/)。

@@ -5,7 +5,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local;
 use aster_drive_model::types::external_auth_provider::ExternalAuthCallbackMode;
 use aster_forge_api::NullablePatch;
-use aster_forge_external_auth::ExternalAuthProviderKind;
+use aster_forge_external_auth::provider::ExternalAuthProviderKind;
 
 use super::ExternalAuthRequestOrigin;
 

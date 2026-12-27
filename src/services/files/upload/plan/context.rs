@@ -90,7 +90,7 @@ pub(super) fn plan_multipart_upload(
     total_size: i64,
     configured_chunk_size: i64,
     multipart: &dyn MultipartStorageDriver,
-    context: &str,
+    context: &'static str,
 ) -> Result<MultipartUploadPlan> {
     plan_multipart_upload_with_capabilities(
         total_size,
@@ -104,7 +104,7 @@ fn plan_multipart_upload_with_capabilities(
     total_size: i64,
     configured_chunk_size: i64,
     capabilities: aster_drive_storage::MultipartStorageCapabilities,
-    context: &str,
+    context: &'static str,
 ) -> Result<MultipartUploadPlan> {
     if total_size < 0 {
         return Err(AsterError::validation_error(format!(

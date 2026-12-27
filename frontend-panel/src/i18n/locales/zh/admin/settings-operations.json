@@ -48,5 +48,7 @@
 	"settings_item_task_offline_download_cluster_concurrency_label": "链接导入集群并发上限",
 	"settings_item_task_offline_download_cluster_concurrency_desc": "所有 worker 共享的并发额度；0 表示不设置集群总额度。每个 worker 的执行上限单独配置",
 	"settings_item_task_storage_migration_cluster_concurrency_label": "存储迁移集群并发上限",
-	"settings_item_task_storage_migration_cluster_concurrency_desc": "所有 worker 共享的并发额度；0 表示不设置集群总额度。每个 worker 的执行上限单独配置"
+	"settings_item_task_storage_migration_cluster_concurrency_desc": "所有 worker 共享的并发额度；0 表示不设置集群总额度。每个 worker 的执行上限单独配置",
+	"settings_item_task_retention_days_label": "已结束任务保留天数",
+	"settings_item_task_retention_days_desc": "已结束的后台任务记录在被永久删除前保留的天数；设为 0 表示永久保留"
 }

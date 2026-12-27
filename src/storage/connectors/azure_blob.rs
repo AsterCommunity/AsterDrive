@@ -260,7 +260,7 @@ impl AzureBlobConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
                 label: "Azure Blob Storage",
                 description: "Azure Blob block blob storage policy",
                 ui: StorageConnectorUiDescriptorInput {

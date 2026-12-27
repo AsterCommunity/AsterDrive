@@ -15,9 +15,12 @@ Stable releases aim to keep upgrade paths clear, but upgrades may still include 
 No matter which deployment method you use, do these first:
 
 1. **Read the corresponding version section in the [changelog](https://github.com/AsterCommunity/AsterDrive/blob/master/CHANGELOG.md)**, especially `Changed` / `Removed` / `Deprecated`.
-2. **Take a full backup once**. At minimum, include `data/config.toml`, the database, and all local storage directories. Preserve both the login signing key and MFA encryption key in `config.toml`. See [Backup and Restore](./backup/).
+2. **Take a full backup once**. At minimum, include `data/config.toml`, the database, and all local storage directories. Preserve both the login signing key and the encryption keys in `config.toml`. See [Backup and Restore](./backup/).
 3. **Confirm the database account has DDL permissions**. Startup automatically runs migrations. If the account lacks `CREATE` / `ALTER`, startup fails.
-4. **Estimate the downtime window**. Small deployments take tens of seconds. If the database already has a lot of data, read the MySQL section below.
+4. **Confirm the database server meets the minimum version**. Run `SELECT VERSION()`: MySQL needs 8.0.19 or later; MariaDB and TiDB are not supported. With binary logging enabled, `binlog_format` must be `ROW` or `MIXED`. A MySQL server below 8.0.19 is refused when the new version opens the connection, so upgrade the database server first.
+5. **Estimate the downtime window**. Small deployments take tens of seconds. If the database already has a lot of data, read the MySQL section below.
+
+When upgrading to the AsterForge runtime release, work through [Upgrading to the AsterForge runtime](/en/ops/upgrade-forge/) in addition to the general checklist above (stopping instances, configuration migration, master keys, Redis, and sign-in changes).
 
 If you manage production, run the full upgrade flow in a test environment before upgrading production.
 
@@ -85,7 +88,9 @@ See [Operations CLI](./cli/).
 ## MySQL Large Table ALTER Notes
 
 :::caution[Large deployments need a maintenance window]
-Some version migrations execute `ALTER TABLE` on multiple tables. The database chooses a DDL algorithm according to its version and table shape, and some operations may still rebuild a table or hold a metadata lock for a long time. AsterDrive supports MySQL 8.0.13 and later, while continuous integration uses MySQL 8.4; rehearse upgrades against your actual data volume when using another supported MySQL release. See the [database version support table](/en/reference/config/database/#database-version-support) for the full boundary.
+Some version migrations execute `ALTER TABLE` on multiple tables. The database chooses a DDL algorithm according to its version and table shape, and some operations may still rebuild a table or hold a metadata lock for a long time. AsterDrive supports MySQL 8.0.19 and later, while continuous integration uses MySQL 8.4; rehearse upgrades against your actual data volume when using another supported MySQL release.
+
+Run `SELECT VERSION()` on MySQL before upgrading: a server below 8.0.19 is refused at startup by the new version, so upgrade MySQL first. With binary logging enabled (`log_bin`), `binlog_format` must be `ROW` or `MIXED`; `STATEMENT` is refused too. See the [database version support table](/en/reference/config/database/#database-version-support) for the full boundary.
 :::
 
 For large MySQL deployments:

@@ -29,9 +29,9 @@ AsterDrive 不内置 TLS 终端。
 - 代理层不要拦掉 WebDAV 的 `PROPFIND`、`MOVE`、`COPY`、`LOCK`、`UNLOCK`
 - 代理层不要覆盖缩略图接口返回的 `ETag` / `Cache-Control`
 - 代理层必须保留真实 `Host`，并正确传递公网协议。AsterDrive 会用请求 Host 在 `公开站点地址` 列表里做精确匹配，生成对应域名的分享、WebDAV 和 WOPI URL
-- 如果你希望 AsterDrive 识别真实客户端 IP，那么前置反向代理必须是你自己控制并信任的那一跳。AsterDrive 只会在连接来源命中 `network_trust.trusted_proxies` 时，才读取 `X-Forwarded-For` 里的客户端 IP；否则会忽略转发头，继续按实际连接来源处理
-- `X-Forwarded-For` / `Forwarded` 这类头不能直接当成用户身份凭据。只有当请求确实来自你配置的代理、网关或 Docker 内网跳板时，它们才有意义；不要把公网段、第三方 CDN 或你不控制的上游放进 `trusted_proxies`
-- 如果你需要按真实客户端 IP 做限流、审计或会话安全判断，先看 [访问限流](/reference/config/rate-limit/) 对 `[network_trust].trusted_proxies` 的说明，再把同一组代理地址 / CIDR 同步到你的反向代理拓扑里
+- 如果你希望 AsterDrive 识别真实客户端 IP，前置反向代理链上**每一跳**都要列进 `network_trust.trusted_proxies`。AsterDrive 只在连接来源命中 `trusted_proxies` 时读取 `X-Forwarded-For`，从右往左跳过可信地址，第一个不可信地址就是客户端；否则忽略转发头，按实际连接来源处理。放在 CDN（例如 Cloudflare）后面时，按 [trusted proxies 与 CDN](#trusted-proxies-与-cdn) 填完整链路，不要只填最后一跳
+- 只认 `X-Forwarded-For`。`Forwarded`、`CF-Connecting-IP` 和 `X-Real-IP` 都不会读取，也不能当成用户身份凭据
+- 这组地址同时决定限流、审计和会话上下文里的客户端 IP。完整规则见下文 [trusted proxies 与 CDN](#trusted-proxies-与-cdn) 和 [访问限流](/reference/config/rate-limit/)
 
 本文默认：
 
@@ -186,10 +186,10 @@ server {
 - `client_max_body_size 0`
 - `proxy_request_buffering off`
 - SSE 专门关掉 `proxy_buffering`
-- `X-Forwarded-Proto` 必须保留成 `https`
-- `X-Real-IP` 只是辅助头，AsterDrive 不把它当作安全判断依据
-- `X-Forwarded-For` 只有在请求来源命中 `trusted_proxies` 时才会被应用读取
-- 如果反向代理前面还有 CDN、L4 负载均衡或云厂商网关，要明确哪一跳是 AsterDrive 信任的“最后一层代理”，然后只把那一跳的 IP / CIDR 放进 `trusted_proxies`
+- `X-Forwarded-Proto` 必须保留成 `https`，且 `X-Forwarded-For` 要用 `$proxy_add_x_forwarded_for` 在原有链后面追加，不要覆盖
+- `X-Real-IP` 只是辅助头，AsterDrive 不读取
+- `X-Forwarded-For` 只有在请求来源命中 `trusted_proxies` 时才会被应用读取，读取顺序是从右往左跳过可信代理
+- 如果反向代理前面还有 CDN、L4 负载均衡或云厂商网关，把这条链上从 AsterDrive 看到的每一跳都列进 `trusted_proxies`，完整写法见 [trusted proxies 与 CDN](#trusted-proxies-与-cdn)
 - 没有配置 `trusted_proxies` 时，AsterDrive 会直接按实际连接来源处理，不会相信转发头里的客户端 IP
 
 ### ModSecurity-nginx 与大体积流式下载
@@ -378,6 +378,111 @@ AsterDrive 的缩略图接口已经返回了：
 - 把缩略图一把改成 `immutable`
 - 去掉 `ETag`
 - 用 CDN 强行缓存成几小时不更新
+
+## trusted proxies 与 CDN
+
+AsterDrive 按客户端 IP 做限流、记录审计并判断会话来源。服务直接暴露在公网时，客户端 IP 就是 TCP 连接的对端地址，`trusted_proxies` 保持为空即可。服务放在反向代理或 CDN 后面时，对端变成代理，必须把这条链上的每一跳代理都列进 `network_trust.trusted_proxies`，服务才会从 `X-Forwarded-For` 里取出真实客户端地址。
+
+:::caution[没配对的后果]
+所有客户端会被当成代理出口的那一个（或几个）地址，共用同一个限流桶，审计日志里记录的也都是代理地址。管理页面一次加载多个列表时还可能很快触发限流。
+:::
+
+### 客户端地址怎么确定
+
+| 情况 | 结果 |
+| --- | --- |
+| 对端不在 `trusted_proxies` 里 | 对端就是客户端，忽略所有转发头 |
+| 对端可信 | 读 `X-Forwarded-For`，从右往左跳过可信地址，第一个不可信的地址就是客户端 |
+| 对端可信，但 `X-Forwarded-For` 缺失、为空或格式不对，或者整条链都是可信地址 | 退回对端地址 |
+
+- 只认 `X-Forwarded-For`。`Forwarded`、`CF-Connecting-IP` 和 `X-Real-IP` 都不读。
+- `X-Forwarded-Proto` 和 `X-Forwarded-Host` 同样只在对端可信时采信，取最后一个值，用来判断请求的来源站点。
+- 条目可以是单个地址（`192.0.2.10`）或网段（`10.0.0.0/8`、`2001:db8::/32`）。任何一条不是合法地址（包括前后带空白）都会拒绝启动，并在错误里指出第几条条目无效。
+- 双栈监听收到的 `::ffff:172.17.0.1` 这类 IPv4 映射地址按 IPv4 比较，填 IPv4 网段就能匹配。
+
+每一跳代理都会把自己看到的对端地址追加到 `X-Forwarded-For` 末尾。因此代理链上每一跳都要可信，客户端地址才会穿过整条链。
+
+### 日志里的转发头警告
+
+当对端不在 `trusted_proxies` 里，请求却带着 `X-Forwarded-For`、`Forwarded`、`X-Forwarded-Proto` 或 `X-Forwarded-Host` 时，服务会记录一条 `WARN`，提示转发头被忽略、客户端地址取的是对端地址，并列出出现的请求头名称和对端地址类别（环回、私有或公网，不含具体地址）。每个进程在每份 `trusted_proxies` 配置下只记录一次，不是每个请求都记。
+
+看到这条警告时，检查是不是漏了某一跳代理：如果这个对端确实是你自己的代理、网关或 CDN，把它的地址或网段加进 `trusted_proxies`；如果对端是普通客户端，它本来就不该发送这些头，保持忽略即可。
+
+### 按部署方式填写
+
+| 部署方式 | 服务看到的对端 | `trusted_proxies` |
+| --- | --- | --- |
+| 直连公网，没有代理 | 客户端 | `[]` |
+| 反向代理和服务都在宿主机上，经 loopback 通信 | `127.0.0.1` 或 `::1` | `["127.0.0.1", "::1"]` |
+| 服务在 Docker 容器里，反向代理在宿主机上 | Docker 网络的网关，例如 `172.17.0.1` | 网关地址 |
+| 反向代理也在容器里，与服务在同一 Docker 网络 | 代理容器的地址（重建后会变） | 该网络的网段 |
+| Cloudflare 回源到反向代理，再到服务 | 反向代理 | 反向代理的地址，加上 Cloudflare 全部网段 |
+| Cloudflare 直接回源到服务 | Cloudflare 节点 | Cloudflare 全部网段 |
+
+`127.0.0.1` 只适合最后一种 loopback 情况。服务在 Docker bridge 网络里时，宿主机上的代理连进来，容器看到的是网关地址，不是 `127.0.0.1`。
+
+### Docker 网络的网关和网段
+
+用 `docker compose` 启动时，网络名通常是 `<项目名>_default`。先确认服务所在的网络，再查它的网关和网段：
+
+```bash
+docker inspect <容器名> --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.Gateway}}{{"\n"}}{{end}}'
+docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}'
+```
+
+宿主机上的代理连到发布端口时，填网关地址即可，例如：
+
+```toml
+[network_trust]
+trusted_proxies = ["172.18.0.1"]
+```
+
+信任整个网段时，同一网络里的其他容器也能写入 `X-Forwarded-For`。这个网络里只应该有你自己的服务。
+
+### Cloudflare + 反向代理
+
+链路是“客户端 → Cloudflare → 反向代理 → AsterDrive”。Cloudflare 会把客户端地址写进 `X-Forwarded-For`，反向代理再把 Cloudflare 节点地址追加到末尾。从右往左看，反向代理和 Cloudflare 节点都要可信，才能取到客户端地址。
+
+Cloudflare 的网段以官方列表为准：
+
+- <https://www.cloudflare.com/ips-v4>
+- <https://www.cloudflare.com/ips-v6>
+- 汇总页：<https://www.cloudflare.com/ips/>
+
+可以用下面的命令生成配置，把反向代理的地址放在最前面（下例中服务跑在 Docker 里，网关是 `172.18.0.1`）：
+
+```bash
+{
+  echo '[network_trust]'
+  echo 'trusted_proxies = ['
+  echo '  "172.18.0.1",'
+  for list in ips-v4 ips-v6; do
+    curl -fsS "https://www.cloudflare.com/$list"
+    echo
+  done | sed '/^$/d; s/.*/  "&",/'
+  echo ']'
+}
+```
+
+Cloudflare 的网段偶尔会调整，要定期和官方列表同步。漏掉的网段会让从那里回源的客户端共用一个桶。
+
+Nginx 示例：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- `X-Forwarded-For` 要用 `$proxy_add_x_forwarded_for`，在原有链后面追加。不要写成 `$remote_addr`，那样会覆盖 Cloudflare 写入的客户端地址，所有客户端都变成 Cloudflare 节点。
+- `X-Forwarded-Proto` 取的是 Cloudflare 到 Nginx 这一段的协议。Cloudflare SSL 模式用 Full (strict)，让这一段也走 HTTPS，服务才能识别出 `https` 来源。
+
+### 验证
+
+配好以后，用不同网络的两台设备分别登录站点，再到管理端审计日志里看这两次登录记录的 IP。两条都是代理或 Cloudflare 的地址，说明链上还有一跳没有列进去；两条是各自的公网地址，说明配置正确。
 
 ## 上线后最少验收一次
 

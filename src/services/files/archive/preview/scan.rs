@@ -312,7 +312,7 @@ fn cached_raw_display_scan_limits(
     Ok(scan_limits)
 }
 
-fn max_i64_u64_count(stored: i64, scanned: u64, value_name: &str) -> Result<i64> {
+fn max_i64_u64_count(stored: i64, scanned: u64, value_name: &'static str) -> Result<i64> {
     Ok(stored.max(aster_forge_utils::numbers::u64_to_i64(scanned, value_name)?))
 }
 

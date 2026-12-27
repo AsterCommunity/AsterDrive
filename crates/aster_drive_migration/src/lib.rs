@@ -421,11 +421,12 @@ pub async fn apply_database_migrations(database: &DatabaseConnection) -> Result<
     if database.get_database_backend() == DbBackend::Sqlite {
         return apply_sqlite_database_migrations(database).await;
     }
-    let options = database_migration_lock_options().with_postgres_transaction(false);
+    let options = database_migration_lock_options().without_postgres_transaction();
     aster_forge_db_migration::with_migration_lock(database, &options, |connection| {
         Box::pin(apply_database_migrations_unlocked(connection))
     })
     .await
+    .map_err(|error| migration_state_error(error.to_string()))
 }
 
 /// The product upgrade needs its runtime encryption key and performs online provider
@@ -555,12 +556,13 @@ where
         operation,
     )
     .await
+    .map_err(|error| migration_state_error(error.to_string()))
 }
 
 fn database_migration_lock_options() -> aster_forge_db_migration::MigrationLockOptions {
     aster_forge_db_migration::MigrationLockOptions::new(MYSQL_MIGRATION_LOCK_NAME)
         .with_postgres_advisory_key(POSTGRES_MIGRATION_LOCK_KEY)
-        .with_mysql_timeout_seconds(MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS)
+        .with_lock_timeout_seconds(MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS)
 }
 
 async fn apply_database_migrations_unlocked(database: DatabaseExecutor<'_>) -> Result<(), DbErr> {

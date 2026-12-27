@@ -13,7 +13,6 @@ This page explains notification and recovery behavior only. See [Load Balancing 
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 ## What It Solves
@@ -44,7 +43,6 @@ Single-host, NAS, and one-process deployments do not need Redis:
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 System settings and CLI writes continue to work when disabled; they simply do not emit cross-process notifications.
@@ -54,15 +52,14 @@ System settings and CLI writes continue to work when disabled; they simply do no
 Every instance must:
 
 - connect to the same PostgreSQL, MySQL, or other shared authoritative database
-- connect to the same Redis service
-- use the same `topic`
+- connect to the same Redis service and the same Redis database number
+- use the same `[config_sync]` configuration
 - enable `[config_sync]`
 
 ```toml
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
 ```
 
 If Redis requires authentication, complete URL strings remain compatible. When a username or password contains reserved characters, prefer raw structured credentials:
@@ -85,23 +82,38 @@ ASTER__CONFIG_SYNC__ENDPOINT__PASSWORD=RAW_PASSWORD
 Configuration synchronization does not replicate local SQLite files. Multiple instances must genuinely access one authoritative database. Do not place a separate SQLite file on every host and expect Redis to synchronize configuration values.
 :::
 
+## How the Channels Are Derived
+
+`[config_sync].topic` has been removed. The reload channel is derived from the product namespace and the Redis database number in `config_sync.endpoint`:
+
+| Purpose | Topic | Redis channel |
+| --- | --- | --- |
+| Configuration reload | `com.astercosm.drive.config_reload` | `com:astercosm:drive:config_reload:db<N>` |
+| Storage SSE | `com.astercosm.drive.storage_events` | `com:astercosm:drive:storage_events:db<N>` |
+
+`<N>` is the logical Redis database number selected in the endpoint URL (for example `2` in `redis://redis:6379/2`, or `0` when omitted). Configuration reloads and file/folder change events do not share a Redis channel.
+
+- When two deployments share one Redis service, isolate them with **different database numbers**; different topics are no longer an option.
+- Instances in one group must point at the same Redis and database number, or they will not receive each other's notifications.
+- Upgrading to this release changes the channel names and the notification namespace, so old and new instances do not interoperate: stop every instance and upgrade them together.
+
+:::caution[The old `topic` key is no longer accepted]
+A `[config_sync].topic` left in the configuration file is removed automatically at startup, and the previous file is kept as `config.toml.bak-*`. Setting it through the `ASTER__CONFIG_SYNC__TOPIC` environment variable refuses startup; unset the variable.
+:::
+
 ## Options
 
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `backend` | `"disabled"` | `disabled` or `redis` |
-| `endpoint` | `""` | Redis URL, used only with `backend = "redis"` |
-| `topic` | `"aster_drive.config_reload"` | Product reload topic; all instances in a group must match |
+| `endpoint` | `""` | Redis URL, used only with `backend = "redis"`; the database number in its path also selects the notification channel |
 
 Environment variables:
 
 ```bash
 ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
-ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
 ```
-
-When Redis configuration synchronization is enabled, AsterDrive derives a separate topic for cross-instance Storage SSE from the same instance configuration: `aster_drive.config_reload` maps to `aster_drive.storage_events`. Configuration reloads and file/folder change events do not share a Redis channel. Every instance must use the same `topic` to receive each other's events.
 
 Restart the process after changing `[config_sync]`. It is static startup configuration and is not changed dynamically through system settings.
 
@@ -152,7 +164,7 @@ Start at least two instances connected to the same database and Redis, then:
 4. Change a test custom configuration entry through the CLI and read it from another instance.
 5. Pause Redis and verify the reconnect warning plus a `sync.required` SSE event; restore Redis and confirm the subscription recovers automatically and the next change synchronizes again.
 
-Add Redis availability and topic consistency across instances to the [production launch checklist](/en/ops/launch-checklist/), and complete the cross-instance checks in [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#launch-validation).
+Add Redis availability and endpoint consistency across instances to the [production launch checklist](/en/ops/launch-checklist/), and complete the cross-instance checks in [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#launch-validation).
 
 ## Common Problems
 
@@ -161,8 +173,7 @@ Add Redis availability and topic consistency across instances to the [production
 Check:
 
 - every instance enables `backend = "redis"`
-- `endpoint` is reachable from inside each host or container
-- `topic` matches exactly
+- `endpoint` is reachable from inside each host or container and points to the same Redis and database number
 - every instance connects to the same database
 - logs do not show persistent Redis errors without a later `recovered` observation
 

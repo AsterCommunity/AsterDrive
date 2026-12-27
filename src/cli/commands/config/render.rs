@@ -8,8 +8,7 @@ use crate::cli::common::{
 };
 use crate::errors::AsterError;
 use crate::services::ops::config::SystemConfig;
-use aster_forge_config::ConfigValue;
-use aster_forge_validation::filename::char_count;
+use aster_forge_config::system::ConfigValue;
 
 /// Renders a successful config command result in the requested output format.
 pub(in crate::cli) fn render_success(format: OutputFormat, data: &ConfigCommandReport) -> String {
@@ -153,7 +152,7 @@ fn format_config_value(value: &ConfigValue) -> String {
 pub(super) fn summarize_multiline_value(value: &str) -> String {
     let trimmed = value.trim();
     let line_count = value.lines().count();
-    let chars = char_count(value);
+    let chars = value.chars().count();
     let label = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         "json value"
     } else if trimmed.starts_with('<') {

@@ -274,9 +274,6 @@ impl StorageConnectorLocalization {
     }
 
     fn validate(&self) -> Result<(), StorageConnectorLocalizationError> {
-        self.connector_id
-            .validate()
-            .map_err(|error| StorageConnectorLocalizationError(error.to_string()))?;
         if self.revision.trim().is_empty() || self.revision.len() > MAX_REVISION_LENGTH {
             return Err(StorageConnectorLocalizationError(format!(
                 "connector '{}' localization revision must be 1..={MAX_REVISION_LENGTH} bytes",
@@ -462,7 +459,7 @@ mod tests {
         resources: BTreeMap<LocaleTag, BTreeMap<String, String>>,
     ) -> Result<StorageConnectorLocalization, super::StorageConnectorLocalizationError> {
         StorageConnectorLocalization::new(
-            ConnectorId::declared("com.example.storage"),
+            ConnectorId::new("com.example.storage"),
             LocaleTag::parse("en").unwrap(),
             "1",
             resources,
@@ -552,7 +549,7 @@ mod tests {
                 "ja" => "ストレージ",
             ),
         ];
-        let connector_id = ConnectorId::declared("com.example.storage");
+        let connector_id = ConnectorId::new("com.example.storage");
         let forward = StorageConnectorLocalization::from_messages(
             connector_id.clone(),
             "en",
@@ -587,7 +584,7 @@ mod tests {
             crate::storage_connector_message!("title", "Duplicate", "重复"),
         ];
         let error = StorageConnectorLocalization::from_messages(
-            ConnectorId::declared("com.example.storage"),
+            ConnectorId::new("com.example.storage"),
             "en",
             DUPLICATE_IDS.iter(),
         )
@@ -601,7 +598,7 @@ mod tests {
                 "EN" => "Duplicate",
             )];
         let error = StorageConnectorLocalization::from_messages(
-            ConnectorId::declared("com.example.storage"),
+            ConnectorId::new("com.example.storage"),
             "en",
             DUPLICATE_LOCALE.iter(),
         )
@@ -613,7 +610,7 @@ mod tests {
             crate::storage_connector_message!("summary"; "en" => "Open storage"),
         ];
         let error = StorageConnectorLocalization::from_messages(
-            ConnectorId::declared("com.example.storage"),
+            ConnectorId::new("com.example.storage"),
             "en",
             KEY_DRIFT.iter(),
         )

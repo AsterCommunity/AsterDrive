@@ -178,7 +178,16 @@ pub async fn execute_saved_action_with_audit(
 ) -> Result<StoragePolicyActionResult> {
     let policy = get(state, id).await?;
     let action_id = input.action_id.clone();
-    let connector_id = aster_drive_storage::ConnectorId::declared(policy.connector_id.clone());
+    let connector_id =
+        aster_drive_storage::ConnectorId::parse(&policy.connector_id).map_err(|error| {
+            crate::errors::storage_driver_error(
+                aster_drive_storage::StorageErrorKind::Misconfigured,
+                format!(
+                    "storage policy {} has invalid connector id '{}': {error}",
+                    policy.id, policy.connector_id
+                ),
+            )
+        })?;
     let mutates_remote_state =
         connector_action_mutates_remote_state(state, &connector_id, &action_id);
     let result = execute_saved_action(state, id, input).await;

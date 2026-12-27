@@ -208,13 +208,12 @@ WebDAV 不走 `src/api/routes/**`，而是：
 `src/main.rs` 当前的大致顺序是：
 
 1. 安装 panic hook
-2. 加载 `.env`
-3. 由 `src/cli/app.rs` 解析根命令、`src/cli/dispatch.rs` 分派命令和实例路径；`serve all/api/worker` 始终可用，`operations-cli` 只控制运维子命令，执行后直接退出
-4. 初始化静态配置
-5. 初始化日志
-6. 清理 runtime 临时目录
-7. 根据 `config.server.start_mode` 选择 `primary` 或 `follower`
-8. 把 prepared primary / follower state 交给 `src/runtime/assembly.rs`，由它使用 `aster_forge_runtime::AsterRuntime` 组装 HTTP、后台任务、mail outbox、audit 和 database component；启动审计作为 required startup phase 执行
+2. 由 `src/cli/app.rs` 解析根命令、`src/cli/dispatch.rs` 分派命令和实例路径；`serve all/api/worker` 始终可用，`operations-cli` 只控制运维子命令，执行后直接退出
+3. 初始化静态配置（只读取 `config.toml` 和 `ASTER__*` 环境变量，不加载 `.env`）
+4. 初始化日志
+5. 清理 runtime 临时目录
+6. 根据 `config.server.start_mode` 选择 `primary` 或 `follower`
+7. 把 prepared primary / follower state 交给 `src/runtime/assembly.rs`，由它使用 `aster_forge_runtime::AsterRuntime` 组装 HTTP、后台任务、mail outbox、audit 和 database component；启动审计作为 required startup phase 执行
 
 优雅关闭不再由 `main.rs` 手写调用顺序。`src/runtime/assembly.rs` 使用 Forge component factory 声明的依赖图是：
 
@@ -249,10 +248,10 @@ runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错�
 - `ConfigValueType`、`ConfigSource`、`ConfigVisibility`、`ConfigValue` 使用 `aster_forge_config`。
 - `system_config` SeaORM entity 和通用 CRUD/default seed 使用 `aster_forge_db::system_config`。
 - `RuntimeConfig` 的进程内快照使用 `aster_forge_config::SyncRuntimeConfig`。
-- 跨实例 reload 通知使用 `aster_forge_config::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend、endpoint 和 topic；当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
+- 跨实例 reload 通知使用 `aster_forge_config::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend 和 endpoint；reload channel 由产品命名空间 `com.astercosm.drive` 与 endpoint 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`），配置里的 `topic` 键已移除。当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
 - primary 和 follower 都在 Forge `background_tasks` component 内运行订阅 worker，并复用 `AsterRuntime` 的 root shutdown token。收到其他 runtime 的通知后，从 writer DB 连接重新加载完整快照，避免可能落后的 reader 造成通知后仍读取旧值。
 - 管理 API 在事务提交、本进程快照与派生缓存更新后发布 `Api` 通知；`aster_drive config set/delete/import` 在数据库提交后发布 `Cli` 通知。通知携带 changed keys，用于观测和派生缓存失效，但接收方仍全量加载权威快照。
-- 默认 backend 为 `disabled`，单实例部署不需要 Redis。启用多实例同步时使用 `backend = "redis"`、共享 Redis endpoint 和产品级 `aster_drive.config_reload` topic。
+- 默认 backend 为 `disabled`，单实例部署不需要 Redis。启用多实例同步时使用 `backend = "redis"` 和共享 Redis endpoint；同一组实例必须指向同一个 Redis 数据库号，不同部署共用 Redis 时用数据库号隔离。
 - `ConfigDefinition` 上直接注册 normalizer 和 dependency validator，API/CLI 写入统一走 `CONFIG_REGISTRY`；不再维护 key 分发表或配置校验 facade。
 - Drive 保留具体 key、默认值、领域 normalizer、媒体处理环境引导、preview registry 修复、权限、audit 和 API 响应结构。
 - 已发布的历史 migration 不回改；新的 Drive migration 使用 Forge table/index builder 对齐共享 schema contract。
@@ -272,10 +271,9 @@ runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错�
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
 ```
 
-所有实例必须连接同一份权威数据库，并使用相同 topic。Redis 不保存配置值，也不补偿丢失的历史通知；实例启动时总会从数据库加载完整 snapshot，运行期间通知只负责提示其他 runtime 再次全量 reload。配置同步相关回归至少运行：
+所有实例必须连接同一份权威数据库，并指向同一个 Redis 和数据库号。Redis 不保存配置值，也不补偿丢失的历史通知；实例启动时总会从数据库加载完整 snapshot，运行期间通知只负责提示其他 runtime 再次全量 reload。配置同步相关回归至少运行：
 
 ```bash
 cargo nextest run --profile ci --test-threads=1 --lib services::ops::config::

@@ -311,7 +311,10 @@ pub(crate) trait StorageConnector: Send + Sync {
             return Ok(input);
         };
         let saved = super::decode_connector_credential(
-            &context.config().auth.storage_credential_secret_key,
+            context
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             &saved,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,
@@ -420,7 +423,9 @@ pub(crate) trait StorageConnector: Send + Sync {
         }
         let descriptor = self.descriptor();
         let values = super::decode_connector_credential(
-            &config.auth.storage_credential_secret_key,
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,
@@ -704,9 +709,6 @@ impl StorageConnectorRegistry {
         &self,
         connector_id: &ConnectorId,
     ) -> Result<&dyn StorageConnector> {
-        connector_id
-            .validate()
-            .map_err(|error| AsterError::validation_error(error.to_string()))?;
         self.by_connector_id
             .get(connector_id)
             .map(AsRef::as_ref)
@@ -727,8 +729,7 @@ impl StorageConnectorRegistry {
         &self,
         policy: &storage_policy::Model,
     ) -> Result<&dyn StorageConnector> {
-        let connector_id = ConnectorId::declared(policy.connector_id.clone());
-        connector_id.validate().map_err(|error| {
+        let connector_id = ConnectorId::parse(&policy.connector_id).map_err(|error| {
             crate::errors::storage_driver_error(
                 StorageErrorKind::Misconfigured,
                 format!(

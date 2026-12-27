@@ -138,7 +138,7 @@ impl SftpConnector {
 impl SftpConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
             label: "SFTP".to_string(),
             description: "SSH File Transfer Protocol storage policy".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {

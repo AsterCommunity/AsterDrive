@@ -1,198 +1,414 @@
-//! 配置子模块：`mail`。
+//! Mail runtime settings: the SMTP connection settings and the editable template overrides.
+
+use aster_forge_config::system::{ConfigKey};
+use aster_forge_mail::{
+    MailFromAddress, MailFromName, MailRuntimeSettings, MailTemplateBody, MailTemplateCode,
+    MailTemplateSubject, SmtpHost, SmtpPort,
+};
+use aster_forge_utils::setting::Switch;
 
 use crate::config::RuntimeConfig;
-use aster_forge_mail::{MailRuntimeSettings, MailTemplateCode};
-
-pub use crate::config::definitions::{
-    MAIL_FROM_ADDRESS_KEY, MAIL_FROM_NAME_KEY, MAIL_SECURITY_KEY, MAIL_SMTP_HOST_KEY,
-    MAIL_SMTP_PASSWORD_KEY, MAIL_SMTP_PORT_KEY, MAIL_SMTP_USERNAME_KEY,
-    MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML_KEY,
-    MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT_KEY,
-    MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY, MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY,
-    MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML_KEY,
-    MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY,
-    MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML_KEY, MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT_KEY,
-    MAIL_TEMPLATE_PASSWORD_RESET_HTML_KEY, MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML_KEY,
-    MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT_KEY, MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT_KEY,
-    MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML_KEY, MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT_KEY,
-    MAIL_TEMPLATE_USER_INVITATION_HTML_KEY, MAIL_TEMPLATE_USER_INVITATION_SUBJECT_KEY,
+use crate::config::definitions::{
+    CONFIG_CATEGORY_MAIL_CONFIG, CONFIG_CATEGORY_MAIL_TEMPLATE, Product,
 };
+use crate::config::settings::read_or_default;
 
-/// Builds the outbound SMTP settings from the runtime config.
-///
-/// Missing values fall back to the defaults from `aster_forge_mail` (secure
-/// port/TLS); an invalid stored port keeps the default port.
+aster_forge_config::define_config_group! {
+    /// The SMTP and mail template settings.
+    pub group Mail: ConfigGroup<Product>;
+    /// SMTP server hostname used for transactional email delivery.
+    pub const MAIL_SMTP_HOST: SmtpHost = ("mail_smtp_host", SmtpHost::default)
+        .i18n("settings_item_mail_smtp_host_label", "settings_item_mail_smtp_host_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("SMTP server hostname used for transactional email delivery");
+    /// SMTP server port used for transactional email delivery.
+    pub const MAIL_SMTP_PORT: SmtpPort = ("mail_smtp_port", || aster_forge_mail::DEFAULT_MAIL_SMTP_PORT)
+        .i18n("settings_item_mail_smtp_port_label", "settings_item_mail_smtp_port_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("SMTP server port used for transactional email delivery");
+    /// SMTP username for authenticated mail delivery.
+    pub const MAIL_SMTP_USERNAME: String = ("mail_smtp_username", String::new)
+        .i18n("settings_item_mail_smtp_username_label", "settings_item_mail_smtp_username_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("SMTP username for authenticated mail delivery");
+    /// SMTP password for authenticated mail delivery.
+    pub const MAIL_SMTP_PASSWORD: String = ("mail_smtp_password", String::new)
+        .i18n("settings_item_mail_smtp_password_label", "settings_item_mail_smtp_password_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("SMTP password for authenticated mail delivery")
+        .sensitive();
+    /// From address used for account activation and contact verification email.
+    pub const MAIL_FROM_ADDRESS: MailFromAddress = ("mail_from_address", MailFromAddress::default)
+        .i18n("settings_item_mail_from_address_label", "settings_item_mail_from_address_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("From address used for account activation and contact verification email");
+    /// Display name used for account activation and contact verification email.
+    pub const MAIL_FROM_NAME: MailFromName = ("mail_from_name", || MailFromName::from_static("AsterDrive"))
+        .i18n("settings_item_mail_from_name_label", "settings_item_mail_from_name_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("Display name used for account activation and contact verification email");
+    /// Whether SMTP uses encryption.
+    pub const MAIL_SECURITY: Switch = ("mail_security", || Switch::from(aster_forge_mail::DEFAULT_MAIL_SECURITY))
+        .i18n("settings_item_mail_security_label", "settings_item_mail_security_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_CONFIG)
+        .described("Whether SMTP uses encryption. Port 465 uses implicit SSL/TLS; other ports use STARTTLS when enabled");
+    /// Subject template for registration activation emails.
+    pub const MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT: MailTemplateSubject = ("mail_template_register_activation_subject", default_template_subject_register_activation)
+        .i18n("settings_item_mail_template_register_activation_subject_label", "settings_item_mail_template_register_activation_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for registration activation emails");
+    /// HTML template for registration activation emails.
+    pub const MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML: MailTemplateBody = ("mail_template_register_activation_html", default_template_html_register_activation)
+        .i18n("settings_item_mail_template_register_activation_html_label", "settings_item_mail_template_register_activation_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for registration activation emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for contact change confirmation emails.
+    pub const MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT: MailTemplateSubject = ("mail_template_contact_change_confirmation_subject", default_template_subject_contact_change_confirmation)
+        .i18n("settings_item_mail_template_contact_change_confirmation_subject_label", "settings_item_mail_template_contact_change_confirmation_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for contact change confirmation emails");
+    /// HTML template for contact change confirmation emails.
+    pub const MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML: MailTemplateBody = ("mail_template_contact_change_confirmation_html", default_template_html_contact_change_confirmation)
+        .i18n("settings_item_mail_template_contact_change_confirmation_html_label", "settings_item_mail_template_contact_change_confirmation_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for contact change confirmation emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for password reset emails.
+    pub const MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT: MailTemplateSubject = ("mail_template_password_reset_subject", default_template_subject_password_reset)
+        .i18n("settings_item_mail_template_password_reset_subject_label", "settings_item_mail_template_password_reset_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for password reset emails");
+    /// HTML template for password reset emails.
+    pub const MAIL_TEMPLATE_PASSWORD_RESET_HTML: MailTemplateBody = ("mail_template_password_reset_html", default_template_html_password_reset)
+        .i18n("settings_item_mail_template_password_reset_html_label", "settings_item_mail_template_password_reset_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for password reset emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for password reset confirmation emails.
+    pub const MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT: MailTemplateSubject = ("mail_template_password_reset_notice_subject", default_template_subject_password_reset_notice)
+        .i18n("settings_item_mail_template_password_reset_notice_subject_label", "settings_item_mail_template_password_reset_notice_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for password reset confirmation emails");
+    /// HTML template for password reset confirmation emails.
+    pub const MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML: MailTemplateBody = ("mail_template_password_reset_notice_html", default_template_html_password_reset_notice)
+        .i18n("settings_item_mail_template_password_reset_notice_html_label", "settings_item_mail_template_password_reset_notice_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for password reset confirmation emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for previous-address email change notices.
+    pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT: MailTemplateSubject = ("mail_template_contact_change_notice_subject", default_template_subject_contact_change_notice)
+        .i18n("settings_item_mail_template_contact_change_notice_subject_label", "settings_item_mail_template_contact_change_notice_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for previous-address email change notices");
+    /// HTML template for previous-address email change notices.
+    pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML: MailTemplateBody = ("mail_template_contact_change_notice_html", default_template_html_contact_change_notice)
+        .i18n("settings_item_mail_template_contact_change_notice_html_label", "settings_item_mail_template_contact_change_notice_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for previous-address email change notices. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for external auth email verification emails.
+    pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT: MailTemplateSubject = ("mail_template_external_auth_email_verification_subject", default_template_subject_external_auth_email_verification)
+        .i18n("settings_item_mail_template_external_auth_email_verification_subject_label", "settings_item_mail_template_external_auth_email_verification_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for external auth email verification emails");
+    /// HTML template for external auth email verification emails.
+    pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML: MailTemplateBody = ("mail_template_external_auth_email_verification_html", default_template_html_external_auth_email_verification)
+        .i18n("settings_item_mail_template_external_auth_email_verification_html_label", "settings_item_mail_template_external_auth_email_verification_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for external auth email verification emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for login email code messages.
+    pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT: MailTemplateSubject = ("mail_template_login_email_code_subject", default_template_subject_login_email_code)
+        .i18n("settings_item_mail_template_login_email_code_subject_label", "settings_item_mail_template_login_email_code_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for login email code messages");
+    /// HTML template for login email code messages.
+    pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML: MailTemplateBody = ("mail_template_login_email_code_html", default_template_html_login_email_code)
+        .i18n("settings_item_mail_template_login_email_code_html_label", "settings_item_mail_template_login_email_code_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for login email code messages. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for user invitation emails.
+    pub const MAIL_TEMPLATE_USER_INVITATION_SUBJECT: MailTemplateSubject = ("mail_template_user_invitation_subject", default_template_subject_user_invitation)
+        .i18n("settings_item_mail_template_user_invitation_subject_label", "settings_item_mail_template_user_invitation_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for user invitation emails");
+    /// HTML template for user invitation emails.
+    pub const MAIL_TEMPLATE_USER_INVITATION_HTML: MailTemplateBody = ("mail_template_user_invitation_html", default_template_html_user_invitation)
+        .i18n("settings_item_mail_template_user_invitation_html_label", "settings_item_mail_template_user_invitation_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for user invitation emails. Prefer a complete HTML document for best client compatibility");
+}
+
+pub const MAIL_SMTP_HOST_KEY: &str = MAIL_SMTP_HOST.key();
+pub const MAIL_SMTP_PORT_KEY: &str = MAIL_SMTP_PORT.key();
+pub const MAIL_SMTP_USERNAME_KEY: &str = MAIL_SMTP_USERNAME.key();
+pub const MAIL_SMTP_PASSWORD_KEY: &str = MAIL_SMTP_PASSWORD.key();
+pub const MAIL_FROM_ADDRESS_KEY: &str = MAIL_FROM_ADDRESS.key();
+pub const MAIL_FROM_NAME_KEY: &str = MAIL_FROM_NAME.key();
+pub const MAIL_SECURITY_KEY: &str = MAIL_SECURITY.key();
+pub const MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT.key();
+pub const MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML_KEY: &str =
+    MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML.key();
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT.key();
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML_KEY: &str =
+    MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML.key();
+pub const MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT_KEY: &str = MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT.key();
+pub const MAIL_TEMPLATE_PASSWORD_RESET_HTML_KEY: &str = MAIL_TEMPLATE_PASSWORD_RESET_HTML.key();
+pub const MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT.key();
+pub const MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML_KEY: &str =
+    MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML.key();
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT.key();
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY: &str =
+    MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML.key();
+pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT.key();
+pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML_KEY: &str =
+    MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML.key();
+pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT.key();
+pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML_KEY: &str = MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML.key();
+pub const MAIL_TEMPLATE_USER_INVITATION_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_USER_INVITATION_SUBJECT.key();
+pub const MAIL_TEMPLATE_USER_INVITATION_HTML_KEY: &str = MAIL_TEMPLATE_USER_INVITATION_HTML.key();
+
+/// Builds the outbound SMTP settings from the runtime config's typed cache.
 pub fn runtime_mail_settings(runtime_config: &RuntimeConfig) -> MailRuntimeSettings {
     MailRuntimeSettings {
-        smtp_host: runtime_config.get(MAIL_SMTP_HOST_KEY).unwrap_or_default(),
-        smtp_port: runtime_config
-            .get(MAIL_SMTP_PORT_KEY)
-            .and_then(|raw| aster_forge_mail::parse_smtp_port(&raw))
-            .unwrap_or(aster_forge_mail::DEFAULT_MAIL_SMTP_PORT),
-        smtp_username: runtime_config
-            .get(MAIL_SMTP_USERNAME_KEY)
-            .unwrap_or_default(),
-        smtp_password: runtime_config
-            .get(MAIL_SMTP_PASSWORD_KEY)
-            .unwrap_or_default(),
-        from_address: runtime_config
-            .get(MAIL_FROM_ADDRESS_KEY)
-            .unwrap_or_default(),
-        from_name: runtime_config.get(MAIL_FROM_NAME_KEY).unwrap_or_default(),
-        encryption_enabled: runtime_config
-            .get_bool_or(MAIL_SECURITY_KEY, aster_forge_mail::DEFAULT_MAIL_SECURITY),
+        smtp_host: read_or_default(runtime_config, &MAIL_SMTP_HOST)
+            .into_string(),
+        smtp_port: read_or_default(runtime_config, &MAIL_SMTP_PORT),
+        smtp_username: read_or_default(runtime_config, &MAIL_SMTP_USERNAME),
+        smtp_password: read_or_default(runtime_config, &MAIL_SMTP_PASSWORD),
+        from_address: read_or_default(runtime_config, &MAIL_FROM_ADDRESS)
+            .into_string(),
+        from_name: read_or_default(runtime_config, &MAIL_FROM_NAME)
+            .into_string(),
+        encryption_enabled: read_or_default(runtime_config, &MAIL_SECURITY).get(),
     }
 }
 
 /// Runtime config key holding the subject template for `code`.
 pub fn template_subject_key(code: MailTemplateCode) -> &'static str {
-    match code {
-        MailTemplateCode::RegisterActivation => MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT_KEY,
-        MailTemplateCode::ContactChangeConfirmation => {
-            MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT_KEY
-        }
-        MailTemplateCode::PasswordReset => MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT_KEY,
-        MailTemplateCode::PasswordResetNotice => MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT_KEY,
-        MailTemplateCode::ContactChangeNotice => MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY,
-        MailTemplateCode::ExternalAuthEmailVerification => {
-            MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY
-        }
-        MailTemplateCode::LoginEmailCode => MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT_KEY,
-        MailTemplateCode::UserInvitation => MAIL_TEMPLATE_USER_INVITATION_SUBJECT_KEY,
-    }
+    template_subject_setting(&code).map_or("", |key| key.key())
 }
 
 /// Runtime config key holding the HTML body template for `code`.
 pub fn template_html_key(code: MailTemplateCode) -> &'static str {
-    match code {
-        MailTemplateCode::RegisterActivation => MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML_KEY,
-        MailTemplateCode::ContactChangeConfirmation => {
-            MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML_KEY
+    template_html_setting(&code).map_or("", |key| key.key())
+}
+
+fn template_subject_setting(
+    code: &MailTemplateCode,
+) -> Option<&'static ConfigKey<MailTemplateSubject, Product>> {
+    Some(match code.as_str() {
+        "register_activation" => &MAIL_TEMPLATE_REGISTER_ACTIVATION_SUBJECT,
+        "contact_change_confirmation" => &MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT,
+        "password_reset" => &MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT,
+        "password_reset_notice" => &MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT,
+        "contact_change_notice" => &MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT,
+        "external_auth_email_verification" => {
+            &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT
         }
-        MailTemplateCode::PasswordReset => MAIL_TEMPLATE_PASSWORD_RESET_HTML_KEY,
-        MailTemplateCode::PasswordResetNotice => MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML_KEY,
-        MailTemplateCode::ContactChangeNotice => MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY,
-        MailTemplateCode::ExternalAuthEmailVerification => {
-            MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML_KEY
+        "login_email_code" => &MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT,
+        "user_invitation" => &MAIL_TEMPLATE_USER_INVITATION_SUBJECT,
+        _ => return None,
+    })
+}
+
+fn template_html_setting(
+    code: &MailTemplateCode,
+) -> Option<&'static ConfigKey<MailTemplateBody, Product>> {
+    Some(match code.as_str() {
+        "register_activation" => &MAIL_TEMPLATE_REGISTER_ACTIVATION_HTML,
+        "contact_change_confirmation" => &MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML,
+        "password_reset" => &MAIL_TEMPLATE_PASSWORD_RESET_HTML,
+        "password_reset_notice" => &MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML,
+        "contact_change_notice" => &MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML,
+        "external_auth_email_verification" => {
+            &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML
         }
-        MailTemplateCode::LoginEmailCode => MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML_KEY,
-        MailTemplateCode::UserInvitation => MAIL_TEMPLATE_USER_INVITATION_HTML_KEY,
-    }
+        "login_email_code" => &MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML,
+        "user_invitation" => &MAIL_TEMPLATE_USER_INVITATION_HTML,
+        _ => return None,
+    })
 }
 
 /// Built-in default subject line for `code`, embedded from the bundled
 /// template files at compile time.
 pub fn default_template_subject(code: MailTemplateCode) -> &'static str {
+    default_subject(code.as_str())
+}
+
+fn default_subject(code: &str) -> &'static str {
     match code {
-        MailTemplateCode::RegisterActivation => {
+        "register_activation" => {
             include_str!("mail_templates/register_activation.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ContactChangeConfirmation => {
+        "contact_change_confirmation" => {
             include_str!("mail_templates/contact_change_confirmation.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::PasswordReset => {
+        "password_reset" => {
             include_str!("mail_templates/password_reset.subject.txt").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::PasswordResetNotice => {
+        "password_reset_notice" => {
             include_str!("mail_templates/password_reset_notice.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ContactChangeNotice => {
+        "contact_change_notice" => {
             include_str!("mail_templates/contact_change_notice.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ExternalAuthEmailVerification => {
+        "external_auth_email_verification" => {
             include_str!("mail_templates/external_auth_email_verification.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::LoginEmailCode => {
+        "login_email_code" => {
             include_str!("mail_templates/login_email_code.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::UserInvitation => {
+        "user_invitation" => {
             include_str!("mail_templates/user_invitation.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
+        _ => "",
     }
 }
 
 /// Built-in default HTML body for `code`, embedded from the bundled template
 /// files at compile time.
 pub fn default_template_html(code: MailTemplateCode) -> &'static str {
+    default_html(code.as_str())
+}
+
+fn default_html(code: &str) -> &'static str {
     match code {
-        MailTemplateCode::RegisterActivation => {
+        "register_activation" => {
             include_str!("mail_templates/register_activation.html").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ContactChangeConfirmation => {
+        "contact_change_confirmation" => {
             include_str!("mail_templates/contact_change_confirmation.html")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::PasswordReset => {
+        "password_reset" => {
             include_str!("mail_templates/password_reset.html").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::PasswordResetNotice => {
+        "password_reset_notice" => {
             include_str!("mail_templates/password_reset_notice.html").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ContactChangeNotice => {
+        "contact_change_notice" => {
             include_str!("mail_templates/contact_change_notice.html").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::ExternalAuthEmailVerification => {
+        "external_auth_email_verification" => {
             include_str!("mail_templates/external_auth_email_verification.html")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::LoginEmailCode => {
+        "login_email_code" => {
             include_str!("mail_templates/login_email_code.html").trim_end_matches(['\r', '\n'])
         }
-        MailTemplateCode::UserInvitation => {
+        "user_invitation" => {
             include_str!("mail_templates/user_invitation.html").trim_end_matches(['\r', '\n'])
         }
+        _ => "",
     }
+}
+
+fn subject_default(code: &'static str) -> MailTemplateSubject {
+    MailTemplateSubject::from_static(default_subject(code))
+}
+
+fn body_default(code: &'static str) -> MailTemplateBody {
+    MailTemplateBody::from_static(default_html(code))
+}
+
+fn default_template_subject_register_activation() -> MailTemplateSubject {
+    subject_default("register_activation")
+}
+fn default_template_subject_contact_change_confirmation() -> MailTemplateSubject {
+    subject_default("contact_change_confirmation")
+}
+fn default_template_subject_password_reset() -> MailTemplateSubject {
+    subject_default("password_reset")
+}
+fn default_template_subject_password_reset_notice() -> MailTemplateSubject {
+    subject_default("password_reset_notice")
+}
+fn default_template_subject_contact_change_notice() -> MailTemplateSubject {
+    subject_default("contact_change_notice")
+}
+fn default_template_subject_external_auth_email_verification() -> MailTemplateSubject {
+    subject_default("external_auth_email_verification")
+}
+fn default_template_subject_login_email_code() -> MailTemplateSubject {
+    subject_default("login_email_code")
+}
+fn default_template_subject_user_invitation() -> MailTemplateSubject {
+    subject_default("user_invitation")
+}
+fn default_template_html_register_activation() -> MailTemplateBody {
+    body_default("register_activation")
+}
+fn default_template_html_contact_change_confirmation() -> MailTemplateBody {
+    body_default("contact_change_confirmation")
+}
+fn default_template_html_password_reset() -> MailTemplateBody {
+    body_default("password_reset")
+}
+fn default_template_html_password_reset_notice() -> MailTemplateBody {
+    body_default("password_reset_notice")
+}
+fn default_template_html_contact_change_notice() -> MailTemplateBody {
+    body_default("contact_change_notice")
+}
+fn default_template_html_external_auth_email_verification() -> MailTemplateBody {
+    body_default("external_auth_email_verification")
+}
+fn default_template_html_login_email_code() -> MailTemplateBody {
+    body_default("login_email_code")
+}
+fn default_template_html_user_invitation() -> MailTemplateBody {
+    body_default("user_invitation")
 }
 
 /// Effective subject for `code`: the configured template, or the built-in
 /// default when the runtime value is missing or blank.
 pub fn template_subject(runtime_config: &RuntimeConfig, code: MailTemplateCode) -> String {
-    runtime_config
-        .get(template_subject_key(code))
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| default_template_subject(code).to_string())
+    template_subject_setting(&code).map_or_else(String::new, |key| {
+        read_or_default(runtime_config, key).as_str().to_string()
+    })
 }
 
 /// Effective HTML body for `code`: the configured template, or the built-in
 /// default when the runtime value is missing or blank.
 pub fn template_html(runtime_config: &RuntimeConfig, code: MailTemplateCode) -> String {
-    runtime_config
-        .get(template_html_key(code))
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| default_template_html(code).to_string())
+    template_html_setting(&code).map_or_else(String::new, |key| {
+        read_or_default(runtime_config, key).as_str().to_string()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MAIL_SECURITY_KEY, MAIL_SMTP_PORT_KEY, default_template_subject, runtime_mail_settings,
-        template_html, template_subject,
+        MAIL_SECURITY, MAIL_SECURITY_KEY, MAIL_SMTP_PORT, MAIL_SMTP_PORT_KEY,
+        default_template_subject, runtime_mail_settings, template_html, template_subject,
     };
     use crate::config::RuntimeConfig;
-    use crate::config::definitions::CONFIG_CATEGORY_MAIL_CONFIG;
-    use aster_forge_db::system_config;
+    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
     use aster_forge_mail::MailTemplateCode;
-    use chrono::Utc;
+        use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
-            category: CONFIG_CATEGORY_MAIL_CONFIG.to_string(),
+            category: crate::config::definitions::CONFIG_CATEGORY_MAIL_CONFIG.to_string(),
             description: "test".to_string(),
             updated_at: Utc::now(),
             updated_by: None,
@@ -212,27 +428,25 @@ mod tests {
     }
 
     #[test]
-    fn runtime_mail_settings_read_boolean_security_values() {
+    fn runtime_mail_settings_read_typed_values() {
         let runtime_config = RuntimeConfig::new();
         runtime_config.apply(config_model(MAIL_SMTP_PORT_KEY, "465"));
         runtime_config.apply(config_model(MAIL_SECURITY_KEY, "false"));
 
         let settings = runtime_mail_settings(&runtime_config);
 
-        assert_eq!(settings.smtp_port, 465);
+        assert_eq!(settings.smtp_port.get::<u16>(), 465);
         assert!(!settings.encryption_enabled);
     }
 
     #[test]
-    fn normalize_mail_security_config_value_normalizes_boolean_values() {
-        assert_eq!(
-            aster_forge_mail::normalize_mail_security_config_value(" true ").unwrap(),
-            "true"
-        );
-        assert_eq!(
-            aster_forge_mail::normalize_mail_security_config_value("OFF").unwrap(),
-            "false"
-        );
+    fn mail_security_switch_normalizes_boolean_spellings() {
+        let enabled = " true ".parse::<aster_forge_utils::setting::Switch>().unwrap();
+        assert!(enabled.get());
+        let disabled = "OFF".parse::<aster_forge_utils::setting::Switch>().unwrap();
+        assert!(!disabled.get());
+        assert_eq!(MAIL_SMTP_PORT.key(), MAIL_SMTP_PORT_KEY);
+        assert_eq!(MAIL_SECURITY.key(), MAIL_SECURITY_KEY);
     }
 
     #[test]
@@ -240,35 +454,33 @@ mod tests {
         let runtime_config = RuntimeConfig::new();
 
         assert_eq!(
-            template_subject(&runtime_config, MailTemplateCode::RegisterActivation),
-            default_template_subject(MailTemplateCode::RegisterActivation)
+            template_subject(&runtime_config, MailTemplateCode::new("register_activation")),
+            default_template_subject(MailTemplateCode::new("register_activation"))
         );
         assert!(
-            template_html(&runtime_config, MailTemplateCode::RegisterActivation)
+            template_html(&runtime_config, MailTemplateCode::new("register_activation"))
                 .starts_with("<!doctype html>")
         );
         assert!(
-            template_html(&runtime_config, MailTemplateCode::RegisterActivation)
+            template_html(&runtime_config, MailTemplateCode::new("register_activation"))
                 .contains("{{verification_url}}")
         );
     }
 
     #[test]
-    fn normalize_mail_template_subject_rejects_newlines() {
-        assert!(
-            aster_forge_mail::normalize_mail_template_subject_config_value(
-                "subject",
-                "hello\nworld"
-            )
-            .is_err()
-        );
+    fn mail_template_subject_rejects_newlines() {
+        assert!("hello\nworld"
+            .parse::<aster_forge_mail::MailTemplateSubject>()
+            .is_err());
     }
 
     #[test]
-    fn normalize_mail_template_body_normalizes_crlf() {
+    fn mail_template_body_normalizes_crlf() {
         assert_eq!(
-            aster_forge_mail::normalize_mail_template_body_config_value("body", "line1\r\nline2")
-                .unwrap(),
+            "line1\r\nline2"
+                .parse::<aster_forge_mail::MailTemplateBody>()
+                .unwrap()
+                .as_str(),
             "line1\nline2"
         );
     }

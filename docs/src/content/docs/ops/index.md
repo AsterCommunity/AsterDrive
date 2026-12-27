@@ -15,7 +15,7 @@ title: "运维概览"
 | 正式上线前 | [生产上线检查清单](/ops/launch-checklist/) |
 | 日常观测 | [监控与 Grafana](/ops/monitoring/)、[容量规划参考](/ops/capacity/) |
 | 数据安全 | [备份与恢复](/ops/backup/) |
-| 版本变更 | [升级与版本迁移](/ops/upgrade/) |
+| 版本变更 | [升级与版本迁移](/ops/upgrade/) / [升级到 AsterForge 运行时](/ops/upgrade-forge/) |
 | 出问题了 | [故障排查](/ops/troubleshooting/) |
 | 命令行操作 | [运维 CLI](/ops/cli/)：doctor、离线配置、节点 enroll、跨数据库迁移 |
 

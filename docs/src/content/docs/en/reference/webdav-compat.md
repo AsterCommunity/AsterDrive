@@ -18,6 +18,8 @@ For account creation, mounting, filename encoding, and same-name limits from the
 | Properties | `PROPFIND`, `PROPPATCH` | Reads live properties and stores dead properties on concrete files or folders |
 | Locks | `LOCK`, `UNLOCK` | Database-backed exclusive/shared write locks with `If` and `Lock-Token` handling |
 
+A write that exceeds the workspace quota answers `507 Insufficient Storage` with `DAV:quota-not-exceeded` (RFC 4331 §6); other storage space or size limits answer `507` without that precondition.
+
 `GET` streams directly from the storage driver that owns the file. WebDAV does not bypass storage policies: data may still be on local disk, S3-compatible object storage, Azure Blob, OneDrive, or a remote follower node, depending on the workspace's active storage policy.
 
 ## `PROPFIND` and Property Boundaries
@@ -26,7 +28,7 @@ For account creation, mounting, filename encoding, and same-name limits from the
 - `Depth: infinity` on a collection returns `403 Forbidden` with `DAV:propfind-finite-depth`; the server does not perform unbounded recursive enumeration.
 - `Depth: infinity` on a file is handled as a single-resource request.
 - `/webdav/` is a virtual mount root, not a persisted folder row. It supports `PROPFIND`, but `PROPPATCH` on the root returns `403 Forbidden`.
-- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server.
+- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server; attempting to modify a protected property makes `PROPPATCH` answer `403` with the `DAV:cannot-modify-protected-property` precondition for that property, while other writable properties in the same request still report their results.
 
 Clients should use `Depth: 1` to list a directory. Do not use the WebDAV mount as an unbounded recursive workspace-enumeration API.
 
@@ -54,7 +56,13 @@ AsterDrive supports persistent exclusive/shared write locks and checks relevant 
 
 A collection lock created with `Depth: infinity` covers descendant resources. When a client operates on a descendant and submits the same lock token in the `If` header according to WebDAV rules, AsterDrive validates it against the locked collection's own href instead of treating the valid parent lock token as unauthorized.
 
-AsterDrive file-version history is a product capability, not an RFC 3253 core versioning resource model. The current WebDAV capability snapshot does not advertise `version-control`; `REPORT` and `VERSION-CONTROL` return resource-aware `405 Method Not Allowed` responses with the applicable `Allow` header after authentication.
+AsterDrive supports a restricted subset of RFC 3253 core versioning, with version content kept in the product's canonical revision ledger:
+
+- **Capability declaration**: file resources advertise the `version-control` extension. An uncontrolled file is `versionable`; after `VERSION-CONTROL` activates it, it is `checked-in` with the `checkout-checkin` auto-version policy. Version resources also advertise `version-control`. The mount root and collections do not advertise `version-control`.
+- **Version resources**: activated versions live under `/webdav/.asterdrive-deltav/versions/<uuid>` (following the actual WebDAV prefix) and are read-only and immutable. `PUT`, `PROPPATCH`, `MOVE`, and `DELETE` on a version resource return the versioning precondition error (`cannot-modify-version`, `cannot-rename-version`, `no-version-delete`).
+- **Allowed methods**: a `versionable` file allows `OPTIONS`, `GET`, `PUT`, `DELETE`, `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH`, `LOCK`, `UNLOCK`, and `VERSION-CONTROL`; a `checked-in` file additionally allows `REPORT`; a version resource allows `OPTIONS`, `GET`, `COPY`, `PROPFIND`, and `REPORT`.
+- **Reports**: `REPORT` supports `version-tree` and `expand-property`, exposing a file's versions, version properties, `checked-in`, and `predecessor-set` / `successor-set` links.
+- **Out of scope**: RFC 3253 methods such as `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`, `MKWORKSPACE`, `UPDATE`, `LABEL`, `MERGE`, `BASELINE-CONTROL`, and `MKACTIVITY`, along with workspace, baseline, and mutable working-resource workflows.
 
 ## How to Read Client Compatibility Claims
 
@@ -82,7 +90,9 @@ To reduce this log noise, unmount WebDAV volumes you are not using or close the 
 | Same-name file/folder siblings | Allowed by the product model; ambiguous in WebDAV, with folder precedence | Avoid these pairs in WebDAV-synchronized directories |
 | Collection `PROPFIND Depth: infinity` | `403` with `DAV:propfind-finite-depth` | Use `Depth: 1` for directory listings |
 | Mount-root `PROPPATCH` | `403` | Store custom properties only on concrete files/folders |
+| Modifying a protected `DAV:` property | `403` + `DAV:cannot-modify-protected-property` | Write only custom dead properties |
+| Exceeding the workspace quota | `507` + `DAV:quota-not-exceeded` | Empty the trash or raise the quota; other storage limits answer `507` without that condition |
 | Cross-server `COPY` / `MOVE` | Destination is rejected | Download/upload or use client-side synchronization |
 | Recursive collection locks | A `Depth: infinity` lock covers descendants, and descendant operations may submit the parent collection lock token | Confirm that the client keeps sending the lock token in the `If` header |
-| RFC 3253 DeltaV | `version-control` is not advertised; standard `REPORT` / `VERSION-CONTROL` are not exposed | Manage version history in the AsterDrive web UI/API |
+| RFC 3253 DeltaV | Files advertise `version-control` and support `VERSION-CONTROL` and `REPORT` (`version-tree`, `expand-property`); version resources are immutable and undeletable; checkout/checkin, workspace, and baseline are unsupported | Read version trees from WebDAV clients; keep other version management in the AsterDrive web UI/API |
 | macOS `._*` AppleDouble probes (e.g. `PROPFIND /webdav/._.`) | `404` (resource does not exist; expected) | Client behavior; safe to ignore; never create these system files |

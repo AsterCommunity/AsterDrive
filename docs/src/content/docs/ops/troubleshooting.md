@@ -25,6 +25,7 @@ title: "故障排查"
 2. `data/config.toml` 有没有写权限；首次启动需要写入
 3. 环境变量 `ASTER__` 前缀里有没有打错的 key（拼写错了不会被忽略，会让加载失败）
 4. 数据库 URL 是否能解析；SQLite 路径错了也算这一类
+5. 配置文件所在挂载点是否保留 Unix 权限：FAT / SMB 等忽略 `chmod` 的挂载会让服务以 `ConfigFileError::NotPrivate` 拒绝启动，既不支持 rename 也不支持硬链接的挂载会报 `CreateUnsupported`，见[配置文件放在什么文件系统上](/reference/config/#配置文件放在什么文件系统上)
 
 ### `/health` 200 但 `/health/ready` 503
 

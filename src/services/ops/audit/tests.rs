@@ -1,9 +1,7 @@
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::AuditAction;
 use super::context::{AuditContext, bounded_audit_value};
-use aster_drive_model::entities::audit_log;
 
 #[test]
 fn storage_policy_promotion_details_keep_connector_transition_evidence() {
@@ -22,16 +20,6 @@ fn storage_policy_promotion_details_keep_connector_transition_evidence() {
         "asterdrive.storage.alibaba_oss"
     );
     assert_eq!(details["verified_blob_count"], 10);
-}
-
-async fn in_memory_db() -> sea_orm::DatabaseConnection {
-    let db = sea_orm::Database::connect("sqlite::memory:")
-        .await
-        .expect("in-memory db should connect");
-    aster_drive_migration::Migrator::up(&db, None)
-        .await
-        .expect("migrations should run");
-    db
 }
 
 #[test]
@@ -335,57 +323,70 @@ fn audit_action_strings_match_existing_contract() {
     }
 }
 
+use aster_forge_api::{PageLimit, SortOrder};
+use aster_forge_audit::{
+    AuditLogEntry as ForgeAuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery,
+    AuditLogSortKey, PAGE_LIMIT_MAX,
+};
+use crate::runtime::SharedRuntimeState;
+
+async fn entries_for_action<S: SharedRuntimeState>(
+    state: &S,
+    action: AuditAction,
+) -> Vec<ForgeAuditLogEntry> {
+    let action_name = action.as_str();
+    let mut cursor = None;
+    let mut items = Vec::new();
+    loop {
+        let page = state
+            .audit_store()
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: AuditLogFilter {
+                    action: Some(action_name),
+                    ..AuditLogFilter::default()
+                },
+                order: AuditLogOrder {
+                    key: AuditLogSortKey::CreatedAt,
+                    direction: SortOrder::Asc,
+                },
+                limit: PageLimit::new(PAGE_LIMIT_MAX, PAGE_LIMIT_MAX),
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .expect("audit query should succeed");
+        items.extend(page.items);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    items
+}
+
 #[tokio::test]
 async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
-    let db = in_memory_db().await;
+    let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+    let state = state.get_ref();
 
-    let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
-    runtime_config
-        .reload(&db)
-        .await
-        .expect("runtime config should load");
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
-    let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
-        crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
-    );
-
-    let state = crate::runtime::PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-        db_handles: aster_forge_db::DbHandles::single(db.clone()),
-        driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
-        ),
-        runtime_config,
-        policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
-        config: std::sync::Arc::new(crate::config::Config::default()),
-        cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-        metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: aster_forge_mail::memory_sender(),
-        storage_change_bus,
-        storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-        remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-    };
-
-    // A permanently invalid record must be rejected before queue admission so
-    // unrelated accepted records and flush remain usable.
+    // A permanently invalid record (negative actor id) must be rejected before queue
+    // admission so unrelated accepted records and flush remain usable.
     super::log(
-        &state,
-        &AuditContext::system(),
+        state,
+        &AuditContext {
+            user_id: -1,
+            ip_address: None,
+            user_agent: None,
+        },
         AuditAction::FileDownload,
         crate::services::ops::audit::AuditEntityType::File,
         Some(6),
-        Some(&"🦀".repeat(64)),
+        Some("invalid.txt"),
         None,
     )
     .await;
 
     super::log(
-        &state,
+        state,
         &AuditContext {
             user_id: 42,
             ip_address: None,
@@ -399,16 +400,12 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     )
     .await;
 
-    super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
-    assert_eq!(count, 1);
+    super::flush(state).await.unwrap();
+    let entries = entries_for_action(state, AuditAction::FileDownload).await;
+    assert_eq!(entries.len(), 1);
 
     super::log_with_details(
-        &state,
+        state,
         &AuditContext::system(),
         AuditAction::RemoteNodeConnected,
         crate::services::ops::audit::AuditEntityType::RemoteNode,
@@ -431,16 +428,14 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     )
     .await;
 
-    super::flush(&state).await.unwrap();
-    let entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::RemoteNodeConnected))
-        .one(&db)
-        .await
-        .expect("remote node audit query should succeed")
+    super::flush(state).await.unwrap();
+    let entries = entries_for_action(state, AuditAction::RemoteNodeConnected).await;
+    let entry = entries
+        .first()
         .expect("remote node audit row should exist");
     assert_eq!(entry.user_id, 0);
     assert_eq!(entry.entity_id, Some(42));
-    let details = entry.details.expect("remote node details should exist");
+    let details = entry.details.as_deref().expect("remote node details should exist");
     assert!(details.contains("\"transport\":\"reverse_tunnel\""));
     assert!(!details.contains("access-key"));
     assert!(!details.contains("secret-key"));
@@ -448,34 +443,11 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
 
 #[tokio::test]
 async fn follower_state_can_record_allowed_audit_log() {
-    let db = in_memory_db().await;
-
-    let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
-    runtime_config
-        .reload(&db)
-        .await
-        .expect("runtime config should load");
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
-    let state = crate::runtime::FollowerAppState {
-        binding_health: Default::default(),
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-        db_handles: aster_forge_db::DbHandles::single(db.clone()),
-        driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
-        ),
-        runtime_config,
-        policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
-        config: std::sync::Arc::new(crate::config::Config::default()),
-        cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-        metrics: aster_drive_metrics::NoopMetrics::arc(),
-    };
+    let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+    let follower = state.get_ref().follower_view();
 
     super::log(
-        &state,
+        &follower,
         &AuditContext::system(),
         AuditAction::FollowerObjectWrite,
         crate::services::ops::audit::AuditEntityType::File,
@@ -485,71 +457,26 @@ async fn follower_state_can_record_allowed_audit_log() {
     )
     .await;
 
-    super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FollowerObjectWrite))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
-    assert_eq!(count, 1);
+    super::flush(&follower).await.unwrap();
+    let entries = entries_for_action(&follower, AuditAction::FollowerObjectWrite).await;
+    assert_eq!(entries.len(), 1);
 }
 
 #[tokio::test]
 async fn log_with_details_skips_details_when_action_scope_excludes_action() {
-    let db = in_memory_db().await;
-
-    let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
-    runtime_config.apply(aster_forge_db::system_config::Model {
-        id: 1,
-        key: crate::config::audit::AUDIT_LOG_RECORDED_ACTIONS_KEY.to_string(),
-        value: r#"["user_login"]"#.to_string(),
-        value_type: aster_forge_config::ConfigValueType::StringEnumSet,
-        requires_restart: false,
-        is_sensitive: false,
-        source: aster_forge_config::ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
-        namespace: String::new(),
-        category: crate::config::definitions::CONFIG_CATEGORY_AUDIT.to_string(),
-        description: String::new(),
-        updated_at: chrono::Utc::now(),
-        updated_by: None,
-    });
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
-    let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
-        crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
-    );
-
-    let state = crate::runtime::PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-        db_handles: aster_forge_db::DbHandles::single(db.clone()),
-        driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
-        ),
-        runtime_config,
-        policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
-        config: std::sync::Arc::new(crate::config::Config::default()),
-        cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-        metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: aster_forge_mail::memory_sender(),
-        storage_change_bus,
-        storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-        remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-    };
+    let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+    let state = state.get_ref();
     let calls = AtomicUsize::new(0);
 
+    // FileUpload is a workspace mutation, always outside the configurable best-effort scope.
     super::log_with_details(
-        &state,
+        state,
         &AuditContext {
             user_id: 42,
             ip_address: None,
             user_agent: None,
         },
-        AuditAction::FileDownload,
+        AuditAction::FileUpload,
         crate::services::ops::audit::AuditEntityType::File,
         Some(7),
         Some("report.txt"),
@@ -561,11 +488,6 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
     .await;
 
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
-    assert_eq!(count, 0);
+    super::flush(state).await.unwrap();
+    assert!(entries_for_action(state, AuditAction::FileUpload).await.is_empty());
 }

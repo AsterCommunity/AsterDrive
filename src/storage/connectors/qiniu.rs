@@ -195,7 +195,7 @@ impl QiniuConnector {
     pub(super) fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
                 label: "Qiniu Kodo",
                 description: "Qiniu Cloud Kodo native object storage policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -533,7 +533,10 @@ mod tests {
         test_support::migrate_current_storage_test_schema(&db).await;
         let policy=test_support::insertable_policy(test_support::policy(QiniuConnector::ID,2,serde_json::json!({"bucket":"archive","base_path":"tenant","download_origin":"https://origin.example.test","download_delivery":"origin","provider_resumable_upload_strategy":"server_relay","object_storage_download_strategy":"presigned"}),Default::default())).insert(&db).await.unwrap();
         let mut config = crate::config::Config::default();
-        config.auth.storage_credential_secret_key = "native-qiniu-cleanup-test-master-key".into();
+        config.auth.set_envelope_key(
+            crate::config::MasterKeySetting::StorageCredential,
+            "native-qiniu-cleanup-test-master-key".into(),
+        );
         let registry = crate::storage::DriverRegistry::noop().unwrap();
         let runtime = crate::config::RuntimeConfig::new();
         assert!(
@@ -543,9 +546,11 @@ mod tests {
         );
         super::super::persist_connector_credential_payload(
             &db,
-            &config.auth.storage_credential_secret_key,
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             policy.id,
-            &ConnectorId::declared(QiniuConnector::ID),
+            &ConnectorId::new(QiniuConnector::ID),
             1,
             &serde_json::json!({"qiniu_access_key":"AK","qiniu_secret_key":"SK"}),
         )

@@ -1,6 +1,6 @@
 //! 邮件发送与投递失败的审计日志记录。
 
-use sea_orm::DatabaseConnection;
+use aster_forge_audit::AuditWriter;
 
 use crate::config::RuntimeConfig;
 use crate::runtime::SharedRuntimeState;
@@ -37,83 +37,58 @@ pub struct MailAuditInput<'a> {
     pub attempt_count: Option<i32>,
     /// Delivery failure error message; only set for failure audits.
     pub error: Option<&'a str>,
+    /// The outbox row's idempotency key, linking the entry to the request entry that queued
+    /// the mail; `None` for direct sends.
+    pub correlation_id: Option<&'a str>,
 }
 
-/// Records a `MailSend` audit entry through the shared runtime state.
+/// Records a `MailSend` audit entry through the best-effort audit writer.
 ///
 /// Used for direct sends triggered by a user action, such as MFA login codes
 /// or admin test emails.
 pub async fn log_send(state: &impl SharedRuntimeState, input: MailAuditInput<'_>) {
+    log_mail(
+        state.audit_writer(),
+        state.runtime_config(),
+        audit::AuditAction::MailSend,
+        input,
+    )
+    .await;
+}
+
+/// Records a `MailDeliveryFailed` audit entry through the best-effort audit writer.
+pub async fn log_delivery_failed(state: &impl SharedRuntimeState, input: MailAuditInput<'_>) {
+    log_mail(
+        state.audit_writer(),
+        state.runtime_config(),
+        audit::AuditAction::MailDeliveryFailed,
+        input,
+    )
+    .await;
+}
+
+/// Records a mail audit entry through an explicit writer and runtime config snapshot.
+///
+/// Used by the outbox handler, which holds the audit writer rather than the whole runtime state.
+pub(crate) async fn log_mail(
+    writer: &AuditWriter,
+    runtime_config: &RuntimeConfig,
+    action: audit::AuditAction,
+    input: MailAuditInput<'_>,
+) {
     let ctx = AuditContext {
         user_id: input.actor_user_id,
         ip_address: input.ip_address.map(str::to_string),
         user_agent: input.user_agent.map(str::to_string),
     };
-    audit::log_with_details(
-        state,
+    audit::log_with_writer(
+        writer,
+        runtime_config,
         &ctx,
-        audit::AuditAction::MailSend,
+        action,
         audit::AuditEntityType::Mail,
         input.outbox_id,
         Some(MAIL_ENTITY_NAME),
-        || mail_details(input),
-    )
-    .await;
-}
-
-/// Records a `MailSend` audit entry on an explicit database connection.
-///
-/// Outbox dispatch uses this variant so the audit row is written with the
-/// same connection and config the delivery ran against.
-pub async fn log_send_with_db(
-    db: &DatabaseConnection,
-    runtime_config: &RuntimeConfig,
-    input: MailAuditInput<'_>,
-) {
-    let ctx = AuditContext {
-        user_id: input.actor_user_id,
-        ip_address: input.ip_address.map(str::to_string),
-        user_agent: input.user_agent.map(str::to_string),
-    };
-    audit::log_with_db_and_config(
-        db,
-        runtime_config,
-        audit::AuditLogInput {
-            ctx: &ctx,
-            action: audit::AuditAction::MailSend,
-            entity_type: audit::AuditEntityType::Mail,
-            entity_id: input.outbox_id,
-            entity_name: Some(MAIL_ENTITY_NAME),
-        },
-        || mail_details(input),
-    )
-    .await;
-}
-
-/// Records a `MailDeliveryFailed` audit entry on an explicit database connection.
-///
-/// Called by outbox dispatch after a delivery attempt exhausts its retry
-/// policy; `input.error` carries the truncated provider error message.
-pub async fn log_delivery_failed_with_db(
-    db: &DatabaseConnection,
-    runtime_config: &RuntimeConfig,
-    input: MailAuditInput<'_>,
-) {
-    let ctx = AuditContext {
-        user_id: input.actor_user_id,
-        ip_address: input.ip_address.map(str::to_string),
-        user_agent: input.user_agent.map(str::to_string),
-    };
-    audit::log_with_db_and_config(
-        db,
-        runtime_config,
-        audit::AuditLogInput {
-            ctx: &ctx,
-            action: audit::AuditAction::MailDeliveryFailed,
-            entity_type: audit::AuditEntityType::Mail,
-            entity_id: input.outbox_id,
-            entity_name: Some(MAIL_ENTITY_NAME),
-        },
         || mail_details(input),
     )
     .await;
@@ -132,6 +107,7 @@ fn mail_details(input: MailAuditInput<'_>) -> Option<serde_json::Value> {
         outbox_id: input.outbox_id,
         attempt_count: input.attempt_count,
         error: error.as_deref(),
+        correlation_id: input.correlation_id,
     })
 }
 
@@ -157,6 +133,7 @@ mod tests {
             outbox_id: None,
             attempt_count: None,
             error: Some(&long_value),
+            correlation_id: Some("password-reset:42"),
         })
         .expect("mail audit details should serialize");
 
@@ -184,5 +161,6 @@ mod tests {
                 .count(),
             MAX_AUDIT_FIELD_LEN
         );
+        assert_eq!(details["correlation_id"], "password-reset:42");
     }
 }

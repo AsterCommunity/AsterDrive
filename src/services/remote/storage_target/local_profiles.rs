@@ -193,7 +193,10 @@ async fn persist_credential<S: FollowerRuntimeState>(
             })?;
             let ciphertext =
                 crate::services::storage_policy::credential::crypto::encrypt_connector_credential(
-                    &state.config().auth.storage_credential_secret_key,
+                    state
+                        .config()
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                     target_id,
                     connection.connector_config.connector_id.as_str(),
                     schema_version,

@@ -1412,7 +1412,7 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     .await
     .unwrap();
     let bytes = b"permanently lost data";
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::external_auth_provider::ExternalAuthCallbackMode;
 use aster_forge_api::NullablePatch;
-use aster_forge_external_auth::{
+use aster_forge_external_auth::provider::{
     ExternalAuthProtocol, ExternalAuthProviderKind, ExternalAuthProviderOptions,
 };
 

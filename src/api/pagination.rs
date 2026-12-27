@@ -1,35 +1,86 @@
-//! API 分页参数与响应封装。
+//! API 分页查询参数、游标类型与响应模型共享定义。
 
 use crate::errors::Result;
-use aster_drive_model::entities::file;
+use aster_drive_model::entities::{file, folder};
 pub use aster_drive_model::types::SortBy;
+use aster_forge_api::{
+    SortOrder, parse_datetime_id_cursor, parse_id_cursor, parse_sort_order_name_id_cursor,
+    parse_string_id_cursor,
+};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::future::Future;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
 
-use aster_forge_api::{
-    ApiSchema, DEFAULT_FILE_LIMIT, DEFAULT_FOLDER_LIMIT, MAX_PAGE_SIZE, OffsetPage, SortOrder,
-};
-
-/// 拉取一页 offset 分页数据并封装为 Forge `OffsetPage`。
+/// Query for a `(sort value, id)` cursor on a sortable list.
 ///
-/// `limit` 先收敛到 `1..=max_limit`；`fetch` 收到收敛后的 limit 与原始 offset，
-/// 返回 `(当前页数据, 总数)`。
-pub async fn load_offset_page<T, F, Fut>(
-    limit: u64,
-    offset: u64,
-    max_limit: u64,
-    fetch: F,
-) -> Result<OffsetPage<T>>
-where
-    T: Serialize + ApiSchema,
-    F: FnOnce(u64, u64) -> Fut,
-    Fut: Future<Output = Result<(Vec<T>, u64)>>,
-{
-    let limit = limit.clamp(1, max_limit);
-    let (items, total) = fetch(limit, offset).await?;
-    Ok(OffsetPage::new(items, total, limit, offset))
+/// `after_value` is the sort column's value of the previous page's last item,
+/// JSON-encoded so nullable columns and blank strings stay unambiguous;
+/// `after_id` is the stable tie-breaker row id.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(IntoParams, ToSchema)
+)]
+pub struct StringIdCursorQuery {
+    /// JSON-encoded sort value of the previous page's last item.
+    pub after_value: Option<String>,
+    /// Tie-breaker id of the previous page's last item.
+    pub after_id: Option<i64>,
+}
+
+impl StringIdCursorQuery {
+    /// Validates and returns the `(value, id)` cursor, or `None` on the first page.
+    pub fn cursor(&self, cursor: &'static str) -> Result<Option<(String, i64)>> {
+        parse_string_id_cursor(self.after_value.clone(), self.after_id, cursor)
+            .map_err(Into::into)
+    }
+}
+
+/// Query for an id-only cursor on a list ordered by row id.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(IntoParams, ToSchema)
+)]
+pub struct IdCursorQuery {
+    /// Id of the previous page's last item.
+    pub after_id: Option<i64>,
+}
+
+impl IdCursorQuery {
+    /// Validates and returns the id cursor, or `None` on the first page.
+    pub fn cursor(&self, cursor: &'static str) -> Result<Option<i64>> {
+        parse_id_cursor(self.after_id, cursor).map_err(Into::into)
+    }
+}
+
+/// Query for a `(sort_order, name, id)` cursor on manually ordered named lists.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(IntoParams, ToSchema)
+)]
+pub struct SortOrderNameIdCursorQuery {
+    /// Sort-order value of the previous page's last item.
+    pub after_sort_order: Option<i32>,
+    /// Name of the previous page's last item.
+    pub after_name: Option<String>,
+    /// Tie-breaker id of the previous page's last item.
+    pub after_id: Option<i64>,
+}
+
+impl SortOrderNameIdCursorQuery {
+    /// Validates and returns the `(sort_order, name, id)` cursor, or `None` on the first page.
+    pub fn cursor(&self, cursor: &'static str) -> Result<Option<(i32, String, i64)>> {
+        parse_sort_order_name_id_cursor(
+            self.after_sort_order,
+            self.after_name.clone(),
+            self.after_id,
+            cursor,
+        )
+        .map_err(Into::into)
+    }
 }
 
 /// 从文件 Model 提取对应排序字段的字符串值，用于 cursor。
@@ -40,6 +91,17 @@ pub fn file_cursor_value(f: &file::Model, sort_by: SortBy) -> String {
         SortBy::CreatedAt => f.created_at.to_rfc3339(),
         SortBy::UpdatedAt => f.updated_at.to_rfc3339(),
         SortBy::Type => f.mime_type.clone(),
+    }
+}
+
+/// 从文件夹 Model 提取对应排序字段的字符串值，用于 cursor。
+///
+/// 文件夹只在 `name`、`created_at`、`updated_at` 上有序；其余排序列沿用名称排序。
+pub fn folder_cursor_value(f: &folder::Model, sort_by: SortBy) -> String {
+    match sort_by {
+        SortBy::CreatedAt => f.created_at.to_rfc3339(),
+        SortBy::UpdatedAt => f.updated_at.to_rfc3339(),
+        SortBy::Name | SortBy::Size | SortBy::Type => f.name.clone(),
     }
 }
 
@@ -309,7 +371,7 @@ pub enum AdminFileBlobSortBy {
     UpdatedAt,
 }
 
-/// 文件列表分页参数（文件夹用 offset 分页，文件用 cursor 分页）
+/// 文件列表分页参数：文件夹和文件分别使用 `(sort_value, id)` cursor。
 #[derive(Debug, Deserialize)]
 #[cfg_attr(
     all(debug_assertions, feature = "openapi"),
@@ -318,8 +380,10 @@ pub enum AdminFileBlobSortBy {
 pub struct FolderListQuery {
     /// 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询）
     pub folder_limit: Option<u64>,
-    /// 文件夹偏移量（默认 0）
-    pub folder_offset: Option<u64>,
+    /// 文件夹 cursor：上一页最后一条文件夹的排序字段值
+    pub folder_after_value: Option<String>,
+    /// 文件夹 cursor：上一页最后一条文件夹的 id
+    pub folder_after_id: Option<i64>,
     /// 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询）
     pub file_limit: Option<u64>,
     /// 排序字段（name|size|created_at|updated_at|type，默认 name）
@@ -333,23 +397,18 @@ pub struct FolderListQuery {
 }
 
 impl FolderListQuery {
-    /// 生效的文件夹上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 `DEFAULT_FOLDER_LIMIT`（0 表示跳过查询）。
+    /// 生效的文件夹上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 200（0 表示跳过查询）。
     pub fn folder_limit(&self) -> u64 {
         self.folder_limit
-            .map(|v| v.min(MAX_PAGE_SIZE))
-            .unwrap_or(DEFAULT_FOLDER_LIMIT)
-    }
-
-    /// 生效的文件夹偏移量，缺省为 0。
-    pub fn folder_offset(&self) -> u64 {
-        self.folder_offset.unwrap_or(0)
+            .map(|v| v.min(aster_forge_api::MAX_PAGE_SIZE))
+            .unwrap_or(200)
     }
 
     /// 生效的文件上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 `DEFAULT_FILE_LIMIT`（0 表示跳过查询）。
     pub fn file_limit(&self) -> u64 {
         self.file_limit
-            .map(|v| v.min(MAX_PAGE_SIZE))
-            .unwrap_or(DEFAULT_FILE_LIMIT)
+            .map(|v| v.min(aster_forge_api::MAX_PAGE_SIZE))
+            .unwrap_or(aster_forge_api::DEFAULT_FILE_LIMIT)
     }
 
     /// 生效的排序字段，未指定时用默认的 name。
@@ -362,12 +421,16 @@ impl FolderListQuery {
         self.sort_order.unwrap_or_default()
     }
 
-    /// 返回 cursor，两个字段必须同时存在才有效
-    pub fn file_cursor(&self) -> Option<(String, i64)> {
-        match (&self.file_after_value, self.file_after_id) {
-            (Some(val), Some(id)) => Some((val.clone(), id)),
-            _ => None,
-        }
+    /// 文件夹 cursor：两个字段同时存在且合法时返回，否则为第一页或校验错误。
+    pub fn folder_cursor(&self) -> Result<Option<(String, i64)>> {
+        parse_string_id_cursor(self.folder_after_value.clone(), self.folder_after_id, "folder")
+            .map_err(Into::into)
+    }
+
+    /// 文件 cursor：两个字段同时存在且合法时返回，否则为第一页或校验错误。
+    pub fn file_cursor(&self) -> Result<Option<(String, i64)>> {
+        parse_string_id_cursor(self.file_after_value.clone(), self.file_after_id, "file")
+            .map_err(Into::into)
     }
 }
 
@@ -380,8 +443,10 @@ impl FolderListQuery {
 pub struct TrashListQuery {
     /// 文件夹最大返回数量（默认 200，最大 1000；传 0 跳过文件夹查询）
     pub folder_limit: Option<u64>,
-    /// 文件夹偏移量（默认 0）
-    pub folder_offset: Option<u64>,
+    /// 文件夹 cursor：上一页最后一条文件夹的过期时间（ISO 8601）
+    pub folder_after_expires_at: Option<String>,
+    /// 文件夹 cursor：上一页最后一条文件夹的 id
+    pub folder_after_id: Option<i64>,
     /// 文件最大返回数量（默认 100，最大 1000；传 0 跳过文件查询）
     pub file_limit: Option<u64>,
     /// cursor 分页：上一页最后一条文件的 expires_at（ISO 8601）
@@ -391,33 +456,53 @@ pub struct TrashListQuery {
 }
 
 impl TrashListQuery {
-    /// 生效的文件夹上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 `DEFAULT_FOLDER_LIMIT`（0 表示跳过查询）。
+    /// 生效的文件夹上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 200（0 表示跳过查询）。
     pub fn folder_limit(&self) -> u64 {
         self.folder_limit
-            .map(|v| v.min(MAX_PAGE_SIZE))
-            .unwrap_or(DEFAULT_FOLDER_LIMIT)
-    }
-
-    /// 生效的文件夹偏移量，缺省为 0。
-    pub fn folder_offset(&self) -> u64 {
-        self.folder_offset.unwrap_or(0)
+            .map(|v| v.min(aster_forge_api::MAX_PAGE_SIZE))
+            .unwrap_or(200)
     }
 
     /// 生效的文件上限：显式值截断到 `MAX_PAGE_SIZE`，缺省取 `DEFAULT_FILE_LIMIT`（0 表示跳过查询）。
     pub fn file_limit(&self) -> u64 {
         self.file_limit
-            .map(|v| v.min(MAX_PAGE_SIZE))
-            .unwrap_or(DEFAULT_FILE_LIMIT)
+            .map(|v| v.min(aster_forge_api::MAX_PAGE_SIZE))
+            .unwrap_or(aster_forge_api::DEFAULT_FILE_LIMIT)
     }
 
-    /// 解析 cursor：`expires_at` 与 `id` 必须同时存在且时间可解析为 UTC，否则返回 `None`。
-    pub fn file_cursor(&self) -> Option<(chrono::DateTime<chrono::Utc>, i64)> {
-        match (&self.file_after_expires_at, self.file_after_id) {
-            (Some(dt_str), Some(id)) => dt_str
-                .parse::<chrono::DateTime<chrono::Utc>>()
-                .ok()
-                .map(|dt| (dt, id)),
-            _ => None,
-        }
+    fn parse_expires_cursor(
+        value: Option<&str>,
+        id: Option<i64>,
+        cursor: &'static str,
+    ) -> Result<Option<(DateTime<Utc>, i64)>> {
+        let parsed = match value {
+            None => None,
+            Some(value) => Some(
+                value.parse::<DateTime<Utc>>().map_err(|_| {
+                    crate::errors::AsterError::validation_error(format!(
+                        "invalid {cursor} cursor: expires_at must be an ISO 8601 timestamp"
+                    ))
+                })?,
+            ),
+        };
+        parse_datetime_id_cursor(parsed, id, cursor).map_err(Into::into)
+    }
+
+    /// 解析文件夹 cursor 为 `(expires_at, id)`；可导出至少一个字段但组合不完整时报错。
+    pub fn folder_cursor(&self) -> Result<Option<(DateTime<Utc>, i64)>> {
+        Self::parse_expires_cursor(
+            self.folder_after_expires_at.as_deref(),
+            self.folder_after_id,
+            "trash folder",
+        )
+    }
+
+    /// 解析文件 cursor 为 `(expires_at, id)`；可导出至少一个字段但组合不完整时报错。
+    pub fn file_cursor(&self) -> Result<Option<(DateTime<Utc>, i64)>> {
+        Self::parse_expires_cursor(
+            self.file_after_expires_at.as_deref(),
+            self.file_after_id,
+            "trash file",
+        )
     }
 }

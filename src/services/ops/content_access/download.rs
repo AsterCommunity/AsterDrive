@@ -120,15 +120,19 @@ pub async fn init_download(
     .await;
     if result.is_err() {
         file::record_download_failure_metric(state, "admin");
-        record(
-            state.writer_db(),
-            ctx,
-            &scope,
-            inspection.as_ref(),
-            action,
-            (Some(file_id), request.revision_id),
-            "failed",
-        )
+        aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+            record(
+                state,
+                txn,
+                ctx,
+                &scope,
+                inspection.as_ref(),
+                action,
+                (Some(file_id), request.revision_id),
+                "failed",
+            )
+            .await
+        })
         .await?;
     }
     result
@@ -178,9 +182,10 @@ async fn prepare(
     // No URL or durable grant is released until authority and mandatory audit both succeed.
     authorize_admin_actor(state, claims, AdminContentOperation::Download).await?;
     require_target(state, scope).await?;
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let grant = persist(&txn, claims, &download_payload, &grant_id).await?;
     record(
+        state,
         &txn,
         ctx,
         scope,

@@ -626,7 +626,7 @@ impl MicrosoftGraphCredentialTokenProvider {
             crate::storage::connectors::decode_typed_connector_credential(
                 &self.encryption_key,
                 &credential,
-                &aster_drive_storage::ConnectorId::declared(super::OneDriveConnector::ID),
+                &aster_drive_storage::ConnectorId::new(super::OneDriveConnector::ID),
                 1,
             )?;
         let Some(authorization) = payload.authorization.as_ref() else {

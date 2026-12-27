@@ -157,14 +157,14 @@ impl AzureBlobDriver {
             }
             _ => {}
         }
-        let bytes = match read_reqwest_body_limited(
-            response,
-            "Azure Blob service properties",
-            AZURE_CORS_XML_MAX_BYTES,
-            |message| storage_driver_error(StorageErrorKind::Unknown, message),
-        )
-        .await
-        {
+        let bytes = match read_reqwest_body_limited(response, AZURE_CORS_XML_MAX_BYTES)
+            .await
+            .map_err(|error| {
+                storage_driver_error(
+                    StorageErrorKind::Unknown,
+                    format!("Azure Blob service properties: {error}"),
+                )
+            }) {
             Ok(bytes) => bytes,
             Err(_) if !status.is_success() => {
                 return Err(azure_cors_response_error(status, "", request_id.as_deref()));
@@ -469,7 +469,7 @@ fn build_cors_configuration_xml(rules: &[AzureBlobCorsRule]) -> Result<String> {
         "create Azure Blob CORS XML writer",
     )?;
     // Only Cors is sent: Azure leaves all omitted service properties unchanged.
-    let write_configuration = (|| -> std::result::Result<(), aster_forge_xml::Error> {
+    let write_configuration = (|| -> std::result::Result<(), aster_forge_xml::XmlError> {
         writer.start("StorageServiceProperties")?;
         writer.start("Cors")?;
         for rule in rules {

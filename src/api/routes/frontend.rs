@@ -3,6 +3,7 @@
 use crate::config::branding;
 use crate::runtime::PrimaryAppState;
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_utils::html::escape_html;
 use rust_embed::Embed;
 use std::path::PathBuf;
 
@@ -226,16 +227,6 @@ impl FrontendService {
             _ => "application/octet-stream",
         }
     }
-}
-
-fn escape_html(value: impl AsRef<str>) -> String {
-    value
-        .as_ref()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// 前端路由，挂在 `/` 下，必须最后注册

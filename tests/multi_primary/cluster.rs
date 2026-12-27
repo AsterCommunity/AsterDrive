@@ -165,7 +165,8 @@ fn encode_multi_primary_policy_config<T: Serialize>(
     let values = serde_json::to_value(config).expect("serialize multi-primary connector config");
     let encoded = aster_drive_storage::encode_storage_policy_config(
         aster_drive_storage::ConnectorConfigEnvelope::new(
-            aster_drive_storage::ConnectorId::declared(connector_id),
+            aster_drive_storage::ConnectorId::parse(connector_id)
+                .expect("multi-primary connector id should be valid"),
             CONNECTOR_SCHEMA_VERSION,
             values,
         ),
@@ -333,7 +334,7 @@ fn multi_primary_policy_fixtures_encode_current_connector_contracts() {
     let (decoded_s3, behavior) =
         aster_drive_storage::decode_storage_policy_config::<MultiPrimaryS3ConnectorConfigV1>(
             encoded_s3.as_ref(),
-            &aster_drive_storage::ConnectorId::declared(S3_CONNECTOR_ID),
+            &aster_drive_storage::ConnectorId::new(S3_CONNECTOR_ID),
             CONNECTOR_SCHEMA_VERSION,
         )
         .expect("decode multi-primary S3 policy fixture");
@@ -354,7 +355,7 @@ fn multi_primary_policy_fixtures_encode_current_connector_contracts() {
     let (decoded_sftp, _) =
         aster_drive_storage::decode_storage_policy_config::<MultiPrimarySftpConnectorConfigV1>(
             encoded_sftp.as_ref(),
-            &aster_drive_storage::ConnectorId::declared(SFTP_CONNECTOR_ID),
+            &aster_drive_storage::ConnectorId::new(SFTP_CONNECTOR_ID),
             CONNECTOR_SCHEMA_VERSION,
         )
         .expect("decode multi-primary SFTP policy fixture");
@@ -1992,10 +1993,12 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
         .expect("cancel cross-primary staged upload");
     assert_eq!(cancel_response.status(), reqwest::StatusCode::OK);
     assert!(
-        tokio::fs::metadata(aster_forge_utils::paths::upload_temp_dir(
-            services.upload_temp_dir.to_string_lossy().as_ref(),
-            canceled_upload_id,
-        ))
+        tokio::fs::metadata(
+            aster_drive::services::files::upload::temp_layout::session_dir(
+                services.upload_temp_dir.to_string_lossy().as_ref(),
+                canceled_upload_id,
+            )
+        )
         .await
         .is_err(),
         "cancellation on another Primary should remove shared staging"
@@ -2044,10 +2047,12 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
             expired_upload_id,
         )
         .await;
-        let staging_exists = tokio::fs::metadata(aster_forge_utils::paths::upload_temp_dir(
-            services.upload_temp_dir.to_string_lossy().as_ref(),
-            expired_upload_id,
-        ))
+        let staging_exists = tokio::fs::metadata(
+            aster_drive::services::files::upload::temp_layout::session_dir(
+                services.upload_temp_dir.to_string_lossy().as_ref(),
+                expired_upload_id,
+            ),
+        )
         .await
         .is_ok();
         if status == reqwest::StatusCode::NOT_FOUND && !staging_exists {

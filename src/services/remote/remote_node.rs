@@ -942,17 +942,13 @@ mod tests {
             _message: aster_forge_config::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.publish_attempts.fetch_add(1, Ordering::SeqCst);
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config notification failure",
-            ))
+            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
         }
 
         async fn subscribe(
             &self,
         ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config subscription failure",
-            ))
+            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
         }
     }
 

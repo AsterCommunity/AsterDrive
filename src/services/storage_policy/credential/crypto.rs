@@ -2,10 +2,13 @@
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_crypto as hash;
+use aster_forge_crypto::{MasterKey, SecretContext, SecretSealer};
 use serde::{Deserialize, Serialize};
 
-const STORAGE_CREDENTIAL_INFO: &[u8] = b"asterdrive:storage-credential-token:v1";
-const MIN_MASTER_KEY_LEN: usize = 32;
+/// The purpose-bound context of storage credential envelopes. A persistence contract: changing it
+/// makes existing envelopes unreadable.
+pub const STORAGE_CREDENTIAL_CONTEXT: SecretContext =
+    SecretContext::new("asterdrive:storage-credential-token:v1");
 const CONNECTOR_CREDENTIAL_FORMAT_VERSION: u32 = 1;
 const CONNECTOR_CREDENTIAL_AAD_PREFIX: &str = "storage_policy_connector_credential";
 
@@ -22,43 +25,30 @@ pub fn token_hash(token: &str) -> String {
     hash::sha256_hex(token.as_bytes())
 }
 
-fn validate_master_key(master_key: &str) -> Result<&str> {
-    let master_key = master_key.trim();
-    if master_key.len() < MIN_MASTER_KEY_LEN {
-        return Err(AsterError::config_error(format!(
-            "storage credential encryption master key must be at least {MIN_MASTER_KEY_LEN} characters"
-        )));
-    }
-    Ok(master_key)
+fn sealer(master_key: &str) -> Result<SecretSealer> {
+    let key = MasterKey::new(master_key.to_owned()).map_err(|problem| {
+        AsterError::config_error(format!("invalid storage credential master key: {problem}"))
+    })?;
+    Ok(SecretSealer::new(STORAGE_CREDENTIAL_CONTEXT, key))
 }
 
 pub fn encrypt_token(master_key: &str, aad: &[u8], plaintext: &str) -> Result<String> {
-    let master_key = validate_master_key(master_key)?;
-    aster_forge_crypto::encrypt_secret(
-        master_key.as_bytes(),
-        STORAGE_CREDENTIAL_INFO,
-        aad,
-        plaintext.as_bytes(),
-    )
-    .map_aster_err_ctx(
-        "failed to encrypt storage credential token",
-        AsterError::internal_error,
-    )
+    sealer(master_key)?
+        .seal(aad, plaintext.as_bytes())
+        .map_aster_err_ctx(
+            "failed to encrypt storage credential token",
+            AsterError::internal_error,
+        )
 }
 
 pub fn decrypt_token(master_key: &str, aad: &[u8], ciphertext: &str) -> Result<String> {
-    let master_key = validate_master_key(master_key)?;
-    let plaintext = aster_forge_crypto::decrypt_secret(
-        master_key.as_bytes(),
-        STORAGE_CREDENTIAL_INFO,
-        aad,
-        ciphertext,
-    )
-    .map_aster_err_ctx(
-        "failed to decrypt storage credential token",
-        AsterError::database_operation,
-    )?;
-    String::from_utf8(plaintext).map_aster_err_ctx(
+    let opened = sealer(master_key)?
+        .open(aad, ciphertext)
+        .map_aster_err_ctx(
+            "failed to decrypt storage credential token",
+            AsterError::database_operation,
+        )?;
+    String::from_utf8(opened.into_plaintext().to_vec()).map_aster_err_ctx(
         "storage credential token plaintext is not UTF-8",
         AsterError::database_operation,
     )
@@ -152,7 +142,7 @@ mod tests {
     fn token_ciphertext_rejects_short_master_key() {
         let error = encrypt_token("short", b"aad", "secret-token").unwrap_err();
 
-        assert!(error.to_string().contains("at least 32 characters"));
+        assert!(error.to_string().contains("shorter than 32 bytes"));
     }
 
     #[test]
@@ -174,6 +164,28 @@ mod tests {
         assert!(
             decrypt_connector_credential(key, 7, "asterdrive.storage.s3", 2, &encrypted).is_err()
         );
+    }
+
+    #[test]
+    fn storage_credentials_sealed_with_a_trimmed_key_stay_readable() {
+        // Earlier releases trimmed the configured key before sealing; a key configured with
+        // surrounding whitespace now fails the master-key rule at startup, and after the
+        // operator removes the whitespace the stored envelopes open under the trimmed key.
+        let trimmed_key = "storage-token-test-master-key-32bytes";
+        let padded_key = " storage-token-test-master-key-32bytes ";
+        let aad = token_aad(7, "microsoft_graph", "access");
+        let legacy = aster_forge_crypto::encrypt_secret(
+            trimmed_key.as_bytes(),
+            STORAGE_CREDENTIAL_CONTEXT.as_str().as_bytes(),
+            aad.as_bytes(),
+            b"opaque-access-token",
+        )
+        .unwrap();
+        assert_eq!(
+            decrypt_token(trimmed_key, aad.as_bytes(), &legacy).unwrap(),
+            "opaque-access-token"
+        );
+        assert!(encrypt_token(padded_key, aad.as_bytes(), "x").is_err());
     }
 
     #[test]

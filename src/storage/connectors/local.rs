@@ -75,7 +75,7 @@ impl LocalConnector {
 impl LocalConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
             label: "Local filesystem".to_string(),
             description: "Filesystem storage policy managed by the deployment".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {

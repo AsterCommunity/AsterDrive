@@ -24,12 +24,12 @@ use crate::services::files::upload::session::scope::{personal_scope, team_scope}
 use crate::services::files::upload::session::shared::{
     UniqueUuidAttempt, delete_upload_session_record_after_init_error, with_unique_upload_id,
 };
+use crate::services::files::upload::temp_layout;
 use crate::services::workspace::storage::{
     WorkspaceStorageScope, resolve_policy_upload_transport_for_execution,
 };
 use aster_drive_model::types::{UploadSessionStatus, UploadTransport};
 use aster_forge_utils::numbers;
-use aster_forge_utils::paths;
 
 use self::context::{
     InitUploadContext, UploadSessionRecordParams, admit_upload_capacity, init_stream_session,
@@ -362,7 +362,7 @@ async fn init_chunked_upload_session(
         prepare_chunked_upload_staging_file(state, staging_admission, &upload_id, ctx.total_size)
             .await
     {
-        let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, &upload_id);
+        let temp_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, &upload_id);
         aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
         delete_upload_session_record_after_init_error(
             state.writer_db(),
@@ -399,7 +399,7 @@ async fn prepare_chunked_upload_staging_file(
     upload_id: &str,
     total_size: i64,
 ) -> Result<()> {
-    let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let temp_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, upload_id);
     tokio::fs::create_dir_all(&temp_dir)
         .await
         .map_aster_err_ctx("create temp dir", |message| {

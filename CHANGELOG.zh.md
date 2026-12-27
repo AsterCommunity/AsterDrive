@@ -11,9 +11,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **WebDAV 账号访问范围、访问模式与启用状态可编辑** — 个人和团队 WebDAV 账号创建后可通过 `PATCH /api/v1/webdav-accounts/{id}` 与 `PATCH /api/v1/teams/{team_id}/webdav-accounts/{account_id}` 编辑，请求体可传 `root_folder_id`（省略保留当前范围，`null` 放开到整个工作空间，或同一工作空间内未进入回收站的目录 ID）、`access_mode`、`is_active` 的任意子集。变更在 WebDAV 协议入口立即生效，提交结果未知时仍会使账号认证缓存失效，并记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）。原根目录被彻底删除后绑定关系保留，列表 `root_folder_path` 为 `null`，不会静默放开整个工作空间；面板编辑弹窗提供相同字段，用户名只读且不提供密码输入。OpenAPI、生成的 TypeScript SDK 与中英文 API 文档同步更新。（#777）
 
+- **接入 AsterForge 运行时** — 账号、会话、第二因子、邀请、外部登录、邮件投递、审计日志、运行时设置、后台任务、计划任务和运行租约现在运行在 AsterForge 的共享表与运行时上（`aster_forge_auth`、`aster_forge_mail`、`aster_forge_audit`、`aster_forge_config`、`aster_forge_tasks`、`aster_forge_runtime`、`aster_forge_events`）。首次启动会运行 Forge 的迁移历史（`aster_forge_migrations`）并就地导入现有记录：账号保留原 id 并生成新的 public id，TOTP 因子被导入，旧恢复码在 1.0 前继续可用，后台任务保留 id、状态、尝试次数、步骤、结果和时间，历史 `system_runtime` 记录改由 Forge 的计划任务状态展示，旧的提供方、邮件、审计和配置表在导入后重塑或删除。升级前会先检查旧账号数据，用户名或地址无法解析或规范化后冲突、状态未知、会话版本非法时拒绝升级且不做任何修改。待处理邀请和未使用的邮件链接与验证码会在升级时失效并清除，待确认的邮箱更换被清除。删除账号的数据由 Forge 的 `com.astercosm.forge.auth.account_purge` 任务清理。账号流程和周期清理改由 Forge 计划任务和带类型的运行时设置驱动，已结束的邮件 outbox 行按保留设置清理，列表接口改为 cursor 分页，审计 CSV 导出使用 Forge 的 RFC 4180 编码器，WebDAV 改用 Forge 的 LOCK/PUT/MKCOL/配额处理并为文件声明 RFC 3253 core versioning。**升级前必须停掉所有实例**，并按[升级到 AsterForge 运行时](/ops/upgrade-forge/)操作。（#865、#876、#877、#879、#880、#881、#882、#883、#884、#887、#936、#840）
+
 ### Changed
 
 - **移除 WebDAV 账号窄端点 toggle 与 access-mode** — `POST /api/v1/webdav-accounts/{id}/toggle`、`POST /api/v1/webdav-accounts/{id}/access-mode` 及团队对应端点已移除，改用 `PATCH` 的 `is_active` 或 `access_mode` 字段；面板行内与弹窗操作统一走更新接口。历史 `webdav_account_toggle`、`webdav_account_access_mode_update`、`team_webdav_account_toggle`、`team_webdav_account_access_mode_update` 审计记录仍可读取。（#777）
+
+- **登录与会话** — 登录、刷新、登出、CSRF 校验以及会话列表与撤销改由 Forge 的 `Sessions` 和 `BrowserSessions` 负责。Cookie 名称加上产品前缀（`<prefix>-access`、`<prefix>-refresh`、`<prefix>-csrf`，HTTPS 下带 `__Host-`），refresh Cookie 使用 `Path=/`；账号导入会推进会话版本，升级前的浏览器会话、Bearer 令牌和 WebDAV 认证缓存全部失效，所有人需要重新登录。待完成的第二步验证使用 Forge 的 pending sign-in Cookie。（#865、#878、#879）
+
+- **账号流程、邀请、密码与外部登录** — 注册、激活、密码重置、邮箱更换和修改自己的密码改由 Forge 的 `AccountFlows` 执行：邮件链接把密钥放在 URL 片段（`#token=…`）里、需要配置公开站点地址（`config.public_site_url_required`），激活要求输入密码，非 ASCII 或超出 8–128 个可打印 ASCII 字符的新密码被拒绝，注册不再暴露已占用邮箱，重置密码后会进入访问检查并结束其他会话，本版本之后注册且未在窗口内激活的账号会被删除。邀请只通过邮件发送（管理 API 和面板不再返回链接；默认有效期 7 天；按地址限制邮件频率）；升级时待处理邀请和未使用的链接与验证会失效并清除。外部登录改由 Forge 外部流程处理：统一走公开站点地址下的单个回调、临时 Cookie 由 Forge 管理、不按邮箱自动关联，已存选项损坏的提供方在管理员重新保存前无法登录。管理员通过 Forge 管理流程一次提交账号变更（全部生效或都不生效，每次变更各记一条审计）；只有最后一个活跃管理员受保护；强制删除在清理完成前就返回。永久性 SMTP 投递失败不再重试。（#865、#878、#880、#881、#882、#883、#831、#835）
+
+- **日志配置** — `[logging]` 改为 `level`、`targets` 和 `[[logging.outputs]]`（`console` / `file` / `log`，对应 `format`、`rotation`、`retention`）；旧的顶层 `format`、`file`、`enable_rotation` 和 `max_backups` 会自动迁移并保留 `config.toml.bak-*` 备份，旧的 `ASTER__LOGGING__*` 环境变量会拒绝启动。`RUST_LOG` 只接受 `target=level`；日志文件打不开、`RUST_LOG` 无效或已安装订阅器都会让启动失败。请求 span 记录匹配到的 `route`（或 `"unmatched"`）而不是原始 `path`；其他 `path` 字段改为 `temp_path`、`temp_dir` 或 `config_file`，`task.name` 改为 `task`，JSON 错误对象增加 `<field>.sources`。（#827、#834）
+
+- **配置同步与事件通道** — 移除 `[config_sync].topic`（文件中的旧键自动删除并保留备份；`ASTER__CONFIG_SYNC__TOPIC` 环境变量会拒绝启动）。reload 和 Storage SSE 通道由 `com.astercosm.drive` 命名空间和 `config_sync.endpoint` 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`、`com:astercosm:drive:storage_events:db<N>`）；共用同一个 Redis 的部署改用数据库号隔离，新旧实例互不兼容。不再加载 `.env`：配置只来自 `config.toml` 和 `ASTER__*` 环境变量。（#818、#934）
+
+- **可信代理** — `network_trust.trusted_proxies` 改用 Forge 校验过的 `TrustedProxies`：无效条目（包括首尾空白）现在会拒绝启动并指出第几条，而不是跳过并警告。只读取 `X-Forwarded-For`，从右往左跳过可信地址；对端不可信却携带转发头时，每个进程记录一条只含请求头名称和对端地址类别的 `WARN`。文档补充了 CDN 链路、Docker 网关和这条警告的说明。（#824、#894）
+
+- **访问限流** — 各档位改用 Forge 的 GCRA 限流器。使用 Redis 作为 cache 时在所有实例之间共享计数，启动时检查 Redis 5.0 及以上和驱逐策略（默认要求 `maxmemory 0` 或 `noeviction`；`[rate_limit].redis_eviction = "accept_eviction_risk"` 才接受驱逐风险），检查失败拒绝启动；memory cache 时按进程计数；Redis 故障时回退到本地桶。默认只开启 `auth` 档，`public` / `api` / `write` 默认关闭，每个档位有自己的 `enabled` 开关，旧的全局 `enabled` 键换算一次并记录 WARN。（#839、#912）
+
+- **MySQL 要求与事务隔离** — MySQL 最低版本提高到 8.0.19。打开连接时 Forge 会拒绝低于 8.0.19 的 MySQL、按名称拒绝 MariaDB 和 TiDB，并在开启二进制日志时拒绝 `binlog_format=STATEMENT`（`ROW` 和 `MIXED` 可用）。MySQL 和 PostgreSQL 上的写事务统一以 READ COMMITTED 运行，不受服务器默认隔离级别影响。`aster_drive doctor` 报告这些服务器检查。（#885、#911）
+
+- **WebDAV** — LOCK / UNLOCK、PUT、MKCOL 和配额处理改用 Forge 的 WebDAV 引擎；超出工作空间配额返回 `507` 并带 `DAV:quota-not-exceeded`，修改受保护的 `DAV:` 属性返回 `403` 并带 `DAV:cannot-modify-protected-property`。（#887）
+
+- **运行时设置与构建契约** — 运行时设置改为带类型的 `ConfigKey` 声明；已存值无法解析、超出范围或超过 65,535 字节时拒绝启动并指出键名。数据库驱动改由 `aster_forge_db_migration` 的编译期 feature 选择（`database.url` 指向未编译的后端会在加载配置时以 `DbError::BackendNotCompiled` 失败）；要求 SQLite 3.35 及以上；TLS 后端在编译期选择且每个构建只有一个 provider（`TlsNotCompiled`）。（#886、#825、#820）
+
+### Security
+
+- **忽略权限的挂载上的配置文件** — 配置文件放在忽略 `chmod` 的挂载上（例如默认选项的 FAT/vfat）时，服务创建或重写 `config.toml` 会以 `ConfigFileError::NotPrivate` 拒绝启动并指出修复方式（`fmask=0077` / `umask=0077`，或换用其他文件系统），不再悄悄写出他人可读的密钥；缺少配置文件且挂载既不支持不覆盖 rename 也不支持硬链接时会以 `ConfigFileError::CreateUnsupported` 拒绝启动。配置文档说明了配置文件可用的文件系统和挂载选项。（#895）
+
+- **主密钥校验与按用途封装的密文** — MFA 和存储凭据加密密钥改用 Forge 的 `MasterKey` 与 `SecretSealer`：32 到 1024 个可打印 ASCII 字符、首尾不能有空白、至少 8 个不同字符，密文按用途区分。不满足规则的密钥会拒绝启动，不会自动修剪。用带空白或过短密钥封存的旧 MFA 密文需要保留旧密钥完成迁移，否则用户需要重新绑定 MFA；旧版本去掉首尾空白加密的存储凭据在删掉配置里的空白后仍可解密；缺失的密钥会生成并以 `0600` 写回 `config.toml`。（#816）
 
 ## [v0.7.4] - 2026-12-22
 

@@ -21,7 +21,7 @@ use crate::services::auth::mfa::{self, PrimaryLoginCompletion};
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use actix_web::http::header;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_external_auth::{
+use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, default_registry,
 };
 use aster_forge_middleware::actix::csrf::{self, RequestSourceMode};

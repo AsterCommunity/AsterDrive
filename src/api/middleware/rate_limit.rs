@@ -1,55 +1,175 @@
-//! AsterDrive rate-limit response adapter.
+//! AsterDrive rate-limit policy on Forge's deployment-wide GCRA tiers.
+//!
+//! Forge owns client-address resolution, the GCRA limiter and the Actix middleware.
+//! Drive names its four tiers, their explicit outage fallback, and the `429` envelope:
+//! on a Redis cache one tier enforces one limit across every instance; on the memory
+//! cache each instance keeps its own buckets.
 
-use actix_web::{HttpResponse, HttpResponseBuilder};
+use std::sync::Arc;
 
-use crate::api::api_error_code::ApiErrorCode;
-use crate::config::RateLimitTier;
-use aster_forge_middleware::actix::rate_limit::{
-    RateLimiterConfig, TrustedProxyIpKeyExtractor,
+use actix_web::HttpResponseBuilder;
+use actix_web::middleware::Condition;
+use aster_forge_cache::{
+    CacheBackend, GcraFallback, GcraLimitConfig, GcraLimiter, RedisEvictionPolicy,
+};
+use aster_forge_middleware::rate_limit::actix::{
+    ClientAddressKeyExtractor, RateLimit, RateLimiterConfig,
     build_ip_rate_limit_config_with_rejection_response,
 };
+use aster_forge_middleware::rate_limit::{
+    RateLimitClientMetrics, RateLimitMetrics, RateLimitRejection, RateLimitTier,
+};
+use aster_forge_utils::reverse_dns::ReverseDns;
+use aster_forge_utils::time::TimeSource;
 
-/// Builds a trusted-proxy-aware limiter config with AsterDrive's API envelope.
-pub fn build_rate_limit(
-    tier: &RateLimitTier,
-    trusted_proxies: &[String],
-) -> RateLimiterConfig<TrustedProxyIpKeyExtractor> {
-    build_ip_rate_limit_config_with_rejection_response(
-        tier.seconds_per_request,
-        tier.burst_size,
-        trusted_proxies,
-        rate_limit_response,
-    )
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result};
+
+/// Forwarded request limiter installed per worker app.
+pub type RateLimitMiddleware = Condition<RateLimit<ClientAddressKeyExtractor>>;
+
+// One reverse-DNS id per tier: a shared cache keys buckets by it, so two tiers with
+// the same id would share quota.
+const AUTH_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.auth");
+const PUBLIC_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.public");
+const API_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.api");
+const WRITE_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.write");
+
+/// The process's one GCRA limiter on its cache, past the startup checks.
+///
+/// The checks run even while `rate_limit.enabled` is off, because the cache may be
+/// shared across instances.
+///
+/// # Errors
+///
+/// A configuration error when the cache's GCRA startup checks fail (Redis version
+/// or eviction policy); the node refuses to start.
+pub async fn start_rate_limiter(
+    cache: Arc<dyn CacheBackend>,
+    eviction: RedisEvictionPolicy,
+    time_source: Arc<dyn TimeSource>,
+) -> Result<GcraLimiter> {
+    let limiter = GcraLimiter::new(cache, eviction, time_source)
+        .await
+        .map_err(|error| {
+            AsterError::config_error(format!(
+                "the shared rate limiter cannot start (its checks run even with \
+                 [rate_limit] enabled = false): {error}"
+            ))
+        })?;
+    tracing::info!(
+        scope = limiter.scope().as_str(),
+        backend = limiter.backend_name(),
+        "rate limiting started"
+    );
+    Ok(limiter)
 }
 
-/// Construct once per server, then clone the shared governor counters into each HTTP worker.
-#[derive(Clone)]
-pub struct AuthRouteLimiters {
-    pub(crate) auth: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
-    pub(crate) api: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+/// The rate-limit decision metrics on `recorder`'s Forge provider, or none without one.
+///
+/// # Errors
+///
+/// The provider refused the instruments (registered twice).
+pub fn rate_limit_metrics(
+    recorder: &aster_drive_metrics::SharedMetricsRecorder,
+) -> Result<RateLimitMetrics> {
+    Ok(match recorder.forge_recorder().provider() {
+        Some(provider) => RateLimitMetrics::new(Arc::new(
+            RateLimitClientMetrics::new(&provider)
+                .map_err(|error| AsterError::config_error(error.to_string()))?,
+        )),
+        None => RateLimitMetrics::disabled(),
+    })
 }
 
-impl AuthRouteLimiters {
-    /// Builds the auth-tier and api-tier limiters from the configured rate
-    /// limits and trusted-proxy list.
+/// Drive's four request tiers built once on the process's [`GcraLimiter`].
+///
+/// Every HTTP worker clones the same configurations, so on a shared cache the tiers
+/// enforce one limit across the deployment and on a memory cache per process. Each
+/// tier names its own fallback while the shared cache is unavailable: the `auth` tier
+/// guards credentials and refuses, while `public`, `api` and `write` keep serving on
+/// this instance's local buckets.
+pub struct RateLimits {
+    enabled: bool,
+    auth: RateLimiterConfig<ClientAddressKeyExtractor>,
+    public: RateLimiterConfig<ClientAddressKeyExtractor>,
+    api: RateLimiterConfig<ClientAddressKeyExtractor>,
+    write: RateLimiterConfig<ClientAddressKeyExtractor>,
+}
+
+impl RateLimits {
+    /// Builds every tier on `limiter` from Drive's static rate-limit configuration.
+    ///
+    /// # Errors
+    ///
+    /// A configuration error when a tier's parameters are outside Forge's GCRA span.
     pub fn new(
+        limiter: &GcraLimiter,
         config: &crate::config::RateLimitConfig,
-        trust: &crate::config::NetworkTrustConfig,
-    ) -> Self {
-        Self {
-            auth: build_rate_limit(&config.auth, &trust.trusted_proxies),
-            api: build_rate_limit(&config.api, &trust.trusted_proxies),
-        }
+        metrics: &RateLimitMetrics,
+    ) -> Result<Self> {
+        let site = |id, limit, fallback| {
+            build_tier(limiter, id, limit, fallback, metrics, rate_limit_response)
+        };
+        Ok(Self {
+            enabled: config.enabled,
+            auth: site(AUTH_TIER_ID, &config.auth, GcraFallback::Refuse)?,
+            public: site(PUBLIC_TIER_ID, &config.public, GcraFallback::Local)?,
+            api: site(API_TIER_ID, &config.api, GcraFallback::Local)?,
+            write: site(WRITE_TIER_ID, &config.write, GcraFallback::Local)?,
+        })
+    }
+
+    /// Middleware for credential and auth-flow endpoints.
+    pub fn auth(&self) -> RateLimitMiddleware {
+        self.middleware(&self.auth)
+    }
+
+    /// Middleware for anonymous public endpoints.
+    pub fn public(&self) -> RateLimitMiddleware {
+        self.middleware(&self.public)
+    }
+
+    /// Middleware for authenticated reads and writes.
+    pub fn api(&self) -> RateLimitMiddleware {
+        self.middleware(&self.api)
+    }
+
+    /// Middleware for expensive bulk and admin write operations.
+    pub fn write(&self) -> RateLimitMiddleware {
+        self.middleware(&self.write)
+    }
+
+    fn middleware(
+        &self,
+        config: &RateLimiterConfig<ClientAddressKeyExtractor>,
+    ) -> RateLimitMiddleware {
+        Condition::new(self.enabled, RateLimit::new(config))
     }
 }
 
-impl Default for AuthRouteLimiters {
-    fn default() -> Self {
-        Self::new(&Default::default(), &Default::default())
-    }
+fn build_tier(
+    limiter: &GcraLimiter,
+    id: ReverseDns,
+    limit: &crate::config::RateLimitTier,
+    fallback: GcraFallback,
+    metrics: &RateLimitMetrics,
+    rejection_response: fn(RateLimitRejection, HttpResponseBuilder) -> actix_web::HttpResponse,
+) -> Result<RateLimiterConfig<ClientAddressKeyExtractor>> {
+    let limit = GcraLimitConfig::new(limit.seconds_per_request, limit.burst_size)
+        .map_err(|error| AsterError::config_error(format!("invalid rate limit tier {id}: {error}")))?;
+    Ok(build_ip_rate_limit_config_with_rejection_response(
+        limiter,
+        RateLimitTier::new(id, limit, fallback, metrics.clone()),
+        rejection_response,
+    ))
 }
 
-fn rate_limit_response(wait_time: u64, mut response: HttpResponseBuilder) -> HttpResponse {
+fn rate_limit_response(
+    rejection: RateLimitRejection,
+    mut response: HttpResponseBuilder,
+) -> actix_web::HttpResponse {
+    let wait_time = rejection.retry_after_seconds();
     let message = format!("Too Many Requests, retry after {wait_time}s");
     response
         // Forge sets Retry-After. Preserve Drive's other rejection header with the same delay.
@@ -61,150 +181,4 @@ fn rate_limit_response(wait_time: u64, mut response: HttpResponseBuilder) -> Htt
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ApiErrorCode, AuthRouteLimiters, build_rate_limit};
-    use actix_web::{App, HttpResponse, http::StatusCode, middleware::Condition, test, web};
-    use aster_forge_middleware::actix::rate_limit::RateLimit;
-    use std::num::{NonZeroU32, NonZeroU64};
-
-    #[actix_web::test]
-    async fn limiter_preserves_burst_and_trusted_proxy_ip_buckets() {
-        let limiter = build_rate_limit(
-            &crate::config::RateLimitTier {
-                seconds_per_request: NonZeroU64::new(3600).unwrap(),
-                burst_size: NonZeroU32::new(2).unwrap(),
-            },
-            &["10.0.0.0/8".into()],
-        );
-        let app = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(RateLimit::new(&limiter))
-                    .route(web::post().to(HttpResponse::Ok)),
-            ),
-        )
-        .await;
-        // Trusted peers share client buckets; untrusted or absent peers ignore forwarded headers.
-        for (peer, forwarded, expected) in [
-            (Some("10.0.0.1:1234"), "192.0.2.10, 10.1.0.1", 200),
-            (Some("10.0.0.2:1234"), "192.0.2.10", 200),
-            (Some("10.0.0.1:1234"), "192.0.2.10", 429),
-            (Some("10.0.0.1:1234"), "192.0.2.11", 200),
-            (Some("192.0.2.10:1234"), "192.0.2.11", 429),
-            (None, "192.0.2.10", 200),
-        ] {
-            let mut request = test::TestRequest::post()
-                .uri("/probe")
-                .insert_header(("X-Forwarded-For", forwarded));
-            if let Some(peer) = peer {
-                request = request.peer_addr(peer.parse().unwrap());
-            }
-            let response = test::call_service(&app, request.to_request()).await;
-            assert_eq!(
-                response.status(),
-                expected,
-                "peer={peer:?}, xff={forwarded}"
-            );
-            if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                let retry_after = response.headers().get("Retry-After").unwrap();
-                assert_eq!(
-                    response.headers().get("X-RateLimit-After"),
-                    Some(retry_after)
-                );
-                let delay: u64 = retry_after.to_str().unwrap().parse().unwrap();
-                assert!((1..=3600).contains(&delay));
-                let payload: serde_json::Value = test::read_body_json(response).await;
-                assert_eq!(payload["code"], ApiErrorCode::RateLimited.as_str());
-                assert_eq!(
-                    payload["msg"],
-                    format!("Too Many Requests, retry after {delay}s")
-                );
-            } else {
-                assert!(!response.headers().contains_key("Retry-After"));
-                assert!(!response.headers().contains_key("X-RateLimit-After"));
-            }
-        }
-    }
-
-    #[actix_web::test]
-    async fn independent_worker_apps_consume_the_same_auth_allowance() {
-        let config = crate::config::RateLimitConfig {
-            enabled: true,
-            auth: crate::config::RateLimitTier {
-                seconds_per_request: NonZeroU64::new(3600).unwrap(),
-                burst_size: NonZeroU32::new(1).unwrap(),
-            },
-            ..Default::default()
-        };
-        let shared = AuthRouteLimiters::new(&config, &Default::default());
-        let worker_one = shared.clone();
-        let worker_two = shared.clone();
-        let app_one = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(
-                        config.enabled,
-                        RateLimit::new(&worker_one.auth),
-                    ))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        let app_two = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(
-                        config.enabled,
-                        RateLimit::new(&worker_two.auth),
-                    ))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        let peer = "192.0.2.10:1234".parse().unwrap();
-        assert_eq!(
-            test::call_service(
-                &app_one,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            200
-        );
-        assert_eq!(
-            test::call_service(
-                &app_two,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            429
-        );
-        let disabled = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(false, RateLimit::new(&shared.auth)))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        assert_eq!(
-            test::call_service(
-                &disabled,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            200
-        );
-    }
-}
+mod tests;

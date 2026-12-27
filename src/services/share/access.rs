@@ -177,55 +177,45 @@ fn ip_subnet(ip: IpAddr) -> String {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "HMAC-SHA256 accepts keys of every length, so construction with secret bytes is infallible"
-)]
-fn share_cookie_mac(
+fn share_cookie_message(
     token: &str,
     binding: &ShareCookieBinding,
     password_hash: &str,
     issued_at: i64,
-    secret: &str,
-) -> hmac::Hmac<sha2::Sha256> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes())
-        .expect("HMAC accepts any key length");
-    mac.update(b"share_verified:");
-    mac.update(token.as_bytes());
-    mac.update(b":ua:");
-    mac.update(binding.user_agent_hash.as_bytes());
-    mac.update(b":ip:");
-    mac.update(binding.ip_subnet.as_bytes());
-    mac.update(b":pw:");
-    mac.update(password_hash.as_bytes());
-    mac.update(b":at:");
-    mac.update(issued_at.to_string().as_bytes());
-    mac
+) -> String {
+    format!(
+        "share_verified:{token}:ua:{}:ip:{}:pw:{password_hash}:at:{issued_at}",
+        binding.user_agent_hash, binding.ip_subnet
+    )
 }
 
 /// 签发分享密码 cookie 值：`<issued_at_unix_secs>.<hex hmac>`。
 ///
 /// `password_hash` 传入分享当前的密码 hash（无密码分享传 None），使密码
 /// 变更后已发 cookie 立即失效。
+#[expect(
+    clippy::expect_used,
+    reason = "HMAC-SHA256 accepts keys of every length, so signing with secret bytes is infallible"
+)]
 pub fn sign_share_cookie(
     token: &str,
     binding: &ShareCookieBinding,
     password_hash: Option<&str>,
     secret: &str,
 ) -> String {
-    use hmac::Mac;
     let issued_at = Utc::now().timestamp();
-    let bytes = share_cookie_mac(
-        token,
-        binding,
-        password_hash.unwrap_or_default(),
-        issued_at,
-        secret,
+    let message =
+        share_cookie_message(token, binding, password_hash.unwrap_or_default(), issued_at);
+    let tag = aster_forge_crypto::hmac_sign(
+        aster_forge_crypto::HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
     )
-    .finalize()
-    .into_bytes();
-    format!("{issued_at}.{}", hex::encode(bytes))
+    .expect("HMAC accepts any key length");
+    format!(
+        "{issued_at}.{}",
+        aster_forge_crypto::bytes_to_hex(tag.as_bytes())
+    )
 }
 
 /// 校验分享密码 cookie 值；`now` 由调用方传入以便测试。
@@ -237,7 +227,6 @@ pub fn verify_share_cookie(
     now: i64,
     secret: &str,
 ) -> bool {
-    use hmac::Mac;
     // 值格式为 `<issued_at>.<hex hmac>`；旧格式（纯 hex）在此直接解析失败，
     // 升级后存量 cookie 一律要求重新输密码，可接受。
     let Some((issued_at_raw, signature)) = cookie_value.rsplit_once('.') else {
@@ -253,19 +242,19 @@ pub fn verify_share_cookie(
         return false;
     }
     // hex 解码失败（长度不对、非法字符）一律视为不匹配，
-    // 解码成功后用 HMAC 自带的恒等时间 verify_slice 比较。
+    // 解码成功后用 HMAC 的恒等时间比较。
     let mut decoded = [0u8; 32];
     if hex::decode_to_slice(signature, &mut decoded).is_err() {
         return false;
     }
-    share_cookie_mac(
-        token,
-        binding,
-        password_hash.unwrap_or_default(),
-        issued_at,
-        secret,
+    let message =
+        share_cookie_message(token, binding, password_hash.unwrap_or_default(), issued_at);
+    aster_forge_crypto::hmac_verify(
+        aster_forge_crypto::HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+        &decoded,
     )
-    .verify_slice(&decoded)
     .is_ok()
 }
 
@@ -480,6 +469,18 @@ mod tests {
 
     fn verify(token: &str, value: &str, binding: &ShareCookieBinding, now: i64) -> bool {
         verify_share_cookie(token, value, binding, Some(PASSWORD_HASH), now, SECRET)
+    }
+
+    /// The Forge HMAC helpers must produce the exact bytes the share cookie always used.
+    #[test]
+    fn share_cookie_signature_bytes_are_pinned() {
+        let cookie = "100.7b0b450901998bc518f0838dba5ce4f87e82f38738f1d8ae0b18751e008d0228";
+        assert!(verify("abc123xyz", cookie, &binding(), 100));
+        let expected = share_cookie_message("abc123xyz", &binding(), PASSWORD_HASH, 100);
+        assert_eq!(
+            expected,
+            "share_verified:abc123xyz:ua:006becd6e943d751b9e00bc976dd4a54f9e71e2a674891acd75d49b4772ef3d6:ip:203.0.113.0/24:pw:$argon2id$v=19$m=65536,t=3,p=4$test$saltvalue:at:100"
+        );
     }
 
     #[test]

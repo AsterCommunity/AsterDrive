@@ -2,8 +2,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use aster_forge_config::{ConfigSource, ConfigValue, ConfigVisibility};
-use aster_forge_db::system_config;
+use aster_forge_config::system::{ConfigSource, ConfigValue, ConfigVisibility, SystemConfigEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::config::definitions::CONFIG_REGISTRY;
@@ -41,7 +40,7 @@ pub struct ConfigBackup {
 }
 
 impl ConfigBackup {
-    pub fn from_models(models: Vec<system_config::Model>, include_sensitive: bool) -> Result<Self> {
+    pub fn from_models(models: Vec<SystemConfigEntry>, include_sensitive: bool) -> Result<Self> {
         let mut backup = Self {
             format: BACKUP_FORMAT.into(),
             version: BACKUP_VERSION,
@@ -173,8 +172,8 @@ pub fn validate_item(item: &ImportItem) -> Result<()> {
         _ => {}
     }
     if let Some(definition) = definition
-        && (item.visibility != definition.visibility
-            || item.is_sensitive != definition.is_sensitive)
+        && (item.visibility != definition.visibility()
+            || item.is_sensitive != definition.is_sensitive())
     {
         return Err(AsterError::validation_error(
             "system configuration metadata is read-only",
@@ -196,8 +195,8 @@ mod tests {
     fn valid_backup() -> Value {
         let def = CONFIG_REGISTRY.get("mail_smtp_password").unwrap();
         json!({ "format": BACKUP_FORMAT, "version": BACKUP_VERSION,
-            "configs": [{"key":def.key,"value":"credential-marker",
-                "source":"system","visibility":def.visibility,"is_sensitive":true}],
+            "configs": [{"key":def.key(),"value":"credential-marker",
+                "source":"system","visibility":def.visibility(),"is_sensitive":true}],
             "omitted_sensitive_keys":[] })
     }
 
@@ -281,11 +280,11 @@ mod tests {
 
     #[test]
     fn export_refuses_oversized_encoded_values_instead_of_producing_an_unreadable_backup() {
-        let model = system_config::Model {
+        let model = SystemConfigEntry {
             id: 1,
             key: "custom.large".into(),
             value: "\n".repeat(usize::try_from(MAX_BACKUP_BYTES / 2).unwrap()),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: aster_forge_config::system::ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
             source: ConfigSource::Custom,

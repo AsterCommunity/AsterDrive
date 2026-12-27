@@ -29,9 +29,9 @@ The examples on this page proxy to one Primary. Before distributing one public e
 - The proxy must not block WebDAV methods such as `PROPFIND`, `MOVE`, `COPY`, `LOCK`, and `UNLOCK`.
 - The proxy must not overwrite `ETag` / `Cache-Control` returned by thumbnail endpoints.
 - The proxy must preserve the real `Host` and correctly pass the public protocol. AsterDrive uses the request Host to perform exact matching against the `Public Site URL` list, then generates sharing, WebDAV, and WOPI URLs for the corresponding domain.
-- If you want AsterDrive to identify the real client IP, the front reverse proxy must be the hop you control and trust. AsterDrive only reads client IPs from `X-Forwarded-For` when the connection source matches `network_trust.trusted_proxies`; otherwise, it ignores forwarded headers and continues using the actual connection source.
-- Headers such as `X-Forwarded-For` / `Forwarded` must not be treated directly as user identity credentials. They are only meaningful when the request really comes from a proxy, gateway, or Docker intranet hop you configured. Do not put public CIDR ranges, third-party CDNs, or upstreams you do not control into `trusted_proxies`.
-- If you need rate limiting, audit, or session security decisions based on the real client IP, first read the `[network_trust].trusted_proxies` explanation in [Rate Limiting](/en/reference/config/rate-limit/), then synchronize the same proxy addresses / CIDRs into your reverse proxy topology.
+- If you want AsterDrive to identify the real client IP, list **every hop** in the reverse proxy chain in `network_trust.trusted_proxies`. AsterDrive reads `X-Forwarded-For` only when the connection source matches `trusted_proxies`, walking right to left past trusted addresses; the first untrusted address is the client. Otherwise it ignores forwarded headers and uses the actual connection source. Behind a CDN such as Cloudflare, fill the complete chain as shown in [trusted proxies and CDNs](#trusted-proxies-and-cdns) instead of listing only the last hop.
+- Only `X-Forwarded-For` is read. `Forwarded`, `CF-Connecting-IP`, and `X-Real-IP` are ignored and must not be treated as user identity credentials.
+- This address list also decides the client IP used by rate limits, audit entries, and session context. See [trusted proxies and CDNs](#trusted-proxies-and-cdns) below and [Rate Limiting](/en/reference/config/rate-limit/).
 
 This page assumes:
 
@@ -186,10 +186,10 @@ The easiest things to miss in this config are:
 - `client_max_body_size 0`
 - `proxy_request_buffering off`
 - disabling `proxy_buffering` specifically for SSE
-- preserving `X-Forwarded-Proto` as `https`
-- `X-Real-IP` is only a helper header; AsterDrive does not use it as a security decision source
-- `X-Forwarded-For` is only read by the application when the request source matches `trusted_proxies`
-- if another CDN, L4 load balancer, or cloud gateway sits in front of the reverse proxy, decide which hop is the "last proxy layer" trusted by AsterDrive, then put only that hop's IP / CIDR into `trusted_proxies`
+- preserving `X-Forwarded-Proto` as `https`, and appending to `X-Forwarded-For` with `$proxy_add_x_forwarded_for` instead of overwriting it
+- `X-Real-IP` is only a helper header; AsterDrive does not read it
+- `X-Forwarded-For` is only read by the application when the request source matches `trusted_proxies`, walking right to left past trusted proxies
+- if another CDN, L4 load balancer, or cloud gateway sits in front of the reverse proxy, list every hop from the server's point of view in `trusted_proxies`; see [trusted proxies and CDNs](#trusted-proxies-and-cdns) for the full setup
 - without `trusted_proxies`, AsterDrive uses the actual connection source directly and does not trust client IPs from forwarded headers
 
 ### ModSecurity-nginx and large streaming downloads
@@ -378,6 +378,111 @@ Do not:
 - rewrite thumbnails to `immutable`
 - remove `ETag`
 - force CDN caching for hours without revalidation
+
+## trusted proxies and CDNs
+
+AsterDrive uses the client IP for rate limits, audit entries, and session origin checks. When the service faces the internet directly, the client IP is the peer of the TCP connection, and `trusted_proxies` stays empty. Behind a reverse proxy or a CDN the peer is the proxy, so every proxy hop in the chain must be listed in `network_trust.trusted_proxies` for the service to read the client's address from `X-Forwarded-For`.
+
+:::caution[What happens when it is not configured correctly]
+Every client is seen as the proxy's exit address (one or a few of them) and shares one rate-limit bucket, and audit entries record the proxy's address for everyone. An admin page that loads several lists at once may also hit the rate limit quickly.
+:::
+
+### How the client address is chosen
+
+| Case | Result |
+| --- | --- |
+| The peer is not in `trusted_proxies` | The peer is the client; all forwarding headers are ignored |
+| The peer is trusted | `X-Forwarded-For` is read from right to left, skipping trusted addresses; the first untrusted address is the client |
+| The peer is trusted, but `X-Forwarded-For` is missing, empty or malformed, or every address in it is trusted | The peer address is used |
+
+- Only `X-Forwarded-For` is read. `Forwarded`, `CF-Connecting-IP`, and `X-Real-IP` are not.
+- `X-Forwarded-Proto` and `X-Forwarded-Host` are likewise honored only from a trusted peer, using their last value; they decide which site a request comes from.
+- An entry is a single address (`192.0.2.10`) or a network (`10.0.0.0/8`, `2001:db8::/32`). Any entry that is not a valid address, including one with surrounding whitespace, refuses the startup and names the entry's position.
+- An IPv4-mapped address that a dual-stack listener reports, such as `::ffff:172.17.0.1`, is compared as IPv4, so an IPv4 entry matches it.
+
+Each proxy hop appends the peer address it saw to the end of `X-Forwarded-For`. Every hop in the chain therefore has to be trusted for the client address to make it through.
+
+### The forwarding-header warning in the log
+
+When the peer is not in `trusted_proxies` but the request carries `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host`, the service logs one `WARN`: the headers are ignored, the client address is the peer address, and the line names which headers were present and the peer's class (loopback, private, or public, never the address). Each process logs it once per `trusted_proxies` list, not once per request.
+
+When you see this warning, check for a missing proxy hop: if the peer really is your own proxy, gateway, or CDN, add its address or network to `trusted_proxies`; if the peer is an ordinary client, it should not send these headers and ignoring them is correct.
+
+### What to list, by deployment
+
+| Deployment | Peer the service sees | `trusted_proxies` |
+| --- | --- | --- |
+| Directly on the internet, no proxy | The client | `[]` |
+| Reverse proxy and service both on the host, talking over loopback | `127.0.0.1` or `::1` | `["127.0.0.1", "::1"]` |
+| Service in a Docker container, reverse proxy on the host | The Docker network's gateway, such as `172.17.0.1` | The gateway address |
+| Reverse proxy also in a container, on the same Docker network as the service | The proxy container's address (changes when it is recreated) | The network's subnet |
+| Cloudflare forwards to a reverse proxy, which forwards to the service | The reverse proxy | The reverse proxy's address plus all Cloudflare ranges |
+| Cloudflare forwards to the service directly | A Cloudflare node | All Cloudflare ranges |
+
+`127.0.0.1` fits only the loopback case. When the service runs on a Docker bridge network, a proxy on the host connects through the gateway, and the container sees the gateway address, not `127.0.0.1`.
+
+### Docker gateway and subnet
+
+With `docker compose` the network is usually named `<project>_default`. Find the network the service is on, then its gateway and subnet:
+
+```bash
+docker inspect <container> --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{$net.Gateway}}{{"\n"}}{{end}}'
+docker network inspect <network> --format '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}'
+```
+
+For a proxy on the host that connects to the published port, list the gateway address, for example:
+
+```toml
+[network_trust]
+trusted_proxies = ["172.18.0.1"]
+```
+
+Trusting a whole subnet lets every other container on that network write `X-Forwarded-For`. Keep only your own services on it.
+
+### Cloudflare in front of a reverse proxy
+
+The chain is "client → Cloudflare → reverse proxy → AsterDrive". Cloudflare writes the client's address into `X-Forwarded-For`, and the reverse proxy appends the Cloudflare node's address. Reading from the right, both the reverse proxy and the Cloudflare node must be trusted to reach the client's address.
+
+Cloudflare's official lists are authoritative:
+
+- <https://www.cloudflare.com/ips-v4>
+- <https://www.cloudflare.com/ips-v6>
+- Overview: <https://www.cloudflare.com/ips/>
+
+This command prints the configuration with the reverse proxy's address first (here the service runs in Docker and the gateway is `172.18.0.1`):
+
+```bash
+{
+  echo '[network_trust]'
+  echo 'trusted_proxies = ['
+  echo '  "172.18.0.1",'
+  for list in ips-v4 ips-v6; do
+    curl -fsS "https://www.cloudflare.com/$list"
+    echo
+  done | sed '/^$/d; s/.*/  "&",/'
+  echo ']'
+}
+```
+
+Cloudflare changes its ranges occasionally; sync with the official lists regularly. Clients arriving through a missing range share one bucket.
+
+Nginx example:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- Set `X-Forwarded-For` with `$proxy_add_x_forwarded_for`, which appends to the existing chain. Do not use `$remote_addr`: it overwrites the client address Cloudflare wrote, and every client becomes a Cloudflare node.
+- `X-Forwarded-Proto` carries the protocol of the Cloudflare-to-Nginx leg. Use Cloudflare's Full (strict) SSL mode so that leg is HTTPS too and the service sees an `https` origin.
+
+### Check
+
+After configuring, sign in to the site from two devices on different networks, then look up the IPs of both sign-ins in the admin audit log. If both show the proxy's or Cloudflare's address, a hop in the chain is still missing from the list; if each shows its own public address, the configuration is correct.
 
 ## Minimum Post-Launch Acceptance
 

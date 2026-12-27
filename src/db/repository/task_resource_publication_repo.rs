@@ -8,7 +8,6 @@ use aster_forge_db::lock::LockingSelect;
 use aster_forge_tasks::TaskLease;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Clone)]
 pub(crate) struct TaskResourcePublication {
@@ -37,7 +36,7 @@ impl TaskResourcePublication {
     pub fn new(lease: TaskLease, entry: &str) -> Self {
         Self {
             lease,
-            key: hex::encode(Sha256::digest(entry.as_bytes())),
+            key: aster_forge_crypto::sha256_hex(entry.as_bytes()),
             metadata: None,
         }
     }

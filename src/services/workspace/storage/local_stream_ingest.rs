@@ -1,6 +1,5 @@
 use actix_web::dev;
 use futures::StreamExt;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -54,7 +53,9 @@ pub(crate) async fn ingest_local_stream(
             upload_local_staging_file_failed,
         )?;
     let mut staging_file = BufWriter::new(staging_file);
-    let mut hasher = local.content_dedup.then(Sha256::new);
+    let mut hasher = local
+        .content_dedup
+        .then(aster_forge_crypto::Sha256Hasher::new);
     let mut size = 0_i64;
     let staging_path = staging_path.to_string_lossy().into_owned();
     let write_result = async {
@@ -96,8 +97,7 @@ pub(crate) async fn ingest_local_stream(
         return Err(size_mismatch(params.declared_size, size));
     }
 
-    let precomputed_hash =
-        hasher.map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+    let precomputed_hash = hasher.map(aster_forge_crypto::Sha256Hasher::finalize_hex);
     let result = store_from_temp_with_hints(
         state,
         StoreFromTempParams::new(

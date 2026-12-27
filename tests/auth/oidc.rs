@@ -941,7 +941,7 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
 }
 
 #[actix_web::test]
-async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_request() {
+async fn admin_external_auth_provider_test_reports_unreachable_discovery_as_unavailable() {
     let state = common::setup().await;
     let app = create_test_app!(state);
     let (admin_token, _) = register_and_login!(app);
@@ -957,17 +957,10 @@ async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_req
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 400);
+    assert_eq!(resp.status(), 503);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "bad_request");
-    assert!(
-        body["msg"]
-            .as_str()
-            .unwrap()
-            .contains("OIDC discovery failed"),
-        "unexpected error message: {}",
-        body["msg"]
-    );
+    assert_eq!(body["code"], "external_auth.provider_unavailable");
+    assert_eq!(body["msg"], "external auth provider is unavailable");
 }
 
 #[actix_web::test]
@@ -1022,7 +1015,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
             .await;
     let provider_id = external_auth_provider_repo::find_by_kind_key(
         state.writer_db(),
-        aster_forge_external_auth::ExternalAuthProviderKind::Oidc,
+        aster_forge_external_auth::provider::ExternalAuthProviderKind::Oidc,
         &provider_key,
     )
     .await

@@ -18,7 +18,7 @@ retry_count = 3
 
 - **SQLite** —— 单机、NAS、个人或小团队，最省心
 - **PostgreSQL 14 及以上** —— 你已经在跑 PG，或者想接入现有运维体系
-- **MySQL 8.0.13 及以上** —— 你已经在用 MySQL，想保持统一
+- **MySQL 8.0.19 及以上** —— 你已经在用 MySQL，想保持统一
 
 :::tip[第一次部署直接 SQLite]
 绝大多数场景 SQLite 够用。规模增长后可通过 AsterDrive 自带的跨数据库迁移工具切换，避免被初始选择限制。
@@ -29,13 +29,13 @@ retry_count = 3
 | 后端 | 最低支持版本 | 当前验证范围 |
 | --- | --- | --- |
 | PostgreSQL | 14 | PostgreSQL 14.24 已通过完整全新 migration、revision ledger 升级/回滚/重跑、生产数据库 smoke 和真实服务启动；持续集成使用 PostgreSQL 16 运行完整集成测试。PostgreSQL 13.23 也能完成全新 migration，但其上游维护已于 2025-11-13 结束，因此项目支持基线从 14 开始。 |
-| MySQL | 8.0.13 | MySQL 8.0.13 的完整全新 migration 已通过；8.0.12 会在 baseline 使用的 functional key parts 处停止。持续集成使用 MySQL 8.4 运行完整 migration 和集成测试。 |
-| MariaDB | 不支持 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：baseline 的唯一索引使用 MySQL functional key parts，MariaDB 不接受这种语法；MySQL 搜索使用 `WITH PARSER ngram` 创建全文索引，MariaDB 不提供该 parser。其余方言差异都需要各自独立的代码路径和 CI 后端。 |
+| MySQL | 8.0.19 | MySQL 8.0.19 的完整全新 migration 已通过；更早的 MySQL 8.0 版本会被 Forge 在打开连接时拒绝：旧版本会忽略 `CHECK` 约束，或在 name-key 填充阶段中途失败。持续集成使用 MySQL 8.4 运行完整 migration 和集成测试。 |
+| MariaDB | 不支持 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：baseline 的唯一索引使用 MySQL functional key parts，MariaDB 不接受这种语法；MySQL 搜索使用 `WITH PARSER ngram` 创建全文索引，MariaDB 不提供该 parser；NAS 软件包和 Debian 12 搭载的 MariaDB 10.11 没有 Drive 依赖的 `utf8mb4_0900_bin` 排序规则。其余方言差异都需要各自独立的代码路径和 CI 后端。 |
 | TiDB | 不支持 | 同样的 functional key parts 在 TiDB 上需要 `allow-expression-index`，TiDB Cloud Serverless 不提供该选项；MySQL 搜索对 InnoDB `FULLTEXT` 索引执行 `MATCH … AGAINST`，TiDB 没有实现。 |
 
 当项目之外出现真实需求，或缺失的能力在上游落地时，再重新评估 MariaDB 和 TiDB。
 
-AsterDrive 不根据数据库返回的版本字符串阻止启动；上表表达的是项目实际支持并验证过的边界，而不是运行时硬编码的版本白名单。即使版本满足最低要求，生产升级前仍应使用数据库副本演练 migration，特别是数据量较大的部署。
+打开数据库连接时，AsterDrive 会通过 Forge 检查服务器版本并在不满足条件时拒绝启动：MySQL 低于 8.0.19 会按版本过低拒绝；MariaDB 和 TiDB 会按服务器名称报为不支持，而不是当作旧版 MySQL。开启二进制日志（`log_bin`）时，`binlog_format` 必须是 `ROW` 或 `MIXED`（MySQL 默认是 `ROW`），`STATEMENT` 会在打开连接时被拒绝。`aster_drive doctor` 会报告这些检查。即使版本满足最低要求，生产升级前仍应使用数据库副本演练 migration，特别是数据量较大的部署。
 
 ## 选项一览
 
@@ -75,7 +75,7 @@ url = { base_url = "postgres://localhost:5432/asterdrive", username = "RAW_USERN
 
 ### MySQL
 
-使用 MySQL 8.0.13 或更高版本。AsterDrive 的 migration 会直接执行所需的 generated column、索引和约束 DDL；最低版本和当前验证范围见上方版本支持表。
+使用 MySQL 8.0.19 或更高版本。AsterDrive 的 migration 会直接执行所需的 generated column、索引和约束 DDL；Forge 在打开连接时检查服务器版本和二进制日志格式，低于 8.0.19、MariaDB、TiDB 以及开启 `log_bin` 时的 `binlog_format=STATEMENT` 都会被拒绝启动。升级前请先在数据库上执行 `SELECT VERSION()` 确认版本。最低版本和当前验证范围见上方版本支持表。
 
 ```toml
 url = "mysql://user:password@localhost:3306/asterdrive"

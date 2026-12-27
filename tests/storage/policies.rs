@@ -2600,10 +2600,12 @@ async fn test_policy_delete_rejects_upload_sessions_unless_forced() {
         .unwrap()
         .expect("registered user should exist");
     let upload_id = uuid::Uuid::new_v4().to_string();
-    let temp_dir = std::path::PathBuf::from(aster_forge_utils::paths::upload_temp_dir(
-        &state.config.server.upload_temp_dir,
-        &upload_id,
-    ));
+    let temp_dir = std::path::PathBuf::from(
+        aster_drive::services::files::upload::temp_layout::session_dir(
+            &state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+    );
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     tokio::fs::write(temp_dir.join("chunk-0"), b"partial")
         .await
@@ -3077,7 +3079,7 @@ async fn test_policy_force_delete_still_rejects_blob_references() {
     .await
     .unwrap();
 
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );

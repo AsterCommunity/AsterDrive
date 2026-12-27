@@ -100,7 +100,10 @@ pub async fn validate_policy_credential(
             {
                 crate::storage::connectors::persist_connector_credential_value(
                     state.writer_db(),
-                    &state.config().auth.storage_credential_secret_key,
+                    state
+                        .config()
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                     &credential,
                     payload,
                 )
@@ -131,7 +134,10 @@ pub async fn validate_policy_credential(
     };
     let credential = crate::storage::connectors::persist_connector_credential_value(
         state.writer_db(),
-        &state.config().auth.storage_credential_secret_key,
+        state
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         &validation.credential,
         validation.credential_payload,
     )

@@ -816,7 +816,7 @@ mod tests {
     fn runtime_driver_construction_dispatches_through_injected_connector_registry() {
         let descriptor = builtin_storage_connector_registry()
             .expect("built-in connector registry")
-            .require_connector(&aster_drive_storage::ConnectorId::declared(
+            .require_connector(&aster_drive_storage::ConnectorId::new(
                 "asterdrive.storage.local",
             ))
             .expect("local connector")
@@ -852,12 +852,12 @@ mod tests {
     fn connector_registry_accepts_non_builtin_plugin_id_without_a_parallel_path() {
         let mut descriptor = builtin_storage_connector_registry()
             .expect("built-in connector registry")
-            .require_connector(&aster_drive_storage::ConnectorId::declared(
+            .require_connector(&aster_drive_storage::ConnectorId::new(
                 "asterdrive.storage.local",
             ))
             .expect("local connector")
             .descriptor();
-        let plugin_id = aster_drive_storage::ConnectorId::declared("com.example.storage");
+        let plugin_id = aster_drive_storage::ConnectorId::new("com.example.storage");
         descriptor.connector_id = plugin_id.clone();
 
         let registry = StorageConnectorRegistry::new(vec![Arc::new(CapturingConnector {
@@ -880,7 +880,7 @@ mod tests {
     fn connector_registry_rejects_invalid_and_duplicate_action_ids() {
         let mut descriptor = builtin_storage_connector_registry()
             .expect("built-in connector registry")
-            .require_connector(&aster_drive_storage::ConnectorId::declared(
+            .require_connector(&aster_drive_storage::ConnectorId::new(
                 "asterdrive.storage.local",
             ))
             .expect("local connector")
@@ -901,7 +901,7 @@ mod tests {
 
         let mut descriptor = builtin_storage_connector_registry()
             .expect("built-in connector registry")
-            .require_connector(&aster_drive_storage::ConnectorId::declared(
+            .require_connector(&aster_drive_storage::ConnectorId::new(
                 "asterdrive.storage.local",
             ))
             .expect("local connector")
@@ -923,7 +923,7 @@ mod tests {
     fn action_descriptor_lookup_is_namespaced_by_connector_id() {
         let base = builtin_storage_connector_registry()
             .expect("built-in connector registry")
-            .require_connector(&aster_drive_storage::ConnectorId::declared(
+            .require_connector(&aster_drive_storage::ConnectorId::new(
                 "asterdrive.storage.local",
             ))
             .expect("local connector")
@@ -932,7 +932,7 @@ mod tests {
             aster_drive_storage::StorageConnectorActionId::declared("plugin.verify_path");
 
         let mut first = base.clone();
-        first.connector_id = aster_drive_storage::ConnectorId::declared("com.example.first");
+        first.connector_id = aster_drive_storage::ConnectorId::new("com.example.first");
         first.actions = vec![aster_drive_storage::custom_action_descriptor(
             aster_drive_storage::StorageConnectorCustomActionDescriptorInput {
                 action_id: shared_action_id.clone(),
@@ -949,7 +949,7 @@ mod tests {
         )];
 
         let mut second = base;
-        second.connector_id = aster_drive_storage::ConnectorId::declared("com.example.second");
+        second.connector_id = aster_drive_storage::ConnectorId::new("com.example.second");
         second.actions = vec![aster_drive_storage::custom_action_descriptor(
             aster_drive_storage::StorageConnectorCustomActionDescriptorInput {
                 action_id: shared_action_id.clone(),
@@ -979,14 +979,14 @@ mod tests {
 
         let first = registry
             .action_descriptor(
-                &aster_drive_storage::ConnectorId::declared("com.example.first"),
+                &aster_drive_storage::ConnectorId::new("com.example.first"),
                 &shared_action_id,
             )
             .expect("first connector lookup")
             .expect("first action");
         let second = registry
             .action_descriptor(
-                &aster_drive_storage::ConnectorId::declared("com.example.second"),
+                &aster_drive_storage::ConnectorId::new("com.example.second"),
                 &shared_action_id,
             )
             .expect("second connector lookup")
@@ -999,7 +999,7 @@ mod tests {
         assert!(
             registry
                 .action_descriptor(
-                    &aster_drive_storage::ConnectorId::declared("com.example.first"),
+                    &aster_drive_storage::ConnectorId::new("com.example.first"),
                     &aster_drive_storage::StorageConnectorActionId::declared("plugin.missing"),
                 )
                 .expect("known connector lookup")

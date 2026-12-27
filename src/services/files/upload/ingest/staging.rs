@@ -19,6 +19,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::upload_session_repo;
 use crate::errors::{AsterError, MapAsterErr, Result, chunk_upload_error_with_code};
 use crate::runtime::SharedRuntimeState;
+use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::upload_session;
 use aster_forge_utils::numbers::i64_to_u64;
 use aster_forge_utils::paths;
@@ -31,8 +32,8 @@ pub(crate) fn file_path(state: &impl SharedRuntimeState, upload_id: &str) -> Str
 }
 
 pub(crate) fn file_path_in_upload_temp_dir(upload_temp_dir: &str, upload_id: &str) -> String {
-    let session_temp_dir = paths::upload_temp_dir(upload_temp_dir, upload_id);
-    paths::temp_file_path(&session_temp_dir, OFFSET_STAGING_FILE_NAME)
+    let session_temp_dir = temp_layout::session_dir(upload_temp_dir, upload_id);
+    paths::join_path(&session_temp_dir, OFFSET_STAGING_FILE_NAME)
 }
 
 pub(crate) async fn prepare(
@@ -302,7 +303,7 @@ async fn recover_active_reservations(
         }
         if !exists {
             let session_temp_dir =
-                paths::upload_temp_dir(&state.config().server.upload_temp_dir, &session.id);
+                temp_layout::session_dir(&state.config().server.upload_temp_dir, &session.id);
             tokio::fs::create_dir_all(&session_temp_dir)
                 .await
                 .map_aster_err_ctx("recreate chunk staging directory", |message| {

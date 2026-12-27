@@ -1237,7 +1237,7 @@ mod tests {
 
     #[test]
     fn cleanup_snapshot_envelope_round_trips_typed_payload() {
-        let connector_id = ConnectorId::declared("plugin.cleanup");
+        let connector_id = ConnectorId::new("plugin.cleanup");
         let snapshot = StoragePolicyCleanupDriverSnapshot::encode(
             connector_id.clone(),
             2,

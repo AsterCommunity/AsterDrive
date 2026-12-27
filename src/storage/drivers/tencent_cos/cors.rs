@@ -117,20 +117,20 @@ impl TencentCosDriver {
             status if status.is_success() => COS_CORS_XML_MAX_BYTES,
             _ => COS_ERROR_XML_MAX_BYTES,
         };
-        let body = read_reqwest_body_limited(
-            response,
-            "COS GET Bucket cors response body",
-            body_limit,
-            AsterError::storage_driver_error,
-        )
-        .await
-        .map_err(|error| {
-            if status.is_success() {
-                error
-            } else {
-                cos_cors_response_error(status, "", "GET Bucket cors", request_id.as_deref())
-            }
-        })?;
+        let body = read_reqwest_body_limited(response, body_limit)
+            .await
+            .map_err(|error| {
+                AsterError::storage_driver_error(format!(
+                    "COS GET Bucket cors response body: {error}"
+                ))
+            })
+            .map_err(|error| {
+                if status.is_success() {
+                    error
+                } else {
+                    cos_cors_response_error(status, "", "GET Bucket cors", request_id.as_deref())
+                }
+            })?;
         // Error status and request identity remain authoritative even when an
         // intermediary returns a binary or otherwise malformed response body.
         if !status.is_success() {
@@ -189,16 +189,11 @@ impl TencentCosDriver {
         if status.is_success() {
             return Ok(request_id);
         }
-        let body = read_reqwest_body_limited(
-            response,
-            "COS PUT Bucket cors response body",
-            COS_ERROR_XML_MAX_BYTES,
-            AsterError::storage_driver_error,
-        )
-        .await
-        .map_err(|_| {
-            cos_cors_response_error(status, "", "PUT Bucket cors", request_id.as_deref())
-        })?;
+        let body = read_reqwest_body_limited(response, COS_ERROR_XML_MAX_BYTES)
+            .await
+            .map_err(|_| {
+                cos_cors_response_error(status, "", "PUT Bucket cors", request_id.as_deref())
+            })?;
         let body = String::from_utf8_lossy(&body);
 
         Err(cos_cors_response_error(
@@ -418,7 +413,7 @@ fn write_text_element(
     writer: &mut XmlStreamWriter<&mut Vec<u8>>,
     name: &str,
     value: &str,
-) -> std::result::Result<(), aster_forge_xml::Error> {
+) -> std::result::Result<(), aster_forge_xml::XmlError> {
     writer.start(name)?;
     writer.text(value)?;
     writer.end_element()
@@ -427,7 +422,7 @@ fn write_text_element(
 fn write_cors_rule(
     writer: &mut XmlStreamWriter<&mut Vec<u8>>,
     rule: &CosCorsRule,
-) -> std::result::Result<(), aster_forge_xml::Error> {
+) -> std::result::Result<(), aster_forge_xml::XmlError> {
     writer.start("CORSRule")?;
     if let Some(ref id) = rule.id {
         write_text_element(writer, "ID", id)?;

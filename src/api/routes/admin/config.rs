@@ -7,9 +7,10 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{mail::template as mail_template, ops::audit, ops::config};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use crate::api::pagination::IdCursorQuery;
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, IdCursor};
 
 /// Lists system config entries with pagination.
 #[aster_forge_api_docs_macros::path(
@@ -17,9 +18,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/config",
     tag = "admin",
     operation_id = "list_config",
-    params(LimitOffsetQuery),
+    params(LimitQuery, IdCursorQuery),
     responses(
-        (status = 200, description = "List config entries", body = inline(ApiResponse<OffsetPage<config::SystemConfig>>)),
+        (status = 200, description = "List config entries", body = inline(ApiResponse<CursorPage<config::SystemConfig, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -27,10 +28,12 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_config(
     state: web::Data<PrimaryAppState>,
-    query: web::Query<LimitOffsetQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<IdCursorQuery>,
 ) -> Result<HttpResponse> {
-    let configs =
-        config::list_paginated(state.get_ref(), query.limit_or(50, 100), query.offset()).await?;
+    let limit = query.limit_or(50, 100);
+    let after_id = cursor.cursor("config")?;
+    let configs = config::list_paginated(state.get_ref(), limit, after_id).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(configs)))
 }
 
@@ -66,7 +69,7 @@ pub async fn config_schema() -> Result<HttpResponse> {
     security(("bearer" = [])),
 )]
 pub async fn config_template_variables() -> Result<HttpResponse> {
-    let groups = mail_template::MAIL_TEMPLATE_REGISTRY.variable_groups();
+    let groups = mail_template::template_variable_groups()?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(groups)))
 }
 
