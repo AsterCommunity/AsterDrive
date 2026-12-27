@@ -269,7 +269,7 @@ openapi = [
     "aster_forge_tasks/openapi",
 ]
 full = ["server", "operations-cli", "metrics", "otlp-metrics", "openapi"]
-benchmarks = ["dep:criterion"]
+benchmarks = []
 jemalloc = ["dep:tikv-jemallocator", "aster_forge_alloc/jemalloc"]
 jemalloc-stats = [
     "jemalloc",
@@ -333,8 +333,6 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 config = { workspace = true, features = ["toml"] }
-criterion = { workspace = true, optional = true }
-csv = { workspace = true }
 dashmap = { workspace = true }
 data-encoding = { workspace = true }
 encoding_rs = { workspace = true }
@@ -348,7 +346,6 @@ httparse = { workspace = true }
 http-body.workspace = true
 image = { workspace = true, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 governor = { workspace = true }
-jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 mime_guess = { workspace = true }
 mime = { workspace = true }
 moka = { workspace = true, features = ["future"] }
@@ -422,7 +419,11 @@ aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process
 # The WebDAV port tests build `DavLockAcquireRequest` through Forge's test-support constructors.
 aster_forge_webdav = { workspace = true, features = ["test-support"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
+criterion = { workspace = true }
+csv = { workspace = true }
 hkdf = { workspace = true }
+# OIDC test provider signs its `id_token` with RS256.
+jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 sea-orm = { workspace = true, features = ["mock"] }
 rsa = { workspace = true }
 testcontainers = { workspace = true }
