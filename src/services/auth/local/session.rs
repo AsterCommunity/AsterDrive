@@ -208,10 +208,9 @@ fn map_account_store_error(error: aster_forge_auth::accounts::AccountStoreError)
     AsterError::from(error)
 }
 
-/// Maps a refused session proof to Drive's error code for the restriction in force, so a
-/// restricted session learns which step it must finish before the operation is allowed.
-pub(crate) fn session_proof_error(error: SessionProofError, message: &str) -> AsterError {
-    let SessionProofError::Restricted(restriction) = error;
+/// Maps a restricted session to Drive's error code for the restriction in force, so the
+/// session learns which step it must finish before the operation is allowed.
+pub(crate) fn restriction_error(restriction: Restriction, message: &str) -> AsterError {
     match restriction {
         Restriction::MustChangePassword => {
             auth_forbidden_with_code(ApiErrorCode::AuthPasswordChangeRequired, message)
@@ -220,9 +219,15 @@ pub(crate) fn session_proof_error(error: SessionProofError, message: &str) -> As
             auth_forbidden_with_code(ApiErrorCode::AuthAccessReviewPending, message)
         }
         Restriction::None => {
-            AsterError::internal_error("a session proof refused an unrestricted session")
+            AsterError::internal_error("a restricted-session check refused an unrestricted session")
         }
     }
+}
+
+/// Maps a refused session proof to the error code of the restriction in force.
+pub(crate) fn session_proof_error(error: SessionProofError, message: &str) -> AsterError {
+    let SessionProofError::Restricted(restriction) = error;
+    restriction_error(restriction, message)
 }
 
 /// Loads the account and product profile for `account` into Drive's full info projection.

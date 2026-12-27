@@ -265,6 +265,29 @@ async fn reset_session_reports_access_review_and_restricted_proofs_map_restricti
     assert_eq!(me["access_review_required"], true);
     assert_eq!(me["must_change_password"], false);
 
+    let req = test::TestRequest::get()
+        .uri("/api/v1/auth/sessions")
+        .insert_header(("Cookie", common::access_cookie_header(&reset_access)))
+        .to_request();
+    let body = match test::try_call_service(&app, req).await {
+        Ok(resp) => {
+            assert_eq!(resp.status(), 403);
+            test::read_body_json(resp).await
+        }
+        Err(error) => {
+            let resp = error.error_response();
+            assert_eq!(resp.status(), 403);
+            let bytes = actix_web::body::to_bytes(resp.into_body())
+                .await
+                .expect("denied response body should read");
+            serde_json::from_slice::<Value>(&bytes).expect("denied response should be json")
+        }
+    };
+    assert_eq!(
+        body["code"], "auth.access_review_pending",
+        "a review-restricted session must answer the review code on gated routes: {body}"
+    );
+
     let req = test::TestRequest::put()
         .uri("/api/v1/auth/password")
         .insert_header(("Cookie", common::access_cookie_header(&reset_access)))
@@ -311,6 +334,29 @@ async fn password_change_restricted_session_is_refused_for_access_review_finish(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200, "admin should force the password change");
     let (forced_access, _) = login(&app, "forced", "password123").await;
+
+    let req = test::TestRequest::get()
+        .uri("/api/v1/auth/sessions")
+        .insert_header(("Cookie", common::access_cookie_header(&forced_access)))
+        .to_request();
+    let body = match test::try_call_service(&app, req).await {
+        Ok(resp) => {
+            assert_eq!(resp.status(), 403);
+            test::read_body_json(resp).await
+        }
+        Err(error) => {
+            let resp = error.error_response();
+            assert_eq!(resp.status(), 403);
+            let bytes = actix_web::body::to_bytes(resp.into_body())
+                .await
+                .expect("denied response body should read");
+            serde_json::from_slice::<Value>(&bytes).expect("denied response should be json")
+        }
+    };
+    assert_eq!(
+        body["code"], "auth.password_change_required",
+        "a password-change-restricted session must answer the password-change code: {body}"
+    );
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/access-review/finish")
