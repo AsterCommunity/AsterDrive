@@ -7,6 +7,8 @@ use aster_drive_model::entities::{external_auth_provider, forge_external_auth_id
 use aster_forge_api::PageLimit;
 use aster_forge_auth::AccountId;
 use aster_forge_auth::external::store::IdentityCursor;
+use aster_forge_db::lock::KeyOrdered;
+use aster_forge_db::transaction::with_transaction;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::db::repository::external_auth_provider_repo;
@@ -83,26 +85,32 @@ fn link_to_info(
 /// row is deleted under the account filter in the same table Forge owns, and no audit row is
 /// written here (the route writes Drive's audit entry).
 pub async fn delete_link(state: &PrimaryAppState, account_id: i64, id: i64) -> Result<bool> {
-    let result = forge_external_auth_identities::Entity::delete_many()
-        .filter(forge_external_auth_identities::Column::Id.eq(id))
-        .filter(forge_external_auth_identities::Column::AccountId.eq(account_id))
-        .exec(state.writer_db())
+    let removed = with_transaction(state.writer_db(), async |txn| -> Result<u64> {
+        KeyOrdered::rows(
+            forge_external_auth_identities::Entity::find()
+                .filter(forge_external_auth_identities::Column::Id.eq(id))
+                .filter(forge_external_auth_identities::Column::AccountId.eq(account_id)),
+        )
+        .delete(txn)
         .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected == 1)
+        .map_err(AsterError::from)
+    })
+    .await?;
+    Ok(removed == 1)
 }
 
 /// Deletes identities through `provider` inside the provider-deletion transaction.
-pub async fn delete_for_provider_in_txn<C: sea_orm::ConnectionTrait>(
+pub async fn delete_for_provider_in_txn<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     provider_id: i64,
 ) -> Result<u64> {
-    let result = forge_external_auth_identities::Entity::delete_many()
-        .filter(forge_external_auth_identities::Column::ProviderId.eq(provider_id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected)
+    KeyOrdered::rows(
+        forge_external_auth_identities::Entity::find()
+            .filter(forge_external_auth_identities::Column::ProviderId.eq(provider_id)),
+    )
+    .delete(db)
+    .await
+    .map_err(AsterError::from)
 }
 
 /// Deletes expired external login and pending flows (Forge upkeep).

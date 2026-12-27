@@ -31,6 +31,7 @@ use aster_forge_auth::verification::{
     Allowance, CodeAttempts, CodeDigits, CodePolicy, CooldownKey, CooldownPeriod, CooldownStore,
     Lifetime, TokenKeys, TokenTtl,
 };
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::schema::{ForgeReady, ForgeStore as _, TableSpec, verify};
 use aster_forge_db::transaction::TransactionRef;
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
@@ -58,6 +59,7 @@ const EXTERNAL_MAIL_STEP_PAGE: LinkPage = LinkPage::new("/login");
 #[derive(Clone)]
 pub struct DriveExternalHooks {
     runtime_config: Arc<RuntimeConfig>,
+    clock: Clock,
 }
 
 impl DriveExternalHooks {
@@ -126,7 +128,11 @@ impl AccountHooks for DriveExternalHooks {
         match mail {
             FlowMail::ExternalMailStep(step) => {
                 let link = step.url(EXTERNAL_MAIL_STEP_PAGE);
-                let expires_in = format_duration(step.expires_at());
+                let now = self
+                    .clock
+                    .now_unlocked(WaitBound::NoLock)
+                    .map_err(hook_error)?;
+                let expires_in = format_duration(step.expires_at(), now);
                 let site_name = branding::title_or_default(&self.runtime_config);
                 let payload = MailTemplatePayload::external_auth_email_verification(
                     step.to(),
@@ -454,6 +460,7 @@ impl ExternalAuthKernel {
         .map_err(hook_error)?;
         let hooks = DriveExternalHooks {
             runtime_config: Arc::clone(state.runtime_config()),
+            clock: state.clock().clone(),
         };
         let credentials = credential_verifier().await?;
         let policy = flow_policy(state.runtime_config())?;
@@ -491,8 +498,11 @@ impl ExternalAuthKernel {
     }
 }
 
-fn format_duration(expires_at: chrono::DateTime<chrono::Utc>) -> String {
-    let seconds = (expires_at - chrono::Utc::now()).num_seconds().max(1);
+fn format_duration(
+    expires_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let seconds = (expires_at - now).num_seconds().max(1);
     if seconds >= 3600 && seconds % 3600 == 0 {
         format!("{} hours", seconds / 3600)
     } else if seconds >= 60 {

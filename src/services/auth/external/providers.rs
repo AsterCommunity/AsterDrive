@@ -10,6 +10,7 @@ use aster_drive_model::types::external_auth_provider::{
 };
 use aster_forge_api::NullablePatch;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_external_auth::provider::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
@@ -32,6 +33,16 @@ use super::{
     ExternalAuthProviderTestParamsInput, ExternalAuthPublicProvider, ExternalAuthRequestOrigin,
     UpdateExternalAuthProviderInput,
 };
+
+/// Reads the process clock outside a transaction for provider timestamps.
+fn state_clock_now(state: &impl SharedRuntimeState) -> Result<chrono::DateTime<Utc>> {
+    state
+        .clock()
+        .now_unlocked(WaitBound::NoLock)
+        .map_err(|problem| {
+            AsterError::internal_error(format!("provider clock reading failed: {problem}"))
+        })
+}
 
 fn descriptor_to_info(
     descriptor: ExternalAuthProviderDescriptor,
@@ -617,7 +628,7 @@ pub async fn create_provider(
     )?;
     let allowed_domains =
         external_auth_normalize::normalize_allowed_domains(input.allowed_domains)?;
-    let now = Utc::now();
+    let now = state_clock_now(state)?;
     let model = external_auth_provider::ActiveModel {
         key: Set(key),
         display_name: Set(display_name),
@@ -833,7 +844,7 @@ pub async fn update_provider(
     if let Some(value) = nullable_patch_to_update(input.allowed_domains) {
         active.allowed_domains = Set(external_auth_normalize::normalize_allowed_domains(value)?);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state_clock_now(state)?);
 
     let provider = if input.enabled.is_some() {
         let txn = transaction::begin_write(state.writer_db()).await?;
@@ -951,7 +962,8 @@ pub async fn test_provider(
         .test_provider(&runtime_provider)
         .await
         .map_err(map_provider_test_error)?;
-    external_auth_provider_repo::touch_updated_at(state.writer_db(), id, Utc::now()).await?;
+    external_auth_provider_repo::touch_updated_at(state.writer_db(), id, state_clock_now(state)?)
+        .await?;
     Ok(result)
 }
 
