@@ -84,6 +84,16 @@ where
                 BrowserAuth::Cookie(live) => (live, AuthCredential::Cookie),
                 BrowserAuth::Bearer(live) => (live, AuthCredential::Bearer),
                 BrowserAuth::Anonymous => {
+                    // A malformed or expired `Bearer` token is a supplied invalid token, not an
+                    // anonymous request; keep the old error distinction for API clients.
+                    let bearer_supplied = headers.request().authorization.is_some_and(|value| {
+                        value
+                            .strip_prefix("Bearer ")
+                            .is_some_and(|token| !token.trim().is_empty())
+                    });
+                    if bearer_supplied {
+                        return Err(AsterError::auth_token_invalid("invalid token").into());
+                    }
                     return Err(AsterError::auth_token_missing("missing token").into());
                 }
                 BrowserAuth::Refused(refusal) => {
