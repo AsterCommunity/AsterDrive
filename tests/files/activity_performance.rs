@@ -48,6 +48,7 @@ async fn batch_move_activity_query_budget() {
                 let mut model: file::ActiveModel = template.clone().into();
                 model.id = sea_orm::NotSet;
                 model.name = Set(format!("budget-{n}.txt"));
+                model.sync_name_key();
                 model
             })
             .collect::<Vec<_>>();

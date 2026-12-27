@@ -34,6 +34,15 @@ If the binary includes the `metrics` feature and the deployment needs `/health/m
 
 After upgrading, follow the validation checklist in this guide and specifically confirm sign-in, Prometheus scraping, and migration completion in the application logs.
 
+
+## Name keys and compared columns upgrade (#857)
+
+This release gives file and folder names one uniqueness rule across databases: `name` keeps the spelling the user entered and becomes byte-exact on MySQL, while a new 16-byte `name_key` (folded for Unicode normalization and case) replaces `name` in the live-name unique indexes of `files` and `folders`. The upgrade also moves compared token, key, public id and hash columns and the `entity_properties` identity columns onto `utf8mb4_0900_bin`. **Stop every instance during the upgrade** so an old instance cannot write rows without `name_key`.
+
+The upgrade runs a preflight before changing any schema. If live rows in the same root or folder of one workspace share a folded name (ignoring case and Unicode form), the upgrade is refused without changing anything and the report lists every conflicting group's table, scope, row ids and stored names. Rename the listed rows and start again; nothing is renamed automatically, and rows in the trash do not take part in the check.
+
+On MySQL, the `name` collation change and the `entity_properties` index rebuild can rebuild tables. Reserve a maintenance window for large `files` tables and rehearse with the production row count on a staging copy. For 1,000,000 `files` rows the migration computes and writes one 16-byte key per row and then rebuilds the unique index; use the rehearsal timing to size the downtime rather than upgrading during peak traffic.
+
 ## Docker Upgrade
 
 The most common and simplest scenario.

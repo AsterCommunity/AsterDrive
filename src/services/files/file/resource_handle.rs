@@ -1291,6 +1291,7 @@ mod tests {
         let mut image = file::Model {
             id: 1,
             name: "photo.JPG".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("photo.JPG").key(),
             folder_id: None,
             team_id: None,
             blob_id: 1,

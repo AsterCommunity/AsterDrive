@@ -22,6 +22,7 @@ openapi = [
 aster_forge_api = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["sea-orm"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
+aster_forge_validation = { workspace = true, features = ["name-key"] }
 language-tags = { workspace = true }
 sea-orm = { workspace = true }
 serde = { workspace = true }

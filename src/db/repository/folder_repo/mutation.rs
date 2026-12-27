@@ -126,6 +126,7 @@ async fn insert_without_conflict<C: ConnectionTrait>(
     mut model: folder::ActiveModel,
 ) -> Result<Option<folder::Model>> {
     model.initialize_attribution();
+    model.sync_name_key();
     // The live folder-name index is an expression index, so it cannot be named as a portable
     // PostgreSQL conflict target. PostgreSQL/SQLite accept an unqualified DO NOTHING. MySQL
     // uses LAST_INSERT_ID(id) so the duplicate winner remains visible under REPEATABLE READ.
@@ -198,6 +199,7 @@ pub async fn create_many<C: ConnectionTrait>(
         .into_iter()
         .map(|mut model| {
             model.initialize_attribution();
+            model.sync_name_key();
             model
         })
         .collect::<Vec<_>>();

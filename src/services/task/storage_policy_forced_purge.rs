@@ -674,6 +674,7 @@ mod tests {
         file::Model {
             id,
             name: format!("file-{id}"),
+            name_key: aster_forge_validation::name_key::FoldedName::new(&format!("file-{id}")).key(),
             folder_id: None,
             team_id,
             blob_id: id,

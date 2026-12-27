@@ -262,6 +262,7 @@ mod tests {
         file::Model {
             id,
             name: name.to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new(name).key(),
             folder_id: None,
             team_id: None,
             blob_id: 1,
@@ -290,6 +291,7 @@ mod tests {
         folder::Model {
             id,
             name: name.to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new(name).key(),
             parent_id: None,
             team_id: None,
             owner_user_id: Some(1),

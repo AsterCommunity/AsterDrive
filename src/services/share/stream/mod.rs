@@ -420,6 +420,7 @@ mod tests {
         let file = aster_drive_model::entities::file::Model {
             id: 1,
             name: "test.txt".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("test.txt").key(),
             folder_id: None,
             team_id: None,
             blob_id: 1,

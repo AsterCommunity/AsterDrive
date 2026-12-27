@@ -2,12 +2,11 @@
 
 use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::transaction::InTransaction;
-use std::collections::HashSet;
+use aster_forge_validation::name_key::FoldedName;
 
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
-use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfd};
 
 use crate::api::pagination::SortBy;
 use crate::errors::{AsterError, Result};
@@ -437,33 +436,24 @@ pub async fn find_team_children_paginated<C: ConnectionTrait>(
     .await
 }
 
-/// 按名称查文件夹（排除已删除）
+/// 按名称查文件夹（排除已删除）：以 Forge name key 匹配，并确认折叠后的名称一致。
 async fn find_by_name_in_parent_in_scope<C: ConnectionTrait>(
     db: &C,
     scope: FolderScope,
     parent_id: Option<i64>,
     name: &str,
 ) -> Result<Option<folder::Model>> {
-    let exact = Folder::find()
+    let wanted = FoldedName::new(name);
+    let found = Folder::find()
         .filter(apply_parent_condition(
             active_scope_condition(scope),
             parent_id,
         ))
-        .filter(folder::Column::Name.eq(name))
+        .filter(folder::Column::NameKey.eq(wanted.key()))
         .one(db)
         .await
         .map_err(AsterError::from)?;
-    if exact.is_some() {
-        return Ok(exact);
-    }
-
-    let normalized_name = aster_forge_validation::filename::normalize_name(name);
-    Ok(find_children_in_scope(db, scope, parent_id)
-        .await?
-        .into_iter()
-        .find(|folder| {
-            aster_forge_validation::filename::normalize_name(&folder.name) == normalized_name
-        }))
+    Ok(found.filter(|folder| wanted.matches(&folder.name)))
 }
 
 async fn lock_by_name_in_parent_in_scope<C: InTransaction>(
@@ -472,17 +462,19 @@ async fn lock_by_name_in_parent_in_scope<C: InTransaction>(
     parent_id: Option<i64>,
     name: &str,
 ) -> Result<Option<folder::Model>> {
+    let wanted = FoldedName::new(name);
     Ok(Folder::find()
         .filter(apply_parent_condition(
             active_scope_condition(scope),
             parent_id,
         ))
-        .filter(folder::Column::Name.eq(name))
+        .filter(folder::Column::NameKey.eq(wanted.key()))
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
         .into_option()
-        .map(Locked::into_row))
+        .map(Locked::into_row)
+        .filter(|folder| wanted.matches(&folder.name)))
 }
 
 async fn find_by_names_in_parent_in_scope<C: ConnectionTrait>(
@@ -491,86 +483,30 @@ async fn find_by_names_in_parent_in_scope<C: ConnectionTrait>(
     parent_id: Option<i64>,
     names: &[String],
 ) -> Result<Vec<folder::Model>> {
-    if names.is_empty() {
+    let wanted: Vec<FoldedName> = names.iter().map(|name| FoldedName::new(name)).collect();
+    if wanted.is_empty() {
         return Ok(vec![]);
     }
-    let query_names = add_normalization_query_variants(names);
-    let normalized_names = normalized_non_ascii_names(names);
+    let keys: Vec<_> = wanted.iter().map(FoldedName::key).collect();
 
-    let mut folders = Folder::find()
+    let folders = Folder::find()
         .filter(apply_parent_condition(
             active_scope_condition(scope),
             parent_id,
         ))
-        .filter(folder::Column::Name.is_in(query_names.iter().cloned()))
+        .filter(folder::Column::NameKey.is_in(keys))
         .all(db)
         .await
         .map_err(AsterError::from)?;
 
-    if !normalized_names.is_empty() {
-        let existing_ids: HashSet<i64> = folders.iter().map(|folder| folder.id).collect();
-        folders.extend(
-            find_children_in_scope(db, scope, parent_id)
-                .await?
-                .into_iter()
-                .filter(|folder| !existing_ids.contains(&folder.id))
-                .filter(|folder| {
-                    normalized_names.contains(&aster_forge_validation::filename::normalize_name(
-                        &folder.name,
-                    ))
-                }),
-        );
-    }
-
-    Ok(folders)
+    Ok(folders
+        .into_iter()
+        .filter(|folder| wanted.iter().any(|name| name.matches(&folder.name)))
+        .collect())
 }
 
-fn push_unique_normalization_variant(variants: &mut Vec<String>, variant: &str) {
-    if variants.iter().all(|existing| existing.as_str() != variant) {
-        variants.push(variant.to_string());
-    }
-}
-
-fn push_unique_owned_normalization_variant(variants: &mut Vec<String>, variant: String) {
-    if variants
-        .iter()
-        .all(|existing| existing.as_str() != variant.as_str())
-    {
-        variants.push(variant);
-    }
-}
-
-fn add_normalization_query_variants(names: &[String]) -> std::borrow::Cow<'_, [String]> {
-    if names.iter().all(|name| name.is_ascii()) {
-        return std::borrow::Cow::Borrowed(names);
-    }
-
-    let mut variants = Vec::with_capacity(names.len());
-    for name in names {
-        push_unique_normalization_variant(&mut variants, name);
-        if name.is_ascii() {
-            continue;
-        }
-        if !is_nfc(name) {
-            push_unique_owned_normalization_variant(&mut variants, name.nfc().collect());
-        }
-        if !is_nfd(name) {
-            push_unique_owned_normalization_variant(&mut variants, name.nfd().collect());
-        }
-    }
-    std::borrow::Cow::Owned(variants)
-}
-
-fn normalized_non_ascii_names(names: &[String]) -> HashSet<String> {
-    names
-        .iter()
-        .filter(|name| !name.is_ascii())
-        .map(|name| aster_forge_validation::filename::normalize_name(name))
-        .collect()
-}
-
-/// 个人空间：按名称查父文件夹下的子文件夹（排除已删除）。先做精确匹配，未命中再按
-/// 文件名归一化规则在整个子目录列表内比较（大小写/Unicode 形态差异）。
+/// 个人空间：按名称查父文件夹下的子文件夹（排除已删除），按 case/Unicode 无关的
+/// name key 匹配。
 pub async fn find_by_name_in_parent<C: ConnectionTrait>(
     db: &C,
     user_id: i64,

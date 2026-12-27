@@ -80,6 +80,7 @@ pub async fn create_with_blob<C: ConnectionTrait>(
         ..Default::default()
     };
     model.initialize_attribution();
+    model.sync_name_key();
     File::insert(model)
         .exec_with_returning(db)
         .await
@@ -95,6 +96,7 @@ pub async fn create_many<C: ConnectionTrait>(db: &C, models: Vec<file::ActiveMod
         .into_iter()
         .map(|mut model| {
             model.initialize_attribution();
+            model.sync_name_key();
             model
         })
         .collect::<Vec<_>>();

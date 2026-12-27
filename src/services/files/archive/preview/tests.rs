@@ -149,6 +149,7 @@ fn preview_test_file(size: i64) -> file::Model {
     file::Model {
         id: 7,
         name: "bundle.zip".to_string(),
+        name_key: aster_forge_validation::name_key::FoldedName::new("bundle.zip").key(),
         folder_id: None,
         team_id: None,
         blob_id: 9,

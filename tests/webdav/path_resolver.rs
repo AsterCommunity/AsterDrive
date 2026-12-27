@@ -1029,3 +1029,200 @@ async fn test_aster_dav_fs_copy_folder_publishes_storage_event() {
         other => panic!("expected copied nested file, got {other:?}"),
     }
 }
+
+#[actix_web::test]
+async fn test_path_resolution_statement_count_is_constant_with_depth() {
+    use aster_drive::services::files::folder;
+    use aster_drive::webdav::backend::path_resolver::{ResolvedNode, resolve_path};
+    use std::sync::{Arc, Mutex};
+
+    let mut state = common::setup().await;
+    let user = common::create_test_account(
+        &state,
+        "davstmtcount",
+        "davstmtcount@example.com",
+        "pass1234",
+    )
+    .await
+    .unwrap();
+
+    let mut parent = None;
+    for index in 0..2 {
+        let created = folder::create(&state, user.id, &format!("d2-{index}"), parent)
+            .await
+            .unwrap();
+        parent = Some(created.id);
+    }
+    let mut parent = None;
+    for index in 0..8 {
+        let created = folder::create(&state, user.id, &format!("d8-{index}"), parent)
+            .await
+            .unwrap();
+        parent = Some(created.id);
+    }
+
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let captured = statements.clone();
+    let mut db = state.writer_db().clone();
+    db.set_metric_callback(move |info| captured.lock().unwrap().push(info.statement.sql.clone()));
+    state.db_handles = aster_forge_db::DbHandles::single(db);
+
+    let depth2_path = DavPath::new("/d2-0/d2-1").unwrap();
+    statements.lock().unwrap().clear();
+    assert!(matches!(
+        resolve_path(state.writer_db(), user.id, &depth2_path, None)
+            .await
+            .unwrap(),
+        ResolvedNode::Folder(_)
+    ));
+    let depth2_statements = statements.lock().unwrap().len();
+
+    let depth8_path =
+        DavPath::new("/d8-0/d8-1/d8-2/d8-3/d8-4/d8-5/d8-6/d8-7").unwrap();
+    statements.lock().unwrap().clear();
+    assert!(matches!(
+        resolve_path(state.writer_db(), user.id, &depth8_path, None)
+            .await
+            .unwrap(),
+        ResolvedNode::Folder(_)
+    ));
+    let depth8_statements = statements.lock().unwrap().len();
+
+    assert_eq!(
+        depth2_statements, depth8_statements,
+        "path resolution should cost the same at depth 2 and depth 8"
+    );
+    assert_eq!(
+        depth2_statements, 1,
+        "the folder chain should resolve in one recursive query"
+    );
+}
+
+#[actix_web::test]
+async fn test_path_lookup_and_rename_use_folded_name_keys() {
+    use aster_drive::api::api_error_code::ApiErrorCode;
+    use aster_drive::services::files::{file, folder};
+    use aster_drive::webdav::backend::path_resolver::{ResolvedNode, resolve_path};
+    use aster_forge_api::NullablePatch;
+
+    let state = common::setup().await;
+    let user = common::create_test_account(
+        &state,
+        "davnamekeys",
+        "davnamekeys@example.com",
+        "pass1234",
+    )
+    .await
+    .unwrap();
+
+    let strasse = folder::create(&state, user.id, "Straße", None)
+        .await
+        .unwrap();
+    let conflict = folder::create(&state, user.id, "STRASSE", None)
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.api_error_code(), ApiErrorCode::FolderNameConflict);
+
+    let cafe = folder::create(&state, user.id, "café", Some(strasse.id))
+        .await
+        .unwrap();
+    let unicode_conflict = folder::create(&state, user.id, "cafe\u{0301}", Some(strasse.id))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unicode_conflict.api_error_code(),
+        ApiErrorCode::FolderNameConflict
+    );
+
+    let contents = "folded content";
+    let temp_path = write_temp_fixture("resume.txt", contents);
+    let stored = file::store_from_temp(
+        &state,
+        user.id,
+        file::StoreFromTempRequest::new(
+            Some(cafe.id),
+            "Résumé.txt",
+            &temp_path,
+            contents.len() as i64,
+        ),
+    )
+    .await
+    .unwrap();
+
+    let folded_folder_path = DavPath::new("/strasse/cafe\u{0301}").unwrap();
+    match resolve_path(state.writer_db(), user.id, &folded_folder_path, None)
+        .await
+        .unwrap()
+    {
+        ResolvedNode::Folder(found) => assert_eq!(found.id, cafe.id),
+        other => panic!("expected folded child folder, got {other:?}"),
+    }
+    let folded_file_path = DavPath::new("/STRASSE/CAFE\u{0301}/RE\u{0301}SUME\u{0301}.TXT").unwrap();
+    match resolve_path(state.writer_db(), user.id, &folded_file_path, None)
+        .await
+        .unwrap()
+    {
+        ResolvedNode::File(found) => assert_eq!(found.id, stored.id),
+        other => panic!("expected folded file, got {other:?}"),
+    }
+
+    let renamed = folder::update(
+        &state,
+        cafe.id,
+        user.id,
+        Some("CAFÉ".to_string()),
+        NullablePatch::Absent,
+        NullablePatch::Absent,
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed.id, cafe.id);
+    assert_eq!(renamed.name, "CAFÉ");
+    let renamed_file_path = DavPath::new("/Straße/CAFÉ/Résumé.txt").unwrap();
+    match resolve_path(state.writer_db(), user.id, &renamed_file_path, None)
+        .await
+        .unwrap()
+    {
+        ResolvedNode::File(found) => assert_eq!(found.id, stored.id),
+        other => panic!("expected file under renamed folder, got {other:?}"),
+    }
+
+    let other_temp = write_temp_fixture("other.txt", "other");
+    let other = file::store_from_temp(
+        &state,
+        user.id,
+        file::StoreFromTempRequest::new(Some(renamed.id), "other.txt", &other_temp, 5),
+    )
+    .await
+    .unwrap();
+    let conflict = file::update(
+        &state,
+        other.id,
+        user.id,
+        Some("re\u{0301}sume\u{0301}.txt".to_string()),
+        NullablePatch::Absent,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(conflict.api_error_code(), ApiErrorCode::FileNameConflict);
+
+    let renamed_file = file::update(
+        &state,
+        stored.id,
+        user.id,
+        Some("RÉSUMÉ.TXT".to_string()),
+        NullablePatch::Absent,
+    )
+    .await
+    .unwrap();
+    assert_eq!(renamed_file.id, stored.id);
+    assert_eq!(renamed_file.name, "RÉSUMÉ.TXT");
+    let case_only_file_path = DavPath::new("/Straße/CAFÉ/résumé.txt").unwrap();
+    match resolve_path(state.writer_db(), user.id, &case_only_file_path, None)
+        .await
+        .unwrap()
+    {
+        ResolvedNode::File(found) => assert_eq!(found.id, stored.id),
+        other => panic!("expected case-folded file, got {other:?}"),
+    }
+}
