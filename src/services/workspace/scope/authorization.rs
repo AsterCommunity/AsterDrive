@@ -665,6 +665,10 @@ fn ensure_webdav_account(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn ensure_wopi_session(
     session: Option<wopi_session::Model>,
     scope: WorkspaceStorageScope,

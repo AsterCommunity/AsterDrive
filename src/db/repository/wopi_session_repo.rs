@@ -64,6 +64,10 @@ pub async fn delete_by_id(db: &DatabaseConnection, id: i64) -> Result<()> {
 }
 
 /// Removes sessions whose expiry has passed, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired(db: &DatabaseConnection) -> Result<u64> {
     let result = WopiSession::delete_many()
         .filter(wopi_session::Column::ExpiresAt.lt(Utc::now()))

@@ -272,6 +272,10 @@ pub(crate) async fn http_fixture_driver(base: &str) -> QiniuDriver {
 }
 
 async fn spawn() -> Server {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn handler(
         req: HttpRequest,
         body: web::Bytes,
@@ -619,6 +623,10 @@ async fn internal_stream_head_and_thumbnail_range_respect_native_origin_expiry_w
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn default_native_origin_direct_link_clamps_actual_expiry_without_changing_custom_delivery() {
     let mut driver = driver();
     driver.config.download_origin = "https://bucket.kodo-cn-south-1.qiniucs.com".into();
@@ -666,6 +674,10 @@ async fn default_native_origin_direct_link_clamps_actual_expiry_without_changing
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn configured_download_validity_bounds_origin_cdn_and_internal_reads() {
     for validity in [1, 60, 180, 300, 600, 3600] {
         for (domain, provider_limit) in [
@@ -1118,6 +1130,10 @@ async fn streaming_multipart_uses_small_read_buffers_and_cleans_failed_or_cancel
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn provider_resumable_lifecycle_queries_gaps_rejects_invalid_offsets_and_completes() {
     let server = spawn().await;
     let driver = server.driver().await;
@@ -1253,6 +1269,10 @@ async fn file_upload_uses_native_stream_and_reports_file_system_errors() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn multipart_validation_rejects_malformed_provider_records_and_receipts() {
     use crate::storage::test_support::{HttpFixture, HttpReply};
     for parts in [
@@ -1332,6 +1352,10 @@ async fn multipart_validation_rejects_malformed_provider_records_and_receipts() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn rejects_upload_limits_and_invalid_form_or_part_responses_before_publication() {
     use crate::storage::test_support::{HttpFixture, HttpReply};
     let driver = driver();
@@ -1456,6 +1480,10 @@ async fn provider_control_responses_are_bounded_and_request_ids_are_sanitized() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
     use futures::stream;
 

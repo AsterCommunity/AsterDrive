@@ -88,6 +88,10 @@ async fn load_target_folder_name_map(
         .collect())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn batch_move_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,

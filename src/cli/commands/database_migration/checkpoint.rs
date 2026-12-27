@@ -159,6 +159,10 @@ pub(super) async fn initialize_checkpoint(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(super) async fn update_checkpoint<C>(db: &C, checkpoint: &MigrationCheckpoint) -> Result<()>
 where
     C: ConnectionTrait,

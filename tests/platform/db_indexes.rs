@@ -317,6 +317,10 @@ async fn test_folder_tree_keyset_indexes_cover_personal_and_team_scans() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_sqlite_folder_tree_keyset_index_removes_scan_plan() {
     let state = common::setup().await;
     if !skip_unless_sqlite(state.writer_db()) {
@@ -351,6 +355,10 @@ async fn test_sqlite_folder_tree_keyset_index_removes_scan_plan() {
 /// Verify that every production database accepts the folder-tree keyset indexes and can plan
 /// the same cursor predicates against them.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_folder_tree_keyset_indexes_cover_database_matrix() {
     let state = common::setup().await;
     let backend = state.writer_db().get_database_backend();

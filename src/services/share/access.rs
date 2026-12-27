@@ -21,6 +21,10 @@ use super::shared::{
 /// The token must resolve to an unexpired share whose download limit is not
 /// exhausted. The view count is incremented best-effort before the info is
 /// assembled, and the owner summary is resolved for display.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn get_share_info(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -197,6 +201,10 @@ fn share_cookie_message(
     clippy::expect_used,
     reason = "HMAC-SHA256 accepts keys of every length, so signing with secret bytes is infallible"
 )]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub fn sign_share_cookie(
     token: &str,
     binding: &ShareCookieBinding,
@@ -263,6 +271,10 @@ pub fn verify_share_cookie(
 /// No-op for shares without a password. For protected shares a missing or
 /// invalid cookie yields a password-required error. The share is loaded with
 /// the full public-validity checks (expiry and download limit) applied.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn check_share_password_cookie(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -292,6 +304,10 @@ pub async fn check_share_password_cookie(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn check_share_password_cookie_ignoring_download_limit(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -484,6 +500,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn sign_verify_share_cookie_roundtrip() {
         let token = "abc123xyz";
         let binding = binding();
@@ -505,6 +525,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_wrong_token() {
         let binding = binding();
         let cookie = sign("token_a", &binding);
@@ -517,6 +541,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_wrong_secret() {
         let token = "token";
         let binding = binding();
@@ -532,6 +560,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_jwt_secret_when_share_secret_differs() {
         let token = "token";
         let binding = binding();
@@ -553,6 +585,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_legacy_plain_hex_value() {
         let token = "token";
         // 旧格式（纯 hex、无时间戳前缀）升级后一律失效
@@ -562,6 +598,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_non_hex_signature() {
         let token = "token";
         let bad = format!("{}.{}", Utc::now().timestamp(), "z".repeat(64));
@@ -596,6 +636,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_extreme_timestamps_without_overflow() {
         let token = "token";
         let binding = binding();
@@ -623,6 +667,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_value_signed_with_different_password_hash() {
         let token = "token";
         let binding = binding();
@@ -642,6 +690,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_tampered_timestamp() {
         let token = "token";
         let binding = binding();
@@ -654,6 +706,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn verify_share_cookie_rejects_different_client_binding() {
         let token = "token";
         let original =
@@ -686,6 +742,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_owner_name_prefers_display_name() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,
@@ -725,6 +785,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_owner_name_falls_back_to_username() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,
@@ -749,6 +813,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_owner_name_skips_empty_display_name() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,

@@ -20,6 +20,10 @@ pub(crate) async fn hydrate_page(
     state: &impl SharedRuntimeState,
     entries: Vec<ForgeTaskEntry>,
 ) -> Result<Vec<TaskEntry>> {
+    #[expect(
+        clippy::large_enum_variant,
+        reason = "one page keeps each parsed task view and its decoded kind together until hydration; boxing would add an allocation per task row"
+    )]
     enum Prepared {
         Task {
             view: TaskView,

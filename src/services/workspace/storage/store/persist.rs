@@ -655,6 +655,10 @@ mod tests {
     /// on the old row's deduplication key, and the late cleanup must delete
     /// only the claimed generation.
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn dedup_upload_during_slow_claimed_cleanup_publishes_its_own_generation() {
         let (state, root, policy, user) = build_test_state().await;
         let replacement =

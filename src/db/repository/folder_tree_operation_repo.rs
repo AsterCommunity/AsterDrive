@@ -68,6 +68,10 @@ pub async fn count<C: ConnectionTrait>(db: &C, task_id: i64) -> Result<u64> {
 }
 
 /// Removes every staged resource of a task once the operation completes or aborts.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn clear<C: ConnectionTrait>(db: &C, task_id: i64) -> Result<()> {
     member::Entity::delete_many()
         .filter(member::Column::TaskId.eq(task_id))
@@ -79,6 +83,10 @@ pub async fn clear<C: ConnectionTrait>(db: &C, task_id: i64) -> Result<()> {
 
 /// Soft-deletes every file and folder staged on the task by stamping
 /// `deleted_at`. Returns the number of files and folders affected as a pair.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn apply_delete<C: ConnectionTrait>(
     db: &C,
     task_id: i64,
@@ -105,6 +113,10 @@ pub async fn apply_delete<C: ConnectionTrait>(
 
 /// Clears `deleted_at` on every file and folder staged on the task, undoing a
 /// staged delete. Returns the number of files and folders affected as a pair.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn apply_restore<C: ConnectionTrait>(db: &C, task_id: i64) -> Result<(u64, u64)> {
     let file_ids = member_ids_subquery(task_id, EntityType::File);
     let folder_ids = member_ids_subquery(task_id, EntityType::Folder);
@@ -182,6 +194,10 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn staging_returns_only_new_batch_members_after_duplicates_and_retries() {
         let mut db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("CREATE TABLE folder_tree_operation_members (task_id BIGINT NOT NULL, resource_kind TEXT NOT NULL, resource_id BIGINT NOT NULL, PRIMARY KEY(task_id, resource_kind, resource_id))").await.unwrap();

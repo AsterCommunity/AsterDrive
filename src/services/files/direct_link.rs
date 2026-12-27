@@ -343,6 +343,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn test_file() -> file::Model {
         aster_drive_model::entities::file::Model {
             id: 1,

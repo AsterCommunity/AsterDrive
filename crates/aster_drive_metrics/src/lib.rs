@@ -476,21 +476,24 @@ impl MetricsRecorder for DriveMetricsRecorder {
     fn admission_rejection(&self, reason: AdmissionReason) {
         {
             let product = &self.product;
-            product.admission_rejections.inc(&[reason.label()], 1);
+            product.admission_rejections.bind(&[reason.label()]).inc(1);
         }
     }
 
     fn transfer_bytes(&self, labels: TransferLabels, bytes: u64) {
         {
             let product = &self.product;
-            product.transfer_bytes.inc(&labels.values(), bytes);
+            product.transfer_bytes.bind(&labels.values()).inc(bytes);
         }
     }
 
     fn transfer_active(&self, labels: TransferLabels, delta: i64) {
         {
             let product = &self.product;
-            product.transfer_active.add(&labels.values(), delta as f64);
+            product
+                .transfer_active
+                .bind(&labels.values())
+                .add(delta as f64);
         }
     }
 
@@ -500,7 +503,8 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let [direction, source, mode] = labels.values();
             product
                 .transfer_duration
-                .observe(&[direction, source, mode, outcome.label()], seconds);
+                .bind(&[direction, source, mode, outcome.label()])
+                .observe(seconds);
         }
     }
 
@@ -515,7 +519,8 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .upload_phase
-                .observe(&[mode, phase.label(), outcome.label()], seconds);
+                .bind(&[mode, phase.label(), outcome.label()])
+                .observe(seconds);
         }
     }
 
@@ -528,24 +533,30 @@ impl MetricsRecorder for DriveMetricsRecorder {
     ) {
         {
             let product = &self.product;
-            product.upload_backlog.set(&[mode, state], count as f64);
-            product.upload_oldest.set(&[mode, state], oldest_seconds);
+            product
+                .upload_backlog
+                .bind(&[mode, state])
+                .set(count as f64);
+            product
+                .upload_oldest
+                .bind(&[mode, state])
+                .set(oldest_seconds);
         }
     }
 
     fn blob_cleanup_backlog(&self, count: u64, oldest_seconds: f64) {
         {
             let product = &self.product;
-            product.cleanup_pending.set(&[], count as f64);
-            product.cleanup_oldest.set(&[], oldest_seconds);
+            product.cleanup_pending.bind(&[]).set(count as f64);
+            product.cleanup_oldest.bind(&[]).set(oldest_seconds);
         }
     }
 
     fn blob_cleanup(&self, outcome: CleanupOutcome, retired_bytes: u64) {
         {
             let product = &self.product;
-            product.cleanup_objects.inc(&[outcome.label()], 1);
-            product.cleanup_retired.inc(&[], retired_bytes);
+            product.cleanup_objects.bind(&[outcome.label()]).inc(1);
+            product.cleanup_retired.bind(&[]).inc(retired_bytes);
         }
     }
 
@@ -554,9 +565,10 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .snapshot_valid
-                .set(&[source], if valid { 1.0 } else { 0.0 });
+                .bind(&[source])
+                .set(if valid { 1.0 } else { 0.0 });
             if valid {
-                product.snapshot_updated.set(&[source], last_success);
+                product.snapshot_updated.bind(&[source]).set(last_success);
             }
         }
     }
@@ -573,9 +585,10 @@ impl MetricsRecorder for DriveMetricsRecorder {
             for (kind, value) in [("available", available), ("total", total), ("used", used)] {
                 product
                     .capacity_known
-                    .set(&[scope, kind], if value.is_some() { 1.0 } else { 0.0 });
+                    .bind(&[scope, kind])
+                    .set(if value.is_some() { 1.0 } else { 0.0 });
                 if let Some(value) = value {
-                    product.capacity.set(&[scope, kind], value as f64);
+                    product.capacity.bind(&[scope, kind]).set(value as f64);
                 }
             }
         }
@@ -584,28 +597,28 @@ impl MetricsRecorder for DriveMetricsRecorder {
     fn staging_snapshot(&self, kind: &'static str, bytes: u64) {
         {
             let product = &self.product;
-            product.staging.set(&[kind], bytes as f64);
+            product.staging.bind(&[kind]).set(bytes as f64);
         }
     }
 
     fn remote_nodes(&self, status: &'static str, count: u64) {
         {
             let product = &self.product;
-            product.remote_nodes.set(&[status], count as f64);
+            product.remote_nodes.bind(&[status]).set(count as f64);
         }
     }
 
     fn remote_connections(&self, delta: i64) {
         {
             let product = &self.product;
-            product.remote_connections.add(&[], delta as f64);
+            product.remote_connections.bind(&[]).add(delta as f64);
         }
     }
 
     fn remote_reconnect(&self, reason: RemoteReason) {
         {
             let product = &self.product;
-            product.remote_reconnects.inc(&[reason.label()], 1);
+            product.remote_reconnects.bind(&[reason.label()]).inc(1);
         }
     }
 
@@ -619,19 +632,19 @@ impl MetricsRecorder for DriveMetricsRecorder {
     ) {
         {
             let product = &self.product;
-            product.remote_requests.inc(
-                &[
+            product
+                .remote_requests
+                .bind(&[
                     transport.label(),
                     operation.label(),
                     outcome.label(),
                     reason.label(),
-                ],
-                1,
-            );
-            product.remote_duration.observe(
-                &[transport.label(), operation.label(), outcome.label()],
-                seconds,
-            );
+                ])
+                .inc(1);
+            product
+                .remote_duration
+                .bind(&[transport.label(), operation.label(), outcome.label()])
+                .observe(seconds);
         }
     }
 
@@ -673,7 +686,7 @@ impl MetricsRecorder for DriveMetricsRecorder {
     fn record_file_upload(&self, mode: &'static str, status: &'static str) {
         {
             let product = &self.product;
-            product.file_uploads.inc(&[mode, status], 1);
+            product.file_uploads.bind(&[mode, status]).inc(1);
         }
     }
 
@@ -681,14 +694,17 @@ impl MetricsRecorder for DriveMetricsRecorder {
         {
             let product = &self.product;
             let range = if has_range { "range" } else { "full" };
-            product.file_downloads.inc(&[source, outcome, range], 1);
+            product
+                .file_downloads
+                .bind(&[source, outcome, range])
+                .inc(1);
         }
     }
 
     fn record_upload_session(&self, mode: &'static str) {
         {
             let product = &self.product;
-            product.upload_sessions.inc(&[mode], 1);
+            product.upload_sessions.bind(&[mode]).inc(1);
         }
     }
 
@@ -700,7 +716,10 @@ impl MetricsRecorder for DriveMetricsRecorder {
     ) {
         {
             let product = &self.product;
-            product.upload_session_events.inc(&[mode, event, status], 1);
+            product
+                .upload_session_events
+                .bind(&[mode, event, status])
+                .inc(1);
         }
     }
 
@@ -709,7 +728,8 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .storage_routing_decisions
-                .inc(&[selection, outcome], 1);
+                .bind(&[selection, outcome])
+                .inc(1);
         }
     }
 
@@ -725,14 +745,15 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .storage_routing_details
-                .inc(&[profile_id, rule_id, policy_id, selection, outcome], 1);
+                .bind(&[profile_id, rule_id, policy_id, selection, outcome])
+                .inc(1);
         }
     }
 
     fn record_upload_capacity_admission(&self, outcome: &'static str) {
         {
             let product = &self.product;
-            product.upload_capacity_admissions.inc(&[outcome], 1);
+            product.upload_capacity_admissions.bind(&[outcome]).inc(1);
         }
     }
 
@@ -741,14 +762,15 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .upload_staging_capacity_admissions
-                .inc(&[outcome], 1);
+                .bind(&[outcome])
+                .inc(1);
         }
     }
 
     fn record_storage_capacity_probe_cache(&self, outcome: &'static str) {
         {
             let product = &self.product;
-            product.storage_capacity_probe_cache.inc(&[outcome], 1);
+            product.storage_capacity_probe_cache.bind(&[outcome]).inc(1);
         }
     }
 
@@ -757,14 +779,18 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .storage_capacity_probe_duration
-                .observe(&[outcome], duration_seconds);
+                .bind(&[outcome])
+                .observe(duration_seconds);
         }
     }
 
     fn record_upload_data_plane(&self, data_plane: &'static str, status: &'static str) {
         {
             let product = &self.product;
-            product.upload_data_planes.inc(&[data_plane, status], 1);
+            product
+                .upload_data_planes
+                .bind(&[data_plane, status])
+                .inc(1);
         }
     }
 
@@ -775,14 +801,14 @@ impl MetricsRecorder for DriveMetricsRecorder {
     fn record_avatar_upload(&self, status: &'static str) {
         {
             let product = &self.product;
-            product.avatar_uploads.inc(&[status], 1);
+            product.avatar_uploads.bind(&[status]).inc(1);
         }
     }
 
     fn record_avatar_source_bytes(&self, bytes: u64) {
         {
             let product = &self.product;
-            product.avatar_source_bytes.observe(&[], bytes as f64);
+            product.avatar_source_bytes.bind(&[]).observe(bytes as f64);
         }
     }
 
@@ -791,14 +817,18 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .avatar_dimensions
-                .observe(&[axis], f64::from(pixels));
+                .bind(&[axis])
+                .observe(f64::from(pixels));
         }
     }
 
     fn set_avatar_budget_bytes(&self, budget: &'static str, bytes: u64) {
         {
             let product = &self.product;
-            product.avatar_budget_bytes.set(&[budget], bytes as f64);
+            product
+                .avatar_budget_bytes
+                .bind(&[budget])
+                .set(bytes as f64);
         }
     }
 
@@ -807,7 +837,8 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .avatar_render_duration
-                .observe(&[processor], duration_seconds);
+                .bind(&[processor])
+                .observe(duration_seconds);
         }
     }
 
@@ -816,7 +847,8 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .avatar_publish_duration
-                .observe(&[status], duration_seconds);
+                .bind(&[status])
+                .observe(duration_seconds);
         }
     }
 
@@ -825,28 +857,29 @@ impl MetricsRecorder for DriveMetricsRecorder {
             let product = &self.product;
             product
                 .avatar_render_wait_duration
-                .observe(&[], duration_seconds);
+                .bind(&[])
+                .observe(duration_seconds);
         }
     }
 
     fn adjust_avatar_render_waiting(&self, delta: i64) {
         {
             let product = &self.product;
-            product.avatar_render_waiting.add(&[], delta as f64);
+            product.avatar_render_waiting.bind(&[]).add(delta as f64);
         }
     }
 
     fn adjust_avatar_render_active(&self, delta: i64) {
         {
             let product = &self.product;
-            product.avatar_render_active.add(&[], delta as f64);
+            product.avatar_render_active.bind(&[]).add(delta as f64);
         }
     }
 
     fn record_avatar_rejection(&self, reason: &'static str) {
         {
             let product = &self.product;
-            product.avatar_rejections.inc(&[reason], 1);
+            product.avatar_rejections.bind(&[reason]).inc(1);
         }
     }
 
@@ -865,31 +898,35 @@ impl MetricsRecorder for DriveMetricsRecorder {
         {
             let product = &self.product;
             let labels = [driver, operation, status, kind];
-            product.storage_driver_operations.inc(&labels, 1);
+            product.storage_driver_operations.bind(&labels).inc(1);
             product
                 .storage_driver_operation_duration
-                .observe(&labels, duration_seconds);
+                .bind(&labels)
+                .observe(duration_seconds);
         }
     }
 
     fn record_stream_upload_attempt(&self, event: &'static str, status: &'static str) {
         {
             let product = &self.product;
-            product.stream_upload_attempts.inc(&[event, status], 1);
+            product.stream_upload_attempts.bind(&[event, status]).inc(1);
         }
     }
 
     fn record_stream_upload_bytes(&self, kind: &'static str, bytes: u64) {
         {
             let product = &self.product;
-            product.stream_upload_bytes.observe(&[kind], bytes as f64);
+            product
+                .stream_upload_bytes
+                .bind(&[kind])
+                .observe(bytes as f64);
         }
     }
 
     fn adjust_stream_upload_active(&self, delta: i64) {
         {
             let product = &self.product;
-            product.stream_upload_active.add(&[], delta as f64);
+            product.stream_upload_active.bind(&[]).add(delta as f64);
         }
     }
 

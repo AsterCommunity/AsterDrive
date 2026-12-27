@@ -59,13 +59,6 @@ struct TraversalWorkingSetObserver {
 
 #[cfg(test)]
 impl TraversalWorkingSetObserver {
-    fn stopping_at_stack_len(stack_len: usize) -> Self {
-        Self {
-            stop_at_stack_len: Some(stack_len),
-            ..Self::default()
-        }
-    }
-
     fn observe(&mut self, stack: &[Frame]) -> bool {
         let frame_bytes = stack.len().saturating_mul(std::mem::size_of::<Frame>());
         let cached_child_bytes = stack.iter().fold(0usize, |total, frame| {
@@ -93,13 +86,6 @@ impl TraversalWorkingSetObserver {
             self.current_bytes
                 .saturating_add(capacity.saturating_mul(std::mem::size_of::<i64>())),
         );
-    }
-
-    fn peak_at_stack_len(&self, stack_len: usize) -> Option<usize> {
-        self.peak_bytes_by_stack_len
-            .get(stack_len)
-            .copied()
-            .filter(|peak| *peak > 0)
     }
 }
 
@@ -136,6 +122,10 @@ impl TaskHandler for FolderTreeMutationHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -643,8 +633,8 @@ fn ensure_background_depth(depth: usize) -> Result<()> {
 }
 
 #[expect(
-    clippy::too_many_arguments,
-    reason = "finalization keeps task, context, scope, payload, and lock state explicit"
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn finalize_operation(
     state: &PrimaryAppState,

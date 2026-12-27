@@ -99,8 +99,7 @@ impl OauthCredentialPersistence {
 fn oauth_audit_request(
     user_id: i64,
     details: StorageCredentialOauthAuditDetails<'_>,
-) -> std::result::Result<AuditLogCreate, aster_forge_utils::idempotency_key::IdempotencyKeyError>
-{
+) -> std::result::Result<AuditLogCreate, aster_forge_utils::idempotency_key::IdempotencyKeyError> {
     Ok(AuditLogCreate {
         idempotency_key: IdempotencyKey::parse(&uuid::Uuid::new_v4().to_string())?,
         user_id,

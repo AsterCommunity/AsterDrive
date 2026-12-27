@@ -56,6 +56,10 @@ struct StreamTicketPayload {
     kind: StreamTicketKind,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_archive_download_ticket_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -84,6 +88,10 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_shared_archive_download_ticket(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -114,6 +122,10 @@ pub(crate) async fn create_shared_archive_download_ticket(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn resolve_archive_download_ticket_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -154,6 +166,10 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn resolve_shared_archive_download_ticket(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -189,6 +205,10 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn ttl_secs_until(expires_at: DateTime<Utc>) -> Result<u64> {
     let ttl_secs = (expires_at - Utc::now()).num_seconds().max(1);
     u64::try_from(ttl_secs)

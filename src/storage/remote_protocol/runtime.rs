@@ -150,6 +150,10 @@ mod tests {
     use aster_drive_storage::traits::driver::DirectDownloadOptions;
     use std::time::Duration;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn build_node(
         transport_mode: RemoteNodeTransportMode,
         base_url: &str,

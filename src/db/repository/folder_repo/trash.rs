@@ -106,6 +106,10 @@ pub async fn find_top_level_deleted_by_team_cursor<C: ConnectionTrait>(
 }
 
 /// 软删除：标记 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let f = find_by_id(db, id).await?;
     let mut active: folder::ActiveModel = f.into();
@@ -115,6 +119,10 @@ pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量软删除：一次 UPDATE 标记多个文件夹的 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn soft_delete_many<C: ConnectionTrait>(
     db: &C,
     ids: &[i64],
@@ -146,6 +154,10 @@ pub async fn restore<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量恢复：一次 UPDATE 清除多个文件夹的 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn restore_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());

@@ -547,6 +547,10 @@ pub trait ProviderResumableUploadDriver: Send + Sync {
 
 impl StorageCapacityInfo {
     /// Builds an `Unsupported` observation from `source`, with no byte data.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "capacity observations record the process wall clock; the driver extension traits carry no Clock handle yet"
+    )]
     pub fn unsupported(source: impl Into<String>) -> Self {
         Self {
             status: StorageCapacityStatus::Unsupported,
@@ -559,6 +563,10 @@ impl StorageCapacityInfo {
     }
 
     /// Builds an `Unavailable` observation from `source`, with no byte data.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "capacity observations record the process wall clock; the driver extension traits carry no Clock handle yet"
+    )]
     pub fn unavailable(source: impl Into<String>) -> Self {
         Self {
             status: StorageCapacityStatus::Unavailable,
@@ -896,7 +904,7 @@ mod tests {
             available_bytes,
             used_bytes: None,
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: chrono::DateTime::UNIX_EPOCH,
         }
     }
 

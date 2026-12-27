@@ -84,6 +84,10 @@ pub(crate) async fn scan_manifest_from_storage_range(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn scan_manifest_with_reader<R, F>(
     source_file_id: i64,
     source_blob_id: i64,

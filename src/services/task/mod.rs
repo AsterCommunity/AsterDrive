@@ -177,6 +177,10 @@ fn filter_kind(kind: Option<BackgroundTaskKind>) -> Result<Option<Option<TaskKin
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn cleanup_tasks_for_admin(
     state: &impl TaskRuntimeState,
     filters: AdminTaskCleanupFilters,

@@ -384,6 +384,10 @@ pub async fn count_by_policy_group<C: ConnectionTrait>(
 ///
 /// Archived teams are migrated as well: restoring one later must not resurrect an
 /// obsolete or deleted policy group binding.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn migrate_policy_group_assignments<C: ConnectionTrait>(
     db: &C,
     source_group_id: i64,
@@ -429,6 +433,10 @@ pub async fn check_quota<C: ConnectionTrait>(db: &C, team_id: i64, needed_size: 
 /// Positive deltas are guarded by a SQL compare-and-swap against the quota (`0` means
 /// unlimited); negative deltas saturate at zero. When no row is updated, the error is
 /// quota-exceeded or `RecordNotFound` depending on the current state.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_storage_used<C: ConnectionTrait>(db: &C, id: i64, delta: i64) -> Result<()> {
     let expr = if delta >= 0 {
         Expr::col(team::Column::StorageUsed).add(delta)
@@ -480,6 +488,10 @@ pub async fn update_storage_used<C: ConnectionTrait>(db: &C, id: i64, delta: i64
 /// Overwrites a team's recorded storage usage in bytes.
 ///
 /// Errors with `RecordNotFound` when the team does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_storage_used<C: ConnectionTrait>(db: &C, id: i64, value: i64) -> Result<()> {
     let result = Team::update_many()
         .col_expr(team::Column::StorageUsed, Expr::value(value))
@@ -496,6 +508,10 @@ pub async fn set_storage_used<C: ConnectionTrait>(db: &C, id: i64, value: i64) -
 }
 
 /// Same authoritative row used by charging; acquire the lock before recounting.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn lock_storage_used<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<i64>> {
     Team::update_many()
         .col_expr(
@@ -581,6 +597,10 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn team_row(id: i64) -> team::Model {
         let now = chrono::Utc::now();
         team::Model {

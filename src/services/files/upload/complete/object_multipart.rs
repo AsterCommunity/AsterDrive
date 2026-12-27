@@ -205,6 +205,10 @@ pub(super) async fn ensure_uploaded_object_size(
     Ok(actual_size)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn finalize_verified_opaque_upload_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -1049,6 +1053,10 @@ mod tests {
     }
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn test_session(total_size: i64, total_chunks: i32) -> upload_session::Model {
         upload_session::Model {
             id: "session".to_string(),

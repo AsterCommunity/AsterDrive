@@ -34,6 +34,10 @@ use super::shared::{
     resolve_share_status, validate_max_downloads,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_share_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -229,6 +233,10 @@ pub(crate) async fn delete_share_in_scope(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn update_share_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,

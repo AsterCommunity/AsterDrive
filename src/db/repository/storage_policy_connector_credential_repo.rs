@@ -36,6 +36,10 @@ pub async fn find_by_policy<C: ConnectionTrait>(
 /// Inserts the policy's connector credential, or replaces its connector id,
 /// schema version and ciphertext while bumping the revision. Revision overflow
 /// fails before any write.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     policy_id: i64,
@@ -75,6 +79,10 @@ pub async fn upsert<C: ConnectionTrait>(
 /// Replace an encrypted connector payload only when the caller still owns the
 /// revision it decoded. Refreshable connectors use this to prevent token
 /// rotation from being overwritten by a concurrent primary instance.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_if_revision<C: ConnectionTrait>(
     db: &C,
     policy_id: i64,
@@ -131,6 +139,10 @@ pub struct ConnectorCredentialPromotion<'a> {
 /// all source filters (policy, connector, schema version, revision) must match
 /// or nothing is written. Returns `true` when the promotion landed. Revision
 /// overflow fails before any write.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn promote_if_revision<C: ConnectionTrait>(
     db: &C,
     promotion: ConnectorCredentialPromotion<'_>,
@@ -178,6 +190,10 @@ pub async fn promote_if_revision<C: ConnectionTrait>(
 }
 
 /// Removes the policy's connector credential, if any; succeeds even when absent.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Result<()> {
     StoragePolicyConnectorCredential::delete_many()
         .filter(storage_policy_connector_credential::Column::PolicyId.eq(policy_id))
@@ -192,6 +208,10 @@ mod tests {
     use super::*;
     use sea_orm::{ConnectOptions, Database, DbBackend, Schema};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn build_test_db() -> sea_orm::DatabaseConnection {
         let mut options = ConnectOptions::new("sqlite::memory:");
         options.max_connections(1);
@@ -208,6 +228,10 @@ mod tests {
         db
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn insert_source_credential(
         db: &sea_orm::DatabaseConnection,
         policy_id: i64,

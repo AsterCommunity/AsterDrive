@@ -155,6 +155,10 @@ async fn outbox_row(state: &PrimaryAppState, id: i64) -> aster_forge_mail::MailO
 
 /// Moves a row to Processing with an explicit claim window, as a dispatcher
 /// which never finished its pass leaves it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn mark_outbox_processing(
     state: &PrimaryAppState,
     row_id: i64,
@@ -175,6 +179,10 @@ async fn mark_outbox_processing(
         .expect("outbox processing fixture update should succeed");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn set_outbox_attempt_count(state: &PrimaryAppState, row_id: i64, attempt_count: i32) {
     let query = Query::update()
         .table(Alias::new("aster_forge_mail_outbox"))
@@ -188,6 +196,10 @@ async fn set_outbox_attempt_count(state: &PrimaryAppState, row_id: i64, attempt_
         .expect("outbox attempt count fixture update should succeed");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn make_outbox_due(state: &PrimaryAppState, row_id: i64) {
     let due = Utc::now() - Duration::seconds(1);
     let query = Query::update()
@@ -472,6 +484,10 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
@@ -494,6 +510,10 @@ async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_mail_outbox_dispatch_retries_failed_delivery_with_safe_error_text() {
     let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
@@ -643,6 +663,10 @@ async fn test_mail_outbox_final_failure_audit_error_matches_stored_safe_text() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merges_stats() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
@@ -715,6 +739,10 @@ async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sendi
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_mail_outbox_dispatch_does_not_reclaim_fresh_processing_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);

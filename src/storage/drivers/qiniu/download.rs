@@ -67,6 +67,10 @@ impl QiniuDriver {
         )
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) fn source_read_deadline(&self) -> Result<i64> {
         let ttl = self.download_ttl(
             &self.config.download_origin,
@@ -109,6 +113,10 @@ impl QiniuDriver {
 
 #[async_trait::async_trait]
 impl DirectDownloadStorageDriver for QiniuDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_download_url(
         &self,
         path: &str,

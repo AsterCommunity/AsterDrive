@@ -71,6 +71,10 @@ pub fn state_for(
         .unwrap_or(super::ResourceLockState::Unlocked)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn load_for_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceResourceScope,
@@ -325,6 +329,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn direct_lock_takes_precedence_over_inherited_lock() {
         let now = Utc::now();
         let locks = vec![
@@ -356,6 +364,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn folder_infinity_lock_projects_to_descendant() {
         let now = Utc::now();
         let locks = vec![projected_lock(
@@ -379,6 +391,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn expired_locks_are_not_projected() {
         let now = Utc::now();
         let locks = vec![projected_lock(

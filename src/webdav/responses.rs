@@ -41,16 +41,13 @@ pub(crate) fn unauthorized_retry_after(retry_after: u64) -> HttpResponse {
         .body("Unauthorized")
 }
 
+#[cfg(test)]
 pub(crate) fn bad_request_text(body: &'static str) -> HttpResponse {
     text(StatusCode::BAD_REQUEST, body)
 }
 
 pub(crate) fn forbidden_text(body: &'static str) -> HttpResponse {
     text(StatusCode::FORBIDDEN, body)
-}
-
-pub(crate) fn precondition_failed() -> HttpResponse {
-    empty(StatusCode::PRECONDITION_FAILED)
 }
 
 pub(crate) fn service_unavailable_text(body: &'static str) -> HttpResponse {
@@ -61,6 +58,7 @@ pub(crate) fn webdav_disabled() -> HttpResponse {
     service_unavailable_text("WebDAV is disabled")
 }
 
+#[cfg(test)]
 pub(crate) fn request_body_read_error() -> HttpResponse {
     bad_request_text("Failed to read request body")
 }
@@ -107,16 +105,34 @@ mod tests {
     #[test]
     fn fs_errors_map_to_webdav_statuses_and_are_not_cacheable() {
         let cases = [
-            (DavBackendError::new(DavBackendErrorKind::NotFound), StatusCode::NOT_FOUND),
-            (DavBackendError::new(DavBackendErrorKind::Forbidden), StatusCode::FORBIDDEN),
-            (DavBackendError::new(DavBackendErrorKind::AlreadyExists), StatusCode::CONFLICT),
+            (
+                DavBackendError::new(DavBackendErrorKind::NotFound),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                DavBackendError::new(DavBackendErrorKind::Forbidden),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                DavBackendError::new(DavBackendErrorKind::AlreadyExists),
+                StatusCode::CONFLICT,
+            ),
             (
                 DavBackendError::new(DavBackendErrorKind::QuotaExceeded),
                 StatusCode::INSUFFICIENT_STORAGE,
             ),
-            (DavBackendError::new(DavBackendErrorKind::PayloadTooLarge), StatusCode::PAYLOAD_TOO_LARGE),
-            (DavBackendError::new(DavBackendErrorKind::InvalidInput), StatusCode::BAD_REQUEST),
-            (DavBackendError::new(DavBackendErrorKind::Internal), StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                DavBackendError::new(DavBackendErrorKind::PayloadTooLarge),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                DavBackendError::new(DavBackendErrorKind::InvalidInput),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                DavBackendError::new(DavBackendErrorKind::Internal),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
         ];
 
         for (err, expected) in cases {

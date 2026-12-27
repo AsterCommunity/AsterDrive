@@ -33,6 +33,10 @@ use super::shared::{
 /// previously unassigned users are moved onto it. All steps run in one
 /// transaction after serializing on the default-group assignment lock, so
 /// concurrent Primaries cannot create competing default groups.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn ensure_policy_groups_seeded<C>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,
@@ -153,6 +157,10 @@ pub async fn get_group(state: &impl SharedRuntimeState, id: i64) -> Result<Stora
 /// default-group assignment lock inside the transaction. Commits reload the
 /// compiled policy snapshot and publish a storage topology reload before the
 /// group info is re-read.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create_group(
     state: &impl SharedRuntimeState,
     input: CreateStoragePolicyGroupInput,
@@ -226,6 +234,10 @@ pub async fn create_group(
 /// fails while users or teams are still assigned. Replaced rules are
 /// revalidated, and every mutation bumps `routing_revision` so compiled
 /// placement snapshot entries refresh after the commit.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update_group(
     state: &impl SharedRuntimeState,
     id: i64,
@@ -394,6 +406,10 @@ pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()
 /// The target must be enabled and own at least one placement rule; the source
 /// must differ from the target. Returns the moved assignment counts without
 /// reloading the policy snapshot when nothing was assigned.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn migrate_group_assignments(
     state: &impl SharedRuntimeState,
     source_group_id: i64,

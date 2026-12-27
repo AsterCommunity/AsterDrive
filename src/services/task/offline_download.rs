@@ -118,6 +118,10 @@ impl TaskHandler for OfflineDownloadHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,

@@ -100,6 +100,10 @@ pub async fn has_completed_for_managed_follower(
 /// Stamps the node's not-yet-acknowledged, not-yet-invalidated sessions with
 /// the current time, returning how many sessions were invalidated; used to
 /// retire outstanding enrollment attempts before starting a new one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn invalidate_pending_for_managed_follower<C: ConnectionTrait>(
     db: &C,
     managed_follower_id: i64,
@@ -122,6 +126,10 @@ pub async fn invalidate_pending_for_managed_follower<C: ConnectionTrait>(
 /// One-shot redemption of an enrollment token: marks the session redeemed only
 /// when it is unredeemed, unacked, not invalidated and not expired at `now`.
 /// Returns `true` when this call won the redemption.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn claim_redeemable_by_token_hash<C: ConnectionTrait>(
     db: &C,
     token_hash: &str,
@@ -145,6 +153,10 @@ pub async fn claim_redeemable_by_token_hash<C: ConnectionTrait>(
 
 /// Marks a redeemed, unacked, uninvalidated session as acknowledged at the
 /// current time. Returns `false` when the session is not in that state.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_acked<C: ConnectionTrait>(db: &C, session_id: i64) -> Result<bool> {
     let result = FollowerEnrollmentSession::update_many()
         .col_expr(

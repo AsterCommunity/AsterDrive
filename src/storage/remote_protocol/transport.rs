@@ -270,6 +270,10 @@ impl DirectHttpTransport {
 
 #[async_trait]
 impl RemoteTransport for DirectHttpTransport {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn send(
         &self,
         request: RemoteTransportRequest,
@@ -849,6 +853,10 @@ fn remote_http_client() -> Result<aster_forge_http::HttpClient> {
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn presigned_expires_at(expires: Duration) -> Result<i64> {
     let expires_secs = i64::try_from(expires.as_secs()).map_err(|_| {
         crate::errors::storage_driver_error(
@@ -1177,6 +1185,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn build_remote_node() -> managed_follower::Model {
         let now = chrono::Utc::now();
         managed_follower::Model {

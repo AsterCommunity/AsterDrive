@@ -195,6 +195,10 @@ fn conditional_response(
     Some(forge_response(response))
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "the error is the prebuilt WebDAV protocol response returned as-is; boxing it would allocate on a path that answers the request immediately"
+)]
 fn resolve_http_headers(req: &HttpRequest) -> Result<http::HeaderMap, HttpResponse> {
     aster_forge_webdav::transport::actix::convert_header_map(req.headers())
         .map_err(|error| aster_forge_webdav::transport::actix::protocol_error_response(&error))
@@ -323,6 +327,10 @@ pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "copy and move bind the request, resource, filesystem, lock system, prefix, system-file policy and principal"
+)]
 pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,

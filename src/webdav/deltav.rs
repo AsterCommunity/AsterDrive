@@ -4,16 +4,16 @@ use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_drive_model::entities::{file_revision, file_revision_property};
 use aster_forge_utils::http_validators;
-use aster_forge_webdav::discovery::capability::{DavCapabilitySnapshot, DavVersioningState};
+use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
 use aster_forge_webdav::discovery::extension::DavLiveProperty;
 use aster_forge_webdav::methods::deltav::{
     DavExpandPropertyProvider, DavExpandPropertyValue, DavReportErrorResponsePolicy,
     DavReportLimits, DavReportPlanError, DavReportRequest, DavVersionControlPlan,
     DavVersionControlPort, DavVersionControlResult, DavVersionProperty, DavVersionPropertyResult,
-    DavVersionReportItem, DavVersioningPrecondition, execute_expand_property,
-    execute_version_control, expand_property_error_response, plan_report_request_with_limits,
-    plan_version_control_request, report_plan_error_response, version_control_plan_error_response,
-    version_control_response, version_tree_response, versioning_precondition_response,
+    DavVersionReportItem, execute_expand_property, execute_version_control,
+    expand_property_error_response, plan_report_request_with_limits, plan_version_control_request,
+    report_plan_error_response, version_control_plan_error_response, version_control_response,
+    version_tree_response,
 };
 use aster_forge_webdav::methods::lock::{enforce_unlocked, write_error_response};
 use aster_forge_webdav::methods::traversal::DavCancellationToken;
@@ -25,7 +25,7 @@ use aster_forge_webdav::ports::backend::{
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{DavTreeDepth, enforce_if_header_with_backends};
 use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
-use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
+use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_webdav::wire::response::{
     DavDownloadBody, DavDownloadMethod, DavDownloadPlanError, DavResponse, DavResponseBody,
     backend_error_response, if_evaluation_error_response, plan_download_response_with_multi_range,
@@ -290,25 +290,6 @@ pub(crate) async fn live_extension_values_for_path(
     ))
 }
 
-pub(crate) fn immutable_method_rejection(
-    method: DavMethod,
-    snapshot: &DavCapabilitySnapshot,
-) -> Option<HttpResponse> {
-    if snapshot.declaration().versioning.state != DavVersioningState::Version {
-        return None;
-    }
-    let precondition = match method {
-        DavMethod::Put | DavMethod::Proppatch => DavVersioningPrecondition::CannotModifyVersion,
-        DavMethod::Move => DavVersioningPrecondition::CannotRenameVersion,
-        DavMethod::Delete => DavVersioningPrecondition::NoVersionDelete,
-        _ => return None,
-    };
-    Some(forge_response_result(versioning_precondition_response(
-        snapshot,
-        precondition,
-    )))
-}
-
 struct DriveVersionControlPort<'a> {
     filesystem: &'a AsterDavFs,
     path: &'a DavPath,
@@ -329,6 +310,10 @@ impl DavVersionControlPort for DriveVersionControlPort<'_> {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "version control binds the parsed request, resolved resource, filesystem, lock system, prefix, body, capability snapshot and principal"
+)]
 pub(crate) async fn handle_version_control<L: DavLockSystem<Target = backend::DriveDavTarget>>(
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, backend::DriveDavTarget>,

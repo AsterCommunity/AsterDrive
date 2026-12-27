@@ -175,12 +175,6 @@ impl DriveDavCapabilityProvider {
         declaration
     }
 
-    pub(crate) fn snapshot_for_target(
-        target: &DriveDavTarget,
-    ) -> Result<DavCapabilitySnapshot, DavCapabilityPlanError> {
-        plan_capabilities::<DriveDavCapabilityProvider>(Self::declaration_for(target))
-    }
-
     pub(crate) fn snapshot_for(
         resource: DavResourceState,
         versioning: DavVersioningState,
@@ -217,9 +211,11 @@ mod tests {
 
     #[test]
     fn static_profile_allows_the_drive_extensions() {
-        assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS1);
-        assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS2);
-        assert!(!<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS3);
+        const {
+            assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS1);
+            assert!(<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS2);
+            assert!(!<Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::CLASS3);
+        };
         assert!(
             <Profile as DavCapabilityProfile<DriveDavCapabilityProvider>>::EXTENSIONS
                 .contains(DavExtensionPackage::Quota)

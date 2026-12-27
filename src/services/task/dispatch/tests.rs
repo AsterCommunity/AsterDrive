@@ -83,6 +83,10 @@ async fn enqueue_test_task<K: TaskKind<Payload = Value>>(
     view.id()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn update_task(
     state: &PrimaryAppState,
     task_id: i64,
@@ -319,6 +323,10 @@ async fn drain_acknowledges_requested_cancellation_without_running_handler() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_payload() {
     let state = build_dispatch_test_state().await;
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
@@ -353,6 +361,10 @@ async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_pa
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cluster_quota_blocks_claims_until_the_runtime_limit_allows_them() {
     let state = build_dispatch_test_state().await;
     crate::db::repository::config_repo::upsert_with_actor(
@@ -436,9 +448,12 @@ struct TreeFixture {
     root_id: i64,
     movable_id: i64,
     movable_file_a_id: i64,
-    movable_file_b_id: i64,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_folder_tree_fixture(state: &PrimaryAppState, child_count: usize) -> TreeFixture {
     let now = Utc::now();
     let user = user::ActiveModel {
@@ -543,11 +558,6 @@ async fn seed_folder_tree_fixture(state: &PrimaryAppState, child_count: usize) -
             .await
             .expect("movable file lookup should succeed")
             .expect("movable file should exist");
-    let movable_file_b =
-        file_repo::find_by_name_in_folder(state.writer_db(), user.id, None, "movable-file-b.txt")
-            .await
-            .expect("movable file lookup should succeed")
-            .expect("movable file should exist");
     for batch_start in (0..child_count).step_by(400) {
         let batch_end = (batch_start + 400).min(child_count);
         let models = (batch_start..batch_end)
@@ -573,7 +583,6 @@ async fn seed_folder_tree_fixture(state: &PrimaryAppState, child_count: usize) -
         root_id: root.id,
         movable_id: movable.id,
         movable_file_a_id: movable_file_a.id,
-        movable_file_b_id: movable_file_b.id,
     }
 }
 
@@ -709,6 +718,10 @@ async fn folder_tree_task_blocks_membership_changes_and_cleans_up() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn folder_tree_cancellation_cleans_staging_and_locks() {
     use sea_orm::{ConnectionTrait, DbBackend};
     let state = build_dispatch_test_state().await;

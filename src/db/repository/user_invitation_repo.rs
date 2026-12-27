@@ -6,10 +6,10 @@ use sea_orm::{
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
+use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user_invitation::{self, Entity as UserInvitation};
 use aster_drive_model::types::UserInvitationStatus;
-use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 /// Inserts a new user invitation from the given active model.
@@ -65,11 +65,7 @@ pub async fn find_cursor(
     after: Option<(String, i64)>,
 ) -> Result<CursorPage<user_invitation::Model, StringIdCursor>> {
     let base = UserInvitation::find();
-    let total = base
-        .clone()
-        .count(db)
-        .await
-        .map_err(AsterError::from)?;
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
 
     let mut query = base;
     if let Some((value, id)) = after {
@@ -112,6 +108,10 @@ pub async fn count_all(db: &DatabaseConnection) -> Result<u64> {
 /// Conditionally revokes an invitation. Returns `false` when the invitation is
 /// absent or no longer pending; a pending invitation is transitioned to
 /// `Revoked` with the revocation time recorded.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_revoked_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let now = Utc::now();
     let result = UserInvitation::update_many()
@@ -131,6 +131,10 @@ pub async fn mark_revoked_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Res
 
 /// Conditionally marks an invitation expired. Returns `false` when the
 /// invitation is absent or no longer pending.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_expired_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let result = UserInvitation::update_many()
         .col_expr(
@@ -149,6 +153,10 @@ pub async fn mark_expired_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Res
 /// Conditionally accepts a pending, still-valid invitation on behalf of the
 /// user who redeemed it. Returns `false` when the invitation is absent, no
 /// longer pending, or already past its expiry.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_accepted_if_pending<C: ConnectionTrait>(
     db: &C,
     id: i64,

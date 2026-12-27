@@ -301,6 +301,10 @@ fn record_upload_session_if_created(
 }
 
 /// Persist a staged upload session with its placement decision under the staging admission lock.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn init_chunked_upload_session(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,

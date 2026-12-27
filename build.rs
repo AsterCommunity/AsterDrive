@@ -116,6 +116,10 @@ enum FrontendDistState {
     Real,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build scripts have no Clock; ASTER_BUILD_TIME is compile-time metadata read when the environment does not set it"
+)]
 fn configure_build_time() -> io::Result<()> {
     let value = match env::var(BUILD_TIME_ENV) {
         Ok(value) => value,

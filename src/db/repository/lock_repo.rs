@@ -290,6 +290,10 @@ pub async fn find_all_by_entity_for_update<C: InTransaction>(
 /// Returns at most one active lock for a resource: the first non-expired row
 /// after sorting by `id` ascending. Use `find_all_by_entity` when callers need
 /// the full lock set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_active_by_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -344,6 +348,10 @@ pub async fn find_by_path<C: ConnectionTrait>(
 /// Repoints the root entity of every lock on a path, returning the updated row count.
 ///
 /// The root kind and root id columns are derived from the given entity type.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn rebind_path<C: ConnectionTrait>(
     db: &C,
     path: &str,
@@ -367,6 +375,10 @@ pub async fn rebind_path<C: ConnectionTrait>(
 
 /// Repoints the root entity of every lock on a namespace-scoped path, returning the
 /// updated row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn rebind_path_in_namespace<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
@@ -433,6 +445,10 @@ pub async fn delete_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// Deletes every lock row carrying the given token.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_token<C: ConnectionTrait>(db: &C, token: &str) -> Result<()> {
     ResourceLock::delete_many()
         .filter(resource_lock::Column::Token.eq(token))
@@ -443,6 +459,10 @@ pub async fn delete_by_token<C: ConnectionTrait>(db: &C, token: &str) -> Result<
 }
 
 /// Deletes every lock on the given file or folder root.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -457,6 +477,10 @@ pub async fn delete_by_entity<C: ConnectionTrait>(
 }
 
 /// Deletes locks on the given root held by a specific user.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_entity_and_owner<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -474,6 +498,10 @@ pub async fn delete_by_entity_and_owner<C: ConnectionTrait>(
 
 /// Deletes timed locks on a root that expired at or before the cutoff, returning the
 /// deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired_by_entity_before<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -490,6 +518,10 @@ pub async fn delete_expired_by_entity_before<C: ConnectionTrait>(
     Ok(res.rows_affected)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn delete_expired_entity_in_namespace_before<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
@@ -509,6 +541,10 @@ pub(crate) async fn delete_expired_entity_in_namespace_before<C: ConnectionTrait
 }
 
 /// 删除路径前缀匹配的所有锁
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_path_prefix<C: ConnectionTrait>(db: &C, prefix: &str) -> Result<u64> {
     let res = ResourceLock::delete_many()
         .filter(resource_lock::Column::LockrootPath.starts_with(prefix))
@@ -532,6 +568,10 @@ pub async fn find_expired_before<C: ConnectionTrait>(
 }
 
 /// Deletes timed locks that expired at or before the cutoff, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired_before<C: ConnectionTrait>(
     db: &C,
     cutoff: chrono::DateTime<Utc>,
@@ -547,6 +587,10 @@ pub async fn delete_expired_before<C: ConnectionTrait>(
 
 /// Deletes timed locks in a namespace that expired at or before the cutoff, returning the
 /// deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired_by_namespace_before<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
@@ -660,6 +704,10 @@ pub async fn count_active_by_owner<C: ConnectionTrait>(
 }
 
 /// 批量删除用户持有的所有资源锁
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_owner<C: ConnectionTrait>(db: &C, owner_id: i64) -> Result<u64> {
     let res = ResourceLock::delete_many()
         .filter(resource_lock::Column::HolderUserId.eq(owner_id))
@@ -670,6 +718,10 @@ pub async fn delete_all_by_owner<C: ConnectionTrait>(db: &C, owner_id: i64) -> R
 }
 
 /// Deletes all locks held by a user within a namespace, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_owner_in_namespace<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
