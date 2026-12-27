@@ -71,16 +71,16 @@ pub struct Model {
 pub enum Relation {
     /// Owning account of a personal file, matched on `owner_user_id` to `users.id`.
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::OwnerUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     OwnerUser,
     /// Creating account, matched on `created_by_user_id` to `users.id`.
     #[sea_orm(
-        belongs_to = "super::user::Entity",
+        belongs_to = "super::account_profile::Entity",
         from = "Column::CreatedByUserId",
-        to = "super::user::Column::Id"
+        to = "super::account_profile::Column::Id"
     )]
     CreatedByUser,
     /// Parent folder, matched on `folder_id` to `folders.id`.
@@ -106,7 +106,7 @@ pub enum Relation {
     FileBlob,
 }
 
-impl Related<super::user::Entity> for Entity {
+impl Related<super::account_profile::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::OwnerUser.def()
     }

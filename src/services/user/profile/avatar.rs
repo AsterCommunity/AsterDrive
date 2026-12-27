@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use crate::config::{avatar, operations};
 use crate::constants::YEAR_SECS;
-use crate::db::repository::{user_profile_repo, user_repo};
+use crate::db::repository::{account_profile_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::media::processing;
 use aster_drive_metrics::SharedMetricsRecorder;
-use aster_drive_model::entities::user_profile;
+use aster_drive_model::entities::account_profile;
 use aster_drive_model::types::AvatarSource;
 
 use super::avatar_image::{StagedAvatarUpload, stage_avatar_upload};
@@ -51,7 +51,7 @@ async fn write_local_avatar(path: &std::path::Path, data: &[u8]) -> Result<()> {
 /// deleted the profile has committed.
 pub(crate) async fn delete_avatar_upload(
     state: &impl SharedRuntimeState,
-    profile: &user_profile::Model,
+    profile: &account_profile::Model,
 ) {
     let _publish_guard = state
         .runtime_config()
@@ -73,7 +73,7 @@ pub async fn upload_avatar(
     payload: &mut Multipart,
 ) -> Result<AvatarUploadResult> {
     let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
-    let base_profile = user_profile_repo::find_by_user_id(state.writer_db(), user_id).await?;
+    let base_profile = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
     let avatar_root_dir = avatar::resolve_local_avatar_root_dir(state.runtime_config())?;
     let source_limit = operations::avatar_max_upload_size_bytes(state.runtime_config());
     state
@@ -116,15 +116,15 @@ pub async fn upload_avatar(
 }
 
 fn avatar_revision_matches(
-    base: Option<&user_profile::Model>,
-    current: Option<&user_profile::Model>,
+    base: Option<&account_profile::Model>,
+    current: Option<&account_profile::Model>,
 ) -> bool {
     let base_version = base.map_or(0, |profile| profile.avatar_version);
     let current_version = current.map_or(0, |profile| profile.avatar_version);
     base_version == current_version
 }
 
-fn next_avatar_version(current: Option<&user_profile::Model>) -> Result<i32> {
+fn next_avatar_version(current: Option<&account_profile::Model>) -> Result<i32> {
     current.map_or(Ok(1), |profile| {
         profile
             .avatar_version
@@ -204,19 +204,19 @@ fn record_avatar_publish_observation(
 async fn publish_staged_avatar(
     state: &PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
-    base_profile: Option<&user_profile::Model>,
+    base_profile: Option<&account_profile::Model>,
     staged: &StagedAvatarUpload,
     avatar_root_dir: &std::path::Path,
 ) -> Result<AvatarUploadResult> {
     enum PublishOutcome {
         Superseded {
             user: aster_drive_model::entities::user::Model,
-            current_profile: Option<user_profile::Model>,
+            current_profile: Option<account_profile::Model>,
         },
         Applied {
             user: aster_drive_model::entities::user::Model,
-            saved: user_profile::Model,
-            previous: Option<user_profile::Model>,
+            saved: account_profile::Model,
+            previous: Option<account_profile::Model>,
         },
     }
 
@@ -275,7 +275,7 @@ async fn publish_staged_avatar(
             Box::pin(async move {
                 let locked_user = user_repo::lock_by_id(txn, transaction_user_id).await?;
                 let current_profile =
-                    user_profile_repo::lock_by_user_id(txn, transaction_user_id).await?;
+                    account_profile_repo::lock_by_id(txn, transaction_user_id).await?;
 
                 if !avatar_revision_matches(base_profile.as_ref(), current_profile.as_ref()) {
                     return Ok(PublishOutcome::Superseded {
@@ -284,7 +284,12 @@ async fn publish_staged_avatar(
                     });
                 }
 
-                user_repo::check_quota(txn, transaction_user_id, output_size).await?;
+                crate::db::repository::account_profile_repo::check_quota(
+                    txn,
+                    transaction_user_id,
+                    output_size,
+                )
+                .await?;
                 let version = next_avatar_version(current_profile.as_ref())?;
                 let prefix_key = user_avatar_prefix(transaction_user_id, version);
                 let prefix = user_avatar_dir(&avatar_root_dir, transaction_user_id, version);
@@ -308,19 +313,19 @@ async fn publish_staged_avatar(
                 let now = Utc::now();
                 let saved = match current_profile.clone() {
                     Some(current) => {
-                        let mut active: user_profile::ActiveModel = current.into();
+                        let mut active: account_profile::ActiveModel = current.into();
                         active.avatar_source = Set(AvatarSource::Upload);
                         active.avatar_key = Set(Some(prefix_key));
                         active.avatar_version = Set(version);
                         active.updated_at = Set(now);
-                        user_profile_repo::update(txn, active).await?
+                        account_profile_repo::update(txn, active).await?
                     }
                     None => {
                         let mut active = default_profile_active_model(transaction_user_id, now);
                         active.avatar_source = Set(AvatarSource::Upload);
                         active.avatar_key = Set(Some(prefix_key));
                         active.avatar_version = Set(version);
-                        user_profile_repo::create(txn, active).await?
+                        account_profile_repo::create(txn, active).await?
                     }
                 };
                 Ok(PublishOutcome::Applied {
@@ -406,7 +411,7 @@ pub async fn set_avatar_source(
     let gravatar_base_url = resolve_gravatar_base_url(state);
     let (user, saved, previous) = transaction::with_transaction(state.writer_db(), async |txn| {
         let user = user_repo::lock_by_id(txn, user_id).await?;
-        let existing = user_profile_repo::lock_by_user_id(txn, user_id).await?;
+        let existing = account_profile_repo::lock_by_id(txn, user_id).await?;
 
         if existing.is_none() && source == AvatarSource::None {
             return Ok::<_, AsterError>((user, None, None));
@@ -416,18 +421,18 @@ pub async fn set_avatar_source(
         let saved = match existing.clone() {
             Some(current) => {
                 let next_version = next_avatar_version(Some(&current))?;
-                let mut active: user_profile::ActiveModel = current.into();
+                let mut active: account_profile::ActiveModel = current.into();
                 active.avatar_source = Set(source);
                 active.avatar_key = Set(None);
                 active.avatar_version = Set(next_version);
                 active.updated_at = Set(now);
-                user_profile_repo::update(txn, active).await?
+                account_profile_repo::update(txn, active).await?
             }
             None => {
                 let mut active = default_profile_active_model(user_id, now);
                 active.avatar_source = Set(source);
                 active.avatar_version = Set(1);
-                user_profile_repo::create(txn, active).await?
+                account_profile_repo::create(txn, active).await?
             }
         };
         Ok::<_, AsterError>((user, Some(saved), existing))
@@ -466,7 +471,7 @@ pub async fn get_avatar_bytes(
 ) -> Result<Vec<u8>> {
     let size = validate_avatar_size(size)?;
     user_repo::find_by_id(state.reader_db(), user_id).await?;
-    let profile = user_profile_repo::find_by_user_id(state.reader_db(), user_id)
+    let profile = account_profile_repo::find_by_id(state.reader_db(), user_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found(format!("profile for user #{user_id}")))?;
 
@@ -482,7 +487,7 @@ pub async fn get_avatar_bytes(
     let path =
         resolve_stored_avatar_variant_path(&avatar_root_dir, &profile, size).ok_or_else(|| {
             tracing::warn!(
-                user_id = profile.user_id,
+                user_id = profile.id,
                 avatar_version = profile.avatar_version,
                 "reject invalid stored avatar key"
             );
@@ -515,12 +520,16 @@ mod tests {
         AvatarPublishContext, SLOW_AVATAR_PUBLISH_THRESHOLD, avatar_publish_status,
         avatar_revision_matches, next_avatar_version, record_avatar_publish_observation,
     };
-    use aster_drive_model::entities::user_profile;
+    use aster_drive_model::entities::account_profile;
     use aster_drive_model::types::AvatarSource;
 
-    fn profile(version: i32, source: AvatarSource) -> user_profile::Model {
-        user_profile::Model {
-            user_id: 42,
+    fn profile(version: i32, source: AvatarSource) -> account_profile::Model {
+        account_profile::Model {
+            id: 42,
+            role: aster_drive_model::types::UserRole::User,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
             display_name: None,
             wopi_user_info: None,
             avatar_source: source,
@@ -528,6 +537,7 @@ mod tests {
             avatar_version: version,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            config: None,
         }
     }
 

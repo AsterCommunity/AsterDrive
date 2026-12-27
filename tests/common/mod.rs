@@ -1905,6 +1905,7 @@ async fn setup_with_database_url_and_pool_size(
         clock: forge.clock.clone(),
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
+        account_store: forge.account_store.clone(),
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         system_config: forge.system_config.clone(),
         runtime_lease_store: forge.runtime_lease_store.clone(),

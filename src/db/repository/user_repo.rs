@@ -1,36 +1,52 @@
 //! 仓储模块：`user_repo`。
+//!
+//! # 分阶段接入 AsterForge 账号表
+//!
+//! AsterForge 的 `aster_forge_auth_accounts` 拥有账号身份字段（用户名、邮箱、密码 hash、
+//! 状态、邮箱验证状态、会话代）。按 id 的账号读取、写入与认证流程迁移仍由后续认证流程
+//! issue（#875/#878–#883）完成；本模块当前承载：
+//! - 管理员账号列表（[`find_cursor`]）：经 Forge `AccountStore` 排序/分页/搜索，资料字段读
+//!   `account_profiles`；
+//! - 公开显示名（[`find_public_display_names`]）：经 `AccountStore` 取用户名并合并
+//!   `account_profiles.display_name`；
+//! - 仍待认证流程迁移的旧 `users` 表函数（下方 legacy 段，不得新增调用方）。
+//!
+//! 产品查询不拼 `aster_forge_auth_accounts` 的 SQL：需要账号条件的查询通过
+//! `AccountFilter::restrict` 交给 Forge 提供的子查询构造器。
+
+use std::collections::{BTreeSet, HashMap};
 
 use crate::api::pagination::AdminUserSortBy;
-use crate::db::repository::cursor::{
-    after_id, after_value, decode_cursor_value, encode_cursor_value,
-};
+use crate::db::repository::account_profile_repo;
+use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
+use aster_drive_model::entities::account_profile;
 use aster_drive_model::entities::user::{self, Entity as User};
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::lock::{Locked, LockingSelect};
-use aster_forge_db::search_query::{
-    escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
-    sqlite_match_query,
+use aster_forge_auth::AccountId;
+use aster_forge_auth::accounts::{
+    Account, AccountCursor, AccountFilter, AccountOrder, AccountPageQuery, AccountScope,
+    AccountSearch, AccountSortKey, AccountSortValue, AccountStatus, AccountStore, EmailStanding,
 };
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::sort::order_by_column_with_id;
 use aster_forge_db::transaction::InTransaction;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
-    sea_query::{Expr, extension::postgres::PgExpr},
+    sea_query::Expr,
 };
-
-const SQLITE_USERS_FTS_TABLE: &str = "users_search_fts";
 
 /// Filters and ordering for the admin user list page.
 #[derive(Debug, Clone, Copy)]
 pub struct AdminUserListFilters<'a> {
-    /// Keyword matched against username or email.
+    /// Keyword matched against username or email by Forge's account search.
     pub keyword: Option<&'a str>,
-    /// Restricts results to this account role.
+    /// Restricts results to this account role (`account_profiles.role`).
     pub role: Option<UserRole>,
-    /// Restricts results to this account status.
+    /// Restricts results to this account status (Forge account status).
     pub status: Option<UserStatus>,
     /// Result ordering key.
     pub sort_by: AdminUserSortBy,
@@ -38,42 +54,403 @@ pub struct AdminUserListFilters<'a> {
     pub sort_order: SortOrder,
 }
 
-fn user_keyword_like_condition(query: &str) -> Condition {
-    Condition::any()
-        .add(lower_like_condition(user::Column::Username, query))
-        .add(lower_like_condition(user::Column::Email, query))
+pub(crate) fn account_status_of(status: UserStatus) -> AccountStatus {
+    match status {
+        UserStatus::Active => AccountStatus::Active,
+        UserStatus::Disabled => AccountStatus::Disabled,
+    }
 }
 
-fn user_keyword_condition(backend: DbBackend, query: &str) -> Condition {
-    match backend {
-        DbBackend::Postgres => {
-            let pattern = format!("%{}%", escape_like_query(query));
-            Condition::any()
-                .add(Expr::col(user::Column::Username).ilike(pattern.clone()))
-                .add(Expr::col(user::Column::Email).ilike(pattern))
+fn user_status_of(status: AccountStatus) -> UserStatus {
+    match status {
+        AccountStatus::Active => UserStatus::Active,
+        AccountStatus::Disabled => UserStatus::Disabled,
+    }
+}
+
+/// Projects a Forge account and its product profile into Drive's internal user shape.
+///
+/// The account fields come from Forge's locked/read [`Account`]; product fields come from the
+/// `account_profiles` row (defaults when absent). `password_hash` and `pending_email` are not
+/// readable from Forge's public API and stay empty/`None` here; legacy auth flows still read
+/// them from the legacy path until their adoption issues land.
+pub(crate) fn user_from_account(
+    account: &Account,
+    profile: Option<&account_profile::Model>,
+) -> user::Model {
+    let id = account.id().get();
+    let created_at = profile.map_or_else(|| account.created_at(), |profile| profile.created_at);
+    let updated_at = profile.map_or_else(|| account.created_at(), |profile| profile.updated_at);
+    let email_verified_at = match account.standing() {
+        EmailStanding::Proven { at } => Some(at),
+        EmailStanding::Assumed => Some(account.created_at()),
+        EmailStanding::Unchecked | EmailStanding::AwaitingActivation => None,
+    };
+    let session_version = i64::try_from(account.session_version().value()).unwrap_or(i64::MAX);
+    user::Model {
+        id,
+        username: account.username().to_owned(),
+        email: account.email().to_owned(),
+        password_hash: String::new(),
+        role: profile.map_or(UserRole::User, |profile| profile.role),
+        status: user_status_of(account.status()),
+        must_change_password: account.must_change_password(),
+        session_version,
+        email_verified_at,
+        pending_email: None,
+        storage_used: profile.map_or(0, |profile| profile.storage_used),
+        storage_quota: profile.map_or(0, |profile| profile.storage_quota),
+        policy_group_id: profile.and_then(|profile| profile.policy_group_id),
+        created_at,
+        updated_at,
+        config: profile.and_then(|profile| profile.config.clone()),
+    }
+}
+
+fn account_sort_key_of(sort_by: AdminUserSortBy) -> Option<AccountSortKey> {
+    match sort_by {
+        AdminUserSortBy::Id => Some(AccountSortKey::Id),
+        AdminUserSortBy::Username => Some(AccountSortKey::Username),
+        AdminUserSortBy::Email => Some(AccountSortKey::Email),
+        AdminUserSortBy::Status => Some(AccountSortKey::Status),
+        AdminUserSortBy::CreatedAt => Some(AccountSortKey::CreatedAt),
+        AdminUserSortBy::Role
+        | AdminUserSortBy::StorageUsed
+        | AdminUserSortBy::StorageQuota
+        | AdminUserSortBy::UpdatedAt => None,
+    }
+}
+
+/// Decodes a client [`StringIdCursor`] into Forge's [`AccountCursor`] for the requested sort.
+fn decode_account_cursor(
+    value: &str,
+    id: i64,
+    sort_by: AdminUserSortBy,
+    direction: SortOrder,
+) -> Result<AccountCursor> {
+    let sort_value = match sort_by {
+        AdminUserSortBy::Id => {
+            let _: i64 = decode_cursor_value(value, "admin user")?;
+            AccountSortValue::Id
         }
-        DbBackend::MySql => mysql_boolean_mode_query(query)
-            .map(|boolean_query| {
-                Condition::all().add(Expr::cust_with_exprs(
-                    "MATCH(?, ?) AGAINST (? IN BOOLEAN MODE)",
-                    [
-                        Expr::col(user::Column::Username),
-                        Expr::col(user::Column::Email),
-                        Expr::val(boolean_query),
-                    ],
-                ))
-            })
-            .unwrap_or_else(|| user_keyword_like_condition(query)),
-        DbBackend::Sqlite => sqlite_match_query(query)
-            .map(|match_query| {
-                Condition::all().add(sqlite_fts_match_condition(
-                    user::Column::Id,
-                    SQLITE_USERS_FTS_TABLE,
-                    &match_query,
-                ))
-            })
-            .unwrap_or_else(|| user_keyword_like_condition(query)),
-        _ => user_keyword_like_condition(query),
+        AdminUserSortBy::Username => {
+            AccountSortValue::Username(decode_cursor_value::<String>(value, "admin user")?)
+        }
+        AdminUserSortBy::Email => {
+            AccountSortValue::Email(Some(decode_cursor_value::<String>(value, "admin user")?))
+        }
+        AdminUserSortBy::Status => {
+            let status = decode_cursor_value::<UserStatus>(value, "admin user")?;
+            let stored = match status {
+                UserStatus::Active => AccountStatus::Active.as_str(),
+                UserStatus::Disabled => AccountStatus::Disabled.as_str(),
+            };
+            AccountSortValue::Status(stored.to_owned())
+        }
+        AdminUserSortBy::CreatedAt => {
+            AccountSortValue::CreatedAt(decode_cursor_value::<DateTime<Utc>>(value, "admin user")?)
+        }
+        AdminUserSortBy::Role
+        | AdminUserSortBy::StorageUsed
+        | AdminUserSortBy::StorageQuota
+        | AdminUserSortBy::UpdatedAt => {
+            return Err(AsterError::validation_error(
+                "sort key is ordered by account_profiles, not the account store",
+            ));
+        }
+    };
+    Ok(AccountCursor {
+        direction,
+        value: sort_value,
+        id: AccountId::new(id),
+    })
+}
+
+/// Encodes a Forge [`AccountCursor`] into the API's [`StringIdCursor`] shape.
+pub(crate) fn encode_account_cursor(cursor: &AccountCursor) -> StringIdCursor {
+    let value = match &cursor.value {
+        AccountSortValue::Id => encode_cursor_value(&cursor.id.get()),
+        AccountSortValue::Username(username) => encode_cursor_value(username),
+        AccountSortValue::Email(email) => encode_cursor_value(email),
+        AccountSortValue::Status(status) => encode_cursor_value(status),
+        AccountSortValue::CreatedAt(created_at) => encode_cursor_value(created_at),
+    };
+    StringIdCursor {
+        value,
+        id: cursor.id.get(),
+    }
+}
+
+pub(crate) fn cursor_search(keyword: Option<&str>) -> Result<Option<AccountSearch>> {
+    let Some(keyword) = keyword.map(str::trim).filter(|keyword| !keyword.is_empty()) else {
+        return Ok(None);
+    };
+    match AccountSearch::username_or_email(keyword) {
+        Some(search) => Ok(Some(search)),
+        None => Err(AsterError::validation_error(
+            "admin user keyword must be at most 254 bytes",
+        )),
+    }
+}
+
+/// Returns one admin cursor page of accounts with the applied filters, ordering
+/// and the filtered total count.
+///
+/// Account-owned filters, search and order (id, username, email, status, created
+/// at) go through Forge's [`AccountStore`]; profile-owned sorts (role, storage,
+/// updated at) page `account_profiles` filtered by Forge's `AccountFilter`
+/// subquery and hydrate the account fields with [`AccountStore::find_many_in`].
+pub async fn find_cursor(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
+    filters: &AdminUserListFilters<'_>,
+) -> Result<CursorPage<user::Model, StringIdCursor>> {
+    let search = match cursor_search(filters.keyword) {
+        Ok(search) => search,
+        Err(_) => return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None)),
+    };
+    let filter = AccountFilter {
+        status: filters.status.map(account_status_of),
+        standing: None,
+        search,
+    };
+
+    if let Some(key) = account_sort_key_of(filters.sort_by) {
+        return find_cursor_account_sorted(db, accounts, limit, cursor, filters, key, filter).await;
+    }
+    find_cursor_profile_sorted(db, accounts, limit, cursor, filters, filter).await
+}
+
+async fn find_cursor_account_sorted(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
+    filters: &AdminUserListFilters<'_>,
+    key: AccountSortKey,
+    filter: AccountFilter,
+) -> Result<CursorPage<user::Model, StringIdCursor>> {
+    let role = filters.role;
+    let scope = || {
+        role.map(|role| {
+            AccountScope::ids(
+                account_profile::Entity::find()
+                    .select_only()
+                    .column(account_profile::Column::Id)
+                    .filter(account_profile::Column::Role.eq(role)),
+                account_profile::Column::Id,
+            )
+        })
+    };
+    let order = AccountOrder {
+        key,
+        direction: filters.sort_order,
+    };
+    let decoded = cursor
+        .as_ref()
+        .map(|(value, id)| decode_account_cursor(value, *id, filters.sort_by, filters.sort_order))
+        .transpose()?;
+    let total = accounts
+        .count_in(db, &filter, scope())
+        .await
+        .map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let page = accounts
+        .page_in(
+            db,
+            AccountPageQuery {
+                filter: &filter,
+                scope: scope(),
+                order,
+                limit,
+                cursor: decoded.as_ref(),
+            },
+        )
+        .await
+        .map_err(AsterError::from)?;
+    let ids: Vec<i64> = page
+        .items
+        .iter()
+        .map(|account| account.id().get())
+        .collect();
+    let profiles = account_profile_repo::find_by_ids(db, &ids).await?;
+    let items: Vec<user::Model> = page
+        .items
+        .iter()
+        .map(|account| {
+            let id = account.id().get();
+            user_from_account(account, profiles.get(&id))
+        })
+        .collect();
+    let next_cursor = page.next_cursor.as_ref().map(encode_account_cursor);
+    Ok(CursorPage::new(items, total, limit.get(), next_cursor))
+}
+
+async fn find_cursor_profile_sorted(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
+    filters: &AdminUserListFilters<'_>,
+    filter: AccountFilter,
+) -> Result<CursorPage<user::Model, StringIdCursor>> {
+    let mut base =
+        account_profile::Entity::find().filter(filter.restrict(account_profile::Column::Id));
+    if let Some(role) = filters.role {
+        base = base.filter(account_profile::Column::Role.eq(role));
+    }
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = cursor {
+        query = query.filter(profile_user_after(
+            filters.sort_by,
+            filters.sort_order,
+            &value,
+            id,
+        )?);
+    }
+    let query = match filters.sort_by {
+        AdminUserSortBy::Role => order_by_column_with_id(
+            query,
+            account_profile::Column::Role,
+            filters.sort_order,
+            account_profile::Column::Id,
+        ),
+        AdminUserSortBy::StorageUsed => order_by_column_with_id(
+            query,
+            account_profile::Column::StorageUsed,
+            filters.sort_order,
+            account_profile::Column::Id,
+        ),
+        AdminUserSortBy::StorageQuota => order_by_column_with_id(
+            query,
+            account_profile::Column::StorageQuota,
+            filters.sort_order,
+            account_profile::Column::Id,
+        ),
+        AdminUserSortBy::UpdatedAt => order_by_column_with_id(
+            query,
+            account_profile::Column::UpdatedAt,
+            filters.sort_order,
+            account_profile::Column::Id,
+        ),
+        _ => {
+            return Err(AsterError::validation_error(
+                "account-sorted keys do not page account_profiles",
+            ));
+        }
+    };
+    let rows = query
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    let ids: Vec<AccountId> = rows
+        .iter()
+        .map(|profile| AccountId::new(profile.id))
+        .collect();
+    let account_read = accounts
+        .find_many_in(db, &ids)
+        .await
+        .map_err(AsterError::from)?;
+    let mut accounts_by_id: HashMap<i64, Account> = account_read
+        .items
+        .into_iter()
+        .map(|account| (account.id().get(), account))
+        .collect();
+    let items: Vec<user::Model> = rows
+        .into_iter()
+        .filter_map(|profile| {
+            let account = accounts_by_id.remove(&profile.id)?;
+            Some(user_from_account(&account, Some(&profile)))
+        })
+        .collect();
+    Ok(CursorPage::from_overfetch(items, total, limit, |model| {
+        StringIdCursor {
+            value: admin_user_cursor_value(model, filters.sort_by),
+            id: model.id,
+        }
+    }))
+}
+
+/// Counts live accounts with the given Forge account status.
+pub async fn count_by_status(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
+    status: UserStatus,
+) -> Result<u64> {
+    let filter = AccountFilter {
+        status: Some(account_status_of(status)),
+        standing: None,
+        search: None,
+    };
+    accounts
+        .count_in(db, &filter, None)
+        .await
+        .map_err(AsterError::from)
+}
+
+fn profile_user_after(
+    sort_by: AdminUserSortBy,
+    order: SortOrder,
+    value: &str,
+    id: i64,
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
+        AdminUserSortBy::Role => after_value(
+            account_profile::Column::Role,
+            account_profile::Column::Id,
+            decode_cursor_value::<UserRole>(value, "admin user")?,
+            id,
+            order,
+        ),
+        AdminUserSortBy::StorageUsed => after_value(
+            account_profile::Column::StorageUsed,
+            account_profile::Column::Id,
+            decode_cursor_value::<i64>(value, "admin user")?,
+            id,
+            order,
+        ),
+        AdminUserSortBy::StorageQuota => after_value(
+            account_profile::Column::StorageQuota,
+            account_profile::Column::Id,
+            decode_cursor_value::<i64>(value, "admin user")?,
+            id,
+            order,
+        ),
+        AdminUserSortBy::UpdatedAt => after_value(
+            account_profile::Column::UpdatedAt,
+            account_profile::Column::Id,
+            decode_cursor_value::<DateTime<Utc>>(value, "admin user")?,
+            id,
+            order,
+        ),
+        _ => {
+            return Err(AsterError::validation_error(
+                "account-sorted keys do not page account_profiles",
+            ));
+        }
+    })
+}
+
+fn admin_user_cursor_value(model: &user::Model, sort_by: AdminUserSortBy) -> String {
+    match sort_by {
+        AdminUserSortBy::Id => encode_cursor_value(&model.id),
+        AdminUserSortBy::Username => encode_cursor_value(&model.username),
+        AdminUserSortBy::Email => encode_cursor_value(&model.email),
+        AdminUserSortBy::Role => encode_cursor_value(&model.role),
+        AdminUserSortBy::Status => encode_cursor_value(&model.status),
+        AdminUserSortBy::StorageUsed => encode_cursor_value(&model.storage_used),
+        AdminUserSortBy::StorageQuota => encode_cursor_value(&model.storage_quota),
+        AdminUserSortBy::CreatedAt => encode_cursor_value(&model.created_at),
+        AdminUserSortBy::UpdatedAt => encode_cursor_value(&model.updated_at),
     }
 }
 
@@ -143,39 +520,40 @@ pub async fn find_by_ids<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<Vec<
         .map_err(AsterError::from)
 }
 
-/// Public identity projection only: do not load password/config/profile payloads for file lists.
-pub async fn find_public_display_names<C: ConnectionTrait>(
-    db: &C,
+/// Public identity display names for a batch of ids: `account_profiles.display_name`
+/// when set, else the username read from Forge's account store. Missing and
+/// deleted accounts are absent from the map.
+pub async fn find_public_display_names(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
     ids: &[i64],
-) -> Result<std::collections::HashMap<i64, String>> {
-    use aster_drive_model::entities::user_profile;
-    use sea_orm::{JoinType, RelationTrait};
-    let ids = ids
+) -> Result<HashMap<i64, String>> {
+    let ids: Vec<i64> = ids
         .iter()
         .copied()
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect::<Vec<_>>();
-    let mut names = std::collections::HashMap::with_capacity(ids.len());
-    for chunk in ids.chunks(400) {
-        let rows = User::find()
-            .select_only()
-            .column(user::Column::Id)
-            .column(user::Column::Username)
-            .column(user_profile::Column::DisplayName)
-            .join(JoinType::LeftJoin, user_profile::Relation::User.def().rev())
-            .filter(user::Column::Id.is_in(chunk.iter().copied()))
-            .into_tuple::<(i64, String, Option<String>)>()
-            .all(db)
-            .await?;
-        for (id, username, display_name) in rows {
-            names.insert(
-                id,
-                display_name
-                    .filter(|name| !name.trim().is_empty())
-                    .unwrap_or(username),
-            );
-        }
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let profiles = account_profile_repo::find_by_ids(db, &ids).await?;
+    let account_ids: Vec<AccountId> = ids.iter().copied().map(AccountId::new).collect();
+    let read = accounts
+        .find_many_in(db, &account_ids)
+        .await
+        .map_err(AsterError::from)?;
+    let mut names = HashMap::with_capacity(read.items.len());
+    for account in read.items {
+        let id = account.id().get();
+        let display_name = profiles
+            .get(&id)
+            .and_then(|profile| profile.display_name.as_deref())
+            .filter(|name| !name.trim().is_empty());
+        names.insert(
+            id,
+            display_name.map_or_else(|| account.username().to_owned(), str::to_owned),
+        );
     }
     Ok(names)
 }
@@ -268,264 +646,12 @@ pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<user::Model>> {
         .map_err(AsterError::from)
 }
 
-/// Lists the users assigned to a policy group, ordered by id ascending.
-pub async fn find_by_policy_group<C: ConnectionTrait>(
-    db: &C,
-    policy_group_id: i64,
-) -> Result<Vec<user::Model>> {
-    User::find()
-        .filter(user::Column::PolicyGroupId.eq(policy_group_id))
-        .order_by_asc(user::Column::Id)
-        .all(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Counts the users assigned to a policy group.
-pub async fn count_by_policy_group<C: ConnectionTrait>(
-    db: &C,
-    policy_group_id: i64,
-) -> Result<u64> {
-    User::find()
-        .filter(user::Column::PolicyGroupId.eq(policy_group_id))
-        .count(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Counts users holding the given role.
-pub async fn count_by_role<C: ConnectionTrait>(db: &C, role: UserRole) -> Result<u64> {
-    User::find()
-        .filter(user::Column::Role.eq(role))
-        .count(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Counts users holding the given role that are not assigned to any policy group.
-pub async fn count_unassigned_by_role<C: ConnectionTrait>(db: &C, role: UserRole) -> Result<u64> {
-    User::find()
-        .filter(user::Column::Role.eq(role))
-        .filter(user::Column::PolicyGroupId.is_null())
-        .count(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Assigns every user without a policy group to the given group, returning the updated
-/// row count.
-pub async fn assign_policy_group_to_unassigned<C: ConnectionTrait>(
-    db: &C,
-    policy_group_id: i64,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<u64> {
-    let result = User::update_many()
-        .col_expr(
-            user::Column::PolicyGroupId,
-            Expr::value(Some(policy_group_id)),
-        )
-        .col_expr(user::Column::UpdatedAt, Expr::value(now))
-        .filter(user::Column::PolicyGroupId.is_null())
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected)
-}
-
-/// Moves every user from one policy group to another, returning the updated row count.
-pub async fn migrate_policy_group_assignments<C: ConnectionTrait>(
-    db: &C,
-    source_group_id: i64,
-    target_group_id: i64,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<u64> {
-    let result = User::update_many()
-        .col_expr(
-            user::Column::PolicyGroupId,
-            Expr::value(Some(target_group_id)),
-        )
-        .col_expr(user::Column::UpdatedAt, Expr::value(now))
-        .filter(user::Column::PolicyGroupId.eq(source_group_id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected)
-}
-
-/// Returns one admin cursor page of users with the applied filters, ordering
-/// and the filtered total count.
-pub async fn find_cursor(
-    db: &DatabaseConnection,
-    limit: PageLimit,
-    cursor: Option<(String, i64)>,
-    filters: &AdminUserListFilters<'_>,
-) -> Result<CursorPage<user::Model, StringIdCursor>> {
-    let backend = db.get_database_backend();
-    let keyword = filters
-        .keyword
-        .map(str::trim)
-        .filter(|keyword| !keyword.is_empty());
-
-    let mut base = User::find();
-    if let Some(keyword) = keyword {
-        base = base.filter(user_keyword_condition(backend, keyword));
-    }
-    if let Some(role) = filters.role {
-        base = base.filter(user::Column::Role.eq(role));
-    }
-    if let Some(status) = filters.status {
-        base = base.filter(user::Column::Status.eq(status));
-    }
-
-    let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    let mut q = base;
-    if let Some((value, id)) = cursor {
-        q = q.filter(admin_user_after(
-            filters.sort_by,
-            filters.sort_order,
-            &value,
-            id,
-        )?);
-    }
-    let items = apply_admin_user_sort(q, filters.sort_by, filters.sort_order)
-        .limit(limit.overfetch())
-        .all(db)
-        .await
-        .map_err(AsterError::from)?;
-    let sort_by = filters.sort_by;
-    Ok(CursorPage::from_overfetch(items, total, limit, |model| {
-        StringIdCursor {
-            value: admin_user_cursor_value(model, sort_by),
-            id: model.id,
-        }
-    }))
-}
-
-fn admin_user_after(
-    sort_by: AdminUserSortBy,
-    order: SortOrder,
-    value: &str,
-    id: i64,
-) -> Result<Condition> {
-    Ok(match sort_by {
-        AdminUserSortBy::Id => {
-            let _: i64 = decode_cursor_value(value, "admin user")?;
-            after_id(user::Column::Id, id, order)
-        }
-        AdminUserSortBy::Username => {
-            let value = decode_cursor_value::<String>(value, "admin user")?;
-            after_value(user::Column::Username, user::Column::Id, value, id, order)
-        }
-        AdminUserSortBy::Email => {
-            let value = decode_cursor_value::<String>(value, "admin user")?;
-            after_value(user::Column::Email, user::Column::Id, value, id, order)
-        }
-        AdminUserSortBy::Role => {
-            let value = decode_cursor_value::<UserRole>(value, "admin user")?;
-            after_value(user::Column::Role, user::Column::Id, value, id, order)
-        }
-        AdminUserSortBy::Status => {
-            let value = decode_cursor_value::<UserStatus>(value, "admin user")?;
-            after_value(user::Column::Status, user::Column::Id, value, id, order)
-        }
-        AdminUserSortBy::StorageUsed => {
-            let value = decode_cursor_value::<i64>(value, "admin user")?;
-            after_value(
-                user::Column::StorageUsed,
-                user::Column::Id,
-                value,
-                id,
-                order,
-            )
-        }
-        AdminUserSortBy::StorageQuota => {
-            let value = decode_cursor_value::<i64>(value, "admin user")?;
-            after_value(
-                user::Column::StorageQuota,
-                user::Column::Id,
-                value,
-                id,
-                order,
-            )
-        }
-        AdminUserSortBy::CreatedAt => {
-            let value = decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "admin user")?;
-            after_value(user::Column::CreatedAt, user::Column::Id, value, id, order)
-        }
-        AdminUserSortBy::UpdatedAt => {
-            let value = decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "admin user")?;
-            after_value(user::Column::UpdatedAt, user::Column::Id, value, id, order)
-        }
-    })
-}
-
-fn admin_user_cursor_value(model: &user::Model, sort_by: AdminUserSortBy) -> String {
-    match sort_by {
-        AdminUserSortBy::Id => encode_cursor_value(&model.id),
-        AdminUserSortBy::Username => encode_cursor_value(&model.username),
-        AdminUserSortBy::Email => encode_cursor_value(&model.email),
-        AdminUserSortBy::Role => encode_cursor_value(&model.role),
-        AdminUserSortBy::Status => encode_cursor_value(&model.status),
-        AdminUserSortBy::StorageUsed => encode_cursor_value(&model.storage_used),
-        AdminUserSortBy::StorageQuota => encode_cursor_value(&model.storage_quota),
-        AdminUserSortBy::CreatedAt => encode_cursor_value(&model.created_at),
-        AdminUserSortBy::UpdatedAt => encode_cursor_value(&model.updated_at),
-    }
-}
-
-fn apply_admin_user_sort(
-    query: Select<User>,
-    sort_by: AdminUserSortBy,
-    sort_order: SortOrder,
-) -> Select<User> {
-    match sort_by {
-        AdminUserSortBy::Id => order_by_column(query, user::Column::Id, sort_order),
-        AdminUserSortBy::Username => {
-            order_by_column_with_id(query, user::Column::Username, sort_order, user::Column::Id)
-        }
-        AdminUserSortBy::Email => {
-            order_by_column_with_id(query, user::Column::Email, sort_order, user::Column::Id)
-        }
-        AdminUserSortBy::Role => {
-            order_by_column_with_id(query, user::Column::Role, sort_order, user::Column::Id)
-        }
-        AdminUserSortBy::Status => {
-            order_by_column_with_id(query, user::Column::Status, sort_order, user::Column::Id)
-        }
-        AdminUserSortBy::StorageUsed => order_by_column_with_id(
-            query,
-            user::Column::StorageUsed,
-            sort_order,
-            user::Column::Id,
-        ),
-        AdminUserSortBy::StorageQuota => order_by_column_with_id(
-            query,
-            user::Column::StorageQuota,
-            sort_order,
-            user::Column::Id,
-        ),
-        AdminUserSortBy::CreatedAt => {
-            order_by_column_with_id(query, user::Column::CreatedAt, sort_order, user::Column::Id)
-        }
-        AdminUserSortBy::UpdatedAt => {
-            order_by_column_with_id(query, user::Column::UpdatedAt, sort_order, user::Column::Id)
-        }
-    }
-}
-
-/// Counts every user account.
-pub async fn count_all<C: ConnectionTrait>(db: &C) -> Result<u64> {
-    User::find().count(db).await.map_err(AsterError::from)
-}
-
-/// 按状态统计用户数
-pub async fn count_by_status(db: &DatabaseConnection, status: UserStatus) -> Result<u64> {
-    User::find()
-        .filter(user::Column::Status.eq(status))
-        .count(db)
-        .await
-        .map_err(AsterError::from)
-}
+// ---------------------------------------------------------------------------
+// Legacy `users`-table access (pending auth-flow adoption #875/#878–#883).
+// New code must use the Forge account store/account_profiles paths above; do
+// not add callers here. These remain only until the auth flow issues move
+// sign-in, registration, MFA and administration onto Forge's account kernel.
+// ---------------------------------------------------------------------------
 
 /// Inserts a new user row.
 pub async fn create<C: ConnectionTrait>(db: &C, model: user::ActiveModel) -> Result<user::Model> {
@@ -564,124 +690,6 @@ pub async fn update_password_hash_if_current<C: ConnectionTrait>(
     Ok(result.rows_affected == 1)
 }
 
-/// 检查用户配额是否足够。quota=0 表示不限。
-///
-/// 注意：这只是 fast-fail 预检，并发场景下两个请求可能同时通过此检查后超额。
-/// 真正的原子保证在 [`update_storage_used`] 内通过 SQL CAS 完成。
-pub async fn check_quota<C: ConnectionTrait>(db: &C, user_id: i64, needed_size: i64) -> Result<()> {
-    let user = find_by_id(db, user_id).await?;
-    let projected_storage_used = user.storage_used.checked_add(needed_size).ok_or_else(|| {
-        AsterError::internal_error(format!(
-            "user storage usage overflow: used {}, delta {}",
-            user.storage_used, needed_size
-        ))
-    })?;
-    if user.storage_quota > 0 && projected_storage_used > user.storage_quota {
-        return Err(AsterError::storage_quota_exceeded(format!(
-            "quota {}, used {}, need {}",
-            user.storage_quota, user.storage_used, needed_size
-        )));
-    }
-    Ok(())
-}
-
-/// 原子更新用户已用配额。
-///
-/// 正向增量（delta > 0）受配额上限保护：SQL 层用 `WHERE storage_used + delta <= storage_quota`
-/// 做 compare-and-swap，并发请求中只有不超额的才会成功提交。
-///
-/// 配额超额时返回 [`AsterError::storage_quota_exceeded`]，记录不存在时返回
-/// [`AsterError::record_not_found`]，调用方需要根据错误类型区分处理。
-pub async fn update_storage_used<C: ConnectionTrait>(db: &C, id: i64, delta: i64) -> Result<()> {
-    let expr = if delta >= 0 {
-        Expr::col(user::Column::StorageUsed).add(delta)
-    } else {
-        let decrement_by = -delta;
-        Expr::case(Expr::col(user::Column::StorageUsed).lt(decrement_by), 0)
-            .finally(Expr::col(user::Column::StorageUsed).sub(decrement_by))
-            .into()
-    };
-
-    let mut query = User::update_many()
-        .col_expr(user::Column::StorageUsed, expr)
-        .filter(user::Column::Id.eq(id));
-
-    if delta >= 0 {
-        // 正向增量必须满足：quota=0（不限）或 used + delta <= quota
-        query = query.filter(
-            Condition::any().add(user::Column::StorageQuota.eq(0)).add(
-                Expr::col(user::Column::StorageUsed)
-                    .add(delta)
-                    .lte(Expr::col(user::Column::StorageQuota)),
-            ),
-        );
-    }
-
-    let result = query.exec(db).await.map_err(AsterError::from)?;
-
-    if result.rows_affected == 0 {
-        // 0 行受影响有两种可能：用户不存在，或者并发场景下 CAS 失败（超配额）
-        if delta >= 0 {
-            let user = find_by_id(db, id).await?;
-            let projected_storage_used = user.storage_used.checked_add(delta).ok_or_else(|| {
-                AsterError::internal_error(format!(
-                    "user storage usage overflow: used {}, delta {}",
-                    user.storage_used, delta
-                ))
-            })?;
-            if user.storage_quota > 0 && projected_storage_used > user.storage_quota {
-                return Err(AsterError::storage_quota_exceeded(format!(
-                    "quota {}, used {}, need {}",
-                    user.storage_quota, user.storage_used, delta
-                )));
-            }
-        }
-        return Err(AsterError::record_not_found(format!("user #{id}")));
-    }
-
-    Ok(())
-}
-
-/// Overwrites a user's recorded storage usage in bytes.
-///
-/// Errors with `RecordNotFound` when the account does not exist.
-pub async fn set_storage_used<C: ConnectionTrait>(db: &C, id: i64, value: i64) -> Result<()> {
-    let result = User::update_many()
-        .col_expr(user::Column::StorageUsed, Expr::value(value))
-        .filter(user::Column::Id.eq(id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-
-    if result.rows_affected == 0 {
-        return Err(AsterError::record_not_found(format!("user #{id}")));
-    }
-
-    Ok(())
-}
-
-/// Lock only the quota counter before reconciliation's first consistent read.
-/// An UPDATE also takes SQLite's writer lock; unlike quota charging it does not
-/// reject accounts whose recorded usage already exceeds their quota.
-pub(crate) async fn lock_storage_used<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<i64>> {
-    User::update_many()
-        .col_expr(
-            user::Column::StorageUsed,
-            Expr::col(user::Column::StorageUsed),
-        )
-        .filter(user::Column::Id.eq(id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    User::find_by_id(id)
-        .select_only()
-        .column(user::Column::StorageUsed)
-        .into_tuple::<i64>()
-        .one(db)
-        .await
-        .map_err(AsterError::from)
-}
-
 /// Atomically advances the account generation without wrapping, saturating, or overwriting a
 /// concurrent revocation. Call inside the transaction containing the security change and purge.
 ///
@@ -714,268 +722,94 @@ pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::api_error_code::ApiErrorCode;
-    use sea_orm::{DbBackend, QueryTrait};
 
     #[test]
-    fn postgres_user_keyword_condition_uses_ilike() {
-        let sql: String = format!(
-            "{}",
-            User::find()
-                .filter(user_keyword_condition(DbBackend::Postgres, "alice"))
-                .build(DbBackend::Postgres)
-        );
-
-        assert!(
-            sql.as_str().contains(r#""username" ILIKE '%alice%'"#),
-            "{sql}"
-        );
-        assert!(sql.as_str().contains(r#""email" ILIKE '%alice%'"#), "{sql}");
-    }
-
-    #[test]
-    fn mysql_user_keyword_condition_uses_match_against() {
-        let sql: String = format!(
-            "{}",
-            User::find()
-                .filter(user_keyword_condition(DbBackend::MySql, "alice"))
-                .build(DbBackend::MySql)
-        );
-
-        assert!(sql.as_str().contains("MATCH("), "{sql}");
-        assert!(sql.as_str().contains("`username`"), "{sql}");
-        assert!(sql.as_str().contains("`email`"), "{sql}");
-        assert!(
-            sql.as_str()
-                .contains(r#"AGAINST ('\"alice\"' IN BOOLEAN MODE)"#),
-            "{sql}"
-        );
-    }
-
-    #[test]
-    fn mysql_user_keyword_condition_falls_back_to_like_for_punctuation() {
-        let sql: String = format!(
-            "{}",
-            User::find()
-                .filter(user_keyword_condition(DbBackend::MySql, "end-u"))
-                .build(DbBackend::MySql)
-        );
-
-        assert!(!sql.as_str().contains("MATCH("), "{sql}");
-        assert!(
-            sql.as_str().contains("LOWER(`username`) LIKE '%end-u%'"),
-            "{sql}"
-        );
-        assert!(
-            sql.as_str().contains("LOWER(`email`) LIKE '%end-u%'"),
-            "{sql}"
-        );
-    }
-
-    /// `lock_by_id` takes the row lock through Forge's `LockingSelect` on PostgreSQL and
-    /// MySQL; SQLite has no row locks.
-    #[tokio::test]
-    async fn lock_by_id_locks_on_server_backends() {
-        for (backend, locks) in [
-            (DbBackend::Postgres, true),
-            (DbBackend::MySql, true),
-            (DbBackend::Sqlite, false),
+    fn account_cursor_roundtrip_for_forge_sorted_keys() {
+        let created_at = DateTime::parse_from_rfc3339("2026-12-27T01:02:03Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        for (sort_by, value) in [
+            (AdminUserSortBy::Id, AccountSortValue::Id),
+            (
+                AdminUserSortBy::Username,
+                AccountSortValue::Username("alice".to_string()),
+            ),
+            (
+                AdminUserSortBy::Email,
+                AccountSortValue::Email(Some("alice@example.com".to_string())),
+            ),
+            (
+                AdminUserSortBy::Status,
+                AccountSortValue::Status("active".to_string()),
+            ),
+            (
+                AdminUserSortBy::CreatedAt,
+                AccountSortValue::CreatedAt(created_at),
+            ),
         ] {
-            let mut db =
-                sea_orm::MockDatabase::new(backend).append_query_results([vec![identity_row(42)]]);
-            if backend == DbBackend::Postgres {
-                // Forge's `commit` probes a PostgreSQL transaction before COMMIT.
-                db = db.append_exec_results([sea_orm::MockExecResult::default()]);
-            }
-            let db = db.into_connection();
-            let locked = aster_forge_db::transaction::with_transaction(&db, async |txn| {
-                lock_by_id(txn, 42).await
-            })
-            .await
-            .expect("mock lock should return the row");
-            assert_eq!(locked.id, 42);
-            let statements: Vec<String> = db
-                .into_transaction_log()
-                .iter()
-                .flat_map(|transaction| transaction.statements())
-                .map(|statement| statement.sql.clone())
-                .collect();
-            assert_eq!(
-                statements
-                    .iter()
-                    .any(|sql| sql.as_str().contains("FOR UPDATE")),
-                locks,
-                "{backend:?}: {statements:?}"
-            );
+            let cursor = AccountCursor {
+                direction: SortOrder::Asc,
+                value,
+                id: AccountId::new(42),
+            };
+            let encoded = encode_account_cursor(&cursor);
+            assert_eq!(encoded.id, 42);
+            let decoded =
+                decode_account_cursor(&encoded.value, encoded.id, sort_by, SortOrder::Asc)
+                    .expect("encoded cursor should decode");
+            assert_eq!(decoded, cursor, "{sort_by:?}");
         }
     }
 
     #[test]
-    fn postgres_update_storage_used_sql_is_valid() {
-        let sql: String = format!(
-            "{}",
-            User::update_many()
-                .col_expr(
-                    user::Column::StorageUsed,
-                    Expr::col(user::Column::StorageUsed).add(1i64),
-                )
-                .filter(user::Column::Id.eq(7))
-                .build(DbBackend::Postgres)
+    fn account_cursor_decodes_disabled_status_and_rejects_bad_json() {
+        let decoded =
+            decode_account_cursor(r#""disabled""#, 7, AdminUserSortBy::Status, SortOrder::Desc)
+                .expect("disabled status should decode");
+        assert_eq!(
+            decoded.value,
+            AccountSortValue::Status("disabled".to_string())
         );
-
         assert!(
-            sql.as_str()
-                .contains(r#""storage_used" = "storage_used" + 1"#),
-            "{sql}"
+            decode_account_cursor("not-json", 7, AdminUserSortBy::Username, SortOrder::Asc)
+                .is_err()
         );
-        assert!(sql.as_str().contains(r#"WHERE "users"."id" = 7"#), "{sql}");
     }
 
     #[test]
-    fn postgres_bump_session_version_sql_is_valid() {
-        let sql: String = format!(
-            "{}",
-            User::update_many()
-                .col_expr(
-                    user::Column::SessionVersion,
-                    Expr::col(user::Column::SessionVersion).add(1i64),
-                )
-                .filter(user::Column::Id.eq(9))
-                .build(DbBackend::Postgres)
-        );
-
-        assert!(
-            sql.as_str()
-                .contains(r#""session_version" = "session_version" + 1"#),
-            "{sql}"
-        );
-        assert!(sql.as_str().contains(r#"WHERE "users"."id" = 9"#), "{sql}");
-    }
-
-    fn identity_row(id: i64) -> user::Model {
-        let now = chrono::Utc::now();
-        user::Model {
-            id,
-            username: format!("user{id}"),
-            email: format!("user{id}@example.com"),
-            password_hash: "x".to_string(),
-            role: UserRole::User,
-            status: UserStatus::Active,
-            must_change_password: false,
-            session_version: 1,
-            email_verified_at: Some(now),
-            pending_email: None,
-            storage_used: 0,
-            storage_quota: 0,
-            policy_group_id: None,
-            created_at: now,
-            updated_at: now,
-            config: None,
-        }
-    }
-
-    /// Runs `find_identity_conflict` against canned lookup results and returns the outcome
-    /// with the SQL it issued.
-    async fn identity_conflict_with_results(
-        backend: DbBackend,
-        results: Vec<Vec<user::Model>>,
-    ) -> (Option<IdentityConflict>, Vec<String>) {
-        let db = sea_orm::MockDatabase::new(backend)
-            .append_query_results(results)
-            .into_connection();
-        let conflict = find_identity_conflict(&db, "alice", "alice@example.com")
-            .await
-            .expect("mock lookups should succeed");
-        let statements = db
-            .into_transaction_log()
-            .iter()
-            .flat_map(|transaction| transaction.statements())
-            .map(|statement| statement.sql.clone())
-            .collect();
-        (conflict, statements)
-    }
-
-    #[tokio::test]
-    async fn identity_conflict_prefers_username_and_skips_the_email_lookup() {
-        let (conflict, statements) =
-            identity_conflict_with_results(DbBackend::Sqlite, vec![vec![identity_row(1)]]).await;
-
-        assert_eq!(conflict, Some(IdentityConflict::Username));
-        assert_eq!(statements.len(), 1, "{statements:?}");
-        assert!(
-            statements[0].as_str().contains(r#""username" = ?"#),
-            "{statements:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn identity_conflict_matches_email_or_pending_email_in_one_lookup() {
-        let (conflict, statements) = identity_conflict_with_results(
-            DbBackend::Sqlite,
-            vec![Vec::new(), vec![identity_row(2)]],
-        )
-        .await;
-
-        assert_eq!(conflict, Some(IdentityConflict::Email));
-        assert_eq!(statements.len(), 2, "{statements:?}");
-        assert!(
-            statements[1].as_str().contains(r#""email" = ?"#),
-            "{statements:?}"
-        );
-        assert!(
-            statements[1]
-                .as_str()
-                .contains(r#" OR "users"."pending_email" = ?"#),
-            "{statements:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn identity_conflict_reports_none_when_neither_lookup_matches() {
-        let (conflict, statements) =
-            identity_conflict_with_results(DbBackend::Sqlite, vec![Vec::new(), Vec::new()]).await;
-
-        assert_eq!(conflict, None);
-        assert_eq!(statements.len(), 2, "{statements:?}");
-    }
-
-    #[tokio::test]
-    async fn identity_conflict_lookups_lock_shared_only_on_server_databases() {
-        for (backend, lock) in [
-            (DbBackend::Postgres, Some("FOR SHARE")),
-            (DbBackend::MySql, Some("LOCK IN SHARE MODE")),
-            (DbBackend::Sqlite, None),
+    fn account_sort_key_maps_only_forge_orders() {
+        for key in [
+            AdminUserSortBy::Id,
+            AdminUserSortBy::Username,
+            AdminUserSortBy::Email,
+            AdminUserSortBy::Status,
+            AdminUserSortBy::CreatedAt,
         ] {
-            let (_, statements) =
-                identity_conflict_with_results(backend, vec![Vec::new(), Vec::new()]).await;
-
-            assert_eq!(statements.len(), 2, "{backend:?}: {statements:?}");
-            for sql in &statements {
-                match lock {
-                    Some(lock) => assert!(sql.ends_with(lock), "{backend:?}: {sql}"),
-                    None => assert!(!sql.as_str().contains("FOR "), "{backend:?}: {sql}"),
-                }
-            }
+            assert!(account_sort_key_of(key).is_some(), "{key:?}");
+        }
+        for key in [
+            AdminUserSortBy::Role,
+            AdminUserSortBy::StorageUsed,
+            AdminUserSortBy::StorageQuota,
+            AdminUserSortBy::UpdatedAt,
+        ] {
+            assert!(account_sort_key_of(key).is_none(), "{key:?}");
         }
     }
 
-    #[tokio::test]
-    async fn identity_conflict_propagates_lookup_failures() {
-        for results in [Vec::new(), vec![Vec::<user::Model>::new()]] {
-            let lookups = results.len();
-            let db = sea_orm::MockDatabase::new(DbBackend::Sqlite)
-                .append_query_results(results)
-                .append_query_errors([sea_orm::DbErr::Custom("lookup failed".to_string())])
-                .into_connection();
-
-            let error = find_identity_conflict(&db, "alice", "alice@example.com")
-                .await
-                .expect_err("a failed lookup must not read as no conflict");
-            assert_eq!(
-                error.api_error_code(),
-                ApiErrorCode::DatabaseError,
-                "{lookups}"
-            );
+    #[test]
+    fn user_status_and_account_status_roundtrip() {
+        for status in [UserStatus::Active, UserStatus::Disabled] {
+            assert_eq!(user_status_of(account_status_of(status)), status);
         }
+    }
+
+    #[test]
+    fn cursor_search_trims_empty_and_refuses_oversized_keywords() {
+        assert!(cursor_search(None).unwrap().is_none());
+        assert!(cursor_search(Some("  ")).unwrap().is_none());
+        assert!(cursor_search(Some("alice")).unwrap().is_some());
+        let oversized = "a".repeat(255);
+        assert!(cursor_search(Some(&oversized)).is_err());
     }
 }

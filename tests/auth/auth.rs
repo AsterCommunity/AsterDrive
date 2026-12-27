@@ -788,7 +788,12 @@ async fn test_register_requires_completed_setup_even_when_public_registration_is
         ApiErrorCode::ValidationSystemNotInitialized.as_str()
     );
     assert_eq!(body["msg"], "system is not initialized");
-    assert_eq!(user_repo::count_all(state.writer_db()).await.unwrap(), 0);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .unwrap(),
+        0
+    );
     assert_eq!(
         local::check_auth_state(&state).await.unwrap().state,
         aster_drive::services::system_setup::SystemSetupState::NeedsAdmin
@@ -820,7 +825,12 @@ async fn test_uninitialized_state_takes_precedence_over_registration_disabled() 
         body["code"],
         ApiErrorCode::ValidationSystemNotInitialized.as_str()
     );
-    assert_eq!(user_repo::count_all(state.writer_db()).await.unwrap(), 0);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[actix_web::test]
@@ -837,7 +847,12 @@ async fn test_failed_setup_releases_initialization_claim() {
             .unwrap(),
         aster_drive::services::system_setup::SystemSetupState::NeedsAdmin
     );
-    assert_eq!(user_repo::count_all(state.writer_db()).await.unwrap(), 0);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .unwrap(),
+        0
+    );
 
     let admin = local::setup(&state, "adminuser", "admin@example.com", "secret123")
         .await
@@ -927,7 +942,12 @@ async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
         let body: Value = test::read_body_json(resp).await;
         assert_eq!(body["code"], "validation.system_not_initialized");
         assert_eq!(body["msg"], "system storage setup is incomplete");
-        assert_eq!(user_repo::count_all(state.writer_db()).await.unwrap(), 1);
+        assert_eq!(
+            aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+                .await
+                .unwrap(),
+            1
+        );
     }
 }
 
@@ -1114,7 +1134,12 @@ async fn test_setup_fails_closed_when_lock_config_is_missing() {
         .expect_err("setup should fail closed without its database lock row");
     assert_eq!(error.api_error_code(), ApiErrorCode::InternalServerError);
     assert!(error.message().contains("setup lock config"));
-    assert_eq!(user_repo::count_all(state.writer_db()).await.unwrap(), 0);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[actix_web::test]
@@ -5669,7 +5694,7 @@ async fn test_fresh_profile_none_source_is_a_noop_without_creating_a_row() {
     let (token, _) = register_and_login!(app);
     let user_id = testuser_id(state.writer_db()).await;
     assert!(
-        aster_drive::db::repository::user_profile_repo::find_by_user_id(state.writer_db(), user_id)
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
             .is_none()
@@ -5687,7 +5712,7 @@ async fn test_fresh_profile_none_source_is_a_noop_without_creating_a_row() {
     assert_eq!(body["data"]["avatar"]["source"], "none");
     assert_eq!(body["data"]["avatar"]["version"], 0);
     assert!(
-        aster_drive::db::repository::user_profile_repo::find_by_user_id(state.writer_db(), user_id)
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
             .is_none()
@@ -5783,7 +5808,7 @@ async fn test_avatar_publish_conflict_preserves_existing_version_directory() {
         b"preserve existing version"
     );
     assert!(
-        aster_drive::db::repository::user_profile_repo::find_by_user_id(state.writer_db(), user_id)
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
             .is_none()
@@ -5829,7 +5854,7 @@ async fn test_avatar_publish_parent_failure_keeps_profile_unchanged() {
         b"not a directory"
     );
     assert!(
-        aster_drive::db::repository::user_profile_repo::find_by_user_id(state.writer_db(), user_id)
+        aster_drive::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id)
             .await
             .unwrap()
             .is_none()
@@ -5956,7 +5981,7 @@ async fn test_avatar_upload_and_source_switch() {
 
 #[actix_web::test]
 async fn test_avatar_read_rejects_tampered_stored_key() {
-    use aster_drive_model::entities::user_profile;
+    use aster_drive_model::entities::account_profile;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -5999,7 +6024,7 @@ async fn test_avatar_read_rejects_tampered_stored_key() {
     std::fs::create_dir_all(&outside_dir).unwrap();
     std::fs::write(outside_dir.join("512.webp"), b"not this user's avatar").unwrap();
 
-    let profile = user_profile::Entity::find_by_id(user_id)
+    let profile = account_profile::Entity::find_by_id(user_id)
         .one(&db)
         .await
         .unwrap()

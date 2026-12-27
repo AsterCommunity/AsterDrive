@@ -1,6 +1,51 @@
 //! Product migration fixture construction and assertions.
 use super::*;
 use aster_drive_model::entities::{auth_once_state, mfa_attempt_budget};
+use aster_forge_api::PageLimit;
+use aster_forge_auth::accounts::{
+    Account, AccountFilter, AccountOrder, AccountPageQuery, AccountSearch, AccountStore,
+};
+
+/// Resolves a seeded account by address through Forge's account store: exact match over the
+/// search page (the legacy `users` table is gone after the adoption migration).
+pub(super) async fn lookup_seed_account(
+    db: &DatabaseConnection,
+    accounts: &AccountStore,
+    email: &str,
+) -> Account {
+    let search =
+        AccountSearch::username_or_email(email).expect("seed email should be a searchable term");
+    let filter = AccountFilter {
+        status: None,
+        standing: None,
+        search: Some(search),
+    };
+    let mut cursor = None;
+    loop {
+        let page = accounts
+            .page_in(
+                db,
+                AccountPageQuery {
+                    filter: &filter,
+                    scope: None,
+                    order: AccountOrder::default(),
+                    limit: PageLimit::new(100, 100),
+                    cursor: cursor.as_ref(),
+                },
+            )
+            .await
+            .expect("seed account search should succeed");
+        if let Some(found) = page
+            .items
+            .into_iter()
+            .find(|account| account.email() == email)
+        {
+            return found;
+        }
+        cursor = page.next_cursor;
+        assert!(cursor.is_some(), "seed account '{email}' should exist");
+    }
+}
 
 pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     let state = common::setup_with_database_url(database_url).await;
@@ -24,12 +69,14 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
         .expect("folder id should exist");
 
     let file_id = upload_test_file_to_folder!(app, token, folder_id);
-    seed_file_create_idempotency_fixture(state.writer_db(), file_id).await;
-    seed_passkey_fixture(state.writer_db()).await;
-    seed_mfa_fixture(state.writer_db()).await;
+    let seed_user =
+        lookup_seed_account(state.writer_db(), state.account_store(), "test@example.com").await;
+    seed_file_create_idempotency_fixture(state.writer_db(), file_id, &seed_user).await;
+    seed_passkey_fixture(state.writer_db(), &seed_user).await;
+    seed_mfa_fixture(state.writer_db(), &seed_user).await;
     seed_remote_node_fixture(state.writer_db()).await;
-    seed_user_invitation_fixture(state.writer_db()).await;
-    seed_tag_fixture(state.writer_db(), file_id).await;
+    seed_user_invitation_fixture(state.writer_db(), &seed_user).await;
+    seed_tag_fixture(state.writer_db(), file_id, &seed_user).await;
     seed_runtime_coordination_fixture(state.writer_db()).await;
     seed_admin_content_access_fixture(state.writer_db(), file_id).await;
     // A nonempty receipt proves migration preserves recovery state, not just its table.
@@ -126,18 +173,19 @@ async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64
     }
 }
 
-async fn seed_file_create_idempotency_fixture(db: &DatabaseConnection, file_id: i64) {
-    let user = user_repo::find_by_email(db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+async fn seed_file_create_idempotency_fixture(
+    db: &DatabaseConnection,
+    file_id: i64,
+    user: &Account,
+) {
+    let user_id = user.id().get();
     let now = Utc::now();
     let claim = file_create_idempotency_repo::create_claim(
         db,
         file_create_idempotency_repo::FileCreateIdempotencyScope {
-            actor_user_id: user.id,
+            actor_user_id: user_id,
             workspace_kind: "personal",
-            workspace_id: user.id,
+            workspace_id: user_id,
         },
         MIGRATION_FILE_CREATE_KEY_HASH,
         MIGRATION_FILE_CREATE_FINGERPRINT,
@@ -200,15 +248,12 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-async fn seed_passkey_fixture(db: &DatabaseConnection) {
-    let user = user_repo::find_by_email(db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
+    let user_id = user.id().get();
     let now = Utc::now();
 
     passkey::ActiveModel {
-        user_id: Set(user.id),
+        user_id: Set(user_id),
         credential_id: Set("migrate-passkey-credential".to_string()),
         user_handle: Set("8f7cb5ac-d850-4706-94ee-2b062765697a".to_string()),
         credential: Set(StoredPasskeyCredential(
@@ -234,11 +279,10 @@ async fn seed_passkey_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-async fn seed_mfa_fixture(db: &DatabaseConnection) {
-    let user = user_repo::find_by_email(db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
+    let user_id = user.id().get();
+    let session_version =
+        i64::try_from(user.session_version().value()).expect("session version should fit i64");
     let now = Utc::now();
     let state_time = chrono::DateTime::parse_from_rfc3339("2026-11-07T01:02:03Z")
         .unwrap()
@@ -259,7 +303,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
         ("management", 2, None),
     ] {
         mfa_attempt_budget::ActiveModel {
-            user_id: Set(user.id),
+            user_id: Set(user_id),
             purpose: Set(purpose.to_string()),
             failure_count: Set(failure_count),
             window_started_at: Set(state_time),
@@ -274,7 +318,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
     mfa_factor_repo::create(
         db,
         mfa_factor::ActiveModel {
-            user_id: Set(user.id),
+            user_id: Set(user_id),
             method: Set(MfaPersistentFactorMethod::Totp),
             name: Set("Migrated TOTP".to_string()),
             secret_ciphertext: Set("migrate-factor-secret-ciphertext".to_string()),
@@ -293,14 +337,14 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
         db,
         vec![
             mfa_recovery_code::ActiveModel {
-                user_id: Set(user.id),
+                user_id: Set(user_id),
                 code_hash: Set("migrate-recovery-code-unused".to_string()),
                 used_at: Set(None),
                 created_at: Set(now - Duration::minutes(20)),
                 ..Default::default()
             },
             mfa_recovery_code::ActiveModel {
-                user_id: Set(user.id),
+                user_id: Set(user_id),
                 code_hash: Set("migrate-recovery-code-used".to_string()),
                 used_at: Set(Some(now - Duration::minutes(10))),
                 created_at: Set(now - Duration::minutes(30)),
@@ -315,8 +359,8 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
         db,
         mfa_login_flow::ActiveModel {
             flow_token_hash: Set("migrate-login-flow-token-hash".to_string()),
-            user_id: Set(user.id),
-            user_session_version: Set(user.session_version),
+            user_id: Set(user_id),
+            user_session_version: Set(session_version),
             first_factor: Set(MfaFirstFactor::Password),
             return_path: Set(Some("/files".to_string())),
             ip_address: Set(Some("127.0.0.1".to_string())),
@@ -335,7 +379,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
         db,
         mfa_totp_setup_flow::ActiveModel {
             flow_token_hash: Set("migrate-totp-setup-token-hash".to_string()),
-            user_id: Set(user.id),
+            user_id: Set(user_id),
             secret_ciphertext: Set("migrate-setup-secret-ciphertext".to_string()),
             secret_version: Set(1),
             expires_at: Set(now + Duration::minutes(10)),
@@ -446,18 +490,15 @@ async fn seed_remote_node_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-async fn seed_user_invitation_fixture(db: &DatabaseConnection) {
-    let user = user_repo::find_by_email(db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+async fn seed_user_invitation_fixture(db: &DatabaseConnection, user: &Account) {
+    let user_id = user.id().get();
     let now = Utc::now();
 
     user_invitation::ActiveModel {
         email: Set("migrated-invitee@example.com".to_string()),
         token_hash: Set("migrate-user-invitation-token-hash".to_string()),
         status: Set(UserInvitationStatus::Pending),
-        invited_by: Set(user.id),
+        invited_by: Set(user_id),
         accepted_user_id: Set(None),
         expires_at: Set(now + Duration::days(7)),
         created_at: Set(now - Duration::minutes(15)),
@@ -471,15 +512,12 @@ async fn seed_user_invitation_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64) {
-    let user = user_repo::find_by_email(db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64, user: &Account) {
+    let user_id = user.id().get();
     let tag = tag_repo::create(
         db,
         TagScopeType::Personal,
-        Some(user.id),
+        Some(user_id),
         None,
         MIGRATION_TAG_NAME,
         MIGRATION_TAG_NORMALIZED_NAME,
@@ -511,10 +549,10 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
     )
     .await
     .unwrap();
-    let user = user_repo::find_by_email(&db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("seed user should exist");
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(&db).await;
+    let user = lookup_seed_account(&db, &forge.account_store, "test@example.com").await;
+    let user_id = user.id().get();
+    let email = user.email().to_owned();
     let now = Utc::now();
 
     for (index, consumed_at) in [
@@ -525,10 +563,10 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
         contact_verification_token_repo::create(
             &db,
             contact_verification_token::ActiveModel {
-                user_id: Set(user.id),
+                user_id: Set(user_id),
                 channel: Set(VerificationChannel::Email),
                 purpose: Set(VerificationPurpose::PasswordReset),
-                target: Set(user.email.clone()),
+                target: Set(email.clone()),
                 token_hash: Set(format!("password-reset-history-{index}")),
                 expires_at: Set(now + Duration::minutes(30)),
                 consumed_at: Set(consumed_at),
@@ -547,10 +585,10 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
         contact_verification_token_repo::create(
             &db,
             contact_verification_token::ActiveModel {
-                user_id: Set(user.id),
+                user_id: Set(user_id),
                 channel: Set(VerificationChannel::Email),
                 purpose: Set(VerificationPurpose::ContactChange),
-                target: Set(user.email.clone()),
+                target: Set(email.clone()),
                 token_hash: Set(format!("contact-change-history-{index}")),
                 expires_at: Set(now + Duration::minutes(30)),
                 consumed_at: Set(consumed_at),

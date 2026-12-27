@@ -25,14 +25,15 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{
-    admin_content_access, auth_once_state, background_task_owner, blob_media_metadata,
-    contact_verification_token, entity_property, external_auth_provider, file, file_blob,
-    file_create_idempotency, file_revision, file_revision_history, file_revision_property, folder,
-    folder_tree_operation_member, follower_enrollment_session, managed_follower, master_binding,
-    mfa_attempt_budget, mfa_email_code, mfa_factor, mfa_login_flow, mfa_recovery_code,
-    mfa_totp_setup_flow, mfa_totp_used_step, passkey, remote_storage_target,
-    remote_storage_target_credential, remote_tunnel_owner, resource_lock, resource_lock_namespace,
-    share, storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
+    account_profile, admin_content_access, auth_once_state, auth_session_extras,
+    background_task_owner, blob_media_metadata, contact_verification_token, entity_property,
+    external_auth_provider, file, file_blob, file_create_idempotency, file_revision,
+    file_revision_history, file_revision_property, folder, folder_tree_operation_member,
+    follower_enrollment_session, managed_follower, master_binding, mfa_attempt_budget,
+    mfa_email_code, mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
+    mfa_totp_used_step, passkey, remote_storage_target, remote_storage_target_credential,
+    remote_tunnel_owner, resource_lock, resource_lock_namespace, share,
+    storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
     storage_policy_connector_credential, storage_policy_group, storage_policy_group_rule,
     storage_policy_group_rule_target, tag, task_resource_publication, team, team_member,
     upload_session, upload_session_part, user_email_claim, user_invitation, webdav_account,
@@ -68,7 +69,9 @@ macro_rules! entity_schema {
 /// plan and this drift check keep covering the same entity surface.
 fn mapped_entity_schemas() -> Vec<EntitySchema> {
     vec![
+        entity_schema!(account_profile::Entity),
         entity_schema!(admin_content_access::Entity),
+        entity_schema!(auth_session_extras::Entity),
         entity_schema!(auth_once_state::Entity),
         entity_schema!(background_task_owner::Entity),
         entity_schema!(blob_media_metadata::Entity),
@@ -121,11 +124,11 @@ fn mapped_entity_schemas() -> Vec<EntitySchema> {
     ]
 }
 
-/// Product tables the migrations create without a SeaORM entity in the model crate: the
-/// reshaped account profile table (`m20261227_000001_import_accounts`) and the per-session
-/// extras beside Forge's session table (`m20261227_000004_session_extras`). The copy plan
-/// lists them as migration-only tables as well.
-const MIGRATION_ONLY_PRODUCT_TABLES: [&str; 2] = ["account_profiles", "auth_session_extras"];
+/// Product tables the migrations create without a SeaORM entity in the model crate: none of the
+/// adoption tables remain migration-only — `account_profiles` and `auth_session_extras` map to
+/// `account_profile` and `auth_session_extras`. Kept as an explicit empty slice so the drift
+/// test still names the surface.
+const MIGRATION_ONLY_PRODUCT_TABLES: [&str; 0] = [];
 
 async fn database_columns(
     db: &DatabaseConnection,
@@ -320,16 +323,10 @@ fn known_migration_artifact_tables(backend: DbBackend) -> BTreeSet<String> {
     .collect();
 
     // FTS5 lists the virtual table itself plus one shadow table per suffix in
-    // sqlite_master as type='table'; the objects exist on SQLite only.
-    // `m20261227_000001_import_accounts` drops the legacy `users_search_fts` table (with its
-    // shadow tables and triggers) together with `users`, so it is not part of the migrated
-    // schema even though `SQLITE_SEARCH_VIRTUAL_TABLES` still lists it.
-    const ACCOUNT_IMPORT_DROPPED_SEARCH_TABLE: &str = "users_search_fts";
+    // sqlite_master as type='table'; the objects exist on SQLite only. Account search is
+    // Forge's, so only Drive's entity name search tables (files, folders, teams) remain.
     if backend == DbBackend::Sqlite {
         for base in aster_drive::db::sqlite_search::SQLITE_SEARCH_VIRTUAL_TABLES {
-            if *base == ACCOUNT_IMPORT_DROPPED_SEARCH_TABLE {
-                continue;
-            }
             known.insert((*base).to_owned());
             for suffix in ["_config", "_content", "_data", "_docsize", "_idx"] {
                 known.insert(format!("{base}{suffix}"));

@@ -36,7 +36,8 @@
 
 use std::collections::BTreeSet;
 
-use aster_drive_model::entities::{upload_session, user_profile};
+use aster_drive_model::entities::{account_profile, upload_session};
+use aster_forge_auth::accounts::AccountStore;
 use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
 use futures::{StreamExt, stream};
 
@@ -77,6 +78,7 @@ struct EffectHandles<B = ()> {
     config: Arc<Config>,
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
     audit_store: aster_forge_audit::AuditLogStore,
+    account_store: AccountStore,
     audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
     clock: aster_forge_db::clock::Clock,
     system_config: aster_forge_config::system::SystemConfigStore,
@@ -96,6 +98,7 @@ impl EffectHandles {
             config: Arc::clone(state.config()),
             audit_writer: Arc::clone(state.audit_writer()),
             audit_store: state.audit_store().clone(),
+            account_store: state.account_store().clone(),
             audit_health_checkpoint: state.audit_health_checkpoint().clone(),
             clock: state.clock().clone(),
             system_config: state.system_config().clone(),
@@ -118,6 +121,7 @@ impl EffectHandles {
             config: self.config,
             audit_writer: self.audit_writer,
             audit_store: self.audit_store,
+            account_store: self.account_store,
             audit_health_checkpoint: self.audit_health_checkpoint,
             clock: self.clock,
             system_config: self.system_config,
@@ -155,6 +159,10 @@ impl<B> SharedRuntimeState for EffectHandles<B> {
 
     fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
         &self.audit_store
+    }
+
+    fn account_store(&self) -> &AccountStore {
+        &self.account_store
     }
 
     fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {
@@ -630,7 +638,7 @@ pub(crate) struct StorageCommitEffects {
     storage_changes: Vec<StorageChangeEvent>,
     blob_cleanups: BTreeSet<i64>,
     detached_upload_sessions: Vec<upload_session::Model>,
-    avatar_uploads: Vec<user_profile::Model>,
+    avatar_uploads: Vec<account_profile::Model>,
 }
 
 impl StorageCommitEffects {
@@ -676,7 +684,7 @@ impl StorageCommitEffects {
 
     /// Deletes the uploaded avatar objects of a profile this transaction
     /// deleted, once the commit is confirmed.
-    pub(crate) fn cleanup_avatar_upload(&mut self, profile: user_profile::Model) {
+    pub(crate) fn cleanup_avatar_upload(&mut self, profile: account_profile::Model) {
         self.avatar_uploads.push(profile);
     }
 

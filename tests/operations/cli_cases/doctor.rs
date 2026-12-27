@@ -249,21 +249,19 @@ async fn test_root_binary_doctor_deep_fix_repairs_counters() {
     let database_url = setup_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;
     let db = state.writer_db().clone();
+    let accounts = state.account_store().clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
     let file_id = upload_test_file!(app, token);
 
-    let user = user_repo::find_by_email(&db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("test user should exist");
-    let user_id = user.id;
+    let user = super::fixtures::lookup_seed_account(&db, &accounts, "test@example.com").await;
+    let user_id = user.id().get();
     let file = file_repo::find_by_id(&db, file_id).await.unwrap();
     let blob = file_repo::find_blob_by_id(&db, file.blob_id).await.unwrap();
 
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user.into();
-    user_active.storage_used = Set(0);
-    user_active.update(&db).await.unwrap();
+    aster_drive::db::repository::account_profile_repo::set_storage_used(&db, user_id, 0)
+        .await
+        .unwrap();
 
     let mut blob_active: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
     blob_active.ref_count = Set(0);
@@ -284,9 +282,13 @@ async fn test_root_binary_doctor_deep_fix_repairs_counters() {
     );
     let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
     assert_eq!(preview["data"]["dry_run"], true);
-    let unchanged_user = user_repo::find_by_id(&db, user_id).await.unwrap();
+    let unchanged_profile =
+        aster_drive::db::repository::account_profile_repo::find_by_id(&db, user_id)
+            .await
+            .unwrap()
+            .expect("seeded profile should exist");
     let unchanged_blob = file_repo::find_blob_by_id(&db, file.blob_id).await.unwrap();
-    assert_eq!(unchanged_user.storage_used, 0);
+    assert_eq!(unchanged_profile.storage_used, 0);
     assert_eq!(unchanged_blob.ref_count, 0);
 
     let output = run_aster_drive(&["doctor", "--database-url", &database_url, "--deep", "--fix"]);
@@ -333,6 +335,7 @@ async fn test_root_binary_doctor_scope_and_policy_filter_limit_deep_checks() {
     let database_url = setup_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;
     let db = state.writer_db().clone();
+    let accounts = state.account_store().clone();
     let policy = policy_repo::find_default(&db)
         .await
         .unwrap()
@@ -341,16 +344,13 @@ async fn test_root_binary_doctor_scope_and_policy_filter_limit_deep_checks() {
     let (token, _) = register_and_login!(app);
     let file_id = upload_test_file!(app, token);
 
-    let user = user_repo::find_by_email(&db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("test user should exist");
+    let user = super::fixtures::lookup_seed_account(&db, &accounts, "test@example.com").await;
     let file = file_repo::find_by_id(&db, file_id).await.unwrap();
     let blob = file_repo::find_blob_by_id(&db, file.blob_id).await.unwrap();
 
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user.into();
-    user_active.storage_used = Set(0);
-    user_active.update(&db).await.unwrap();
+    aster_drive::db::repository::account_profile_repo::set_storage_used(&db, user.id().get(), 0)
+        .await
+        .unwrap();
 
     let mut blob_active: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
     blob_active.ref_count = Set(0);

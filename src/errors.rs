@@ -608,6 +608,34 @@ impl From<aster_forge_db::DbError> for AsterError {
     }
 }
 
+impl From<aster_forge_auth::accounts::AccountStoreError> for AsterError {
+    /// Forge's account store errors stay typed at the boundary: database failures keep their
+    /// Forge classification (retryable, outcome-unknown), a cursor of another order is a
+    /// validation error, and the remaining store invariants are internal errors whose `Display`
+    /// never carries account data.
+    fn from(value: aster_forge_auth::accounts::AccountStoreError) -> Self {
+        use aster_forge_auth::accounts::AccountStoreError;
+        match value {
+            AccountStoreError::Database(error) => Self::from(error),
+            AccountStoreError::AfterInsert(aster_forge_db::lock::StampError::Database(error)) => {
+                Self::from(error)
+            }
+            AccountStoreError::CursorOrderMismatch { .. } => {
+                Self::validation_error("invalid cursor for this account list order")
+            }
+            error @ (AccountStoreError::GeneratedKeyTaken
+            | AccountStoreError::SessionVersionExhausted { .. }
+            | AccountStoreError::CorruptRow { .. }
+            | AccountStoreError::Clock(_)
+            | AccountStoreError::AfterInsert(_)
+            | AccountStoreError::ClaimLost
+            | AccountStoreError::LifecycleMismatch
+            | AccountStoreError::CorruptInvitation { .. }
+            | AccountStoreError::Signing(_)) => Self::internal_error(error.to_string()),
+        }
+    }
+}
+
 impl From<aster_forge_db::DbOpenError> for AsterError {
     /// A refused configuration or an unsupported server is configuration; an unreachable server
     /// is a connection failure.

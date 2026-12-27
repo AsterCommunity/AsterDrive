@@ -53,6 +53,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
         clock: common.stores.clock,
         audit_writer: common.stores.audit_writer,
         audit_store: common.stores.audit_store,
+        account_store: common.stores.account_store,
         audit_health_checkpoint,
         system_config: common.stores.system_config,
         runtime_lease_store: common.stores.runtime_lease_store,

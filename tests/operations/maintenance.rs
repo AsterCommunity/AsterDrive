@@ -1602,9 +1602,13 @@ async fn quota_repair_recounts_after_a_concurrent_upload_commits() {
             .await
             .unwrap();
     store_test_file(&state, user.id, "first.txt", b"first").await;
-    user_repo::set_storage_used(state.writer_db(), user.id, 0)
-        .await
-        .unwrap();
+    aster_drive::db::repository::account_profile_repo::set_storage_used(
+        state.writer_db(),
+        user.id,
+        0,
+    )
+    .await
+    .unwrap();
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
     let (release_tx, release_rx) = std::sync::mpsc::channel();

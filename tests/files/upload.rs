@@ -6,6 +6,7 @@ use crate::task_support;
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::db::repository::policy_repo;
+use aster_drive::db::repository::user_repo;
 use aster_drive::services::auth::local;
 use aster_drive_model::types::UploadSessionKind;
 use aster_drive_storage::traits::extensions::{StorageCapacityInfo, StorageCapacityStatus};
@@ -749,7 +750,6 @@ async fn hold_personal_quota_row(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
 ) -> Option<sea_orm::DatabaseTransaction> {
-    use aster_drive::db::repository::user_repo;
     if state.writer_db().get_database_backend() == sea_orm::DbBackend::Sqlite {
         return None;
     }
@@ -3503,8 +3503,6 @@ async fn test_file_upload_init_upload_normalizes_nfd_filename_and_rejects_window
 
 #[actix_web::test]
 async fn test_update_storage_used_is_atomic_under_concurrency() {
-    use aster_drive::db::repository::user_repo;
-
     let state = common::setup().await;
     let user = common::create_test_account(&state, "quotauser", "quota@test.com", "password123")
         .await
@@ -3514,7 +3512,10 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
     for _ in 0..32 {
         let db = state.writer_db().clone();
         let user_id = user.id;
-        tasks.spawn(async move { user_repo::update_storage_used(&db, user_id, 1).await });
+        tasks.spawn(async move {
+            aster_drive::db::repository::account_profile_repo::update_storage_used(&db, user_id, 1)
+                .await
+        });
     }
 
     while let Some(result) = tasks.join_next().await {
@@ -3530,7 +3531,10 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
     for _ in 0..40 {
         let db = state.writer_db().clone();
         let user_id = user.id;
-        tasks.spawn(async move { user_repo::update_storage_used(&db, user_id, -1).await });
+        tasks.spawn(async move {
+            aster_drive::db::repository::account_profile_repo::update_storage_used(&db, user_id, -1)
+                .await
+        });
     }
 
     while let Some(result) = tasks.join_next().await {
@@ -3553,7 +3557,6 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
 /// 真正的 race winner 才能成功，loser 收到 storage_quota_exceeded。
 #[actix_web::test]
 async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
-    use aster_drive::db::repository::user_repo;
     use aster_drive_model::entities::user;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 
@@ -3577,7 +3580,10 @@ async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
     for _ in 0..20 {
         let db = state.writer_db().clone();
         let user_id = registered.id;
-        tasks.spawn(async move { user_repo::update_storage_used(&db, user_id, 10).await });
+        tasks.spawn(async move {
+            aster_drive::db::repository::account_profile_repo::update_storage_used(&db, user_id, 10)
+                .await
+        });
     }
 
     let mut succeeded = 0;
@@ -3604,7 +3610,6 @@ async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
 /// 验证 check_quota 对 i64 加法溢出有防护（之前会 wrap 成负数反而通过校验）
 #[actix_web::test]
 async fn test_check_quota_rejects_integer_overflow() {
-    use aster_drive::db::repository::user_repo;
     use aster_drive_model::entities::user;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 
@@ -3625,7 +3630,12 @@ async fn test_check_quota_rejects_integer_overflow() {
     active.update(state.writer_db()).await.unwrap();
 
     // 不限配额下，i64 加法溢出本来会 wrap 成负数通过 check，现在必须明确拒绝
-    let result = user_repo::check_quota(state.writer_db(), registered.id, 200).await;
+    let result = aster_drive::db::repository::account_profile_repo::check_quota(
+        state.writer_db(),
+        registered.id,
+        200,
+    )
+    .await;
     let err = result.expect_err("overflow must be rejected");
     assert_eq!(err.code(), "E004", "expected internal_error for overflow");
 }

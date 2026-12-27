@@ -62,7 +62,7 @@ pub(in crate::cli::commands::doctor) async fn doctor_storage_usage_check(
         summary: format!("{} storage usage mismatch(es)", detected.max(fixed)),
         details,
         suggestion: Some(
-            "Run doctor --deep --fix to write back users.storage_used and teams.storage_used."
+            "Run doctor --deep --fix to write back account_profiles.storage_used and teams.storage_used."
                 .to_string(),
         ),
     })

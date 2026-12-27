@@ -7,7 +7,7 @@ use sea_orm::Set;
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};
 use crate::api::pagination::AdminPolicyGroupSortBy;
 use crate::db::repository::policy_placement_repo;
-use crate::db::repository::{policy_group_repo, policy_repo, team_repo, user_repo};
+use crate::db::repository::{account_profile_repo, policy_group_repo, policy_repo, team_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
@@ -101,7 +101,7 @@ where
         };
         policy_group_repo::set_only_default_group(&txn, default_group.id).await?;
 
-        user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, Utc::now())
+        account_profile_repo::assign_policy_group_to_unassigned(&txn, default_group.id, Utc::now())
             .await
             .map_aster_err(AsterError::database_operation)?;
 
@@ -258,7 +258,7 @@ pub async fn update_group(
 
                 if existing.is_enabled {
                     let user_assignment_count =
-                        policy_group_repo::count_user_group_assignments(txn, id).await?;
+                        account_profile_repo::count_by_policy_group(txn, id).await?;
                     let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
                     if let Some(message) = format_group_assignment_blocker(
                         "disable",
@@ -362,7 +362,7 @@ pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()
             );
 
             let user_assignment_count =
-                policy_group_repo::count_user_group_assignments(txn, id).await?;
+                account_profile_repo::count_by_policy_group(txn, id).await?;
             let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
             if let Some(message) = format_group_assignment_blocker(
                 "delete",
@@ -428,7 +428,7 @@ pub async fn migrate_group_assignments(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let affected_users = user_repo::migrate_policy_group_assignments(
+            let affected_users = account_profile_repo::migrate_policy_group_assignments(
                 txn,
                 source_group_id,
                 target_group_id,

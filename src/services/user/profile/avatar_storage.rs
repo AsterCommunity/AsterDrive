@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::avatar;
 use crate::runtime::SharedRuntimeState;
-use aster_drive_model::entities::user_profile;
+use aster_drive_model::entities::account_profile;
 use aster_drive_model::types::AvatarSource;
 
 use super::shared::{AVATAR_SIZE_LG, AVATAR_SIZE_SM, stored_avatar_prefix};
@@ -76,11 +76,10 @@ fn expected_user_avatar_prefix_path(user_id: i64, version: i32) -> PathBuf {
 
 pub(super) fn resolve_stored_avatar_prefix_path(
     root_dir: &Path,
-    profile: &user_profile::Model,
+    profile: &account_profile::Model,
 ) -> Option<PathBuf> {
     let stored_prefix = stored_avatar_prefix(Some(profile))?;
-    let expected_relative =
-        expected_user_avatar_prefix_path(profile.user_id, profile.avatar_version);
+    let expected_relative = expected_user_avatar_prefix_path(profile.id, profile.avatar_version);
     let normalized_root = normalized_avatar_root(root_dir)?;
     let stored_path = Path::new(stored_prefix);
 
@@ -93,7 +92,7 @@ pub(super) fn resolve_stored_avatar_prefix_path(
 
 pub(super) fn resolve_stored_avatar_variant_path(
     root_dir: &Path,
-    profile: &user_profile::Model,
+    profile: &account_profile::Model,
     size: u32,
 ) -> Option<PathBuf> {
     resolve_stored_avatar_prefix_path(root_dir, profile)
@@ -161,7 +160,7 @@ pub(super) async fn cleanup_local_avatar_prefix(prefix: &Path, root_dir: &Path) 
 
 pub(super) async fn delete_upload_objects(
     state: &impl SharedRuntimeState,
-    profile: &user_profile::Model,
+    profile: &account_profile::Model,
 ) {
     if profile.avatar_source != AvatarSource::Upload {
         return;
@@ -175,7 +174,7 @@ pub(super) async fn delete_upload_objects(
         Ok(root_dir) => {
             let Some(prefix_path) = resolve_stored_avatar_prefix_path(&root_dir, profile) else {
                 tracing::warn!(
-                    user_id = profile.user_id,
+                    user_id = profile.id,
                     avatar_version = profile.avatar_version,
                     "skip avatar cleanup for invalid stored avatar key"
                 );
@@ -187,7 +186,7 @@ pub(super) async fn delete_upload_objects(
         }
         Err(e) => {
             tracing::warn!(
-                user_id = profile.user_id,
+                user_id = profile.id,
                 avatar_version = profile.avatar_version,
                 "failed to resolve avatar root for local avatar cleanup: {e}"
             );
@@ -201,9 +200,13 @@ mod tests {
 
     use super::*;
 
-    fn profile_with_key(user_id: i64, version: i32, avatar_key: &str) -> user_profile::Model {
-        user_profile::Model {
-            user_id,
+    fn profile_with_key(user_id: i64, version: i32, avatar_key: &str) -> account_profile::Model {
+        account_profile::Model {
+            id: user_id,
+            role: aster_drive_model::types::UserRole::User,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
             display_name: None,
             wopi_user_info: None,
             avatar_source: AvatarSource::Upload,
@@ -211,6 +214,7 @@ mod tests {
             avatar_version: version,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            config: None,
         }
     }
 

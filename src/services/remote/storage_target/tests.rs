@@ -23,6 +23,7 @@ use aster_drive_storage::{
     MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode,
     PresignedUploadRequest, Result as StorageResult, StorageErrorKind, UploadedMultipartPart,
 };
+use aster_forge_auth::accounts::AccountStore;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
@@ -33,6 +34,7 @@ struct TestFollowerState {
     binding_health: crate::runtime::follower_health::FollowerBindingHealth,
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
     audit_store: aster_forge_audit::AuditLogStore,
+    account_store: AccountStore,
     audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
     clock: aster_forge_db::clock::Clock,
     system_config: aster_forge_config::system::SystemConfigStore,
@@ -71,6 +73,10 @@ impl SharedRuntimeState for TestFollowerState {
 
     fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
         &self.audit_store
+    }
+
+    fn account_store(&self) -> &AccountStore {
+        &self.account_store
     }
 
     fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {
@@ -157,6 +163,7 @@ async fn setup_state() -> TestFollowerState {
         binding_health: Default::default(),
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
+        account_store: forge.account_store.clone(),
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         clock: forge.clock.clone(),
         system_config: forge.system_config.clone(),

@@ -4,7 +4,7 @@ use sea_orm::ConnectionTrait;
 use serde::Serialize;
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{policy_group_repo, policy_repo, user_repo};
+use crate::db::repository::{account_profile_repo, policy_group_repo, policy_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use aster_drive_model::types::UserRole;
 
@@ -49,7 +49,7 @@ pub struct SystemSetupStatus {
 /// Inspect the database and derive the current setup status. Errors with an internal
 /// error when users exist but no administrator does, because public setup must stay closed.
 pub async fn inspect<C: ConnectionTrait>(db: &C) -> Result<SystemSetupStatus> {
-    let user_count = user_repo::count_all(db).await?;
+    let user_count = account_profile_repo::count_live(db).await?;
     if user_count == 0 {
         return Ok(SystemSetupStatus {
             state: SystemSetupState::NeedsAdmin,
@@ -57,7 +57,7 @@ pub async fn inspect<C: ConnectionTrait>(db: &C) -> Result<SystemSetupStatus> {
         });
     }
 
-    let admin_count = user_repo::count_by_role(db, UserRole::Admin).await?;
+    let admin_count = account_profile_repo::count_by_role(db, UserRole::Admin).await?;
     if admin_count == 0 {
         return Err(AsterError::internal_error(
             "system contains users but no administrator; public setup remains closed",
@@ -65,7 +65,7 @@ pub async fn inspect<C: ConnectionTrait>(db: &C) -> Result<SystemSetupStatus> {
     }
 
     let state = if configured_default_policy_group_id(db).await?.is_none()
-        || user_repo::count_unassigned_by_role(db, UserRole::Admin).await? > 0
+        || account_profile_repo::count_unassigned_by_role(db, UserRole::Admin).await? > 0
     {
         SystemSetupState::NeedsStorage
     } else {

@@ -4285,3 +4285,450 @@ async fn retire_claimed_blobs_upgrade_round_trips_mysql() {
         .unwrap();
     assert_retire_claimed_blobs_upgrade_on_backend(&db).await;
 }
+
+/// Seeds the legacy account/auth rows the 20261227 adoption migrations import, reshape or clear.
+async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
+    let now = chrono::Utc::now();
+    let later = now + chrono::Duration::hours(2);
+    async fn exec(db: &DatabaseConnection, sql: &str, values: Vec<sea_orm::Value>) {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            values,
+        ))
+        .await
+        .expect("legacy account fixture row should insert");
+    }
+
+    for (id, username, email, hash, role, status, verified, pending, used, quota) in [
+        (
+            101_i64,
+            "alice",
+            "alice@legacy.example",
+            "hash-a",
+            "admin",
+            "active",
+            Some(now),
+            Some("pending@legacy.example"),
+            5_i64,
+            100_i64,
+        ),
+        (
+            102_i64,
+            "bob",
+            "bob@legacy.example",
+            "hash-b",
+            "user",
+            "disabled",
+            None,
+            None,
+            0_i64,
+            0_i64,
+        ),
+    ] {
+        exec(
+            db,
+            "INSERT INTO users (id, username, email, password_hash, role, status, session_version, \
+             email_verified_at, pending_email, storage_used, storage_quota, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                id.into(),
+                username.into(),
+                email.into(),
+                hash.into(),
+                role.into(),
+                status.into(),
+                3_i64.into(),
+                verified.into(),
+                pending.into(),
+                used.into(),
+                quota.into(),
+                now.into(),
+                now.into(),
+            ],
+        )
+        .await;
+    }
+
+    exec(
+        db,
+        "INSERT INTO user_profiles (user_id, display_name, wopi_user_info, avatar_source, \
+         avatar_key, avatar_version, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        vec![
+            101_i64.into(),
+            "Alice Display".into(),
+            r#"{"wopi":true}"#.into(),
+            "upload".into(),
+            "user/101/v2".into(),
+            2_i32.into(),
+            now.into(),
+            now.into(),
+        ],
+    )
+    .await;
+
+    for (hash, status, accepted_user, accepted_at) in [
+        (
+            "inv-pending",
+            "pending",
+            None::<i64>,
+            None::<chrono::DateTime<chrono::Utc>>,
+        ),
+        ("inv-accepted", "accepted", Some(102_i64), Some(now)),
+        ("inv-revoked", "revoked", None, None),
+    ] {
+        exec(
+            db,
+            "INSERT INTO user_invitations (email, token_hash, status, invited_by, accepted_user_id, \
+             expires_at, created_at, updated_at, accepted_at, revoked_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                format!("{hash}@legacy.example").into(),
+                hash.into(),
+                status.into(),
+                101_i64.into(),
+                accepted_user.into(),
+                later.into(),
+                now.into(),
+                now.into(),
+                accepted_at.into(),
+                None::<chrono::DateTime<chrono::Utc>>.into(),
+            ],
+        )
+        .await;
+    }
+
+    for (hash, consumed_at) in [
+        ("verify-unconsumed", None::<chrono::DateTime<chrono::Utc>>),
+        ("verify-consumed", Some(now)),
+    ] {
+        exec(
+            db,
+            "INSERT INTO contact_verification_tokens (user_id, channel, purpose, target, token_hash, \
+             expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                101_i64.into(),
+                "email".into(),
+                "password_reset".into(),
+                "alice@legacy.example".into(),
+                hash.into(),
+                later.into(),
+                consumed_at.into(),
+                now.into(),
+            ],
+        )
+        .await;
+    }
+
+    for (key_hash, payload) in [
+        ("a".repeat(64), "{\"challenge\":\"passkey\"}"),
+        ("b".repeat(64), ""),
+    ] {
+        exec(
+            db,
+            "INSERT INTO auth_once_states (key_hash, payload, expires_at) VALUES (?, ?, ?)",
+            vec![key_hash.into(), payload.into(), later.into()],
+        )
+        .await;
+    }
+
+    exec(
+        db,
+        "INSERT INTO user_email_claims (user_id, email, kind) VALUES (?, ?, ?)",
+        vec![
+            102_i64.into(),
+            "stale@legacy.example".into(),
+            "email".into(),
+        ],
+    )
+    .await;
+
+    exec(
+        db,
+        "INSERT INTO external_auth_providers (id, key, display_name, provider_kind, protocol, \
+         client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        vec![
+            5_i64.into(),
+            "github".into(),
+            "GitHub".into(),
+            "github".into(),
+            "oauth2".into(),
+            "client-id".into(),
+            now.into(),
+            now.into(),
+        ],
+    )
+    .await;
+    exec(
+        db,
+        "INSERT INTO external_auth_identities (id, user_id, provider_id, identity_namespace, \
+         subject, email_snapshot, display_name_snapshot, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        vec![
+            7_i64.into(),
+            102_i64.into(),
+            5_i64.into(),
+            "https://github.com".into(),
+            "subject-1".into(),
+            "bob@provider.example".into(),
+            "Bob Snapshot".into(),
+            now.into(),
+            now.into(),
+        ],
+    )
+    .await;
+}
+
+async fn migration_scalar_i64(db: &DatabaseConnection, sql: &str) -> i64 {
+    db.query_one_raw(Statement::from_string(DbBackend::Sqlite, sql))
+        .await
+        .expect("migration scalar query should run")
+        .expect("migration scalar query should return a row")
+        .try_get_by_index::<i64>(0)
+        .expect("migration scalar query should return an integer")
+}
+
+#[tokio::test]
+async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("SQLite migration fixture should connect");
+    CurrentMigrator::up(&db, Some(steps_before_migration(IMPORT_ACCOUNTS_MIGRATION)))
+        .await
+        .expect("legacy Drive schema should apply");
+    seed_legacy_account_adoption_fixture(&db).await;
+
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("account adoption migrations should apply");
+
+    for legacy in [
+        "users",
+        "user_profiles",
+        "external_auth_identities",
+        "external_auth_login_flows",
+        "external_auth_email_verification_flows",
+        "auth_sessions",
+    ] {
+        assert!(
+            !sqlite_table_exists(&db, legacy).await,
+            "account adoption should drop legacy table {legacy}"
+        );
+    }
+    for table in ["account_profiles", "auth_session_extras"] {
+        assert!(
+            sqlite_table_exists(&db, table).await,
+            "account adoption should create {table}"
+        );
+    }
+    for object in [
+        "users_search_fts",
+        "trg_users_search_fts_ai",
+        "trg_users_search_fts_ad",
+        "trg_users_search_fts_au",
+    ] {
+        let count = migration_scalar_i64(
+            &db,
+            &format!("SELECT COUNT(*) FROM sqlite_master WHERE name = '{object}'"),
+        )
+        .await;
+        assert_eq!(
+            count, 0,
+            "legacy account search object {object} should be gone"
+        );
+    }
+
+    let account = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT username, email, email_standing, password_hash, status, session_version, \
+             must_change_password, pending_email, deleted_at FROM aster_forge_auth_accounts \
+             WHERE id = 101",
+        ))
+        .await
+        .expect("imported account should load")
+        .expect("account 101 should be imported");
+    assert_eq!(account.try_get_by_index::<String>(0).unwrap(), "alice");
+    assert_eq!(
+        account.try_get_by_index::<String>(1).unwrap(),
+        "alice@legacy.example"
+    );
+    assert_eq!(account.try_get_by_index::<String>(2).unwrap(), "assumed");
+    assert_eq!(account.try_get_by_index::<String>(3).unwrap(), "hash-a");
+    assert_eq!(account.try_get_by_index::<String>(4).unwrap(), "active");
+    assert_eq!(account.try_get_by_index::<i64>(5).unwrap(), 4);
+    assert!(!account.try_get_by_index::<bool>(6).unwrap());
+    assert!(
+        account
+            .try_get_by_index::<Option<String>>(7)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        account
+            .try_get_by_index::<Option<String>>(8)
+            .unwrap()
+            .is_none()
+    );
+
+    let linked = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT email_standing, password_hash, status, session_version \
+             FROM aster_forge_auth_accounts WHERE id = 102",
+        ))
+        .await
+        .expect("linked account should load")
+        .expect("account 102 should be imported");
+    assert_eq!(linked.try_get_by_index::<String>(0).unwrap(), "unchecked");
+    assert!(
+        linked
+            .try_get_by_index::<Option<String>>(1)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(linked.try_get_by_index::<String>(2).unwrap(), "disabled");
+    assert_eq!(linked.try_get_by_index::<i64>(3).unwrap(), 4);
+
+    let profile = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT role, storage_used, storage_quota, display_name, wopi_user_info, \
+             avatar_source, avatar_key, avatar_version, config FROM account_profiles WHERE id = 101",
+        ))
+        .await
+        .expect("profile should load")
+        .expect("profile 101 should exist");
+    assert_eq!(profile.try_get_by_index::<String>(0).unwrap(), "admin");
+    assert_eq!(profile.try_get_by_index::<i64>(1).unwrap(), 5);
+    assert_eq!(profile.try_get_by_index::<i64>(2).unwrap(), 100);
+    assert_eq!(
+        profile
+            .try_get_by_index::<Option<String>>(3)
+            .unwrap()
+            .as_deref(),
+        Some("Alice Display")
+    );
+    assert_eq!(
+        profile
+            .try_get_by_index::<Option<String>>(4)
+            .unwrap()
+            .as_deref(),
+        Some(r#"{"wopi":true}"#)
+    );
+    assert_eq!(profile.try_get_by_index::<String>(5).unwrap(), "upload");
+    assert_eq!(
+        profile
+            .try_get_by_index::<Option<String>>(6)
+            .unwrap()
+            .as_deref(),
+        Some("user/101/v2")
+    );
+    assert_eq!(profile.try_get_by_index::<i32>(7).unwrap(), 2);
+    assert!(
+        profile
+            .try_get_by_index::<Option<String>>(8)
+            .unwrap()
+            .is_none()
+    );
+
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_invitations WHERE token_hash = 'inv-pending'"
+        )
+        .await,
+        0,
+        "pending invitation should be cleared"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_invitations \
+             WHERE token_hash IN ('inv-accepted', 'inv-revoked')"
+        )
+        .await,
+        2,
+        "accepted and revoked invitations should stay"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM contact_verification_tokens WHERE token_hash = 'verify-unconsumed'"
+        )
+        .await,
+        0,
+        "unconsumed contact token should be cleared"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM contact_verification_tokens WHERE token_hash = 'verify-consumed'"
+        )
+        .await,
+        1,
+        "consumed contact token should stay"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM auth_once_states WHERE payload <> ''"
+        )
+        .await,
+        0,
+        "passkey ceremony rows should be cleared"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM auth_once_states WHERE payload = ''"
+        )
+        .await,
+        1,
+        "internal request nonce row should stay"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_email_claims WHERE email = 'stale@legacy.example'"
+        )
+        .await,
+        0,
+        "stale email claim should be rebuilt away"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_email_claims WHERE kind = 'email' \
+             AND email IN ('alice@legacy.example', 'bob@legacy.example')"
+        )
+        .await,
+        2,
+        "claims should be rebuilt from the imported accounts"
+    );
+    let imported_identity = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT account_id, email_snapshot, display_name_snapshot \
+             FROM aster_forge_external_auth_identities WHERE id = 7",
+        ))
+        .await
+        .expect("imported identity should load")
+        .expect("identity 7 should be imported");
+    assert_eq!(imported_identity.try_get_by_index::<i64>(0).unwrap(), 102);
+    assert_eq!(
+        imported_identity
+            .try_get_by_index::<Option<String>>(1)
+            .unwrap()
+            .as_deref(),
+        Some("bob@provider.example")
+    );
+    assert_eq!(
+        imported_identity
+            .try_get_by_index::<Option<String>>(2)
+            .unwrap()
+            .as_deref(),
+        Some("Bob Snapshot")
+    );
+}

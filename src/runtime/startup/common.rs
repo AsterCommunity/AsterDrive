@@ -7,6 +7,7 @@ use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_audit::AuditLogStore;
+use aster_forge_auth::accounts::AccountStore;
 use aster_forge_config::system::{ConfigSyncRuntime, SystemConfigStore, SystemConfigStoreConfig};
 use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
@@ -21,6 +22,7 @@ pub(super) struct ForgeStores {
     pub clock: Clock,
     pub system_config: SystemConfigStore,
     pub audit_store: AuditLogStore,
+    pub account_store: AccountStore,
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     pub mail_outbox_store: MailOutboxStore,
     pub task_queue: TaskQueue,
@@ -186,6 +188,7 @@ fn connect_forge_stores(
     )
     .map_err(store_not_ready)?;
     let audit_store = AuditLogStore::connect(ready, handles.clone()).map_err(store_not_ready)?;
+    let account_store = AccountStore::connect(ready, ()).map_err(store_not_ready)?;
     let runtime_id = config_sync.runtime_id().clone();
     let mail_outbox_store =
         MailOutboxStore::connect(ready, runtime_id.clone()).map_err(store_not_ready)?;
@@ -200,6 +203,7 @@ fn connect_forge_stores(
         clock,
         system_config,
         audit_store,
+        account_store,
         audit_writer,
         mail_outbox_store,
         task_queue,

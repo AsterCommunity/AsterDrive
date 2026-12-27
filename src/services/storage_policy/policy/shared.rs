@@ -4,7 +4,7 @@ use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::{
-    policy_group_repo, policy_placement_repo, policy_repo, system_initialization_repo, user_repo,
+    policy_group_repo, policy_placement_repo, policy_repo, system_initialization_repo,
 };
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
@@ -427,7 +427,12 @@ pub(super) async fn set_default_policy_and_group<C: aster_forge_db::transaction:
     policy_repo::set_only_default(db, policy_id).await?;
     let default_group_id = ensure_singleton_group_for_policy(db, policy_id).await?;
     policy_group_repo::set_only_default_group(db, default_group_id).await?;
-    user_repo::assign_policy_group_to_unassigned(db, default_group_id, Utc::now()).await?;
+    crate::db::repository::account_profile_repo::assign_policy_group_to_unassigned(
+        db,
+        default_group_id,
+        Utc::now(),
+    )
+    .await?;
     Ok(default_group_id)
 }
 
