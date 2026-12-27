@@ -5,7 +5,7 @@
 //! same product error codes. Remove it when #878 lands.
 
 use actix_web::http::header;
-use actix_web::{HttpRequest, dev::ServiceRequest};
+use actix_web::{HttpMessage as _, HttpRequest, dev::ServiceRequest};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{Result, auth_forbidden_with_code, validation_error_with_code};
@@ -120,6 +120,16 @@ fn request_own_origin(req: &HttpRequest) -> Option<String> {
         .map(header::HeaderValue::as_bytes)
         .map(|value| std::str::from_utf8(value).unwrap_or("\u{fffd}"))
         .or_else(|| req.uri().authority().map(|authority| authority.as_str()))?;
+    if let Some(scheme) = req
+        .extensions()
+        .get::<aster_forge_utils::url::RequestOrigin>()
+        .and_then(aster_forge_utils::url::RequestOrigin::scheme)
+    {
+        if host.is_empty() || host.len() > 512 {
+            return None;
+        }
+        return normalize_origin(&format!("{}://{host}", scheme.as_str()));
+    }
     that_host_origin(host)
 }
 
