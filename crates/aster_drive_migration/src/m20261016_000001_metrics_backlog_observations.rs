@@ -1,4 +1,10 @@
 //! Persist the cleanup interval independently of retry timestamps and index periodic backlog reads.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 

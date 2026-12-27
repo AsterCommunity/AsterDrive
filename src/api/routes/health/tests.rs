@@ -10,7 +10,7 @@ use aster_drive_model::entities::{
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_cache as cache;
-use aster_forge_cache::{CacheBackend, CacheConfig, CacheError};
+use aster_forge_cache::{CacheBackend, CacheConfig, CacheError, cache_backend_forward};
 use aster_forge_metrics::ObservabilityConfig;
 use async_trait::async_trait;
 use chrono::Utc;
@@ -111,12 +111,28 @@ struct ProbeDriver {
 }
 
 struct FakeCache {
+    inner: cache::MemoryCache,
     backend_name: &'static str,
     healthy: bool,
 }
 
+impl FakeCache {
+    fn new(backend_name: &'static str, healthy: bool) -> Self {
+        Self {
+            inner: cache::MemoryCache::new(300, cache::CacheMetrics::disabled()),
+            backend_name,
+            healthy,
+        }
+    }
+}
+
 #[async_trait]
 impl CacheBackend for FakeCache {
+    cache_backend_forward!(
+        inner;
+        except backend_name, scope, health_check, check_gcra_support, gcra_acquire
+    );
+
     fn backend_name(&self) -> &'static str {
         self.backend_name
     }
@@ -137,29 +153,6 @@ impl CacheBackend for FakeCache {
         }
     }
 
-    async fn get_bytes(&self, _key: &str) -> Option<Vec<u8>> {
-        None
-    }
-
-    async fn take_bytes(&self, _key: &str) -> Option<Vec<u8>> {
-        None
-    }
-
-    async fn set_bytes(&self, _key: &str, _value: Vec<u8>, _ttl_secs: Option<u64>) {}
-
-    async fn set_bytes_if_absent(
-        &self,
-        _key: &str,
-        _value: Vec<u8>,
-        _ttl_secs: Option<u64>,
-    ) -> cache::SetIfAbsent {
-        cache::SetIfAbsent::NotClaimed
-    }
-
-    async fn increment(&self, _key: &str, _delta: u64, _ttl_secs: Option<u64>) -> Option<u64> {
-        None
-    }
-
     async fn check_gcra_support(
         &self,
         _eviction: cache::RedisEvictionPolicy,
@@ -177,25 +170,6 @@ impl CacheBackend for FakeCache {
     ) -> std::result::Result<cache::GcraOutcome, cache::GcraError> {
         Err(cache::GcraError::Unsupported)
     }
-
-    async fn delete(&self, _key: &str) {}
-
-    async fn lookup_in_group(&self, _group: &cache::CacheGroup, _leaf: &str) -> cache::GroupLookup {
-        cache::GroupLookup::uncached()
-    }
-
-    async fn fill_in_group(
-        &self,
-        _fill: cache::GroupFill,
-        _value: Vec<u8>,
-        _ttl_secs: Option<u64>,
-    ) -> cache::FillOutcome {
-        cache::FillOutcome::NotStored
-    }
-
-    async fn delete_in_group(&self, _group: &cache::CacheGroup, _leaves: &[&str]) {}
-
-    async fn invalidate_group(&self, _group: &cache::CacheGroup) {}
 }
 
 impl ProbeDriver {
@@ -418,10 +392,7 @@ fn configure_cluster(state: &mut PrimaryAppState) {
     config.cache.backend = "redis".to_string();
     config.cache.endpoint = "redis://cache.test:6379/0".into();
     state.config = Arc::new(config);
-    state.cache = Arc::new(FakeCache {
-        backend_name: "redis",
-        healthy: true,
-    });
+    state.cache = Arc::new(FakeCache::new("redis", true));
 }
 
 #[cfg(feature = "metrics")]
@@ -471,10 +442,7 @@ async fn readiness_metric_matches_both_role_endpoints_and_dependency_failures() 
             };
             if failure == "cache" {
                 configure_cluster(&mut state);
-                state.cache = Arc::new(FakeCache {
-                    backend_name: "redis",
-                    healthy: false,
-                });
+                state.cache = Arc::new(FakeCache::new("redis", false));
             }
             if failure == "database" {
                 state.db_handles =
@@ -648,10 +616,7 @@ async fn cluster_ready_rejects_memory_fallback_before_storage_probe() {
     let driver = ProbeDriver::healthy();
     let mut state = build_test_state(Some(driver.clone())).await;
     configure_cluster(&mut state);
-    state.cache = Arc::new(FakeCache {
-        backend_name: "memory",
-        healthy: true,
-    });
+    state.cache = Arc::new(FakeCache::new("memory", true));
 
     let response = ready(web::Data::new(state)).await;
 
@@ -674,10 +639,7 @@ async fn single_ready_accepts_healthy_memory_fallback() {
     config.cache.backend = "redis".to_string();
     config.cache.endpoint = "redis://unavailable-cache.test:6379/0".into();
     state.config = Arc::new(config);
-    state.cache = Arc::new(FakeCache {
-        backend_name: "memory",
-        healthy: true,
-    });
+    state.cache = Arc::new(FakeCache::new("memory", true));
 
     let response = ready(web::Data::new(state)).await;
 
@@ -690,10 +652,7 @@ async fn cluster_ready_rejects_failed_redis_health_check_before_storage_probe() 
     let driver = ProbeDriver::healthy();
     let mut state = build_test_state(Some(driver.clone())).await;
     configure_cluster(&mut state);
-    state.cache = Arc::new(FakeCache {
-        backend_name: "redis",
-        healthy: false,
-    });
+    state.cache = Arc::new(FakeCache::new("redis", false));
 
     let response = ready(web::Data::new(state)).await;
 
@@ -705,10 +664,7 @@ async fn cluster_ready_rejects_failed_redis_health_check_before_storage_probe() 
 async fn cluster_follower_ready_rejects_memory_fallback() {
     let mut state = build_test_state(None).await;
     configure_cluster(&mut state);
-    state.cache = Arc::new(FakeCache {
-        backend_name: "memory",
-        healthy: true,
-    });
+    state.cache = Arc::new(FakeCache::new("memory", true));
 
     let response = follower_ready(web::Data::new(state.follower_view()), None).await;
 
@@ -745,10 +701,7 @@ async fn cluster_ready_rejects_non_redis_configuration() {
 async fn readiness_checks_the_configured_cache_for_every_deployment_profile() {
     let driver = ProbeDriver::healthy();
     let mut state = build_test_state(Some(driver.clone())).await;
-    state.cache = Arc::new(FakeCache {
-        backend_name: "memory",
-        healthy: false,
-    });
+    state.cache = Arc::new(FakeCache::new("memory", false));
 
     let response = ready(web::Data::new(state)).await;
 

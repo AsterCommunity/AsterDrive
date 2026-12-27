@@ -1,5 +1,10 @@
 //! 数据库迁移：为 remote node 增加 transport mode 与 tunnel 状态字段。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 const MANAGED_FOLLOWERS_TABLE: &str = "managed_followers";

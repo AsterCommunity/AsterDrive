@@ -1,5 +1,10 @@
 //! 数据库迁移：放宽后台任务显示名长度，避免合法文件名加任务前缀后超出列限制。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 

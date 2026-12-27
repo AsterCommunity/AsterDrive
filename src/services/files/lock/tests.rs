@@ -27,7 +27,7 @@ use aster_drive_model::types::{
     StoredLockOwnerInfo, UserRole, UserStatus,
 };
 use aster_forge_cache as cache;
-use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache};
+use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache, cache_backend_forward};
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem, DavResolve,
@@ -57,16 +57,10 @@ impl ProjectionCacheSpy {
 
 #[async_trait]
 impl CacheBackend for ProjectionCacheSpy {
+    cache_backend_forward!(inner; except backend_name, get_bytes, set_bytes);
+
     fn backend_name(&self) -> &'static str {
         "resource-lock-test"
-    }
-
-    fn scope(&self) -> aster_forge_cache::CacheScope {
-        self.inner.scope()
-    }
-
-    async fn health_check(&self) -> aster_forge_cache::Result<()> {
-        Ok(())
     }
 
     async fn get_bytes(&self, key: &str) -> Option<Vec<u8>> {
@@ -78,79 +72,9 @@ impl CacheBackend for ProjectionCacheSpy {
         }
     }
 
-    async fn take_bytes(&self, key: &str) -> Option<Vec<u8>> {
-        self.inner.take_bytes(key).await
-    }
-
     async fn set_bytes(&self, key: &str, value: Vec<u8>, ttl_secs: Option<u64>) {
         self.set_calls.fetch_add(1, Ordering::Relaxed);
         self.inner.set_bytes(key, value, ttl_secs).await;
-    }
-
-    async fn set_bytes_if_absent(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-        ttl_secs: Option<u64>,
-    ) -> aster_forge_cache::SetIfAbsent {
-        self.inner.set_bytes_if_absent(key, value, ttl_secs).await
-    }
-
-    async fn increment(&self, key: &str, delta: u64, ttl_secs: Option<u64>) -> Option<u64> {
-        self.inner.increment(key, delta, ttl_secs).await
-    }
-
-    async fn check_gcra_support(
-        &self,
-        eviction: aster_forge_cache::RedisEvictionPolicy,
-    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
-        self.inner.check_gcra_support(eviction).await
-    }
-
-    async fn gcra_acquire(
-        &self,
-        ready: &aster_forge_cache::GcraReady,
-        key: &str,
-        limit: aster_forge_cache::GcraLimit,
-        clock: &dyn aster_forge_utils::time::TimeSource,
-        fallback: aster_forge_cache::GcraFallback,
-    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
-        self.inner
-            .gcra_acquire(ready, key, limit, clock, fallback)
-            .await
-    }
-
-    async fn delete(&self, key: &str) {
-        self.inner.delete(key).await;
-    }
-
-    async fn delete_many(&self, keys: &[String]) {
-        self.inner.delete_many(keys).await;
-    }
-
-    async fn lookup_in_group(
-        &self,
-        group: &aster_forge_cache::CacheGroup,
-        leaf: &str,
-    ) -> aster_forge_cache::GroupLookup {
-        self.inner.lookup_in_group(group, leaf).await
-    }
-
-    async fn fill_in_group(
-        &self,
-        fill: aster_forge_cache::GroupFill,
-        value: Vec<u8>,
-        ttl_secs: Option<u64>,
-    ) -> aster_forge_cache::FillOutcome {
-        self.inner.fill_in_group(fill, value, ttl_secs).await
-    }
-
-    async fn delete_in_group(&self, group: &aster_forge_cache::CacheGroup, leaves: &[&str]) {
-        self.inner.delete_in_group(group, leaves).await;
-    }
-
-    async fn invalidate_group(&self, group: &aster_forge_cache::CacheGroup) {
-        self.inner.invalidate_group(group).await;
     }
 }
 

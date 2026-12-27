@@ -18,7 +18,6 @@ use aster_forge_mail::{
     DispatchStats, MailDeliveryError, MailMessage, MailOutboxCreate, MailOutboxStatus,
     MailSendTimeout, MailSender, MailSupersede, RenderedMail, SmtpFailure, StoredMailPayload,
 };
-use aster_forge_utils::idempotency_key::IdempotencyKey;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::ConnectionTrait;
@@ -90,8 +89,7 @@ fn activation_payload() -> StoredMailPayload {
 
 fn mail_outbox_request(payload: StoredMailPayload) -> MailOutboxCreate {
     MailOutboxCreate {
-        idempotency_key: IdempotencyKey::parse(&format!("mail-test-{}", uuid::Uuid::new_v4()))
-            .expect("test idempotency key should parse"),
+        idempotency_key: format!("mail-test-{}", uuid::Uuid::new_v4()),
         template_code: MailTemplate::RegisterActivation.code(),
         to_address: "user@example.com".to_string(),
         to_name: Some("User".to_string()),
@@ -289,6 +287,27 @@ async fn test_outbox_rows_created_outside_the_product_validation_never_leak_addr
         );
         assert!(!error.contains("forged"));
     }
+}
+
+#[tokio::test]
+async fn test_outbox_rejects_invalid_idempotency_key_without_queueing() {
+    let (state, _mailbox) = common::setup_with_mailbox().await;
+    let mut request = mail_outbox_request(activation_payload());
+    request.idempotency_key = "contains a space".to_string();
+    let error = transaction::with_transaction(state.writer_db(), async |txn| {
+        outbox::enqueue(&state, txn, request).await
+    })
+    .await
+    .expect_err("a key with a space must be refused before writing");
+    assert_eq!(error.code(), "E004");
+    assert_eq!(
+        state
+            .mail_outbox_store()
+            .count_active()
+            .await
+            .expect("active outbox count should succeed"),
+        0
+    );
 }
 
 #[tokio::test]

@@ -18,8 +18,7 @@ use crate::services::{
     auth::local::{
         ensure_password_login_enabled,
         shared::{
-            CreateUserWithRoleInput, create_user_with_role, hash_new_password,
-            mail_idempotency_key,
+            CreateUserWithRoleInput, create_user_with_role, hash_new_password, mail_idempotency_key,
         },
     },
     mail::outbox,
@@ -133,13 +132,9 @@ pub async fn create_invitation(
         )
         .await?;
 
-        let key = mail_idempotency_key("user-invitation", &invitation.id.to_string())?;
-        let payload = MailTemplatePayload::user_invitation(
-            &email,
-            &invitation_url,
-            &site_name,
-            &expires_in,
-        );
+        let key = mail_idempotency_key("user-invitation", &invitation.id.to_string());
+        let payload =
+            MailTemplatePayload::user_invitation(&email, &invitation_url, &site_name, &expires_in);
         let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
         outbox::enqueue(state, &txn, request).await?;
 
