@@ -9,6 +9,7 @@ mod external_auth;
 mod account_purge;
 mod auth;
 mod contact_verification_races;
+mod email_ownership;
 mod final_authority;
 mod forge;
 mod gravatar_config;

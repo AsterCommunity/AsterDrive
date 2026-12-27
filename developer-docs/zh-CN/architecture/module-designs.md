@@ -748,7 +748,6 @@ apply 模式在连接目标库前按服务相同的配置路径（默认 `data/c
 - `storage_policy_group_rule_targets`
 - `follower_enrollment_sessions`
 - `account_profiles`
-- `user_email_claims`
 - `storage_policy_authorization_flows`
 - `auth_once_states`
 - `auth_session_extras`
