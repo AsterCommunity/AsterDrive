@@ -103,7 +103,7 @@ async fn test_team_crud_and_member_lifecycle() {
 
     let req = test::TestRequest::get()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/members?limit=1&offset=0&keyword=member1"
+            "/api/v1/teams/{team_id}/members?limit=1&keyword=member1"
         ))
         .insert_header(("Cookie", common::access_cookie_header(&owner_token)))
         .insert_header(common::csrf_header_for(&owner_token))
@@ -113,7 +113,6 @@ async fn test_team_crud_and_member_lifecycle() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["total"], 1);
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 0);
     assert_eq!(body["data"]["owner_count"], 1);
     assert_eq!(body["data"]["manager_count"], 1);
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
@@ -149,8 +148,8 @@ async fn test_team_crud_and_member_lifecycle() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body["data"][0]["my_role"], "member");
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["data"]["items"][0]["my_role"], "member");
 
     let req = test::TestRequest::patch()
         .uri(&format!("/api/v1/teams/{team_id}"))
@@ -269,7 +268,7 @@ async fn test_team_list_keyword_filters_visible_teams_and_archived_state() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    let teams = body["data"].as_array().unwrap();
+    let teams = body["data"]["items"].as_array().unwrap();
     assert_eq!(teams.len(), 1);
     assert_eq!(teams[0]["id"], alpha_id);
     assert_eq!(teams[0]["my_role"], "member");
@@ -284,7 +283,7 @@ async fn test_team_list_keyword_filters_visible_teams_and_archived_state() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    let teams = body["data"].as_array().unwrap();
+    let teams = body["data"]["items"].as_array().unwrap();
     assert_eq!(teams.len(), 1);
     assert_eq!(teams[0]["id"], beta_id);
 
@@ -296,20 +295,20 @@ async fn test_team_list_keyword_filters_visible_teams_and_archived_state() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    let teams = body["data"].as_array().unwrap();
+    let teams = body["data"]["items"].as_array().unwrap();
     assert_eq!(teams.len(), 1);
     assert_eq!(teams[0]["id"], archived_id);
     assert!(teams[0]["archived_at"].is_string());
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/teams?keyword=%20%20&limit=1&offset=1")
+        .uri("/api/v1/teams?keyword=%20%20&limit=1")
         .insert_header(("Cookie", common::access_cookie_header(&member_token)))
         .insert_header(common::csrf_header_for(&member_token))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    let teams = body["data"].as_array().unwrap();
+    let teams = body["data"]["items"].as_array().unwrap();
     assert_eq!(teams.len(), 1);
     assert!(
         teams[0]["id"] == alpha_id || teams[0]["id"] == beta_id,
@@ -536,7 +535,7 @@ async fn test_team_owner_protection_and_archive() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 0);
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 0);
 
     let req = test::TestRequest::delete()
         .uri(&format!("/api/v1/teams/{team_id}"))
@@ -553,7 +552,7 @@ async fn test_team_owner_protection_and_archive() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 0);
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 0);
 
     let req = test::TestRequest::get()
         .uri(&format!("/api/v1/teams/{team_id}"))
@@ -642,7 +641,7 @@ async fn test_team_admin_can_restore_archived_team() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 0);
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 0);
 
     let req = test::TestRequest::get()
         .uri("/api/v1/teams?archived=true")
@@ -652,9 +651,9 @@ async fn test_team_admin_can_restore_archived_team() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body["data"][0]["id"], team_id);
-    assert!(body["data"][0]["archived_at"].is_string());
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["data"]["items"][0]["id"], team_id);
+    assert!(body["data"]["items"][0]["archived_at"].is_string());
 
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/teams/{team_id}/restore"))
@@ -684,8 +683,8 @@ async fn test_team_admin_can_restore_archived_team() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body["data"][0]["id"], team_id);
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["data"]["items"][0]["id"], team_id);
 }
 
 #[actix_web::test]

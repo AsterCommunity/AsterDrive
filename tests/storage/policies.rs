@@ -1021,9 +1021,7 @@ async fn test_admin_storage_driver_descriptors_expose_capability_matrix() {
 #[actix_web::test]
 async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credential() {
     use aster_drive::db::repository::{policy_repo, storage_policy_connector_credential_repo};
-    use aster_drive_model::entities::audit_log;
     use aster_drive_model::types::AuditAction;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -1085,14 +1083,18 @@ async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credenti
     assert_eq!(credential_after.revision, credential_before.revision + 1);
     assert_ne!(credential_after.ciphertext, credential_before.ciphertext);
 
-    let audit = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminUpdatePolicy.as_str()))
-        .filter(audit_log::Column::EntityId.eq(policy_id))
-        .order_by_desc(audit_log::Column::CreatedAt)
-        .one(&db)
-        .await
-        .unwrap()
-        .expect("promotion should write an atomic policy audit row");
+    let audit = common::forge_audit_entries(
+        &state,
+        aster_forge_audit::AuditLogFilter {
+            action: Some(AuditAction::AdminUpdatePolicy.as_str()),
+            entity_id: Some(policy_id),
+            ..Default::default()
+        },
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("promotion should write an atomic policy audit row");
     let details: Value = serde_json::from_str(audit.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["promotion_id"], "promote_from_s3");
     assert_eq!(details["source_connector_id"], "asterdrive.storage.s3");
@@ -1460,10 +1462,14 @@ async fn test_policy_connector_promotion_rejects_active_upload_sessions() {
         "https://media-1250000000.cos.ap-guangzhou.myqcloud.com",
     )
     .await;
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
     create_policy_upload_session(
         &state,
         PolicyUploadSessionSpec {
@@ -1512,10 +1518,14 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
         "https://media-1250000000.cos.ap-guangzhou.myqcloud.com",
     )
     .await;
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
     create_policy_upload_session(
         &state,
         PolicyUploadSessionSpec {
@@ -2235,7 +2245,7 @@ async fn test_user_default_policy_switch_updates_snapshot_immediately() {
 async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
     use aster_drive::db::repository::{policy_group_repo, user_repo};
     use aster_drive::services::storage_policy::policy;
-    use sea_orm::{ActiveModelTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -2255,9 +2265,10 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
         .unwrap()
         .len();
 
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user.into();
-    user_active.policy_group_id = Set(None);
-    user_active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(None);
+    })
+    .await;
 
     policy::ensure_policy_groups_seeded(state.system_config(), state.writer_db())
         .await
@@ -2266,10 +2277,14 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
         .await
         .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "policy-backfill@example.com")
-        .await
-        .unwrap()
-        .expect("user should exist");
+    let updated = user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "policy-backfill@example.com",
+    )
+    .await
+    .unwrap()
+    .expect("user should exist");
     assert_eq!(updated.policy_group_id, Some(default_group.id));
     assert_eq!(
         policy_group_repo::find_all_groups(state.writer_db())
@@ -2289,7 +2304,7 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
 async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     use aster_drive::db::repository::user_repo;
     use aster_drive::services::storage_policy::policy;
-    use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+    use sea_orm::{ConnectionTrait, Set};
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -2300,9 +2315,10 @@ async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     )
     .await
     .unwrap();
-    let mut active: aster_drive_model::entities::user::ActiveModel = user.into();
-    active.policy_group_id = Set(None);
-    active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(None);
+    })
+    .await;
     state
         .writer_db()
         .execute_unprepared("UPDATE storage_policies SET is_default = FALSE;")
@@ -2341,10 +2357,14 @@ async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     .await
     .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "storage-bootstrap@example.com")
-        .await
-        .unwrap()
-        .expect("bootstrap admin should still exist");
+    let updated = user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "storage-bootstrap@example.com",
+    )
+    .await
+    .unwrap()
+    .expect("bootstrap admin should still exist");
     let assigned_group_id = updated
         .policy_group_id
         .expect("first default policy should backfill the bootstrap admin");
@@ -2372,7 +2392,7 @@ async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
 async fn test_promoting_policy_backfills_unassigned_users() {
     use aster_drive::db::repository::user_repo;
     use aster_drive::services::storage_policy::policy;
-    use sea_orm::{ActiveModelTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -2383,9 +2403,10 @@ async fn test_promoting_policy_backfills_unassigned_users() {
     )
     .await
     .unwrap();
-    let mut active: aster_drive_model::entities::user::ActiveModel = user.into();
-    active.policy_group_id = Set(None);
-    active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(None);
+    })
+    .await;
 
     let base_path = format!("/tmp/asterdrive-promote-backfill-{}", uuid::Uuid::new_v4());
     std::fs::create_dir_all(&base_path).unwrap();
@@ -2414,10 +2435,14 @@ async fn test_promoting_policy_backfills_unassigned_users() {
     .await
     .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "promote-backfill@example.com")
-        .await
-        .unwrap()
-        .expect("unassigned user should still exist");
+    let updated = user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "promote-backfill@example.com",
+    )
+    .await
+    .unwrap()
+    .expect("unassigned user should still exist");
     assert!(updated.policy_group_id.is_some());
     assert_eq!(
         resolve_policy_id_from_snapshot(&state, updated.id, 0).unwrap(),
@@ -2609,10 +2634,14 @@ async fn test_policy_delete_rejects_upload_sessions_unless_forced() {
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
     let upload_id = uuid::Uuid::new_v4().to_string();
     let temp_dir = std::path::PathBuf::from(
         aster_drive::services::files::upload::temp_layout::session_dir(
@@ -2863,10 +2892,14 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
     let upload_id = uuid::Uuid::new_v4().to_string();
     let temp_key = format!("files/late-orphan-{}.bin", uuid::Uuid::new_v4());
     create_policy_upload_session(
@@ -2993,10 +3026,14 @@ async fn test_policy_force_delete_removes_corrupted_session_without_temp_object(
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
     let upload_id = uuid::Uuid::new_v4().to_string();
     create_policy_upload_session(
         &state,
@@ -3041,10 +3078,14 @@ async fn test_policy_force_delete_still_rejects_blob_references() {
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .expect("registered user should exist");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("registered user should exist");
 
     let base_path = format!("/tmp/asterdrive-policy-force-blob-{}", uuid::Uuid::new_v4());
     std::fs::create_dir_all(&base_path).unwrap();
@@ -3864,7 +3905,7 @@ async fn test_policy_groups_are_sorted_by_created_at_desc() {
     }
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/admin/policy-groups?limit=3&offset=0")
+        .uri("/api/v1/admin/policy-groups?limit=3")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -4472,11 +4513,15 @@ async fn test_delete_only_default_policy_group_and_policy_returns_to_storage_set
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     assert_eq!(
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser",)
-            .await
-            .unwrap()
-            .expect("setup user should exist")
-            .policy_group_id,
+        aster_drive::db::repository::user_repo::find_by_username(
+            state.writer_db(),
+            state.account_store(),
+            "testuser",
+        )
+        .await
+        .unwrap()
+        .expect("setup user should exist")
+        .policy_group_id,
         Some(replacement_group_id)
     );
 
@@ -4649,8 +4694,7 @@ async fn test_cannot_unset_only_default_policy() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_resolve_policy_fails_without_user_policy_group() {
-    use aster_drive::db::repository::user_repo;
-    use sea_orm::{ActiveModelTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -4662,13 +4706,11 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
     .await
     .unwrap();
 
-    let model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap();
-    let mut active: aster_drive_model::entities::user::ActiveModel = model.into();
-    active.policy_group_id = Set(None);
-    active.updated_at = Set(chrono::Utc::now());
-    active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(None);
+        active.updated_at = Set(chrono::Utc::now());
+    })
+    .await;
     state
         .driver_registry
         .reload_policy_snapshot(&state.policy_snapshot, state.writer_db())
@@ -4686,7 +4728,7 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
-    use aster_drive::db::repository::{policy_group_repo, user_repo};
+    use aster_drive::db::repository::policy_group_repo;
     use aster_drive::services::storage_policy::policy;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -4733,13 +4775,11 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     .await
     .unwrap();
 
-    let user_model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap();
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user_model.into();
-    user_active.policy_group_id = Set(Some(group.id));
-    user_active.updated_at = Set(chrono::Utc::now());
-    user_active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(Some(group.id));
+        active.updated_at = Set(chrono::Utc::now());
+    })
+    .await;
 
     let group_model = policy_group_repo::find_group_by_id(state.writer_db(), group.id)
         .await
@@ -4767,9 +4807,9 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
-    use aster_drive::db::repository::{policy_repo, user_repo};
+    use aster_drive::db::repository::policy_repo;
     use aster_drive::services::storage_policy::policy;
-    use sea_orm::{ActiveModelTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -4856,13 +4896,11 @@ async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     .unwrap();
 
     let now = chrono::Utc::now();
-    let user_model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
-        .await
-        .unwrap();
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user_model.into();
-    user_active.policy_group_id = Set(Some(group.id));
-    user_active.updated_at = Set(now);
-    user_active.update(state.writer_db()).await.unwrap();
+    common::update_test_account_profile(state.writer_db(), user.id, |active| {
+        active.policy_group_id = Set(Some(group.id));
+        active.updated_at = Set(now);
+    })
+    .await;
     state
         .driver_registry
         .reload_policy_snapshot(&state.policy_snapshot, state.writer_db())
@@ -4990,9 +5028,13 @@ async fn test_non_admin_folder_patch_cannot_set_or_clear_policy() {
         Some(policy_id)
     );
 
-    let user = aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), normal_user_id)
-        .await
-        .unwrap();
+    let user = aster_drive::db::repository::user_repo::find_by_id(
+        &db,
+        state.account_store(),
+        normal_user_id,
+    )
+    .await
+    .unwrap();
     assert_eq!(user.username, "folderpolicyuser");
 }
 
@@ -5383,8 +5425,9 @@ async fn test_connector_action_endpoints_reject_unknown_actions_with_stable_code
 async fn test_alibaba_oss_cors_action_rejects_invalid_values_and_missing_site_before_network() {
     let state = common::setup().await;
     assert!(site_url::public_site_urls(state.runtime_config()).is_empty());
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
+    common::clear_test_public_site_url(&state);
     for (values, expected_code) in [
         (
             serde_json::json!({"unexpected": true}),
@@ -5419,8 +5462,9 @@ async fn test_tencent_cos_action_validates_typed_values_before_draft_and_saved_e
         site_url::public_site_urls(state.runtime_config()).is_empty(),
         "valid typed action input should stop at the missing public_site_url boundary"
     );
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
+    common::clear_test_public_site_url(&state);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/admin/policies/action")

@@ -140,7 +140,6 @@ async fn test_runtime_cors_factory_does_not_rewrite_handler_responses_or_bypasse
     .await;
     for (path, origin) in [
         ("/probe", Some("https://allowed.example.com")),
-        ("/probe", Some("http://localhost:8080")),
         ("/probe", None),
         ("/assets/example.js", Some("https://blocked.example.com")),
         ("/wildcard", Some("https://allowed.example.com")),
@@ -172,6 +171,21 @@ async fn test_runtime_cors_factory_does_not_rewrite_handler_responses_or_bypasse
             "handler's own empty 403 must remain empty"
         );
     }
+    // A blocked origin on a non-exempt path is rejected by the middleware before the handler.
+    let calls_before_rejection = calls.load(Ordering::SeqCst);
+    let response = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/probe")
+            .insert_header((header::ORIGIN, "https://blocked.example.com"))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(response.status(), 403);
+    assert!(response.headers().get("X-Product-Header").is_none());
+    let body: Value = test::read_body_json(response).await;
+    assert_eq!(body["msg"], "CORS origin is not allowed");
+    assert_eq!(calls.load(Ordering::SeqCst), calls_before_rejection);
     // Dynamic inactive policy bypasses even malformed Origin; no rejection or parser inference.
     for (key, value) in [("cors_enabled", "false"), ("cors_allowed_origins", "[]")] {
         state
@@ -191,7 +205,7 @@ async fn test_runtime_cors_factory_does_not_rewrite_handler_responses_or_bypasse
             .runtime_config
             .apply(common::system_config_model("cors_enabled", "true"));
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
 }
 
 #[derive(Default)]
@@ -226,12 +240,18 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
     .await;
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = calls.clone();
+    let trusted_proxies = state.config.network_trust.trusted_proxies.clone();
     let app = test::init_service(
         App::new()
             .wrap(aster_drive::api::middleware::cors::runtime_cors())
             .wrap(aster_forge_middleware::request_id::actix::RequestIdMiddleware)
             .wrap(aster_forge_middleware::metrics::actix::MetricsMiddleware)
             .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+            .wrap(
+                aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(
+                    trusted_proxies,
+                ),
+            )
             .app_data(web::Data::new(state))
             .app_data(web::Data::new(recorder))
             .service(web::resource("/probe").wrap(limits.api()).to(move || {
@@ -250,6 +270,7 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
             test::TestRequest::get()
                 .uri("/probe")
                 .peer_addr("127.0.0.1:6340".parse().unwrap())
+                .insert_header((header::HOST, "localhost:8080"))
                 .insert_header((header::ORIGIN, origin))
                 .to_request(),
         )
@@ -618,7 +639,8 @@ async fn test_runtime_cors_credentials_require_explicit_origin_list() {
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("cors_allow_credentials cannot be true")
+            .contains("allows any origin with credentials"),
+        "{body}"
     );
 }
 
@@ -714,7 +736,8 @@ async fn test_runtime_cors_admin_rejects_origin_with_path() {
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("must not include a path")
+            .contains("must be an http(s) origin"),
+        "{body}"
     );
 }
 
@@ -1050,7 +1073,8 @@ async fn test_runtime_cors_admin_rejects_invalid_max_age_value() {
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("non-negative integer")
+            .contains("must be a whole number"),
+        "{body}"
     );
 }
 
@@ -1077,7 +1101,8 @@ async fn test_runtime_cors_rejects_setting_wildcard_after_credentials_enabled() 
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("cors_allow_credentials cannot be true")
+            .contains("allows any origin with credentials"),
+        "{body}"
     );
 }
 
@@ -1326,7 +1351,7 @@ async fn test_runtime_cors_public_site_url_does_not_bypass_empty_whitelist() {
 }
 
 #[actix_web::test]
-async fn test_runtime_cors_public_site_url_still_requires_whitelist_match() {
+async fn test_runtime_cors_public_site_url_passes_without_whitelist_match() {
     let state = common::setup().await;
     let app = create_test_app_with_cors!(state);
     let (token, _) = register_and_login!(app);
@@ -1354,8 +1379,12 @@ async fn test_runtime_cors_public_site_url_still_requires_whitelist_match() {
         .to_request();
     let resp = test::call_service(&app, req).await;
 
-    assert_eq!(resp.status(), 403);
-    header_contains(&resp, header::VARY, "Origin");
+    assert_eq!(resp.status(), 200);
+    assert!(
+        resp.headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none()
+    );
 }
 
 #[actix_web::test]

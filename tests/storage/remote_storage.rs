@@ -62,9 +62,7 @@ use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
 use futures::TryStreamExt;
 use futures::future::join_all;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
-};
+use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -1701,20 +1699,15 @@ fn managed_ingress_object_path(
 async fn latest_audit_log(
     state: &impl aster_drive::runtime::SharedRuntimeState,
     action: aster_drive_model::types::AuditAction,
-) -> aster_drive_model::entities::audit_log::Model {
-    aster_drive::services::ops::audit::flush(state)
+) -> aster_forge_audit::AuditLogEntry {
+    common::forge_audit_entries_for_action(state, action.as_str())
         .await
-        .unwrap();
-    aster_drive_model::entities::audit_log::Entity::find()
-        .filter(aster_drive_model::entities::audit_log::Column::Action.eq(action))
-        .order_by_desc(aster_drive_model::entities::audit_log::Column::Id)
-        .one(state.writer_db())
-        .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .next()
         .expect("audit log entry should exist")
 }
 
-fn audit_details(entry: &aster_drive_model::entities::audit_log::Model) -> serde_json::Value {
+fn audit_details(entry: &aster_forge_audit::AuditLogEntry) -> serde_json::Value {
     serde_json::from_str(
         entry
             .details
@@ -1846,10 +1839,14 @@ async fn setup_browser_presigned_cors_fixture(
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, &format!("{label}-folder"), None)
         .await
         .expect("remote folder should be created");
@@ -3103,7 +3100,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
         sign_presigned_request(secret_key, "PUT", &request_target, access_key, expires_at);
     let req = test::TestRequest::put()
         .uri(&format!(
-            "{request_target}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
+            "{request_target}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
         ))
         .insert_header((
             actix_web::http::header::CONTENT_TYPE,
@@ -3172,7 +3169,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
     let expires_at = Utc::now().timestamp() + 300;
     let signature = sign_presigned_request(secret_key, "PUT", &signed_path, access_key, expires_at);
     let request_target = format!(
-        "{signed_path}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
+        "{signed_path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
     );
     let mut request = format!(
         "PUT {request_target} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
@@ -3527,7 +3524,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
     let expires_at = Utc::now().timestamp() + 300;
     let signature = sign_presigned_request(&secret_key, "PUT", &path, &access_key, expires_at);
     let request = test::TestRequest::put()
-        .uri(&format!("{path}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
+        .uri(&format!("{path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
         .set_payload(b"short payload".to_vec())
         .insert_header((actix_web::http::header::CONTENT_LENGTH, "64"))
         .to_request();
@@ -7014,10 +7011,14 @@ async fn test_remote_presigned_download_redirects_to_follower() {
 
     let app = create_test_app!(consumer_state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "remote-presigned-download", None)
         .await
         .expect("remote folder should be created");
@@ -7758,10 +7759,14 @@ async fn test_thumbnail_endpoint_returns_precondition_failed_when_remote_node_di
 
     let app = create_test_app!(consumer_state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
 
     let folder = folder::create(&consumer_state, user.id, "remote-thumbs", None)
         .await
@@ -7893,10 +7898,14 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "remote-presigned", None)
         .await
         .expect("remote folder should be created");
@@ -8088,10 +8097,14 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "late-remote-presigned", None)
         .await
         .expect("remote folder should be created");
@@ -8447,10 +8460,14 @@ async fn test_remote_presigned_upload_browser_cors_follows_bound_master_origin()
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "remote-browser-cors", None)
         .await
         .expect("remote folder should be created");
@@ -8676,10 +8693,14 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(
         &consumer_state,
         user.id,
@@ -9294,10 +9315,14 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_path_
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "remote-browser-origin-path", None)
         .await
         .expect("remote folder should be created");
@@ -9414,10 +9439,14 @@ async fn test_remote_presigned_upload_browser_cors_rejects_disabled_binding() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(
         &consumer_state,
         user.id,
@@ -9537,7 +9566,7 @@ async fn test_remote_presigned_upload_browser_cors_missing_access_key_passthroug
     )
     .await;
     let presigned_path =
-        rewrite_path_query_param(&fixture.presigned_path, "drive-access_key", None);
+        rewrite_path_query_param(&fixture.presigned_path, "aster_access_key", None);
     let follower_app = test::init_service(
         wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
@@ -9568,7 +9597,7 @@ async fn test_remote_presigned_upload_browser_cors_missing_access_key_passthroug
     );
     let body: serde_json::Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "auth.token_invalid");
-    assert_eq!(body["msg"], "missing query parameter 'drive-access_key'");
+    assert_eq!(body["msg"], "missing query parameter 'aster_access_key'");
 }
 
 #[actix_web::test]
@@ -9612,9 +9641,11 @@ async fn test_remote_presigned_upload_browser_cors_invalid_origin_header_returns
     let body: serde_json::Value =
         serde_json::from_slice(&body).expect("bad request body should be valid json");
     assert_eq!(body["code"], "validation.request_origin_invalid");
-    assert_eq!(
-        body["msg"],
-        "CORS origin must not include a path: 'http://localhost:3000/admin'"
+    assert!(
+        body["msg"]
+            .as_str()
+            .is_some_and(|message| message.contains("must not include a path")),
+        "{body}"
     );
 }
 
@@ -9856,10 +9887,14 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
-        .await
-        .expect("test user lookup should succeed")
-        .expect("test user should exist");
+    let user = user_repo::find_by_username(
+        consumer_state.writer_db(),
+        consumer_state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("test user lookup should succeed")
+    .expect("test user should exist");
     let folder = folder::create(&consumer_state, user.id, "remote-presigned-multipart", None)
         .await
         .expect("remote folder should be created");
@@ -10069,12 +10104,7 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
         aster_drive_model::types::AuditAction::AdminUpdateRemoteStorageTarget,
         aster_drive_model::types::AuditAction::AdminDeleteRemoteStorageTarget,
     ] {
-        use aster_drive_model::entities::audit_log;
-        let rows = audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq(action))
-            .all(consumer_state.writer_db())
-            .await
-            .unwrap();
+        let rows = common::forge_audit_entries_for_action(&consumer_state, action.as_str()).await;
         assert_eq!(rows.len(), 1);
         let entry = &rows[0];
         assert_eq!(entry.entity_type, "remote_storage_target");

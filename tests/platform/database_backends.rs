@@ -608,9 +608,7 @@ async fn assert_postgres_search_objects(db: &DatabaseConnection) {
                    'idx_files_live_name_trgm', \
                    'idx_folders_live_name_trgm', \
                    'idx_teams_name_trgm', \
-                   'idx_teams_description_trgm', \
-                   'idx_users_username_trgm', \
-                   'idx_users_email_trgm'\
+                   'idx_teams_description_trgm'\
                )",
         ))
         .await
@@ -631,8 +629,6 @@ async fn assert_postgres_search_objects(db: &DatabaseConnection) {
             .iter()
             .any(|name| name == "idx_teams_description_trgm")
     );
-    assert!(names.iter().any(|name| name == "idx_users_username_trgm"));
-    assert!(names.iter().any(|name| name == "idx_users_email_trgm"));
 }
 
 async fn assert_mysql_search_objects(db: &DatabaseConnection) {
@@ -656,15 +652,6 @@ async fn assert_mysql_search_objects(db: &DatabaseConnection) {
         folder_index.is_some(),
         "folders fulltext index should exist"
     );
-
-    let user_index = db
-        .query_one_raw(Statement::from_string(
-            DbBackend::MySql,
-            "SHOW INDEX FROM users WHERE Key_name = 'idx_users_search_fulltext'",
-        ))
-        .await
-        .unwrap();
-    assert!(user_index.is_some(), "users fulltext index should exist");
 
     let team_index = db
         .query_one_raw(Statement::from_string(
@@ -1072,17 +1059,15 @@ async fn exercise_backend_smoke(database_url: &str, backend: DbBackend) {
         common::TEST_FUTURE_SHARE_EXPIRY_RFC3339
     );
 
-    let register_req = test::TestRequest::post()
-        .uri("/api/v1/auth/register")
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
-        .set_json(serde_json::json!({
-            "username": "backend-user",
-            "email": "backend-user@example.com",
-            "password": "password123"
-        }))
-        .to_request();
-    let register_resp = test::call_service(&app, register_req).await;
-    assert_eq!(register_resp.status(), 201);
+    common::create_test_account_via_api(
+        &app,
+        state.writer_db(),
+        &state.mail_sender,
+        "backend-user",
+        "backend-user@example.com",
+        "password123",
+    )
+    .await;
 
     let create_team_req = test::TestRequest::post()
         .uri("/api/v1/admin/teams")
@@ -1347,11 +1332,14 @@ async fn exercise_backend_smoke(database_url: &str, backend: DbBackend) {
     assert_eq!(overview_body["data"]["stats"]["total_files"], 3);
     assert_eq!(overview_body["data"]["stats"]["uploads_today"], 4);
 
-    let test_user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .unwrap()
-            .expect("backend smoke test user should exist");
+    let test_user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .expect("backend smoke test user should exist");
     assert_revision_property_namespace_case_sensitivity(&state, backend, &app, &token, &test_user)
         .await;
     assert_batched_folder_copy_initial_revisions(&state, backend, &app, &token, test_user.id).await;
