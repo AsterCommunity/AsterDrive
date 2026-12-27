@@ -1,8 +1,6 @@
 //! Linked external identities: Forge's identity store for reads, and unlink through
 //! `ExternalFlows::unlink_in` under the request's live session proof.
 
-use std::num::NonZeroU32;
-
 use actix_web::HttpRequest;
 use aster_forge_api::PageLimit;
 use aster_forge_auth::AccountId;
@@ -87,7 +85,6 @@ fn link_to_info(
 pub async fn delete_link_for_request(
     state: &PrimaryAppState,
     req: &HttpRequest,
-    _account_id: i64,
     identity_id: i64,
     audit_info: &AuditRequestInfo,
 ) -> Result<bool> {
@@ -130,17 +127,4 @@ async fn unlink_in_session(
         .unlink_in(held, IdentityId::new(identity_id), audit_info)
         .await
         .map_err(map_external_flow_error)
-}
-
-/// Deletes expired external login and pending flows (Forge upkeep).
-pub async fn cleanup_expired_flows(state: &PrimaryAppState) -> Result<u64> {
-    let limit = NonZeroU32::new(1000).ok_or_else(|| {
-        AsterError::internal_error("external auth cleanup limit must be positive")
-    })?;
-    state
-        .account_kernel()
-        .external_stores()
-        .delete_expired_flows(limit)
-        .await
-        .map_err(|error| AsterError::database_operation(error.to_string()))
 }

@@ -796,12 +796,14 @@ pub struct RemoteEnrollmentAuditDetails<'a> {
 /// Audit details for a user invitation state transition.
 #[derive(Serialize)]
 pub struct InvitationAuditDetails<'a> {
-    /// Email address the invitation was sent to.
-    pub email: &'a str,
+    /// Email address the invitation was sent to; absent once accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<&'a str>,
     /// Invitation status at audit time.
     pub status: aster_drive_model::types::UserInvitationStatus,
-    /// User ID that created the invitation.
-    pub invited_by: i64,
+    /// User ID that created the invitation; absent for the server's command line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<i64>,
     /// User ID that accepted the invitation, once redeemed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accepted_user_id: Option<i64>,

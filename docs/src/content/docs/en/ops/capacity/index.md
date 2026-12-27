@@ -189,7 +189,10 @@ After launch, review these runtime settings:
 - `trash_retention_days`
 - `max_versions_per_file`
 - `task_retention_hours`
-- `audit_retention_days`
+- `task_retention_days`
+- `mail_outbox_retention_days`
+- `audit_log_retention_days`
+- `workspace_activity_retention_days`
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`
 

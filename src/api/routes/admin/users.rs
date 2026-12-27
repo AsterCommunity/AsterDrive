@@ -1,5 +1,6 @@
 //! 管理员 API 路由：`users`。
 
+use crate::api::api_error_code::ApiErrorCode;
 use crate::api::dto::admin::{
     AdminUserListQuery, CreateUserInvitationReq, CreateUserReq, PatchUserReq, ResetUserPasswordReq,
 };
@@ -18,9 +19,23 @@ use crate::services::{
     user::profile,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitQuery;
+use aster_forge_api::{CreatedAtCursorQuery, LimitQuery, parse_datetime_id_cursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::{CursorPage, StringIdCursor};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, StringIdCursor};
+use aster_forge_auth::sessions::{Actor, SessionProof};
+
+async fn invitation_actor_proof(
+    state: &PrimaryAppState,
+    req: &HttpRequest,
+) -> Result<SessionProof> {
+    let live = local::current_live(state, req).await?;
+    SessionProof::new(&live).map_err(|_| {
+        crate::errors::auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordChangeRequired,
+            "a restricted session cannot manage invitations",
+        )
+    })
+}
 
 /// Creates a user account directly (no invitation) and records the change in the
 /// audit log.
@@ -120,8 +135,17 @@ pub async fn create_user_invitation(
     body: web::Json<CreateUserInvitationReq>,
 ) -> Result<HttpResponse> {
     validate_request(&*body)?;
-    let invitation =
-        invitation::create_invitation(state.get_ref(), &body.email, claims.user_id).await?;
+    let proof = invitation_actor_proof(state.get_ref(), &req).await?;
+    let origin = local::request_origin(&req)?;
+    let audit_info = audit::AuditRequestInfo::from_request(&req);
+    let invitation = invitation::issue_invitation(
+        state.get_ref(),
+        Actor::Session(&proof),
+        &body.email,
+        &origin,
+        &audit_info,
+    )
+    .await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
@@ -129,7 +153,7 @@ pub async fn create_user_invitation(
         audit::AuditAction::AdminCreateInvitation,
         audit::AuditEntityType::Invitation,
         Some(invitation.id),
-        Some(&invitation.email),
+        invitation.email.as_deref(),
         || invitation_audit_details(&invitation),
     )
     .await;
@@ -142,9 +166,9 @@ pub async fn create_user_invitation(
     path = "/api/v1/admin/users/invitations",
     tag = "admin",
     operation_id = "admin_list_user_invitations",
-    params(LimitQuery, StringIdCursorQuery),
+    params(LimitQuery, CreatedAtCursorQuery),
     responses(
-        (status = 200, description = "List user invitations", body = inline(ApiResponse<CursorPage<crate::services::user::invitation::AdminUserInvitationInfo, StringIdCursor>>)),
+        (status = 200, description = "List user invitations", body = inline(ApiResponse<CursorPage<crate::services::user::invitation::AdminUserInvitationInfo, DateTimeIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -153,9 +177,13 @@ pub async fn create_user_invitation(
 pub async fn list_user_invitations(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor_query: web::Query<StringIdCursorQuery>,
+    cursor_query: web::Query<CreatedAtCursorQuery>,
 ) -> Result<HttpResponse> {
-    let cursor = cursor_query.cursor("user invitation")?;
+    let cursor = parse_datetime_id_cursor(
+        cursor_query.after_created_at,
+        cursor_query.after_id,
+        "user invitation",
+    )?;
     let invitations =
         invitation::list_invitations(state.get_ref(), page.limit_or(20, 100), cursor).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(invitations)))
@@ -183,7 +211,9 @@ pub async fn revoke_user_invitation(
     req: HttpRequest,
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
-    let invitation = invitation::revoke_invitation(state.get_ref(), *path).await?;
+    let proof = invitation_actor_proof(state.get_ref(), &req).await?;
+    let invitation =
+        invitation::revoke_invitation(state.get_ref(), Actor::Session(&proof), *path).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
@@ -191,7 +221,7 @@ pub async fn revoke_user_invitation(
         audit::AuditAction::AdminRevokeInvitation,
         audit::AuditEntityType::Invitation,
         Some(invitation.id),
-        Some(&invitation.email),
+        invitation.email.as_deref(),
         || invitation_audit_details(&invitation),
     )
     .await;
@@ -202,7 +232,7 @@ fn invitation_audit_details(
     invitation: &invitation::AdminUserInvitationInfo,
 ) -> Option<serde_json::Value> {
     audit::details(audit::InvitationAuditDetails {
-        email: &invitation.email,
+        email: invitation.email.as_deref(),
         status: invitation.status,
         invited_by: invitation.invited_by,
         accepted_user_id: invitation.accepted_user_id,

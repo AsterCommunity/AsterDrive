@@ -38,6 +38,8 @@ const LOCK_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("lock-cleanup");
 const WORKSPACE_ACTIVITY_CLEANUP: ScheduledTaskName =
     ScheduledTaskName::new("workspace-activity-cleanup");
 const WOPI_SESSION_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("wopi-session-cleanup");
+const ADMIN_CONTENT_ACCESS_CLEANUP: ScheduledTaskName =
+    ScheduledTaskName::new("admin-content-access-cleanup");
 
 fn build_background_tasks_base(
     metrics: &aster_drive_metrics::SharedMetricsRecorder,
@@ -92,20 +94,7 @@ pub fn spawn_primary_background_tasks(
 pub(crate) fn scheduled_tasks_component(
     state: web::Data<PrimaryAppState>,
 ) -> crate::errors::Result<(BackgroundTaskComponent, TaskRuntimeStatus)> {
-    let lease = aster_forge_runtime::RuntimeLeaseConfig::new(
-        BACKGROUND_TASK_RUNTIME_LEASE_ID,
-        state.config_sync().runtime_id().clone(),
-    )
-    .ttl(BACKGROUND_TASK_RUNTIME_LEASE_TTL)
-    .renew_interval(BACKGROUND_TASK_RUNTIME_LEASE_RENEW_INTERVAL)
-    .standby_retry_interval(BACKGROUND_TASK_RUNTIME_LEASE_STANDBY_RETRY_INTERVAL);
-    let scheduler = LeasedScheduledRuntimeConfig::new(
-        aster_drive_migration::PRODUCT_NAMESPACE,
-        lease,
-        state.runtime_lease_store().clone(),
-        state.scheduled_task_store().clone(),
-    )
-    .claim_ttl(SCHEDULED_TASK_CLAIM_TTL)?;
+    let scheduler = leased_scheduler(state.get_ref())?;
     let upkeep = upkeep_settings(state.get_ref());
     let status = scheduler.status();
     let shutdown_grace = shutdown_grace(state.get_ref());
@@ -127,6 +116,32 @@ pub(crate) fn scheduled_tasks_component(
             tasks
         });
     Ok((component, status))
+}
+
+/// The leased scheduled group over `state`'s stores and this process's runtime id.
+fn leased_scheduler(
+    state: &PrimaryAppState,
+) -> crate::errors::Result<LeasedScheduledRuntimeConfig> {
+    leased_scheduler_for(state, state.config_sync().runtime_id().clone())
+}
+
+/// The leased scheduled group over `state`'s stores for `owner_id`.
+fn leased_scheduler_for(
+    state: &PrimaryAppState,
+    owner_id: aster_forge_utils::id::RuntimeId,
+) -> crate::errors::Result<LeasedScheduledRuntimeConfig> {
+    let lease =
+        aster_forge_runtime::RuntimeLeaseConfig::new(BACKGROUND_TASK_RUNTIME_LEASE_ID, owner_id)
+            .ttl(BACKGROUND_TASK_RUNTIME_LEASE_TTL)
+            .renew_interval(BACKGROUND_TASK_RUNTIME_LEASE_RENEW_INTERVAL)
+            .standby_retry_interval(BACKGROUND_TASK_RUNTIME_LEASE_STANDBY_RETRY_INTERVAL);
+    Ok(LeasedScheduledRuntimeConfig::new(
+        aster_drive_migration::PRODUCT_NAMESPACE,
+        lease,
+        state.runtime_lease_store().clone(),
+        state.scheduled_task_store().clone(),
+    )
+    .claim_ttl(SCHEDULED_TASK_CLAIM_TTL)?)
 }
 
 /// Forge domains' upkeep reads its interval and retentions from the live configuration on every
@@ -214,6 +229,13 @@ fn register_scheduled_tasks(
         jitter,
         run_wopi_session_cleanup,
     ));
+    group.register(maintenance(
+        state,
+        ADMIN_CONTENT_ACCESS_CLEANUP,
+        "Admin content access cleanup",
+        jitter,
+        run_admin_content_access_cleanup,
+    ));
     group.register(
         state
             .audit_store()
@@ -223,17 +245,23 @@ fn register_scheduled_tasks(
         upkeep,
         &crate::config::operations::MAIL_OUTBOX_RETENTION_DAYS,
     ));
-    group.register(state.task_queue().upkeep(
-        group.events(),
-        upkeep,
-        &crate::config::operations::TASK_RETENTION_DAYS,
-    ));
+    // Ended sessions and pending sign-ins, expired verification links and codes, free allowance
+    // slots, unactivated registrations and unfinished account purges (#884). It replaces Drive's
+    // auth-session and MFA-flow cleanups; their catalog entries simply stop running.
     group.register(
         state
             .account_kernel()
             .flows()
             .upkeep(state.account_kernel().sessions(), upkeep),
     );
+    // Expired external sign-in flows (#884): it replaces the external-auth-flow cleanup, whose
+    // catalog entry simply stops running.
+    group.register(state.account_kernel().external_stores().upkeep(upkeep));
+    group.register(state.task_queue().upkeep(
+        group.events(),
+        upkeep,
+        &crate::config::operations::TASK_RETENTION_DAYS,
+    ));
 }
 
 /// How long a background group may take to stop: the consumers' drain and cancellation
@@ -505,6 +533,27 @@ async fn run_wopi_session_cleanup(state: web::Data<PrimaryAppState>) -> Schedule
     }
 }
 
+async fn run_admin_content_access_cleanup(
+    state: web::Data<PrimaryAppState>,
+) -> ScheduledRunOutcome {
+    match crate::services::ops::content_access::cleanup_expired(state.get_ref()).await {
+        Ok(count) if count > 0 => {
+            tracing::info!("cleaned up {count} expired admin content access grants");
+            ScheduledRunOutcome::Worked {
+                summary: format!("cleaned up {count} expired admin content access grants"),
+            }
+        }
+        Ok(_) => ScheduledRunOutcome::Idle,
+        Err(error) => {
+            tracing::warn!("admin content access cleanup failed: {error}");
+            ScheduledRunOutcome::Failed {
+                code: "admin_content_access_cleanup",
+                text: error.to_string(),
+            }
+        }
+    }
+}
+
 /// Spawn only follower-safe background tasks.
 pub fn spawn_follower_background_tasks(
     state: web::Data<super::FollowerAppState>,
@@ -615,6 +664,9 @@ pub(crate) mod test_support {
         web::Data::new(crate::runtime::test_support::primary_state().await)
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod metrics_sampling_tests {
