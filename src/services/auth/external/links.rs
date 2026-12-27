@@ -5,8 +5,8 @@ use std::num::NonZeroU32;
 
 use actix_web::HttpRequest;
 use aster_forge_api::PageLimit;
-use aster_forge_auth::AuthConnection;
 use aster_forge_auth::AccountId;
+use aster_forge_auth::AuthConnection;
 use aster_forge_auth::external::store::{IdentityCursor, IdentityId, Unlink};
 use aster_forge_auth::sessions::{Recency, SessionLock, SessionProof};
 use aster_forge_db::transaction::with_transaction;
@@ -143,4 +143,3 @@ pub async fn cleanup_expired_flows(state: &PrimaryAppState) -> Result<u64> {
         .await
         .map_err(|error| AsterError::database_operation(error.to_string()))
 }
-

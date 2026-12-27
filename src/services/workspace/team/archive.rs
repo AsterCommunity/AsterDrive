@@ -37,6 +37,10 @@ fn load_team_archive_retention_days(state: &PrimaryAppState) -> i64 {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cleanup_team_upload_sessions(
     state: &PrimaryAppState,
     sessions: &[upload_session::Model],
@@ -302,6 +306,10 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
 
 /// Force deletes archived teams whose archive time passed the retention window,
 /// returning the number of teams removed and writing a cleanup audit record per team.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired_archived_teams(state: &PrimaryAppState) -> Result<u64> {
     let retention_days = load_team_archive_retention_days(state);
     let cutoff = Utc::now() - chrono::Duration::days(retention_days);

@@ -29,6 +29,10 @@ pub(super) struct ArchiveExtractImportSummary {
     pub(super) reused_publication: bool,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn materialize_archive_extract_stage(
     state: &PrimaryAppState,
     context: &TaskContext,

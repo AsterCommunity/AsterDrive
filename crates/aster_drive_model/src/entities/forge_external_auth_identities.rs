@@ -2,7 +2,7 @@
 //!
 //! Forge owns this table's schema and migrations (`aster_forge_auth::external::store`); the
 //! entity exists only so Drive's schema checks and tests can name the table. Reads and writes go
-//! through Forge's `ExternalIdentityStore` and `ExternalFlows` (pin 4a59fad14 has `find`,
+//! through Forge's `ExternalIdentityStore` and `ExternalFlows` (the current pin has `find`,
 //! `find_for_account`, `list_for_account`, `unlink_in` and `delete_provider_in`, not a bare
 //! read-by-id), never this entity.
 

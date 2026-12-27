@@ -98,6 +98,10 @@ impl StorageConnector for LocalOAuthEndpoint {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
     use crate::services::storage_policy::credential::{
         StorageAuthorizationCallbackQuery, finish_authorization_callback, start_authorization,

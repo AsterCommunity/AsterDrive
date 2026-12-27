@@ -54,6 +54,10 @@ fn credentials_with_tokens(
     mutation_credentials(principal_for(user_id), tokens)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the lock fixture passes the lock system, state, principal, path, credentials, scope, depth and timeout explicitly"
+)]
 async fn acquire(
     lock_system: &aster_drive::webdav::backend::lock::DbLockSystem,
     state: &aster_drive::runtime::PrimaryAppState,
@@ -758,6 +762,10 @@ async fn test_db_lock_system_replaces_expired_locks_and_rejects_active_conflicts
 
 /// A lock that expired before the refresh transaction cannot be brought back (RFC 4918 9.10.6, #950).
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_db_lock_system_refresh_refuses_expired_lock() {
     use aster_drive::db::repository::lock_repo;
     use aster_drive::services::files::file;
@@ -1119,6 +1127,10 @@ async fn test_db_lock_system_distinguishes_mount_root_and_missing_targets() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::lock::DbLockSystem;

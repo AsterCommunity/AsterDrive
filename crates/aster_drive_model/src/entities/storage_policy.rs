@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn debug_includes_connector_identity_without_legacy_config_fields() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             name: "storage".to_string(),

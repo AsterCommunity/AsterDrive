@@ -6,28 +6,32 @@ use std::num::NonZeroU32;
 
 use actix_web::HttpRequest;
 use aster_forge_auth::AuthConnection;
+use aster_forge_auth::accounts::AccountLock;
 use aster_forge_auth::browser::{BrowserAuth, BrowserRefresh, SignOut};
 use aster_forge_auth::cookies::CookieIntent;
-use aster_forge_auth::accounts::AccountLock;
 use aster_forge_auth::sessions::{
-    IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation, SessionCredential, SessionLock,
-    SessionProof,
+    IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation, SessionCredential,
+    SessionLock, SessionProof,
 };
 use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
 use aster_forge_auth::{AccountId, SessionId};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::with_transaction;
-use sea_orm::IntoActiveModel;
 use aster_forge_middleware::browser::BrowserHeaders;
-use chrono::Utc;
+use sea_orm::IntoActiveModel;
 
 use super::context::{browser, refusal_error};
-use super::{AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account, user_audit_info_from_account};
+use super::{
+    AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account,
+    user_audit_info_from_account,
+};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{account_profile_repo, admin_content_access_repo, auth_session_extra_repo};
+use crate::db::repository::{
+    account_profile_repo, admin_content_access_repo, auth_session_extra_repo,
+};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::kernel::token_lifetimes;
+use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
 use crate::services::ops::audit::{self, AuditContext};
 use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
@@ -286,9 +290,8 @@ pub async fn authenticate_live<S: SharedRuntimeState>(
         .now_unlocked(WaitBound::NoLock)
         .map_err(|error| AsterError::internal_error(error.to_string()))?
         .timestamp();
-    let policy = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
+    let policy =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     let exp = now.saturating_add(i64::try_from(policy.access_token_ttl_secs).unwrap_or(i64::MAX));
     let claims = claims_from_live(live, now, exp, now, None);
     let snapshot = snapshot_for_live(state, live).await?;
@@ -590,7 +593,10 @@ pub async fn revoke_user_sessions<S: SharedRuntimeState>(
     )
     .await?;
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
-        profile.updated_at = Utc::now();
+        profile.updated_at = state
+            .clock()
+            .now_unlocked(WaitBound::NoLock)
+            .map_err(|error| AsterError::internal_error(error.to_string()))?;
         account_profile_repo::update(state.writer_db(), profile.into_active_model()).await?;
     }
     Ok(user_audit_info_from_account(&account))
@@ -652,17 +658,20 @@ pub async fn sign_out_browser<S: SharedRuntimeState>(
         .map_err(map_account_store_error)?;
     let revoked = match answered.answer {
         SignOut::Revoked { account, username } => {
-            let ctx = AuditContext::from_request(req, &Claims {
-                sid: String::new(),
-                sub: String::new(),
-                user_id: account.get(),
-                session_version: 0,
-                password_change: false,
-                jti: None,
-                token_type: TokenType::Access,
-                exp: 0,
-                iat: 0,
-            });
+            let ctx = AuditContext::from_request(
+                req,
+                &Claims {
+                    sid: String::new(),
+                    sub: String::new(),
+                    user_id: account.get(),
+                    session_version: 0,
+                    password_change: false,
+                    jti: None,
+                    token_type: TokenType::Access,
+                    exp: 0,
+                    iat: 0,
+                },
+            );
             audit::log(
                 state,
                 &ctx,
@@ -684,12 +693,49 @@ pub async fn sign_out_browser<S: SharedRuntimeState>(
     })
 }
 
+/// Finishes the access review a password reset opened, for the session `req` carries: every
+/// other session of the account ends and this session goes on with a new pair.
+pub async fn finish_access_review_for_request<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+    delivery: SessionDelivery,
+    context: &crate::services::ops::audit::AuditRequestInfo,
+) -> Result<PanelSession> {
+    use aster_forge_auth::flows::AccessReviewFinish;
+    use aster_forge_auth::sessions::AccessReviewProof;
+
+    let live = current_live(state, req).await?;
+    let proof = AccessReviewProof::new(&live).map_err(|_| {
+        auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordChangeRequired,
+            "this session is not restricted to an access review",
+        )
+    })?;
+    let lifetimes = token_lifetimes(state.runtime_config())?;
+    let kernel = state.account_kernel();
+    match kernel
+        .flows()
+        .finish_access_review(kernel.sessions(), &proof, lifetimes, context)
+        .await
+        .map_err(map_flow_error)?
+    {
+        AccessReviewFinish::Finished(issued) => {
+            PanelSession::issue(state, delivery, issued, lifetimes)
+        }
+        AccessReviewFinish::NothingToDo => Err(AsterError::conflict("no access review is due")
+            .with_api_error_code(ApiErrorCode::AuthAccessReviewNotDue)),
+        AccessReviewFinish::SignInAgain => Err(AsterError::auth_token_invalid(
+            "sign in again to finish the access review",
+        )),
+    }
+}
+
 /// Writes a session extras row for a newly issued session inside its transaction.
 pub(crate) async fn record_session_extras<C: sea_orm::ConnectionTrait>(
     db: &C,
     session_id: &str,
     client: &super::context::RequestClient,
-    last_seen_at: chrono::DateTime<Utc>,
+    last_seen_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     auth_session_extra_repo::upsert(
         db,

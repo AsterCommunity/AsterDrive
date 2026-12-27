@@ -718,6 +718,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn sas_response_headers_are_serialized_and_signed_together() {
         let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
             .expect("valid Azure driver");

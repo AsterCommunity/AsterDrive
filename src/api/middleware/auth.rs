@@ -51,6 +51,7 @@ fn password_change_session_allowed(req: &ServiceRequest) -> bool {
         ("GET", "/api/v1/auth/me")
             | ("PUT", "/api/v1/auth/password")
             | ("POST", "/api/v1/auth/logout")
+            | ("POST", "/api/v1/auth/access-review/finish")
     )
 }
 

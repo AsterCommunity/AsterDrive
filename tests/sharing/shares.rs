@@ -1256,6 +1256,10 @@ async fn test_share_stream_session_counts_once_across_ranges_and_survives_limit(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_share_stream_session_uses_configured_ttl() {
     let state = common::setup().await;
     state.runtime_config.apply(common::system_config_model(

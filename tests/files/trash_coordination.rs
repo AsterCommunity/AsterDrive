@@ -36,6 +36,10 @@ async fn set_status(
     task_support::set_status(state, id, status).await;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn lifecycle(team: bool) {
     let state = common::setup_with_pool_size(4).await;
     let app = create_test_app!(state.clone());
@@ -218,6 +222,10 @@ async fn team_trash_restore_lifecycle() {
     lifecycle(true).await;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn race(team: bool, folder_mode: bool) {
     let state = common::setup_with_pool_size(4).await;
     let app = create_test_app!(state.clone());
@@ -343,6 +351,10 @@ async fn team_trash_restore_enqueue_race() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn team_scope_blocks_every_member_but_not_other_workspaces() {
     use aster_drive_model::{entities::team_member, types::TeamMemberRole};
     let state = common::setup().await;
@@ -547,6 +559,10 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_restores() {
     use sea_orm::{ConnectionTrait, DbBackend};
     let state = common::setup().await;
@@ -640,6 +656,10 @@ async fn team_folder_restore_enqueue_race() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
     use sea_orm::{ConnectionTrait, DbBackend};
     let state = common::setup().await;
@@ -809,6 +829,10 @@ async fn manual_purge_retry_and_restore_are_serialized() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn deletion_lifecycle(team: bool) {
     use aster_drive_model::entities::file_blob;
     let state = common::setup_with_pool_size(4).await;
@@ -1059,6 +1083,10 @@ async fn team_trash_blocks_soft_and_permanent_deletion() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy shared row lock (`sea_orm::sea_query::SelectStatement::lock_shared`) predates the AsterForge LockingSelect adoption; migrate in the owning flow"
+)]
 async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
     use aster_drive::db::repository::lock_namespace_repo;
     use aster_drive_model::types::LockWorkspaceType;
@@ -1114,6 +1142,10 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
     use aster_drive_model::entities::{file_blob, file_revision, file_revision_history};
     use sea_orm::{ConnectionTrait, DbBackend};

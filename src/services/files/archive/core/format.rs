@@ -57,6 +57,10 @@ mod tests {
 
     use super::*;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn source_file(name: &str, mime_type: &str) -> file::Model {
         file::Model {
             id: 1,

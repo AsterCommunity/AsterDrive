@@ -8,7 +8,7 @@ use aster_forge_utils::url::{OriginWildcard, PublicSiteOrigins, RequestOrigin};
 
 use crate::config::RuntimeConfig;
 use crate::config::definitions::{CONFIG_CATEGORY_SITE, Product};
-use crate::config::settings::{SettingValueError, SettingValueProblem, read_or_default};
+use crate::config::settings::{SettingValueError, SettingValueProblem};
 use crate::errors::{AsterError, Result};
 
 aster_forge_config::define_config_group! {
@@ -21,6 +21,7 @@ aster_forge_config::define_config_group! {
         .described("Trusted public HTTP(S) frontend origins as a JSON string array. They are used to generate share, preview, WebDAV, WOPI, and callback URLs, and they also extend exact-match trusted frontend origins for cookie-authenticated same-site CSRF checks. This is separate from CORS and mainly affects same-site subdomain deployments; do not add domains you do not control. The first origin is the fallback");
 }
 
+/// Key of [`PUBLIC_SITE_URL`].
 pub const PUBLIC_SITE_URL_KEY: &str = PUBLIC_SITE_URL.key();
 
 /// The request's origin as the client-address middleware resolved it from the
@@ -41,15 +42,13 @@ pub fn public_site_origins(runtime_config: &RuntimeConfig) -> PublicSiteOrigins 
     PublicSiteOrigins::try_from(public_site_urls(runtime_config)).unwrap_or_default()
 }
 
-/// The configured public origin matching `request_origin`, else the first configured
-/// origin; `None` when none is configured.
+/// The configured public origin matching `request_origin` by host and port, else the first
+/// configured origin; `None` when none is configured.
 pub fn public_origin_for_request(
     runtime_config: &RuntimeConfig,
     request_origin: &RequestOrigin,
 ) -> Option<String> {
-    public_site_origins(runtime_config)
-        .for_request(request_origin)
-        .map(|origin| origin.as_str().to_string())
+    pick_configured_origin(runtime_config, |candidate| request_origin.is(candidate))
 }
 
 /// Absolute URL for `path` on the public origin configured for `request_origin`.
@@ -167,7 +166,7 @@ pub fn parse_public_site_url_value(value: &str) -> Result<Vec<String>> {
 
 /// Raw stored `public_site_url` value, or `None` when missing, blank, or empty.
 pub fn public_site_url_config_value(runtime_config: &RuntimeConfig) -> Option<String> {
-    match PUBLIC_SITE_URL.read(runtime_config.values().as_ref()) {
+    match PUBLIC_SITE_URL.read(runtime_config.values()) {
         Ok(origins) if !origins.as_slice().is_empty() => Some(origins.to_string()),
         Ok(_) => None,
         Err(error) => {
@@ -184,11 +183,53 @@ pub fn public_site_url_config_value(runtime_config: &RuntimeConfig) -> Option<St
 /// All configured public origins, in stored order.
 ///
 /// Invalid stored values fall back to no origins with a warning instead of failing requests;
-/// startup validation refuses them separately.
+/// startup validation refuses them separately. A malformed list is ignored as a whole, while a
+/// valid list keeps every valid entry and skips invalid ones individually.
 pub fn public_site_urls(runtime_config: &RuntimeConfig) -> Vec<String> {
-    read_or_default(runtime_config, &PUBLIC_SITE_URL)
-        .as_slice()
-        .to_vec()
+    runtime_config
+        .get(PUBLIC_SITE_URL_KEY)
+        .map(|value| runtime_public_site_urls(&value))
+        .unwrap_or_default()
+}
+
+fn runtime_public_site_urls(value: &str) -> Vec<String> {
+    let trimmed = value.trim();
+    let entries = if trimmed.is_empty() {
+        None
+    } else {
+        serde_json::from_str::<Vec<String>>(trimmed).ok()
+    };
+    let Some(entries) = entries else {
+        tracing::warn!(
+            key = PUBLIC_SITE_URL_KEY,
+            "invalid runtime public_site_url config; ignoring configured public origins"
+        );
+        return Vec::new();
+    };
+
+    let mut origins = Vec::new();
+    for (index, origin) in entries.iter().enumerate() {
+        let trimmed = origin.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match normalize_public_site_origin(trimmed) {
+            Ok(normalized) => {
+                if !origins.contains(&normalized) {
+                    origins.push(normalized);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    key = PUBLIC_SITE_URL_KEY,
+                    index,
+                    error = %error,
+                    "ignoring invalid runtime public_site_url entry"
+                );
+            }
+        }
+    }
+    origins
 }
 
 /// The first configured public origin, or `None` when none is configured.
@@ -196,27 +237,104 @@ pub fn public_site_url(runtime_config: &RuntimeConfig) -> Option<String> {
     public_site_urls(runtime_config).into_iter().next()
 }
 
-/// Picks the public origin matching the incoming request when the request's
-/// own origin is configured; otherwise falls back to the first configured
-/// origin, so absolute links never echo attacker-controlled hosts.
-pub fn public_site_url_for_request(
+/// The configured origin matching the request's authority, else the first configured origin;
+/// `None` when none is configured.
+fn pick_configured_origin(
     runtime_config: &RuntimeConfig,
-    scheme: &str,
-    host: &str,
+    matches: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let origins = public_site_urls(runtime_config);
     if origins.is_empty() {
         return None;
     }
+    origins
+        .iter()
+        .find(|origin| {
+            request_origin_candidates(origin)
+                .iter()
+                .any(|candidate| matches(candidate))
+        })
+        .or_else(|| origins.first())
+        .cloned()
+}
 
-    let request_origin = normalize_public_site_origin(&format!("{scheme}://{host}")).ok();
-    if let Some(request_origin) = request_origin
-        && origins.iter().any(|origin| origin == &request_origin)
-    {
-        return Some(request_origin);
+/// Normalized request origins that name the same configured host and port as `configured_origin`
+/// under either scheme.
+///
+/// A TLS-terminating reverse proxy may reach the backend over `http`, so the requested scheme
+/// is not trusted to select the configured origin; the configured origin is matched by its
+/// authority instead, with default ports normalized the way browsers serialize them.
+fn request_origin_candidates(configured_origin: &str) -> Vec<String> {
+    let Some((scheme, authority)) = configured_origin.split_once("://") else {
+        return Vec::new();
+    };
+    let Some((host, port)) = split_authority(authority) else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
+    let mut push = |candidate: String| {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    };
+    match (scheme, port) {
+        ("https", None) => {
+            push(format!("https://{host}"));
+            push(format!("http://{host}"));
+            // `Host: host:443` reaches a backend that detected `http` as `http://host:443`.
+            push(format!("http://{host}:443"));
+        }
+        ("http", None) => {
+            push(format!("http://{host}"));
+            push(format!("https://{host}"));
+            push(format!("https://{host}:80"));
+        }
+        (_, Some(port)) => {
+            push(format!("http://{host}:{port}"));
+            push(format!("https://{host}:{port}"));
+            if port == 80 {
+                push(format!("http://{host}"));
+            }
+            if port == 443 {
+                push(format!("https://{host}"));
+            }
+        }
+        _ => {}
     }
+    candidates
+}
 
-    origins.into_iter().next()
+/// Splits a normalized origin authority into its host (IPv6 brackets kept) and optional port.
+fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host_end = end + 2;
+        let host = authority.get(..host_end)?;
+        let remainder = authority.get(host_end..)?;
+        if remainder.is_empty() {
+            return Some((host, None));
+        }
+        let port = remainder.strip_prefix(':')?.parse().ok()?;
+        return Some((host, Some(port)));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) => Some((host, Some(port.parse().ok()?))),
+        None => Some((authority, None)),
+    }
+}
+
+/// Picks the public origin whose authority matches the incoming request, ignoring the request
+/// scheme, else falls back to the first configured origin. Only configured origins are returned,
+/// so absolute links never echo attacker-controlled hosts or forwarding headers.
+pub fn public_site_url_for_request(
+    runtime_config: &RuntimeConfig,
+    scheme: &str,
+    host: &str,
+) -> Option<String> {
+    let request_origin = normalize_public_site_origin(&format!("{scheme}://{host}")).ok();
+    pick_configured_origin(runtime_config, |candidate| {
+        request_origin.as_deref() == Some(candidate)
+    })
 }
 
 /// Absolute URL for `path` on the first configured public origin, or `None`
@@ -275,7 +393,8 @@ mod tests {
     use super::{
         PUBLIC_SITE_URL, PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value,
         parse_public_site_url_value, public_app_url, public_app_url_for_origin,
-        public_app_url_for_request, public_site_url, public_site_url_for_request, public_site_urls,
+        public_app_url_for_request, public_origin_for_request, public_site_url,
+        public_site_url_for_request, public_site_urls,
     };
     use crate::config::RuntimeConfig;
     use aster_forge_config::system::{
@@ -283,6 +402,10 @@ mod tests {
     };
     use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -407,6 +530,15 @@ mod tests {
             Some("https://panel.example.com")
         );
         assert_eq!(
+            public_site_url_for_request(&runtime_config, "http", "panel.example.com").as_deref(),
+            Some("https://panel.example.com")
+        );
+        assert_eq!(
+            public_site_url_for_request(&runtime_config, "http", "panel.example.com:8443")
+                .as_deref(),
+            Some("https://drive.example.com")
+        );
+        assert_eq!(
             public_site_url_for_request(&runtime_config, "https", "evil.example.com").as_deref(),
             Some("https://drive.example.com")
         );
@@ -414,6 +546,21 @@ mod tests {
             public_app_url_for_request(&runtime_config, "pv/token", "https", "panel.example.com")
                 .as_deref(),
             Some("https://panel.example.com/pv/token")
+        );
+
+        let runtime_config = RuntimeConfig::new();
+        runtime_config.apply(config_model(
+            PUBLIC_SITE_URL_KEY,
+            r#"["https://drive.example.com","https://panel.example.com:8443"]"#,
+        ));
+        assert_eq!(
+            public_site_url_for_request(&runtime_config, "http", "panel.example.com:8443")
+                .as_deref(),
+            Some("https://panel.example.com:8443")
+        );
+        assert_eq!(
+            public_site_url_for_request(&runtime_config, "http", "panel.example.com").as_deref(),
+            Some("https://drive.example.com")
         );
     }
 
@@ -465,6 +612,47 @@ mod tests {
             .as_deref(),
             Some("https://drive.example.com/pv/token")
         );
+        // A default https port in the request Host still names the configured panel origin.
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("panel.example.com:443", None)
+            )
+            .as_deref(),
+            Some("https://panel.example.com/pv/token")
+        );
+    }
+
+    #[test]
+    fn public_origin_for_request_matches_configured_authority_with_port() {
+        let runtime_config = RuntimeConfig::new();
+        runtime_config.apply(config_model(
+            PUBLIC_SITE_URL_KEY,
+            r#"["https://drive.example.com","https://panel.example.com:8443"]"#,
+        ));
+        let trusted = TrustedProxies::default();
+        let peer = "192.0.2.10".parse().unwrap();
+        let origin = |host: &str| {
+            trusted.request_origin(
+                peer,
+                OriginFields {
+                    scheme: Scheme::Http,
+                    host: Some(host),
+                    forwarded_proto: None,
+                    forwarded_host: None,
+                },
+            )
+        };
+        assert_eq!(
+            public_origin_for_request(&runtime_config, &origin("panel.example.com:8443"))
+                .as_deref(),
+            Some("https://panel.example.com:8443")
+        );
+        assert_eq!(
+            public_origin_for_request(&runtime_config, &origin("panel.example.com")).as_deref(),
+            Some("https://drive.example.com")
+        );
     }
 
     #[test]
@@ -482,6 +670,21 @@ mod tests {
                 "https://api.example.com".to_string(),
             ]
         );
+
+        runtime_config.apply(config_model(
+            PUBLIC_SITE_URL_KEY,
+            r#"[" https://drive.example.com ","https://panel.example.com/app","https://drive.example.com","https://api.example.com"]"#,
+        ));
+        assert_eq!(
+            public_site_urls(&runtime_config),
+            vec![
+                "https://drive.example.com".to_string(),
+                "https://api.example.com".to_string(),
+            ]
+        );
+
+        runtime_config.apply(config_model(PUBLIC_SITE_URL_KEY, "not a json list"));
+        assert!(public_site_urls(&runtime_config).is_empty());
     }
 
     #[test]

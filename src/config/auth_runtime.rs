@@ -13,112 +13,152 @@ use aster_forge_validation::email::policy::EmailPolicyList;
 aster_forge_config::define_config_group! {
     /// The runtime settings of this domain.
     pub group Auth: ConfigGroup<Product>;
+    /// Allow reason-bound, mandatory-audited administrator workspace inspection and download initialization
     pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED: Switch = ("admin_workspace_content_access_enabled", || Switch::from(false))
         .i18n("settings_item_admin_workspace_content_access_enabled_label", "settings_item_admin_workspace_content_access_enabled_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Allow reason-bound, mandatory-audited administrator workspace inspection and download initialization");
+    /// Whether auth and share verification cookies require HTTPS
     pub const AUTH_COOKIE_SECURE: Switch = ("auth_cookie_secure", || Switch::from(false))
         .i18n("settings_item_auth_cookie_secure_label", "settings_item_auth_cookie_secure_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Whether auth and share verification cookies require HTTPS");
+    /// Access token lifetime in seconds
     pub const AUTH_ACCESS_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_access_token_ttl_secs", Bounded::new::<900>)
         .i18n("settings_item_auth_access_token_ttl_secs_label", "settings_item_auth_access_token_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Access token lifetime in seconds");
+    /// Refresh token lifetime in seconds
     pub const AUTH_REFRESH_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_refresh_token_ttl_secs", Bounded::new::<604800>)
         .i18n("settings_item_auth_refresh_token_ttl_secs_label", "settings_item_auth_refresh_token_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Refresh token lifetime in seconds");
+    /// Registration activation link lifetime in seconds
     pub const AUTH_REGISTER_ACTIVATION_TTL_SECS: Bounded<Positive> = ("auth_register_activation_ttl_secs", Bounded::new::<86400>)
         .i18n("settings_item_auth_register_activation_ttl_secs_label", "settings_item_auth_register_activation_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Registration activation link lifetime in seconds");
+    /// Contact change confirmation link lifetime in seconds
     pub const AUTH_CONTACT_CHANGE_TTL_SECS: Bounded<Positive> = ("auth_contact_change_ttl_secs", Bounded::new::<86400>)
         .i18n("settings_item_auth_contact_change_ttl_secs_label", "settings_item_auth_contact_change_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Contact change confirmation link lifetime in seconds");
+    /// Password reset link lifetime in seconds
     pub const AUTH_PASSWORD_RESET_TTL_SECS: Bounded<Positive> = ("auth_password_reset_ttl_secs", Bounded::new::<3600>)
         .i18n("settings_item_auth_password_reset_ttl_secs_label", "settings_item_auth_password_reset_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Password reset link lifetime in seconds");
+    /// Admin-created user invitation link lifetime in seconds
     pub const AUTH_USER_INVITATION_TTL_SECS: Bounded<Positive> = ("auth_user_invitation_ttl_secs", Bounded::new::<259200>)
         .i18n("settings_item_auth_user_invitation_ttl_secs_label", "settings_item_auth_user_invitation_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Admin-created user invitation link lifetime in seconds");
+    /// Minimum cooldown between verification email resends in seconds
     pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS: Bounded<Positive> = ("auth_contact_verification_resend_cooldown_secs", Bounded::new::<60>)
         .i18n("settings_item_auth_contact_verification_resend_cooldown_secs_label", "settings_item_auth_contact_verification_resend_cooldown_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Minimum cooldown between verification email resends in seconds");
+    /// Allow verified-email users to complete MFA with a one-time email code when mail is configured
     pub const AUTH_EMAIL_CODE_LOGIN_ENABLED: Switch = ("auth_email_code_login_enabled", || Switch::from(false))
         .i18n("settings_item_auth_email_code_login_enabled_label", "settings_item_auth_email_code_login_enabled_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Allow verified-email users to complete MFA with a one-time email code when mail is configured").validated_with(validate_email_code_mail_settings);
+    /// Allow users with TOTP MFA to use email code MFA as a fallback method
     pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK: Switch = ("auth_email_code_login_allow_totp_fallback", || Switch::from(false))
         .i18n("settings_item_auth_email_code_login_allow_totp_fallback_label", "settings_item_auth_email_code_login_allow_totp_fallback_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Allow users with TOTP MFA to use email code MFA as a fallback method");
+    /// Maximum email MFA login code lifetime in seconds; actual lifetime is capped by the remaining MFA challenge time
     pub const AUTH_EMAIL_CODE_LOGIN_TTL_SECS: Bounded<Positive> = ("auth_email_code_login_ttl_secs", Bounded::new::<600>)
         .i18n("settings_item_auth_email_code_login_ttl_secs_label", "settings_item_auth_email_code_login_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Maximum email MFA login code lifetime in seconds; actual lifetime is capped by the remaining MFA challenge time");
+    /// Minimum cooldown between email MFA login code sends in seconds
     pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: Bounded<Positive> = ("auth_email_code_login_resend_cooldown_secs", Bounded::new::<60>)
         .i18n("settings_item_auth_email_code_login_resend_cooldown_secs_label", "settings_item_auth_email_code_login_resend_cooldown_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Minimum cooldown between email MFA login code sends in seconds");
+    /// Minimum cooldown between password reset email requests for the same user in seconds
     pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS: Bounded<Positive> = ("auth_password_reset_request_cooldown_secs", Bounded::new::<60>)
         .i18n("settings_item_auth_password_reset_request_cooldown_secs_label", "settings_item_auth_password_reset_request_cooldown_secs_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Minimum cooldown between password reset email requests for the same user in seconds");
+    /// Whether new users can self-register from the public auth flow
     pub const AUTH_ALLOW_USER_REGISTRATION: Switch = ("auth_allow_user_registration", || Switch::from(true))
         .i18n("settings_item_auth_allow_user_registration_label", "settings_item_auth_allow_user_registration_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Whether new users can self-register from the public auth flow");
+    /// Whether newly registered users must activate their account by email before signing in
     pub const AUTH_REGISTER_ACTIVATION_ENABLED: Switch = ("auth_register_activation_enabled", || Switch::from(true))
         .i18n("settings_item_auth_register_activation_enabled_label", "settings_item_auth_register_activation_enabled_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Whether newly registered users must activate their account by email before signing in");
+    /// Allowed local-account email addresses and exact ASCII domains. Empty means no allowlist restriction. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form
     pub const AUTH_LOCAL_EMAIL_ALLOWLIST: EmailPolicyList = ("auth_local_email_allowlist", EmailPolicyList::default)
         .i18n("settings_item_auth_local_email_allowlist_label", "settings_item_auth_local_email_allowlist_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Allowed local-account email addresses and exact ASCII domains. Empty means no allowlist restriction. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form");
+    /// Blocked local-account email addresses and exact ASCII domains. Blocklist wins over allowlist. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form
     pub const AUTH_LOCAL_EMAIL_BLOCKLIST: EmailPolicyList = ("auth_local_email_blocklist", EmailPolicyList::default)
         .i18n("settings_item_auth_local_email_blocklist_label", "settings_item_auth_local_email_blocklist_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Blocked local-account email addresses and exact ASCII domains. Blocklist wins over allowlist. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form");
+    /// Allow users to sign in with already registered passkeys; disabling this keeps credentials but blocks passkey login
     pub const AUTH_PASSKEY_LOGIN_ENABLED: Switch = ("auth_passkey_login_enabled", || Switch::from(true))
         .i18n("settings_item_auth_passkey_login_enabled_label", "settings_item_auth_passkey_login_enabled_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Allow users to sign in with already registered passkeys; disabling this keeps credentials but blocks passkey login");
+    /// Allow users to sign in with a local password
     pub const AUTH_PASSWORD_LOGIN_ENABLED: Switch = ("auth_password_login_enabled", || Switch::from(true))
         .i18n("settings_item_auth_password_login_enabled_label", "settings_item_auth_password_login_enabled_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Allow users to sign in with a local password");
 }
 
+/// Key of [`ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED`].
 pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY: &str =
     ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED.key();
+/// Key of [`AUTH_COOKIE_SECURE`].
 pub const AUTH_COOKIE_SECURE_KEY: &str = AUTH_COOKIE_SECURE.key();
+/// Key of [`AUTH_ACCESS_TOKEN_TTL_SECS`].
 pub const AUTH_ACCESS_TOKEN_TTL_SECS_KEY: &str = AUTH_ACCESS_TOKEN_TTL_SECS.key();
+/// Key of [`AUTH_REFRESH_TOKEN_TTL_SECS`].
 pub const AUTH_REFRESH_TOKEN_TTL_SECS_KEY: &str = AUTH_REFRESH_TOKEN_TTL_SECS.key();
+/// Key of [`AUTH_REGISTER_ACTIVATION_TTL_SECS`].
 pub const AUTH_REGISTER_ACTIVATION_TTL_SECS_KEY: &str = AUTH_REGISTER_ACTIVATION_TTL_SECS.key();
+/// Key of [`AUTH_CONTACT_CHANGE_TTL_SECS`].
 pub const AUTH_CONTACT_CHANGE_TTL_SECS_KEY: &str = AUTH_CONTACT_CHANGE_TTL_SECS.key();
+/// Key of [`AUTH_PASSWORD_RESET_TTL_SECS`].
 pub const AUTH_PASSWORD_RESET_TTL_SECS_KEY: &str = AUTH_PASSWORD_RESET_TTL_SECS.key();
+/// Key of [`AUTH_USER_INVITATION_TTL_SECS`].
 pub const AUTH_USER_INVITATION_TTL_SECS_KEY: &str = AUTH_USER_INVITATION_TTL_SECS.key();
+/// Key of [`AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS`].
 pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY: &str =
     AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS.key();
+/// Key of [`AUTH_EMAIL_CODE_LOGIN_ENABLED`].
 pub const AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY: &str = AUTH_EMAIL_CODE_LOGIN_ENABLED.key();
+/// Key of [`AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK`].
 pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY: &str =
     AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK.key();
+/// Key of [`AUTH_EMAIL_CODE_LOGIN_TTL_SECS`].
 pub const AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY: &str = AUTH_EMAIL_CODE_LOGIN_TTL_SECS.key();
+/// Key of [`AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS`].
 pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY: &str =
     AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS.key();
+/// Key of [`AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS`].
 pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY: &str =
     AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS.key();
+/// Key of [`AUTH_ALLOW_USER_REGISTRATION`].
 pub const AUTH_ALLOW_USER_REGISTRATION_KEY: &str = AUTH_ALLOW_USER_REGISTRATION.key();
+/// Key of [`AUTH_REGISTER_ACTIVATION_ENABLED`].
 pub const AUTH_REGISTER_ACTIVATION_ENABLED_KEY: &str = AUTH_REGISTER_ACTIVATION_ENABLED.key();
+/// Key of [`AUTH_LOCAL_EMAIL_ALLOWLIST`].
 pub const AUTH_LOCAL_EMAIL_ALLOWLIST_KEY: &str = AUTH_LOCAL_EMAIL_ALLOWLIST.key();
+/// Key of [`AUTH_LOCAL_EMAIL_BLOCKLIST`].
 pub const AUTH_LOCAL_EMAIL_BLOCKLIST_KEY: &str = AUTH_LOCAL_EMAIL_BLOCKLIST.key();
+/// Key of [`AUTH_PASSKEY_LOGIN_ENABLED`].
 pub const AUTH_PASSKEY_LOGIN_ENABLED_KEY: &str = AUTH_PASSKEY_LOGIN_ENABLED.key();
+/// Key of [`AUTH_PASSWORD_LOGIN_ENABLED`].
 pub const AUTH_PASSWORD_LOGIN_ENABLED_KEY: &str = AUTH_PASSWORD_LOGIN_ENABLED.key();
 
 /// Default for `auth_cookie_secure` in the system_config registry: plain HTTP
@@ -354,7 +394,11 @@ pub fn validate_email_code_mail_settings(
         smtp_password: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_PASSWORD)?,
         from_address: read_sibling(lookup, &crate::config::mail::MAIL_FROM_ADDRESS)?.into_string(),
         from_name: read_sibling(lookup, &crate::config::mail::MAIL_FROM_NAME)?.into_string(),
-        encryption_enabled: read_sibling(lookup, &crate::config::mail::MAIL_SECURITY)?.get(),
+        security: if read_sibling(lookup, &crate::config::mail::MAIL_SECURITY)?.get() {
+            aster_forge_mail::MailSecurity::Auto
+        } else {
+            aster_forge_mail::MailSecurity::Plaintext
+        },
     };
     if settings.is_ready_for_delivery() {
         Ok(())
@@ -408,6 +452,10 @@ mod tests {
     };
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

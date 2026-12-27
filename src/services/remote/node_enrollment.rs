@@ -550,6 +550,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn bootstrap_from_env_skips_completed_token_when_binding_already_exists() {
         let db = build_follower_test_db().await;
         let ack_count = Arc::new(AtomicUsize::new(0));

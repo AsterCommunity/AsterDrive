@@ -35,8 +35,11 @@ aster_forge_config::define_config_group! {
         .described("Gravatar base URL used to build avatar URLs for users without a custom avatar; empty restores the default");
 }
 
+/// Key of [`AVATAR_DIR`].
 pub const AVATAR_DIR_KEY: &str = AVATAR_DIR.key();
+/// Key of [`AVATAR_MAX_UPLOAD_SIZE_BYTES`].
 pub const AVATAR_MAX_UPLOAD_SIZE_BYTES_KEY: &str = AVATAR_MAX_UPLOAD_SIZE_BYTES.key();
+/// Key of [`GRAVATAR_BASE_URL`].
 pub const GRAVATAR_BASE_URL_KEY: &str = GRAVATAR_BASE_URL.key();
 
 /// Default `avatar_dir` value: the directory (under the data dir unless
@@ -148,9 +151,15 @@ mod tests {
         normalize_avatar_dir_config_value, resolve_local_avatar_root_dir,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

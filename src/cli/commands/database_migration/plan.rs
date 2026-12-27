@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 pub(super) const PRODUCT_TABLE_ORDER: &[&str] = &[
     "managed_followers",
     "remote_tunnel_owners",
+    "remote_request_nonces",
     "storage_policies",
     "storage_policy_connector_credentials",
     "storage_policy_groups",

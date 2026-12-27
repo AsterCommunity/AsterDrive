@@ -84,6 +84,10 @@ fn log_request(req: &HttpRequest, body: &[u8], log: &web::Data<Arc<ProtocolLog>>
         });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn profile_json(target_key: &str) -> serde_json::Value {
     let now = chrono::Utc::now();
     serde_json::json!({
@@ -135,6 +139,10 @@ async fn spawn_protocol_server() -> (TestHttpServer, Arc<ProtocolLog>) {
         }))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn capacity(req: HttpRequest, log: web::Data<Arc<ProtocolLog>>) -> HttpResponse {
         log_request(&req, &[], &log);
         HttpResponse::Ok().json(serde_json::json!({
@@ -1452,6 +1460,10 @@ fn remote_storage_target_capabilities_require_enabled_and_matching_connector() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn v6_target_info_contains_only_connector_owned_configuration() {
     let now = chrono::Utc::now();
     let info = RemoteStorageTargetInfo {

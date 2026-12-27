@@ -8,6 +8,7 @@ import {
 function check(overrides: Partial<CheckResp> = {}): CheckResp {
 	return {
 		allow_user_registration: true,
+		csrf_cookie_name: "drive-csrf",
 		has_users: true,
 		passkey_login_enabled: true,
 		password_login_enabled: true,

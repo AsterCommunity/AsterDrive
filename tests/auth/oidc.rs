@@ -6,19 +6,48 @@ use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::auth_runtime;
 use aster_drive::db::repository::{config_repo, external_auth_provider_repo};
+use aster_drive::services::auth::local;
 use aster_drive::services::auth::mfa::totp;
-use aster_drive_model::entities::{
-    audit_log, external_auth_provider, forge_external_auth_identities, user,
-};
+use aster_drive_model::entities::{external_auth_provider, forge_external_auth_identities};
 use aster_drive_model::types::AuditAction;
+use aster_forge_api::SortOrder;
+use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
 use chrono::Utc;
 use external_auth::oidc::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder,
 };
 use serde_json::Value;
 use uuid::Uuid;
+
+async fn latest_audit_entry(
+    state: &impl aster_drive::runtime::SharedRuntimeState,
+    action: AuditAction,
+) -> AuditLogEntry {
+    aster_drive::services::ops::audit::flush(state)
+        .await
+        .unwrap();
+    state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: AuditLogFilter {
+                action: Some(action.as_str()),
+                ..AuditLogFilter::default()
+            },
+            order: AuditLogOrder {
+                key: aster_forge_audit::AuditLogSortKey::Id,
+                direction: SortOrder::Desc,
+            },
+            limit: aster_forge_api::PageLimit::new(10, aster_forge_audit::PAGE_LIMIT_MAX),
+            cursor: None,
+        })
+        .await
+        .expect("audit query should succeed")
+        .items
+        .into_iter()
+        .next()
+        .expect("audit entry should exist")
+}
 
 #[actix_web::test]
 async fn admin_provider_api_masks_secret_and_public_list_only_shows_enabled() {
@@ -842,16 +871,7 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
         .await
         .expect("providers should query");
     assert!(providers.is_empty());
-    aster_drive::services::ops::audit::flush(&state)
-        .await
-        .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
-        .await
-        .expect("audit log should query")
-        .expect("draft test should write an audit log");
+    let audit_entry = latest_audit_entry(&state, AuditAction::AdminTestExternalAuthProvider).await;
     assert_eq!(audit_entry.user_id, 1);
     assert_eq!(audit_entry.entity_type, "external_auth_provider");
     assert_eq!(audit_entry.entity_name.as_deref(), Some("draft"));
@@ -877,16 +897,7 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
-    aster_drive::services::ops::audit::flush(&state)
-        .await
-        .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
-        .await
-        .expect("audit log should query")
-        .expect("failed draft test should write an audit log");
+    let audit_entry = latest_audit_entry(&state, AuditAction::AdminTestExternalAuthProvider).await;
     let details: Value = serde_json::from_str(
         audit_entry
             .details
@@ -1007,7 +1018,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key =
-        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, false)
+        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, true)
             .await;
     let provider_id = external_auth_provider_repo::find_by_kind_key(
         state.writer_db(),
@@ -1316,7 +1327,12 @@ async fn finish_callback_requires_the_starting_browser_binding_cookie() {
     let req = test::TestRequest::get().uri(&callback).to_request();
     let resp = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&resp);
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
+    assert!(
+        resp.response()
+            .cookies()
+            .all(|cookie| { !cookie.name().contains("external-sign-in-") }),
+        "a callback without the binding cookie cannot name a cookie to clear"
+    );
     assert!(common::extract_cookie(&resp, "drive-access").is_none());
     assert!(common::extract_cookie(&resp, "drive-refresh").is_none());
 
@@ -1367,6 +1383,7 @@ async fn another_login_flows_binding_cookie_is_rejected_without_consuming_either
     let second_state = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
     let first_cookie = external_auth::external_auth_binding_cookie_header(&first_state);
     let second_cookie = external_auth::external_auth_binding_cookie_header(&second_state);
+    assert_ne!(first_cookie, second_cookie);
 
     let callback =
         format!("/api/v1/auth/external-auth/callback?code=mock-code&state={first_state}");
@@ -1376,15 +1393,11 @@ async fn another_login_flows_binding_cookie_is_rejected_without_consuming_either
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&resp);
-    let cleared_cookie = external_auth::external_auth_binding_set_cookie(&resp);
-    assert_eq!(
-        cleared_cookie.name(),
-        external_auth::external_auth_binding_cookie_name(&first_cookie)
-    );
-    assert_eq!(cleared_cookie.value(), "");
-    assert_eq!(
-        cleared_cookie.max_age().map(|age| age.whole_seconds()),
-        Some(0)
+    assert!(
+        resp.response()
+            .cookies()
+            .all(|cookie| { !cookie.name().contains("external-sign-in-") }),
+        "another browser's live cookie is left in place"
     );
 
     server.stop(true).await;
@@ -1402,25 +1415,27 @@ async fn tampered_state_is_rejected_without_consuming_the_original_flow() {
             .await;
     let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
     let binding_cookie = external_auth::external_auth_binding_cookie_header(&state_value);
-    let binding_secret = binding_cookie
-        .split_once('=')
-        .map(|(_, value)| value)
-        .expect("binding cookie should contain a value");
     let tampered_state = format!("{state_value}x");
-    let tampered_cookie_name = format!(
-        "aster_external_auth_{}",
-        aster_forge_crypto::sha256_hex(tampered_state.as_bytes())
-    );
 
     let callback =
         format!("/api/v1/auth/external-auth/callback?code=mock-code&state={tampered_state}");
     let req = test::TestRequest::get()
         .uri(&callback)
-        .insert_header(("Cookie", format!("{tampered_cookie_name}={binding_secret}")))
+        .insert_header(("Cookie", binding_cookie))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&resp);
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
+    assert!(
+        resp.response()
+            .cookies()
+            .all(|cookie| { !cookie.name().contains("external-sign-in-") }),
+        "an unknown state leaves the browser's live flow cookie in place"
+    );
+
+    // The original flow was not consumed by the tampered state.
+    let resp = external_auth::finish_unified_external_auth_callback(&app, &state_value).await;
+    assert_eq!(resp.status(), 302);
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     server.stop(true).await;
 }
@@ -1456,31 +1471,32 @@ async fn callback_missing_state_does_not_clear_unrelated_binding_cookie() {
 }
 
 #[actix_web::test]
-async fn browser_binding_cookie_respects_secure_runtime_policy() {
+async fn browser_binding_cookie_is_secure_for_https_public_origin() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     let state = common::setup().await;
     configure_oidc_public_site_url(&state);
-    state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "true",
-    ));
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key =
         create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, true)
             .await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["https://localhost:8080"]"#,
+    ));
 
     let req = test::TestRequest::post()
         .uri(&format!(
             "/api/v1/auth/external-auth/oidc/{provider_key}/start"
         ))
-        .insert_header(("Origin", TEST_BROWSER_ORIGIN))
+        .insert_header(("Origin", "https://localhost:8080"))
         .set_json(serde_json::json!({ "return_path": "/files" }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let cookie = external_auth::external_auth_binding_set_cookie(&resp);
     assert!(cookie.secure().unwrap_or(false));
+    assert!(cookie.name().starts_with("__Host-drive-"));
 
     server.stop(true).await;
 }
@@ -1520,7 +1536,12 @@ async fn microsoft_callback_missing_email_uses_local_email_verification_flow() {
     assert!(scope.split_whitespace().any(|item| item == "email"));
 
     let resp = finish_microsoft_callback(&app, &provider.key, &state_value).await;
-    external_auth::assert_external_auth_binding_cookie_cleared(&resp);
+    assert!(
+        resp.response().cookies().all(|cookie| {
+            !(cookie.name().contains("external-sign-in-") && cookie.value().is_empty())
+        }),
+        "the pending mail step keeps the binding cookie"
+    );
     let flow_token = oidc_email_required_flow(&resp);
     assert!(!flow_token.is_empty());
 
@@ -1634,8 +1655,7 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
 }
 
 #[actix_web::test]
-async fn manual_binding_respects_global_registration_setting_only_when_email_verification_would_create_user()
- {
+async fn registration_closed_rejects_new_oidc_identity_before_mail_step() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     mock_provider.set_subject("manual-registration-closed-subject");
     mock_provider.set_email("manual-registration-closed@example.com");
@@ -1657,23 +1677,19 @@ async fn manual_binding_respects_global_registration_setting_only_when_email_ver
 
     let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
-    let flow_token = oidc_email_required_flow(&resp);
-
-    let resp =
-        start_oidc_email_verification(&app, &flow_token, "manual-registration-closed@example.com")
-            .await;
-    assert_eq!(resp.status(), 403);
+    assert_oidc_error_redirect(&resp);
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
         .expect("identities should query");
     assert!(identities.is_empty());
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 1);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .expect("account count should query"),
+        1
+    );
 
     server.stop(true).await;
 }
@@ -1714,12 +1730,14 @@ async fn no_email_claim_can_register_after_local_email_verification() {
     assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
 
-    let user = user::Entity::find()
-        .filter(user::Column::Email.eq("fallback-provision@example.com"))
-        .one(state.writer_db())
-        .await
-        .expect("user should query")
-        .expect("OIDC verified email should create user");
+    let user = aster_drive::db::repository::user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "fallback-provision@example.com",
+    )
+    .await
+    .expect("user should query")
+    .expect("OIDC verified email should create user");
     assert!(user.email_verified_at.is_some());
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -1762,12 +1780,14 @@ async fn auto_provision_retries_username_collision_with_random_suffix() {
     assert_eq!(resp.status(), 302);
     assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
-    let user = user::Entity::find()
-        .filter(user::Column::Email.eq("username-collision@example.com"))
-        .one(state.writer_db())
-        .await
-        .expect("user should query")
-        .expect("OIDC auto-provision should create user");
+    let user = aster_drive::db::repository::user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "username-collision@example.com",
+    )
+    .await
+    .expect("user should query")
+    .expect("OIDC auto-provision should create user");
     assert_ne!(user.username, "oidctest");
     assert!(user.username.starts_with("oidctest-"));
     assert!(user.username.len() <= 16);
@@ -1823,14 +1843,32 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
     assert_start_oidc_email_verification_ok(&app, &flow_token, "fallback-link@example.com").await;
     let token = latest_oidc_email_verification_token(&state, &mailbox).await;
     let resp = confirm_oidc_email_verification(&app, &token).await;
-    assert_eq!(resp.status(), 302);
-    assert_eq!(
-        resp.headers()
-            .get("Location")
-            .and_then(|value| value.to_str().ok()),
-        Some("http://localhost:8080/files")
+    let pending = oidc_link_required_pending(&resp);
+
+    let (_, binding_cookie) = external_auth::recovery_pending_cookie(&token);
+    let login = common::expect_authenticated_login(
+        local::login(&state, "fb-link-user", "password123", None, None)
+            .await
+            .expect("existing user should sign in to link"),
     );
-    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    let bearer = format!("Bearer {}", login.access_token);
+    let req = test::TestRequest::get()
+        .uri(&format!(
+            "/api/v1/auth/external-auth/link?pending={pending}"
+        ))
+        .insert_header(("Authorization", bearer.clone()))
+        .insert_header(("Cookie", binding_cookie.clone()))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/external-auth/link")
+        .insert_header(("Authorization", bearer))
+        .insert_header(("Cookie", binding_cookie))
+        .set_json(serde_json::json!({ "pending": pending }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -1875,14 +1913,32 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
         .await;
     let token = latest_oidc_email_verification_token(&state, &mailbox).await;
     let resp = confirm_oidc_email_verification(&app, &token).await;
-    assert_eq!(resp.status(), 302);
-    assert_eq!(
-        resp.headers()
-            .get("Location")
-            .and_then(|value| value.to_str().ok()),
-        Some("http://localhost:8080/files")
+    let pending = oidc_link_required_pending(&resp);
+
+    let (_, binding_cookie) = external_auth::recovery_pending_cookie(&token);
+    let login = common::expect_authenticated_login(
+        local::login(&state, "manual-mail-link", "password123", None, None)
+            .await
+            .expect("existing user should sign in to link"),
     );
-    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    let bearer = format!("Bearer {}", login.access_token);
+    let req = test::TestRequest::get()
+        .uri(&format!(
+            "/api/v1/auth/external-auth/link?pending={pending}"
+        ))
+        .insert_header(("Authorization", bearer.clone()))
+        .insert_header(("Cookie", binding_cookie.clone()))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/external-auth/link")
+        .insert_header(("Authorization", bearer))
+        .insert_header(("Cookie", binding_cookie))
+        .set_json(serde_json::json!({ "pending": pending }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -1891,10 +1947,6 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
     assert_eq!(identities.len(), 1);
     assert_eq!(identities[0].account_id, linked_user_id);
     assert_eq!(identities[0].subject, "manual-email-link-subject");
-    assert_eq!(
-        identities[0].email_snapshot.as_deref(),
-        Some("manual-email-link@example.com")
-    );
 
     server.stop(true).await;
 }
@@ -1905,7 +1957,7 @@ async fn oidc_email_verification_respects_global_registration_setting() {
     mock_provider.set_subject("fallback-registration-closed-subject");
     mock_provider.clear_email();
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
@@ -1924,19 +1976,23 @@ async fn oidc_email_verification_respects_global_registration_setting() {
         "false",
     ));
 
-    let resp = start_oidc_email_verification(
+    assert_start_oidc_email_verification_ok(
         &app,
         &flow_token,
         "registration-closed-fallback@example.com",
     )
     .await;
+    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
+    let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 403);
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
 
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 1);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .expect("account count should query"),
+        1
+    );
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
@@ -1972,11 +2028,12 @@ async fn oidc_email_verification_enforces_entered_email_domain() {
 
     let resp = start_oidc_email_verification(&app, &flow_token, "user@example.org").await;
     assert_eq!(resp.status(), 403);
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 1);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .expect("account count should query"),
+        1
+    );
 
     server.stop(true).await;
 }
@@ -2009,7 +2066,11 @@ async fn oidc_email_verification_rejects_replay() {
 
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(
+        common::extract_cookie(&resp, "drive-access").is_some(),
+        "first confirmation should sign in; location: {:?}",
+        resp.headers().get("Location")
+    );
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
     let location = resp
@@ -2232,11 +2293,12 @@ async fn finish_callback_enforces_allowed_domains() {
         .await
         .expect("identities should query");
     assert!(identities.is_empty());
-    let users = user::Entity::find()
-        .all(state.writer_db())
-        .await
-        .expect("users should query");
-    assert_eq!(users.len(), 1);
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .expect("account count should query"),
+        1
+    );
 
     server.stop(true).await;
 }

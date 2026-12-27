@@ -112,6 +112,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: &str) -> Result<()> {
 
 /// Delete a session only while it is still cancellable. Completed sessions are
 /// retained for response-loss reconciliation and result replay.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_if_cancellable<C: ConnectionTrait>(db: &C, id: &str) -> Result<bool> {
     let result = UploadSession::delete_many()
         .filter(upload_session::Column::Id.eq(id))
@@ -129,6 +133,10 @@ pub async fn delete_if_cancellable<C: ConnectionTrait>(db: &C, id: &str) -> Resu
 /// Reports whether a folder still has an unexpired session in an active state.
 ///
 /// Used to block empty-directory compensation while uploads into the folder are live.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn exists_by_folder_id<C: ConnectionTrait>(db: &C, folder_id: i64) -> Result<bool> {
     let now = chrono::Utc::now();
     Ok(UploadSession::find()
@@ -153,6 +161,10 @@ pub async fn exists_by_folder_id<C: ConnectionTrait>(db: &C, folder_id: i64) -> 
 ///
 /// Returns `false` when the session is not in `Uploading` state, which also blocks late
 /// receipts after terminal transitions.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -178,6 +190,10 @@ pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
 ///
 /// The update applies only to a `ProviderRelayResumable` session in `Uploading` state
 /// whose count still equals `expected_received_count`; returns `false` otherwise.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -207,6 +223,10 @@ pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
 /// For provider resumable sessions the uploaded object itself becomes the file content,
 /// so the temporary object key is cleared in the same update to transfer cleanup
 /// authority to the file. Returns `false` when the session is not in `Assembling` state.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn complete_if_assembling<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -247,6 +267,10 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
 
 /// 原子状态转换：只有当前状态匹配 expected 时才更新为 new_status。
 /// 返回转换是否成功（false = 状态已被其他请求抢占）。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn try_transition_status<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -275,6 +299,10 @@ pub async fn try_transition_status<C: ConnectionTrait>(
 ///
 /// upload-stage 请求可能并发执行；状态条件保证已经进入 assembling/completed/failed
 /// 的 session 不会被较晚返回的错误反向覆盖。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn try_fail_with_expiration<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -305,6 +333,10 @@ pub async fn try_fail_with_expiration<C: ConnectionTrait>(
 }
 
 /// Atomically fail an assembling session only when its completion lease is stale.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn try_fail_with_expiration_if_lease_stale<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -336,6 +368,10 @@ pub async fn try_fail_with_expiration_if_lease_stale<C: ConnectionTrait>(
 }
 
 /// 原子状态转换：只有状态匹配且 session 尚未过期时才更新。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn try_transition_status_before_expiry<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -363,6 +399,10 @@ pub async fn try_transition_status_before_expiry<C: ConnectionTrait>(
 }
 
 /// Refresh the lease of an upload assembly while it is actively running.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_assembling<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -382,6 +422,10 @@ pub async fn touch_assembling<C: ConnectionTrait>(
 }
 
 /// 查找所有过期且未完成的 session
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
     let now = chrono::Utc::now();
     UploadSession::find()
@@ -400,6 +444,10 @@ pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_sessi
 }
 
 /// Active sessions whose remaining writes depend on a physically reserved Primary staging file.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_active_staged<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
     let now = chrono::Utc::now();
     UploadSession::find()
@@ -470,6 +518,10 @@ pub async fn count_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Resu
 
 /// Counts unexpired sessions of a policy in an active (uploading, assembling, or
 /// presigned) state.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn count_active_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Result<u64> {
     let now = chrono::Utc::now();
     UploadSession::find()
@@ -500,6 +552,10 @@ pub async fn count_unfinished_by_policy<C: ConnectionTrait>(db: &C, policy_id: i
 ///
 /// Covers staging sessions without provider state and provider sessions that carry
 /// resumable ciphertext. `team_id` and `frontend_client_id` narrow the scope when given.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_recoverable_by_owner<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -558,6 +614,10 @@ pub async fn list_temp_keys_by_policy<C: ConnectionTrait>(
 }
 
 /// 批量删除用户的所有上传会话
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let res = UploadSession::delete_many()
         .filter(upload_session::Column::UserId.eq(user_id))
@@ -568,6 +628,10 @@ pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Res
 }
 
 /// Deletes all sessions bound to a team, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_team<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64> {
     let res = UploadSession::delete_many()
         .filter(upload_session::Column::TeamId.eq(team_id))
@@ -596,6 +660,10 @@ pub async fn find_expired_completed_paginated<C: ConnectionTrait>(
 }
 
 /// Atomically replace protocol state only while the same live upload is still writable.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
     db: &C,
     id: &str,
@@ -623,6 +691,10 @@ pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
 ///
 /// The update applies only while the session is `Uploading`, still holds the given temp
 /// key, and has no ciphertext yet; returns `false` otherwise.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrait>(
     db: &C,
     upload_id: &str,
@@ -657,6 +729,10 @@ mod tests {
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DbBackend, IntoActiveModel, Schema};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn build_test_db() -> sea_orm::DatabaseConnection {
         let mut options = ConnectOptions::new("sqlite::memory:");
         options.max_connections(1);
@@ -674,6 +750,10 @@ mod tests {
     }
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn session(id: &str, status: UploadSessionStatus) -> upload_session::Model {
         let now = Utc::now();
         upload_session::Model {
@@ -706,6 +786,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn browser_protocol_state_cas_rejects_replay_terminal_expired_and_deleted_sessions() {
         let db = build_test_db().await;
         let mut row = session("browser", UploadSessionStatus::Uploading);
@@ -763,6 +847,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn fail_with_expiration_hides_active_session_and_blocks_late_receipts() {
         for initial_status in [
             UploadSessionStatus::Uploading,
@@ -846,6 +934,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn exists_by_folder_id_ignores_completed_sessions_but_keeps_active_ones() {
         let db = build_test_db().await;
         let mut active = session("folder-active", UploadSessionStatus::Uploading);
@@ -869,6 +961,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn fail_with_expiration_does_not_overwrite_a_concurrent_state_change() {
         let db = build_test_db().await;
         let model = session("assembling", UploadSessionStatus::Assembling);
@@ -897,6 +993,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn provider_completion_transfers_object_cleanup_authority_atomically() {
         let db = build_test_db().await;
         for kind in [
@@ -936,6 +1036,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn fail_with_expiration_does_not_overwrite_completed_assembly() {
         let db = build_test_db().await;
         let model = session("assembly-race", UploadSessionStatus::Assembling);
@@ -964,6 +1068,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn stale_assembly_failure_requires_lease_timestamp_match() {
         let db = build_test_db().await;
         let mut model = session("lease-race", UploadSessionStatus::Assembling);
@@ -990,6 +1098,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn cancellation_cas_wins_before_completion_commit_and_blocks_late_finalize() {
         let db = build_test_db().await;
         let model = session("multipart-cancel-race", UploadSessionStatus::Assembling);

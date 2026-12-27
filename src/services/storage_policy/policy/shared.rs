@@ -222,6 +222,10 @@ fn serialize_matcher(matcher: PlacementMatcher) -> Result<String> {
     Ok(payload)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn replace_placement_rules<C: sea_orm::ConnectionTrait>(
     db: &C,
     group_id: i64,
@@ -334,6 +338,10 @@ mod validation_tests {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrait>(
     db: &C,
     policy_id: i64,
@@ -418,6 +426,10 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
     Ok(group.id)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn set_default_policy_and_group<C: aster_forge_db::transaction::InTransaction>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,

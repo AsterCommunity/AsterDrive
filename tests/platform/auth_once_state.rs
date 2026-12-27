@@ -6,12 +6,21 @@ use chrono::{Duration, Utc};
 use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner() {
     let state = common::setup_with_pool_size(4).await;
     let expiry = Utc::now() + Duration::minutes(10);
-    let outcomes = futures::future::join_all(
-        (0..12).map(|_| reserve(state.writer_db(), "nonce:node:123", "", expiry)),
-    )
+    let outcomes = futures::future::join_all((0..12).map(|_| {
+        reserve(
+            state.writer_db(),
+            "passkey:registration:123",
+            "registration",
+            expiry,
+        )
+    }))
     .await;
     assert_eq!(
         outcomes
@@ -36,13 +45,22 @@ async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner()
         1
     );
     assert!(
-        !reserve(state.writer_db(), "nonce:node:123", "", expiry)
-            .await
-            .unwrap()
+        !reserve(
+            state.writer_db(),
+            "passkey:registration:123",
+            "registration",
+            expiry
+        )
+        .await
+        .unwrap()
     );
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn auth_once_state_expiry_collection_is_indexed_and_bounded() {
     let state = common::setup().await;
     let expired = Utc::now() - Duration::minutes(1);
@@ -95,6 +113,10 @@ async fn auth_once_state_expiry_collection_is_indexed_and_bounded() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn auth_once_state_backend_errors_cannot_authorize_or_consume_again() {
     let state = common::setup().await;
     let expiry = Utc::now() + Duration::minutes(5);
@@ -111,13 +133,17 @@ async fn auth_once_state_backend_errors_cannot_authorize_or_consume_again() {
         .unwrap();
     assert!(consume(state.writer_db(), "challenge").await.is_err());
     assert!(
-        reserve(state.writer_db(), "nonce", "", expiry)
+        reserve(state.writer_db(), "challenge-after-drop", "payload", expiry)
             .await
             .is_err()
     );
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn auth_once_state_payload_budget_preserves_large_valid_challenges() {
     let state = common::setup().await;
     let expiry = Utc::now() + Duration::minutes(5);

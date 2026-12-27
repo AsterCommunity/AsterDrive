@@ -155,6 +155,10 @@ impl StorageDriver for LocalDriver {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn capacity_info(&self) -> aster_drive_storage::Result<StorageCapacityInfo> {
         let base_path = self.base_path.clone();
         tokio::task::spawn_blocking(move || {

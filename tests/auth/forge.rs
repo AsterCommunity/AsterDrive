@@ -4,11 +4,15 @@ use crate::common;
 use actix_web::test;
 use aster_drive::runtime::PrimaryAppState;
 
-async fn login_user(app: &impl actix_web::dev::Service<
-    actix_http::Request,
-    Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
-    Error = impl std::fmt::Debug,
->, identifier: &str, password: &str) -> (String, String) {
+async fn login_user(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = impl std::fmt::Debug,
+    >,
+    identifier: &str,
+    password: &str,
+) -> (String, String) {
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
@@ -57,7 +61,7 @@ async fn login_sets_forge_cookies_and_me_authenticates() {
 async fn refresh_requires_csrf_and_rotates_refresh_token() {
     let state = fixture().await;
     let app = create_test_app!(state.clone());
-    let (access, refresh) = login_user(&app, "forge-user", "password123").await;
+    let (_access, refresh) = login_user(&app, "forge-user", "password123").await;
 
     let missing_csrf = test::call_service(
         &app,
@@ -83,7 +87,7 @@ async fn refresh_requires_csrf_and_rotates_refresh_token() {
     let new_refresh = common::extract_cookie(&resp, "drive-refresh").expect("rotated refresh");
     assert!(!new_access.is_empty());
     assert!(!new_refresh.is_empty());
-    assert_ne!(access, new_access);
+    assert_ne!(refresh, new_refresh);
 }
 
 #[actix_web::test]
@@ -96,7 +100,10 @@ async fn logout_revokes_session_and_clears_cookies() {
         &app,
         test::TestRequest::post()
             .uri("/api/v1/auth/logout")
-            .insert_header(("Cookie", common::access_and_refresh_cookie_header(&access, &refresh)))
+            .insert_header((
+                "Cookie",
+                common::access_and_refresh_cookie_header(&access, &refresh),
+            ))
             .insert_header(common::csrf_header_for(&access))
             .to_request(),
     )
@@ -105,15 +112,14 @@ async fn logout_revokes_session_and_clears_cookies() {
     assert!(common::extract_cookie(&resp, "drive-access").is_none());
     assert!(common::extract_cookie(&resp, "drive-refresh").is_none());
 
-    let me = test::call_service(
-        &app,
+    assert_service_status!(
+        app,
         test::TestRequest::get()
             .uri("/api/v1/auth/me")
             .insert_header(("Cookie", common::access_cookie_header(&access)))
             .to_request(),
-    )
-    .await;
-    assert_eq!(me.status(), 401);
+        401
+    );
 }
 
 #[actix_web::test]
@@ -154,15 +160,14 @@ async fn sessions_list_and_revoke_specific_device() {
     .await;
     assert_eq!(revoke.status(), 200);
 
-    let me_b = test::call_service(
-        &app,
+    assert_service_status!(
+        app,
         test::TestRequest::get()
             .uri("/api/v1/auth/me")
             .insert_header(("Cookie", common::access_cookie_header(&access_b)))
             .to_request(),
-    )
-    .await;
-    assert_eq!(me_b.status(), 401);
+        401
+    );
     let me_a = test::call_service(
         &app,
         test::TestRequest::get()

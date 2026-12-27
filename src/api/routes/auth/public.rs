@@ -17,7 +17,6 @@ use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::ops::audit::AuditRequestInfo;
 use crate::services::{auth::local, ops::config, user::account, user::invitation};
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
-use aster_drive_model::types::VerificationPurpose;
 use aster_forge_middleware::browser::BrowserHeaders;
 
 fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
@@ -94,10 +93,7 @@ async fn bootstrap_runtime_config_from_setup(
         (status = 200, description = "Check result", body = inline(ApiResponse<CheckResp>)),
     ),
 )]
-pub async fn check(
-    state: web::Data<PrimaryAppState>,
-    req: HttpRequest,
-) -> Result<HttpResponse> {
+pub async fn check(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Result<HttpResponse> {
     let setup = local::check_auth_state(state.get_ref()).await?;
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
     let headers = BrowserHeaders::from_actix(&req)
@@ -358,14 +354,7 @@ pub async fn confirm_contact_verification(
     };
 
     let audit_info = AuditRequestInfo::from_request(&req);
-    match local::confirm_email_change_for_request(
-        state.get_ref(),
-        &req,
-        token,
-        &audit_info,
-    )
-    .await
-    {
+    match local::confirm_email_change_for_request(state.get_ref(), &req, token, &audit_info).await {
         Ok(aster_forge_auth::flows::EmailChangeConfirmation::Changed) => {
             let path = if has_active_session {
                 "/settings/security"

@@ -66,6 +66,10 @@ fn shared_key_signature(string_to_sign: &str) -> String {
     .expect("sign Azurite shared key request")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_container_if_needed(endpoint: &str, container: &str) -> Result<(), String> {
     let date = Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
     let canonicalized_headers = format!("x-ms-date:{date}\nx-ms-version:{AZURE_STORAGE_VERSION}\n");

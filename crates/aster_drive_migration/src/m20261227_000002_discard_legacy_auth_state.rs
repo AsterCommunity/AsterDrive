@@ -12,8 +12,9 @@
 //!   through Forge's `external::store::legacy::{login_flows, pending_flows}`: sign-ins in progress
 //!   start again.
 //! - `auth_once_states`: only the passkey challenge rows are cleared (their payload is JSON);
-//!   the remote-node request nonces keep an empty payload and stay until #866 moves them to their
-//!   own table.
+//!   the remote-node request nonces keep an empty payload and stay. New reservations use
+//!   `remote_request_nonces` (`m20261227_000005_remote_request_nonces`), and these rows expire
+//!   on their own.
 //! - `user_invitations`: pending invitations are deleted and have to be sent again; accepted,
 //!   revoked and expired rows stay. Invitations are Forge's from the adoption on.
 //! - `user_email_claims` is rebuilt from the imported accounts, one `email` claim per account, so

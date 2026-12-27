@@ -105,6 +105,10 @@ pub async fn create_many<C: ConnectionTrait>(db: &C, models: Vec<file::ActiveMod
 }
 
 /// 批量移动文件到同一文件夹
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn move_many_to_folder<C: ConnectionTrait>(
     db: &C,
     ids: &[i64],
@@ -129,6 +133,10 @@ pub async fn move_many_to_folder<C: ConnectionTrait>(
 /// Repoints every file row backed by `old_blob_id` to `new_blob_id` (blob merge during
 /// migration/dedup) and refreshes their `updated_at`. Returns the number of rows moved;
 /// no-op returning 0 when the two ids are equal.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn replace_file_blob_refs<C: ConnectionTrait>(
     db: &C,
     old_blob_id: i64,

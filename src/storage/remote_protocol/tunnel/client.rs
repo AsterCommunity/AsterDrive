@@ -1367,6 +1367,10 @@ async fn mark_tunnel_error(
     complete_request(client, binding, response).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn signed_master_ws_request(
     binding: &master_binding::Model,
     url: &str,
@@ -1962,6 +1966,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn build_binding() -> master_binding::Model {
         let now = chrono::Utc::now();
         master_binding::Model {

@@ -77,6 +77,10 @@ pub async fn update<C: ConnectionTrait>(
 /// Persist reconciliation state only while the target still has the desired
 /// revision that was validated. A stale result is ignored and the latest row
 /// is returned without touching connector configuration.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
     db: &C,
     target_id: i64,

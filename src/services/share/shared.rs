@@ -297,6 +297,10 @@ pub(super) fn validate_share(share: &share::Model) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn validate_share_without_download_limit(share: &share::Model) -> Result<()> {
     share_target_for_share(share)?;
 
@@ -358,6 +362,10 @@ pub(super) fn resolve_share_resource(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn resolve_share_status(share: &share::Model, resource_deleted: bool) -> ShareStatus {
     if resource_deleted {
         return ShareStatus::Deleted;
@@ -428,6 +436,10 @@ mod tests {
     use aster_drive_model::types::EntityType;
     use std::collections::HashMap;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_share_file(file_id: i64) -> share::Model {
         share::Model {
             id: 1,
@@ -446,6 +458,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_share_folder(folder_id: i64) -> share::Model {
         share::Model {
             id: 2,
@@ -464,6 +480,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_file(id: i64, name: &str) -> aster_drive_model::entities::file::Model {
         aster_drive_model::entities::file::Model {
             id,
@@ -488,6 +508,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn mock_folder(id: i64, name: &str) -> aster_drive_model::entities::folder::Model {
         aster_drive_model::entities::folder::Model {
             id,
@@ -533,6 +557,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_status_expired() {
         let mut share = mock_share_file(1);
         share.expires_at = Some(chrono::Utc::now() - chrono::Duration::hours(1));
@@ -563,6 +591,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_resource_returns_file_name_and_deleted_state() {
         let share = mock_share_file(7);
         let mut file = mock_file(7, "report.txt");
@@ -581,6 +613,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn resolve_share_resource_returns_folder_name_and_deleted_state() {
         let share = mock_share_folder(9);
         let mut folder = mock_folder(9, "designs");

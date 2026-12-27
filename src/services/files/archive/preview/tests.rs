@@ -14,7 +14,9 @@ use crate::config::definitions::CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW;
 use crate::services::files::archive::core::test_utils::create_single_file_zip_with_raw_name;
 use aster_drive_storage::BlobMetadata;
 use aster_drive_storage::StorageDriver;
-use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+use aster_forge_config::system::{
+    ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+};
 use aster_forge_tasks::TaskStop;
 
 static COPY_ALLOCATION_MEASUREMENT_INPUT: [u8; 128 * 1024] = [0; 128 * 1024];
@@ -138,6 +140,10 @@ fn preview_test_limits_with_encoding(
     limits
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn preview_test_file(size: i64) -> file::Model {
     let now = Utc::now();
     file::Model {
@@ -163,6 +169,10 @@ fn preview_test_file(size: i64) -> file::Model {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn preview_test_blob(size: i64) -> file_blob::Model {
     let now = Utc::now();
     file_blob::Model {
@@ -195,6 +205,10 @@ fn preview_test_virtual_empty_blob() -> file_blob::Model {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn apply_runtime_config_value(
     runtime_config: &crate::config::RuntimeConfig,
     key: &str,

@@ -190,6 +190,10 @@ pub async fn find_by_key<C: ConnectionTrait>(
 }
 
 /// 插入或更新属性
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -290,6 +294,10 @@ pub async fn insert_many<C: ConnectionTrait>(
 }
 
 /// 删除单个属性
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_prop<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -365,6 +373,10 @@ pub async fn insert_many_for_entities<C: ConnectionTrait>(
 }
 
 /// 批量删除多个实体上的同一个属性。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_many_for_entities<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -394,6 +406,10 @@ pub async fn delete_many_for_entities<C: ConnectionTrait>(
 }
 
 /// 删除实体的所有属性（实体删除时级联清理）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -409,6 +425,10 @@ pub async fn delete_all_for_entity<C: ConnectionTrait>(
 }
 
 /// 批量删除多个实体的所有属性
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_entities<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
@@ -427,6 +447,10 @@ pub async fn delete_all_for_entities<C: ConnectionTrait>(
 }
 
 /// 删除某个命名空间下指定属性名的所有绑定。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_namespace_and_name<C: ConnectionTrait>(
     db: &C,
     namespace: &str,
@@ -445,6 +469,10 @@ pub async fn delete_by_namespace_and_name<C: ConnectionTrait>(
 }
 
 /// 批量删除某个实体在命名空间下的属性。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_namespace_for_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,

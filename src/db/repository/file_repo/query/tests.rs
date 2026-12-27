@@ -7,6 +7,10 @@ use sea_orm::{
 };
 use std::borrow::Cow;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn build_file_query_test_db() -> sea_orm::DatabaseConnection {
     let mut options = ConnectOptions::new("sqlite::memory:");
     options.max_connections(1);
@@ -23,6 +27,10 @@ async fn build_file_query_test_db() -> sea_orm::DatabaseConnection {
     db
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_test_file(
     db: &sea_orm::DatabaseConnection,
     id: i64,

@@ -18,6 +18,10 @@ struct SessionRow {
     file_id: Option<i64>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_session(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,

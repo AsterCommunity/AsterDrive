@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_connector_credential_ciphertext() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             policy_id: 2,

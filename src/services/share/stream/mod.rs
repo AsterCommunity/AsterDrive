@@ -122,6 +122,10 @@ fn share_stream_session_ttl_secs_i64(state: &impl SharedRuntimeState) -> Result<
     )?)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn build_payload(subject: ShareStreamSubject, ttl_secs: i64) -> ShareStreamSessionPayload {
     ShareStreamSessionPayload {
         version: 2,
@@ -191,6 +195,10 @@ fn encode_payload(payload: &ShareStreamSessionPayload) -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn resolve_session_target(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -338,7 +346,7 @@ mod tests {
         stream_path, verify_shared_payload,
     };
     use crate::config::RuntimeConfig;
-    use aster_drive_model::entities::{file, share};
+    use aster_drive_model::entities::share;
     use chrono::Utc;
 
     #[test]
@@ -386,6 +394,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn payload_uses_supplied_ttl() {
         let before = Utc::now().timestamp();
         let payload = build_payload(
@@ -402,6 +414,10 @@ mod tests {
 
     /// The Forge HMAC helpers must produce the exact bytes the stream-session format always used.
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn stream_session_signature_bytes_are_pinned() {
         let file = aster_drive_model::entities::file::Model {
             id: 1,

@@ -87,6 +87,10 @@ impl TaskHandler for ThumbnailGenerateHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -263,6 +267,10 @@ impl TaskHandler for ImagePreviewGenerateHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,

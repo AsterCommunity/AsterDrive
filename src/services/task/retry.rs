@@ -20,7 +20,8 @@ pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
     match error {
         AsterError::DatabaseConnection(_)
         | AsterError::RateLimited(_)
-        | AsterError::ExternalAuthProviderUnavailable(_) => TaskRetryClass::Auto,
+        | AsterError::ExternalAuthProviderUnavailable(_)
+        | AsterError::ServiceUnavailable(_) => TaskRetryClass::Auto,
         AsterError::DatabaseOperation(_)
         | AsterError::ConfigError(_)
         | AsterError::ExternalAuthProviderInvalid(_)
@@ -96,6 +97,7 @@ mod tests {
         for error in [
             AsterError::database_connection("database unavailable"),
             AsterError::rate_limited("rate limited"),
+            AsterError::service_unavailable("service unavailable"),
             storage_driver_error(StorageErrorKind::Transient, "remote timeout").into(),
             storage_driver_error(StorageErrorKind::RateLimited, "provider throttled").into(),
         ] {

@@ -6,9 +6,7 @@
 
 use super::{WorkspaceResourceScope, ensure_file_resource_scope, ensure_folder_resource_scope};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{
-    admin_content_access_repo, config_repo, team_repo, user_repo,
-};
+use crate::db::repository::{admin_content_access_repo, config_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
@@ -82,6 +80,10 @@ impl AuthorizedResourceRead {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) async fn file_on<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -261,7 +263,9 @@ pub(crate) async fn authorize_admin_actor(
         .await
         .map_err(|_| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
     let permits = match operation {
-        AdminContentOperation::Inspect | AdminContentOperation::Download => snapshot.role.is_admin(),
+        AdminContentOperation::Inspect | AdminContentOperation::Download => {
+            snapshot.role.is_admin()
+        }
     };
     if permits
         && snapshot.status.is_active()
@@ -274,6 +278,10 @@ pub(crate) async fn authorize_admin_actor(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn authorize_admin_content_access(
     state: &impl SharedRuntimeState,
     claims: &Claims,
@@ -355,6 +363,10 @@ pub(crate) async fn authorize_resource_lifecycle_on<C: ConnectionTrait>(
 
 /// 分享 adapter 在验证密码/公开能力后调用。该凭证只允许读取 share 指定的文件或
 /// 当前目录子树，不继承分享创建者的其他权限，也不要求匿名访问者伪造一个 actor。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
     db: &C,
     share: &aster_drive_model::entities::share::Model,

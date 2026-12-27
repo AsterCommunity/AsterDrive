@@ -17,6 +17,10 @@ pub(super) enum CompletionPlan {
     CompleteChunked,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn determine_completion_plan(
     session: &upload_session::Model,
     kind: UploadSessionKind,

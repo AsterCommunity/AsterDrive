@@ -221,6 +221,10 @@ async fn native_kodo_cloud_acceptance_and_read_only_existing_object_takeover() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
     use aster_drive::db::repository::policy_repo;
     use aster_drive_model::types::StoredStoragePolicyConfig;

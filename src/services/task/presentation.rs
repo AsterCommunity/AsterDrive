@@ -913,6 +913,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn forced_policy_purge_presentation_contains_confirmed_scope_and_result_counts() {
         let payload = TaskPayload::StoragePolicyForcedPurge(StoragePolicyForcedPurgeTaskPayload {
             policy_id: 7,

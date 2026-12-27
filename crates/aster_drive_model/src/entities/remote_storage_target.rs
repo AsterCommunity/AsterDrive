@@ -93,7 +93,7 @@ mod tests {
     /// Verify debug uses only connector owned storage fields.
     #[test]
     fn debug_uses_only_connector_owned_storage_fields() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             master_binding_id: 2,

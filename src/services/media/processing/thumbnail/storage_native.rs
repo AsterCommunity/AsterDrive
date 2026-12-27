@@ -181,6 +181,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn blob() -> file_blob::Model {
         file_blob::Model {
             cleanup_pending_since: None,

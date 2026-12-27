@@ -10,7 +10,7 @@
 
 ## 一次性认证状态
 
-Passkey 注册／登录 challenge 和内部签名请求 nonce 使用 `auth_once_states` 的唯一键与消费 CAS。key 以 SHA-256 存储，状态带绝对到期时间；写入或消费失败向上返回错误，不能退回独立内存副本。Passkey challenge 在凭据验证前消费，失败也不能重放。缓存恢复或残留旧 challenge 不重新获得认证权。
+Passkey 注册／登录 challenge 使用 `auth_once_states` 的唯一键与消费 CAS；内部签名请求 nonce 使用独立的 `remote_request_nonces` 表，保持一次预留语义和过期清理。key 以 SHA-256 存储，状态带绝对到期时间；写入或消费失败向上返回错误，不能退回独立内存副本。Passkey challenge 在凭据验证前消费，失败也不能重放。缓存恢复或残留旧 challenge 不重新获得认证权。
 
 每次写入最多按到期索引回收 128 行，payload 最大 256 KiB、key 最大 1024 字节，避免全表 materialization。新增表需同时升级 Primary 与 Follower；切换后升级前仅在缓存中的 Passkey 流程需要重新发起。普通内容缓存继续保留原来的可用性降级语义。
 

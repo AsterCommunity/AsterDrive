@@ -109,6 +109,10 @@ pub async fn create_target<C: ConnectionTrait>(
 /// Removes every placement rule owned by the group, returning the number of
 /// deleted rules. Targets of those rules are handled by foreign-key cascade or
 /// the caller's transaction, not here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_rules_by_group<C: ConnectionTrait>(db: &C, group_id: i64) -> Result<u64> {
     let result = storage_policy_group_rule::Entity::delete_many()
         .filter(storage_policy_group_rule::Column::GroupId.eq(group_id))
@@ -134,6 +138,10 @@ mod tests {
     use chrono::Utc;
     use sea_orm::{DbBackend, MockDatabase, MockExecResult};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn rule(id: i64, group_id: i64) -> storage_policy_group_rule::Model {
         let now = Utc::now();
         storage_policy_group_rule::Model {
@@ -151,6 +159,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn target(id: i64, rule_id: i64, policy_id: i64) -> storage_policy_group_rule_target::Model {
         let now = Utc::now();
         storage_policy_group_rule_target::Model {

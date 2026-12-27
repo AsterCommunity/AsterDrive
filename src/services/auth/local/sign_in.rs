@@ -8,15 +8,16 @@ use actix_web::HttpRequest;
 use aster_forge_auth::AuthConnection;
 use aster_forge_auth::accounts::lifecycle::Reason;
 use aster_forge_auth::accounts::{Account, AccountStoreError};
-use aster_forge_auth::browser::SourceChecked;
 use aster_forge_auth::cookies::{CookieHeaders, CookieIntent};
 use aster_forge_auth::credentials::{
     Admission, CredentialAttempt, CredentialError, CredentialOutcome,
 };
 use aster_forge_auth::flows::EmailCodeSend;
-use aster_forge_auth::mfa::{MfaStoreError, SecondFactorOutcome};
+use aster_forge_auth::mfa::MfaStoreError;
 use aster_forge_auth::sessions::PENDING_SIGN_IN_LIFETIME;
-use aster_forge_auth::sign_in::{ContinuedLock, FirstFactor, SecondFactorInput, SignInDecision, SignInLock};
+use aster_forge_auth::sign_in::{
+    ContinuedLock, FirstFactor, SecondFactorInput, SignInDecision, SignInLock,
+};
 use aster_forge_auth::tokens::TokenLifetimes;
 use aster_forge_db::transaction::with_transaction;
 use aster_forge_middleware::browser::BrowserHeaders;
@@ -24,7 +25,6 @@ use aster_forge_validation::identity::login::LoginIdentifier;
 
 use super::context::{RequestClient, browser};
 use super::session::{PanelSession, SessionDelivery, record_session_extras};
-use super::AuthUserInfo;
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::auth_runtime::RuntimeEmailCodeLoginPolicy;
 use crate::errors::{
@@ -143,7 +143,7 @@ fn credential_error(error: CredentialError<AccountStoreError>) -> AsterError {
 
 fn access_review_pending() -> AsterError {
     auth_forbidden_with_code(
-        ApiErrorCode::AuthPasswordChangeRequired,
+        ApiErrorCode::AuthAccessReviewPending,
         "finish the account review in the session you reset the password in, or reset it again",
     )
 }
@@ -189,9 +189,7 @@ pub async fn password_first_factor<S: SharedRuntimeState>(
     match admission {
         Admission::Admitted(admitted) => Ok(Ok(FirstFactor::password(&admitted))),
         Admission::Refused(Reason::AccessReviewInProgress) => Err(access_review_pending()),
-        Admission::Refused(_) => {
-            Err(AsterError::auth_invalid_credentials("Invalid Credentials"))
-        }
+        Admission::Refused(_) => Err(AsterError::auth_invalid_credentials("Invalid Credentials")),
     }
 }
 
@@ -208,8 +206,8 @@ async fn available_methods<S: SharedRuntimeState>(
         .map_err(mfa_error)?;
     let totp_enabled = status.totp_enabled_at.is_some();
     let policy = RuntimeEmailCodeLoginPolicy::from_runtime_config(state.runtime_config());
-    let mail_ready = crate::config::mail::runtime_mail_settings(state.runtime_config())
-        .is_configured();
+    let mail_ready =
+        crate::config::mail::runtime_mail_settings(state.runtime_config()).is_configured();
     let standing_ok = matches!(
         account.standing(),
         aster_forge_auth::accounts::EmailStanding::Assumed
@@ -270,12 +268,7 @@ async fn step_first_factor<S: SharedRuntimeState>(
                 .map_err(map_flow_error)?;
             let decision = kernel
                 .mfa()
-                .second_factor_in(
-                    pending,
-                    input,
-                    kernel.mfa_login_budget(),
-                    &email_codes,
-                )
+                .second_factor_in(pending, input, kernel.mfa_login_budget(), &email_codes)
                 .await
                 .map_err(mfa_error)?;
             match decision {
@@ -347,21 +340,15 @@ pub async fn complete_first_factor<S: SharedRuntimeState>(
             }))
         }
         FirstFactorAttempt::Refused => Ok(FactorCompletion::Refused),
-        FirstFactorAttempt::Limited(retry_after) => Err(
-            AsterError::rate_limited(format!(
-                "too many attempts; retry in {} seconds",
-                retry_after.as_secs().max(1)
-            ))
-            .with_retry_after(retry_after.as_secs().max(1)),
-        ),
+        FirstFactorAttempt::Limited(retry_after) => Err(AsterError::rate_limited(format!(
+            "too many attempts; retry in {} seconds",
+            retry_after.as_secs().max(1)
+        ))
+        .with_retry_after(retry_after.as_secs().max(1))),
     }
 }
 
 /// Password sign-in: verify/admit, then complete or start a second factor.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the request carries the delivery proof, client facts and audit context the flow consumes"
-)]
 pub async fn sign_in_with_password<S: SharedRuntimeState>(
     state: &S,
     identifier: &str,
@@ -370,6 +357,7 @@ pub async fn sign_in_with_password<S: SharedRuntimeState>(
     client: &RequestClient,
     context: &AuditRequestInfo,
 ) -> Result<PasswordLoginOutcome> {
+    super::password::ensure_password_login_enabled(state)?;
     let factor = match password_first_factor(state, identifier, password, client).await? {
         Ok(factor) => factor,
         Err(retry_after_seconds) => {
@@ -381,9 +369,9 @@ pub async fn sign_in_with_password<S: SharedRuntimeState>(
     match complete_first_factor(state, &factor, delivery, client, context).await? {
         FactorCompletion::SignedIn(session) => Ok(PasswordLoginOutcome::SignedIn(session)),
         FactorCompletion::MfaRequired(pending) => Ok(PasswordLoginOutcome::MfaRequired(pending)),
-        FactorCompletion::Refused => Err(AsterError::auth_invalid_credentials(
-            "Invalid Credentials",
-        )),
+        FactorCompletion::Refused => {
+            Err(AsterError::auth_invalid_credentials("Invalid Credentials"))
+        }
     }
 }
 
@@ -452,18 +440,15 @@ pub async fn verify_pending_second_factor<S: SharedRuntimeState>(
                 .map_err(map_flow_error)?;
             let decision = kernel
                 .mfa()
-                .second_factor_in(
-                    pending,
-                    input,
-                    kernel.mfa_login_budget(),
-                    &email_codes,
-                )
+                .second_factor_in(pending, input, kernel.mfa_login_budget(), &email_codes)
                 .await
                 .map_err(mfa_error)?;
             match decision {
                 SignInDecision::Completed(answered) => {
-                    let aster_forge_auth::cookies::Answered { answer: signed_in, cookies } =
-                        answered;
+                    let aster_forge_auth::cookies::Answered {
+                        answer: signed_in,
+                        cookies,
+                    } = answered;
                     let (held, issued) = kernel
                         .sessions()
                         .issue_in(signed_in, lifetimes)
@@ -560,15 +545,12 @@ pub async fn send_pending_email_code<S: MailRuntimeState>(
     match attempt {
         Attempt::Sent(expires_at) => {
             state.mail_outbox_wakeup().notify();
-            let policy = RuntimeEmailCodeLoginPolicy::from_runtime_config(
-                state.runtime_config(),
-            );
+            let policy = RuntimeEmailCodeLoginPolicy::from_runtime_config(state.runtime_config());
             let now = state
                 .clock()
                 .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
                 .map_err(|error| AsterError::internal_error(error.to_string()))?;
-            let expires_in = u64::try_from((expires_at - now).num_seconds().max(0))
-                .unwrap_or(0);
+            let expires_in = u64::try_from((expires_at - now).num_seconds().max(0)).unwrap_or(0);
             Ok(EmailCodeOutcome::Sent {
                 expires_in,
                 resend_after: policy.resend_cooldown_secs,
@@ -594,17 +576,11 @@ pub fn mfa_code_invalid() -> AsterError {
 
 /// Maps an invalid-credentials answer for `LoginStore` refusal tests.
 pub fn invalid_credentials() -> AsterError {
-    auth_invalid_credentials_with_code(
-        ApiErrorCode::CredentialsFailed,
-        "Invalid Credentials",
-    )
+    auth_invalid_credentials_with_code(ApiErrorCode::CredentialsFailed, "Invalid Credentials")
 }
 
 /// A passkey first factor from a verified assertion (Forge does not verify WebAuthn itself).
-pub fn passkey_first_factor(
-    account: &Account,
-    user_verified: bool,
-) -> FirstFactor {
+pub fn passkey_first_factor(account: &Account, user_verified: bool) -> FirstFactor {
     FirstFactor::passkey(
         account,
         if user_verified {
@@ -614,12 +590,3 @@ pub fn passkey_first_factor(
         },
     )
 }
-
-/// The account projection used in tests and service-level helpers.
-pub async fn signed_in_user_info<S: SharedRuntimeState>(
-    state: &S,
-    account: &Account,
-) -> Result<AuthUserInfo> {
-    super::session::auth_user_info(state, account).await
-}
-

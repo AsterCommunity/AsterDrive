@@ -597,15 +597,13 @@ mod tests {
     use super::PolicySnapshot;
     use crate::config::DatabaseConfig;
     use crate::db;
-    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, user_repo};
+    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo};
     use crate::services::storage_policy::policy::placement::{
         PlacementMatcher, PlacementPayloadEnvelope, StorageAdmissionConstraints,
         StoragePlacementContext,
     };
     use crate::storage::connectors::builtin_storage_connector_registry;
-    use aster_drive_model::types::{
-        RemoteDownloadStrategy, RemoteUploadStrategy, UserRole, UserStatus,
-    };
+    use aster_drive_model::types::{RemoteDownloadStrategy, RemoteUploadStrategy};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
@@ -624,6 +622,10 @@ mod tests {
         db
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -653,6 +655,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_remote_node(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -679,6 +685,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_remote_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -712,6 +722,10 @@ mod tests {
         .unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_group(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -779,15 +793,24 @@ mod tests {
         group
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_user(
         state: &crate::runtime::PrimaryAppState,
         username: &str,
         email: &str,
     ) -> aster_drive_model::entities::account_profile::Model {
-        let info =
-            crate::services::auth::local::create_user_by_admin(state, username, email, "Passw0rd!Strong", false)
-                .await
-                .unwrap();
+        let info = crate::services::auth::local::create_user_by_admin(
+            state,
+            username,
+            email,
+            "Passw0rd!Strong",
+            false,
+        )
+        .await
+        .unwrap();
         crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), info.id)
             .await
             .unwrap()
@@ -810,6 +833,10 @@ mod tests {
         profile.update(db).await.unwrap()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_test_rule(
         db: &sea_orm::DatabaseConnection,
         group_id: i64,
@@ -858,6 +885,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn reload_compiles_rule_targets_and_resolves_without_legacy_items() {
         let db = setup_db().await;
         let policy = create_policy(&db, "Placement Policy", "/tmp/placement-policy", true).await;
@@ -936,6 +967,10 @@ mod tests {
     /// Freeze a real database read, apply a local binding update, then attempt
     /// publication from another thread. Old reads must never win the write lock.
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn stale_reload_preserves_team_and_user_assignment_mutations() {
         use aster_drive_model::entities::team;
         use sea_orm::IntoActiveModel;
@@ -950,12 +985,7 @@ mod tests {
             let policy = create_policy(&db, "Original", "/tmp/generation-original", true).await;
             let group = create_group(&db, "Original", policy.id, true, 0, 0).await;
             let next_group = create_group(&db, "Next", policy.id, false, 0, 0).await;
-            let user = create_user(
-                &state,
-                "generation-user",
-                "generation-user@example.test",
-            )
-            .await;
+            let user = create_user(&state, "generation-user", "generation-user@example.test").await;
             set_user_policy_group(&db, user.id, Some(group.id)).await;
             let team_record = |group_id| team::ActiveModel {
                 id: Set(744),
@@ -1142,6 +1172,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_uses_size_rules() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-small", true).await;
@@ -1196,6 +1230,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_errors_when_no_rule_matches() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-gap-small", true).await;
@@ -1241,6 +1279,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve_policy_in_group_skips_disabled_remote_nodes() {
         let db = setup_db().await;
         let disabled_remote_node = create_remote_node(&db, "disabled-node", false).await;

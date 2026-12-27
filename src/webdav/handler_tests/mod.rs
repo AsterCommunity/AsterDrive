@@ -24,7 +24,6 @@ use aster_forge_webdav::path::{DavPath, encode_href};
 use aster_forge_webdav::ports::backend::{
     DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockError,
     DavLockRemoval, DavLockRenewal, DavLockScope, DavLockSystem, DavRequestResource, DavResolve,
-    DavTarget,
 };
 use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use aster_forge_webdav::wire::headers::DavTreeDepth;
@@ -89,6 +88,10 @@ fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
     BorrowedDocument::parse(xml.as_bytes()).expect("XML should parse")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn build_webdav_test_state(
     policy: Option<storage_policy::Model>,
     driver: Arc<dyn StorageDriver>,
@@ -223,6 +226,10 @@ async fn build_webdav_test_state(
     (state, user, policy, temp_root)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_root_file(
     state: &PrimaryAppState,
     user_id: i64,
@@ -279,6 +286,10 @@ async fn create_root_file(
     (file, blob)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_test_folder(
     state: &PrimaryAppState,
     user: &user::Model,
@@ -1141,6 +1152,10 @@ async fn propfind_zero_duration_returns_503_before_streaming_with_no_store() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, _policy, temp_root) = build_webdav_test_state(None, Arc::new(driver)).await;
@@ -1266,6 +1281,10 @@ async fn folder_tree_limits_enforce_exact_resource_frontier_and_depth_boundaries
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn folder_tree_limits_bound_deleted_file_loading_before_collection() {
     use crate::services::files::folder::{FolderTreeTraversalLimits, collect_folder_tree_in_scope};
     use crate::services::workspace::storage::WorkspaceStorageScope;
@@ -1418,7 +1437,6 @@ async fn mutation_port_moves_collection_and_refreshes_cached_paths() {
     .await
     .expect("source child path should be cached before the move");
     let mut events = state.storage_change_bus.subscribe();
-    let headers = http::HeaderMap::new();
     dav_fs
         .move_with_locks(
             &source_path,
@@ -1493,7 +1511,6 @@ async fn mutation_port_copy_file_replaces_collection_tree() {
     let source_path = DavPath::new("/atomic-copy-source.txt").unwrap();
     let destination_path = DavPath::new("/atomic-copy-target").unwrap();
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let headers = http::HeaderMap::new();
 
     dav_fs
         .copy_file_with_locks(
@@ -1573,7 +1590,6 @@ async fn mutation_port_move_file_replaces_collection_tree() {
     let source_path = DavPath::new("/atomic-move-source.txt").unwrap();
     let destination_path = DavPath::new("/atomic-move-target").unwrap();
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let headers = http::HeaderMap::new();
 
     dav_fs
         .move_with_locks(
@@ -1722,8 +1738,6 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         assert_eq!(&created.lock.path, path);
     }
 
-    let headers = http::HeaderMap::new();
-
     let copy_source_path = DavPath::new("/literal-parent-copy-source.txt").unwrap();
     let copy_destination_path = DavPath::new("/literal-%25FF-copy/copied.txt").unwrap();
     assert_locked_mutation(
@@ -1862,7 +1876,6 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
     let cleanup_path = DavPath::new("/source-cleanup.txt").unwrap();
     let missing_path = DavPath::new("/shape-destination").unwrap();
     let root_path = DavPath::new("/").unwrap();
-    let headers = http::HeaderMap::new();
 
     assert_forbidden_mutation(
         dav_fs
@@ -2268,6 +2281,10 @@ async fn put_transfer_outcome_waits_for_writer_finalization_and_keeps_exact_byte
 /// mutating protocol method then fails with 403 and leaves no side effects,
 /// while PROPFIND and GET keep working.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
@@ -2356,7 +2373,6 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let system_file_policy = crate::webdav::system_file::SystemFileBlockPolicy::from_runtime_config(
         &state.runtime_config,
     );
-    let headers = http::HeaderMap::new();
 
     // Reads keep working.
     let req = actix_web::test::TestRequest::get()
@@ -2644,6 +2660,10 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
 /// the rejected UNLOCK: the ceiling answers the request without destroying the
 /// lock, so the owner can still recover by restoring read_write.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};

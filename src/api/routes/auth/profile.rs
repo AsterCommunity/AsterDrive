@@ -4,16 +4,16 @@ use super::{
     ActionMessageResp, RequestEmailChangeReq, UpdateAvatarSourceReq, UpdatePreferencesReq,
     UpdateProfileReq, apply_auth_mail_response_floor,
 };
+use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::auth::local::Claims;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
-use aster_forge_auth::flows::EmailChangeRequest;
 use crate::services::{auth::local, user::account, user::profile};
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_auth::flows::EmailChangeRequest;
 
 /// Requests an email change for the current account by queuing a confirmation email
 /// to the new address.
@@ -63,15 +63,15 @@ pub async fn request_email_change(
         }
         EmailChangeRequest::Limited { retry_after } => {
             let seconds = retry_after.as_secs().max(1);
-            return Err(
-                AsterError::rate_limited(format!(
-                    "too many email changes; retry in {seconds} seconds"
-                ))
-                .with_retry_after(seconds),
-            );
+            return Err(AsterError::rate_limited(format!(
+                "too many email changes; retry in {seconds} seconds"
+            ))
+            .with_retry_after(seconds));
         }
         EmailChangeRequest::NothingPending => {
-            return Err(AsterError::validation_error("no pending email change request"));
+            return Err(AsterError::validation_error(
+                "no pending email change request",
+            ));
         }
         EmailChangeRequest::SignInAgain => {
             return Err(AsterError::auth_forbidden(

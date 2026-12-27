@@ -118,6 +118,10 @@ impl TaskHandler for BlobMaintenanceHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -178,7 +182,7 @@ impl TaskHandler for BlobMaintenanceHandler {
             BlobMaintenanceAction::IntegrityCheck => {
                 run_integrity_check(
                     state,
-                    &context,
+                    context,
                     &mut steps,
                     &target_scope,
                     total,
@@ -197,7 +201,7 @@ impl TaskHandler for BlobMaintenanceHandler {
                 )?;
                 run_ref_count_reconcile(
                     state,
-                    &context,
+                    context,
                     &mut steps,
                     &target_scope,
                     total,
@@ -222,7 +226,7 @@ impl TaskHandler for BlobMaintenanceHandler {
                 let mut tally = FailureTally::new(&mut result);
                 run_ref_count_reconcile(
                     state,
-                    &context,
+                    context,
                     &mut steps,
                     &target_scope,
                     total,
@@ -232,7 +236,7 @@ impl TaskHandler for BlobMaintenanceHandler {
                 .await?;
                 run_orphan_cleanup(
                     state,
-                    &context,
+                    context,
                     &mut steps,
                     &target_scope,
                     total,
@@ -253,7 +257,7 @@ impl TaskHandler for BlobMaintenanceHandler {
         context
             .progress(TaskProgress {
                 current: total,
-                total: total,
+                total,
                 text: Some("Blob maintenance finished"),
                 steps: Some(&steps[..]),
             })
@@ -270,6 +274,10 @@ impl TaskHandler for BlobMaintenanceHandler {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn run_integrity_check(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -290,7 +298,7 @@ async fn run_integrity_check(
     context
         .progress(TaskProgress {
             current: 0,
-            total: total,
+            total,
             text: Some("Checking blobs"),
             steps: Some(&steps[..]),
         })
@@ -334,7 +342,7 @@ async fn run_integrity_check(
                 context
                     .progress(TaskProgress {
                         current: progress,
-                        total: total,
+                        total,
                         text: Some("Checking blobs"),
                         steps: Some(&steps[..]),
                     })
@@ -353,6 +361,10 @@ async fn run_integrity_check(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn run_ref_count_reconcile(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -373,7 +385,7 @@ async fn run_ref_count_reconcile(
     context
         .progress(TaskProgress {
             current: 0,
-            total: total,
+            total,
             text: Some("Reconciling references"),
             steps: Some(&steps[..]),
         })
@@ -409,7 +421,7 @@ async fn run_ref_count_reconcile(
                     context
                         .progress(TaskProgress {
                             current: progress,
-                            total: total,
+                            total,
                             text: Some("Reconciling references"),
                             steps: Some(&steps[..]),
                         })
@@ -430,7 +442,7 @@ async fn run_ref_count_reconcile(
                     context
                         .progress(TaskProgress {
                             current: progress,
-                            total: total,
+                            total,
                             text: Some("Reconciling references"),
                             steps: Some(&steps[..]),
                         })
@@ -461,7 +473,7 @@ async fn run_ref_count_reconcile(
                     context
                         .progress(TaskProgress {
                             current: progress,
-                            total: total,
+                            total,
                             text: Some("Reconciling references"),
                             steps: Some(&steps[..]),
                         })
@@ -476,7 +488,7 @@ async fn run_ref_count_reconcile(
                 context
                     .progress(TaskProgress {
                         current: progress,
-                        total: total,
+                        total,
                         text: Some("Reconciling references"),
                         steps: Some(&steps[..]),
                     })
@@ -495,6 +507,10 @@ async fn run_ref_count_reconcile(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn run_orphan_cleanup(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -515,7 +531,7 @@ async fn run_orphan_cleanup(
     context
         .progress(TaskProgress {
             current: 0,
-            total: total,
+            total,
             text: Some("Cleaning orphans"),
             steps: Some(&steps[..]),
         })
@@ -551,7 +567,7 @@ async fn run_orphan_cleanup(
                     context
                         .progress(TaskProgress {
                             current: progress,
-                            total: total,
+                            total,
                             text: Some("Cleaning orphans"),
                             steps: Some(&steps[..]),
                         })
@@ -571,7 +587,7 @@ async fn run_orphan_cleanup(
                     context
                         .progress(TaskProgress {
                             current: progress,
-                            total: total,
+                            total,
                             text: Some("Cleaning orphans"),
                             steps: Some(&steps[..]),
                         })
@@ -627,7 +643,7 @@ async fn run_orphan_cleanup(
                 context
                     .progress(TaskProgress {
                         current: progress,
-                        total: total,
+                        total,
                         text: Some("Cleaning orphans"),
                         steps: Some(&steps[..]),
                     })
@@ -901,6 +917,10 @@ fn normalize_blob_ids(blob_ids: Vec<i64>) -> Result<Vec<i64>> {
     Ok(normalized)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn skip_reconcile_and_cleanup_steps(steps: &mut [TaskStepInfo]) -> Result<()> {
     set_task_step_skipped(
         steps,

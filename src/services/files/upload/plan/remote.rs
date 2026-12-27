@@ -140,6 +140,10 @@ async fn init_presigned_remote_upload(
 }
 
 /// Persist the remote target selection before issuing the single-object browser upload response.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn init_remote_presigned_single_upload(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,

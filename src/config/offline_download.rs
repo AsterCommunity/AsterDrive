@@ -8,93 +8,124 @@ use aster_forge_config::system::{ConfigValueType, SettingValue};
 use aster_forge_utils::setting::{Bounded, NonNegative, Positive};
 use serde::{Deserialize, Serialize};
 
-use crate::config::definitions::{
-    CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD, Product,
-};
+use crate::config::definitions::{CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD, Product};
 use crate::config::operations::OfflineDownloadEngine;
-use crate::config::settings::{
-    SettingValueError, SettingValueProblem, TaskConcurrencyBounds,
-};
+use crate::config::settings::{SettingValueError, SettingValueProblem, TaskConcurrencyBounds};
 use crate::errors::{AsterError, MapAsterErr, Result};
 
 aster_forge_config::define_config_group! {
     /// The runtime settings of this domain.
     pub group OfflineDownload: ConfigGroup<Product>;
+    /// Offline download engine: builtin or aria2. builtin remains the default self-contained engine.
     pub const OFFLINE_DOWNLOAD_ENGINE: OfflineDownloadEngine = ("offline_download_engine", || OfflineDownloadEngine::Builtin)
         .i18n("settings_item_offline_download_engine_label", "settings_item_offline_download_engine_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Offline download engine: builtin or aria2. builtin remains the default self-contained engine.");
+    /// Ordered offline download engine registry. Enabled engines are tried in order; an empty enabled set disables link import.
     pub const OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON: OfflineDownloadRegistryJson = ("offline_download_engine_registry_json", OfflineDownloadRegistryJson::default_value)
         .i18n("settings_item_offline_download_engine_registry_json_label", "settings_item_offline_download_engine_registry_json_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Ordered offline download engine registry. Enabled engines are tried in order; an empty enabled set disables link import.");
+    /// Maximum file size allowed for offline HTTP/HTTPS downloads in bytes. Tune this together with offline_download_request_timeout_secs; the 1 GiB / 600s defaults require roughly 1.7 MiB/s sustained throughput.
     pub const OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES: Bounded<Positive> = ("offline_download_max_file_size_bytes", Bounded::new::<1073741824>)
         .i18n("settings_item_offline_download_max_file_size_bytes_label", "settings_item_offline_download_max_file_size_bytes_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Maximum file size allowed for offline HTTP/HTTPS downloads in bytes. Tune this together with offline_download_request_timeout_secs; the 1 GiB / 600s defaults require roughly 1.7 MiB/s sustained throughput.");
+    /// Maximum offline HTTP/HTTPS download speed in MB/s (0 = unlimited). If set below the throughput needed by offline_download_max_file_size_bytes and offline_download_request_timeout_secs, large downloads will time out.
     pub const OFFLINE_DOWNLOAD_MAX_MB_PER_SEC: Bounded<NonNegative> = ("offline_download_max_mb_per_sec", Bounded::new::<5>)
         .i18n("settings_item_offline_download_max_mb_per_sec_label", "settings_item_offline_download_max_mb_per_sec_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Maximum offline HTTP/HTTPS download speed in MB/s (0 = unlimited). If set below the throughput needed by offline_download_max_file_size_bytes and offline_download_request_timeout_secs, large downloads will time out.");
+    /// Maximum number of offline download tasks executed concurrently
     pub const OFFLINE_DOWNLOAD_MAX_CONCURRENCY: Bounded<TaskConcurrencyBounds> = ("offline_download_max_concurrency", Bounded::new::<1>)
         .i18n("settings_item_offline_download_max_concurrency_label", "settings_item_offline_download_max_concurrency_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Maximum number of offline download tasks executed concurrently");
+    /// Timeout in seconds for offline download HTTP requests. Tune this with offline_download_max_file_size_bytes and offline_download_max_mb_per_sec; the 1 GiB / 600s defaults require roughly 1.7 MiB/s sustained throughput.
     pub const OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS: Bounded<Positive> = ("offline_download_request_timeout_secs", Bounded::new::<600>)
         .i18n("settings_item_offline_download_request_timeout_secs_label", "settings_item_offline_download_request_timeout_secs_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Timeout in seconds for offline download HTTP requests. Tune this with offline_download_max_file_size_bytes and offline_download_max_mb_per_sec; the 1 GiB / 600s defaults require roughly 1.7 MiB/s sustained throughput.");
+    /// Optional absolute staging directory for offline download files. AsterDrive and external downloaders such as aria2 must both be able to access the same path. Empty uses the normal server temp dir.
     pub const OFFLINE_DOWNLOAD_TEMP_DIR: OfflineDownloadTempDir = ("offline_download_temp_dir", OfflineDownloadTempDir::default)
         .i18n("settings_item_offline_download_temp_dir_label", "settings_item_offline_download_temp_dir_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Optional absolute staging directory for offline download files. AsterDrive and external downloaders such as aria2 must both be able to access the same path. Empty uses the normal server temp dir.");
+    /// aria2 JSON-RPC endpoint used when offline_download_engine is aria2, for example http://127.0.0.1:6800/jsonrpc
     pub const OFFLINE_DOWNLOAD_ARIA2_RPC_URL: OfflineDownloadRpcUrl = ("offline_download_aria2_rpc_url", OfflineDownloadRpcUrl::default)
         .i18n("settings_item_offline_download_aria2_rpc_url_label", "settings_item_offline_download_aria2_rpc_url_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("aria2 JSON-RPC endpoint used when offline_download_engine is aria2, for example http://127.0.0.1:6800/jsonrpc");
+    /// aria2 JSON-RPC secret. Stored separately from task payloads and sent as token:<secret>.
     pub const OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET: TrimmedString = ("offline_download_aria2_rpc_secret", TrimmedString::default)
         .i18n("settings_item_offline_download_aria2_rpc_secret_label", "settings_item_offline_download_aria2_rpc_secret_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("aria2 JSON-RPC secret. Stored separately from task payloads and sent as token:<secret>.").sensitive();
+    /// Timeout in seconds for individual aria2 JSON-RPC requests. The full download duration is still controlled by offline_download_request_timeout_secs.
     pub const OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS: Bounded<Positive> = ("offline_download_aria2_request_timeout_secs", Bounded::new::<10>)
         .i18n("settings_item_offline_download_aria2_request_timeout_secs_label", "settings_item_offline_download_aria2_request_timeout_secs_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("Timeout in seconds for individual aria2 JSON-RPC requests. The full download duration is still controlled by offline_download_request_timeout_secs.");
+    /// aria2 split option for offline downloads. This is an administrator-controlled safe subset, not arbitrary aria2 option passthrough.
     pub const OFFLINE_DOWNLOAD_ARIA2_SPLIT: Bounded<Positive> = ("offline_download_aria2_split", Bounded::new::<5>)
         .i18n("settings_item_offline_download_aria2_split_label", "settings_item_offline_download_aria2_split_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("aria2 split option for offline downloads. This is an administrator-controlled safe subset, not arbitrary aria2 option passthrough.");
+    /// aria2 max-connection-per-server option for offline downloads.
     pub const OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER: Bounded<Positive> = ("offline_download_aria2_max_connection_per_server", Bounded::new::<5>)
         .i18n("settings_item_offline_download_aria2_max_connection_per_server_label", "settings_item_offline_download_aria2_max_connection_per_server_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("aria2 max-connection-per-server option for offline downloads.");
+    /// aria2 lowest-speed-limit option in bytes per second. Use 0 to disable this aria2-side abort threshold.
     pub const OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC: Bounded<NonNegative> = ("offline_download_aria2_lowest_speed_limit_bytes_per_sec", Bounded::new::<0>)
         .i18n("settings_item_offline_download_aria2_lowest_speed_limit_bytes_per_sec_label", "settings_item_offline_download_aria2_lowest_speed_limit_bytes_per_sec_desc")
         .in_category(CONFIG_CATEGORY_FILE_PROCESSING_OFFLINE_DOWNLOAD)
         .described("aria2 lowest-speed-limit option in bytes per second. Use 0 to disable this aria2-side abort threshold.");
 }
 
+/// Key of [`OFFLINE_DOWNLOAD_ENGINE`].
 pub const OFFLINE_DOWNLOAD_ENGINE_KEY: &str = OFFLINE_DOWNLOAD_ENGINE.key();
-pub const OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON_KEY: &str = OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON.key();
-pub const OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES_KEY: &str = OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES.key();
+/// Key of [`OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON`].
+pub const OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON_KEY: &str =
+    OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON.key();
+/// Key of [`OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES`].
+pub const OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES_KEY: &str =
+    OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES.key();
+/// Key of [`OFFLINE_DOWNLOAD_MAX_MB_PER_SEC`].
 pub const OFFLINE_DOWNLOAD_MAX_MB_PER_SEC_KEY: &str = OFFLINE_DOWNLOAD_MAX_MB_PER_SEC.key();
+/// Key of [`OFFLINE_DOWNLOAD_MAX_CONCURRENCY`].
 pub const OFFLINE_DOWNLOAD_MAX_CONCURRENCY_KEY: &str = OFFLINE_DOWNLOAD_MAX_CONCURRENCY.key();
-pub const OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS_KEY: &str = OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS.key();
+/// Key of [`OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS`].
+pub const OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS_KEY: &str =
+    OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS.key();
+/// Key of [`OFFLINE_DOWNLOAD_TEMP_DIR`].
 pub const OFFLINE_DOWNLOAD_TEMP_DIR_KEY: &str = OFFLINE_DOWNLOAD_TEMP_DIR.key();
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_RPC_URL`].
 pub const OFFLINE_DOWNLOAD_ARIA2_RPC_URL_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_RPC_URL.key();
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET`].
 pub const OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET.key();
-pub const OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS.key();
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS`].
+pub const OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS_KEY: &str =
+    OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS.key();
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_SPLIT`].
 pub const OFFLINE_DOWNLOAD_ARIA2_SPLIT_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_SPLIT.key();
-pub const OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER.key();
-pub const OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC_KEY: &str = OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC.key();
-
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER`].
+pub const OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER_KEY: &str =
+    OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER.key();
+/// Key of [`OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC`].
+pub const OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC_KEY: &str =
+    OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC.key();
 
 impl FromStr for OfflineDownloadEngine {
     type Err = SettingValueError;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-        crate::config::operations::parse_offline_download_engine(value)
-            .ok_or_else(|| SettingValueError::new(OFFLINE_DOWNLOAD_ENGINE_KEY, SettingValueProblem::UnknownEngine))
+        crate::config::operations::parse_offline_download_engine(value).ok_or_else(|| {
+            SettingValueError::new(
+                OFFLINE_DOWNLOAD_ENGINE_KEY,
+                SettingValueProblem::UnknownEngine,
+            )
+        })
     }
 }
 
@@ -175,13 +206,19 @@ impl FromStr for OfflineDownloadTempDir {
         }
         let refuse = |problem| SettingValueError::new(OFFLINE_DOWNLOAD_TEMP_DIR_KEY, problem);
         if trimmed.len() > MAX_OFFLINE_DOWNLOAD_TEMP_DIR_LEN {
-            return Err(refuse(SettingValueProblem::InvalidPath("exceeds 4096 characters")));
+            return Err(refuse(SettingValueProblem::InvalidPath(
+                "exceeds 4096 characters",
+            )));
         }
         if trimmed.chars().any(char::is_control) {
-            return Err(refuse(SettingValueProblem::InvalidPath("cannot contain control characters")));
+            return Err(refuse(SettingValueProblem::InvalidPath(
+                "cannot contain control characters",
+            )));
         }
         if !std::path::Path::new(trimmed).is_absolute() {
-            return Err(refuse(SettingValueProblem::InvalidPath("must be an absolute path, or blank to use server.temp_dir")));
+            return Err(refuse(SettingValueProblem::InvalidPath(
+                "must be an absolute path, or blank to use server.temp_dir",
+            )));
         }
         Ok(Self(trimmed.to_string()))
     }
@@ -217,10 +254,12 @@ impl FromStr for OfflineDownloadRpcUrl {
         if trimmed.is_empty() {
             return Ok(Self::default());
         }
-        let refuse = |message| SettingValueError::new(
-            OFFLINE_DOWNLOAD_ARIA2_RPC_URL_KEY,
-            SettingValueProblem::InvalidUrl(message),
-        );
+        let refuse = |message| {
+            SettingValueError::new(
+                OFFLINE_DOWNLOAD_ARIA2_RPC_URL_KEY,
+                SettingValueProblem::InvalidUrl(message),
+            )
+        };
         let url = url::Url::parse(trimmed).map_err(|_| refuse("must be a valid URL"))?;
         match url.scheme() {
             "http" | "https" => {}
