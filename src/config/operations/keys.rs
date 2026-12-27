@@ -11,8 +11,8 @@ use crate::config::definitions::{
     CONFIG_CATEGORY_STORAGE, Product,
 };
 use crate::config::settings::{
-    AttemptsBounds, ClusterConcurrency, IdleDispatchInterval, ListLimitBounds,
-    ShareStreamTtlBounds, TaskConcurrencyBounds,
+    ClusterConcurrency, IdleDispatchInterval, ListLimitBounds, ShareStreamTtlBounds,
+    TaskConcurrencyBounds,
 };
 
 aster_forge_config::define_config_group! {
@@ -83,11 +83,6 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_background_task_storage_migration_max_concurrency_label", "settings_item_background_task_storage_migration_max_concurrency_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK)
         .described("Maximum number of storage policy migration tasks each worker process may execute at the same time");
-    /// Maximum number of attempts for workspace background tasks before they permanently fail
-    pub const BACKGROUND_TASK_MAX_ATTEMPTS: Bounded<AttemptsBounds> = ("background_task_max_attempts", Bounded::new::<3>)
-        .i18n("settings_item_background_task_max_attempts_label", "settings_item_background_task_max_attempts_desc")
-        .in_category(CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK)
-        .described("Maximum number of attempts for workspace background tasks before they permanently fail");
     /// Lifetime in seconds for shared file stream sessions
     pub const SHARE_STREAM_SESSION_TTL_SECS: Bounded<ShareStreamTtlBounds> = ("share_stream_session_ttl_secs", Bounded::new::<10800>)
         .i18n("settings_item_share_stream_session_ttl_secs_label", "settings_item_share_stream_session_ttl_secs_desc")
@@ -303,8 +298,6 @@ pub const BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY_KEY: &str =
 /// Key of [`BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY`].
 pub const BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY_KEY: &str =
     BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY.key();
-/// Key of [`BACKGROUND_TASK_MAX_ATTEMPTS`].
-pub const BACKGROUND_TASK_MAX_ATTEMPTS_KEY: &str = BACKGROUND_TASK_MAX_ATTEMPTS.key();
 /// Key of [`SHARE_STREAM_SESSION_TTL_SECS`].
 pub const SHARE_STREAM_SESSION_TTL_SECS_KEY: &str = SHARE_STREAM_SESSION_TTL_SECS.key();
 /// Key of [`MAINTENANCE_CLEANUP_INTERVAL_SECS`].

@@ -370,7 +370,6 @@ async fn test_admin_scope_allows_admin_users() {
     assert!(keys.contains(&"background_task_thumbnail_max_concurrency"));
     assert!(keys.contains(&"maintenance_cleanup_interval_secs"));
     assert!(keys.contains(&"blob_reconcile_interval_secs"));
-    assert!(keys.contains(&"background_task_max_attempts"));
     assert!(keys.contains(&"team_member_list_max_limit"));
     assert!(keys.contains(&"task_list_max_limit"));
     assert!(keys.contains(&"avatar_max_upload_size_bytes"));
@@ -446,20 +445,6 @@ async fn test_admin_scope_allows_admin_users() {
         "user.registration_and_login"
     );
 
-    let task_attempts = body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["key"] == "background_task_max_attempts")
-        .unwrap();
-    assert_eq!(
-        task_attempts["label_i18n_key"],
-        "settings_item_background_task_max_attempts_label"
-    );
-    assert_eq!(
-        task_attempts["description_i18n_key"],
-        "settings_item_background_task_max_attempts_desc"
-    );
     assert_eq!(register_toggle["category"], "user.registration_and_login");
 
     let mail_smtp_host = body["data"]

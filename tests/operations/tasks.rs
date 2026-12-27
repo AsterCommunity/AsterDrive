@@ -894,21 +894,18 @@ async fn run_failing_personal_archive_extract(
     archive_bytes: Vec<u8>,
     config_overrides: Vec<(&str, String)>,
 ) -> Value {
-    run_failing_personal_archive_extract_with_options(archive_bytes, config_overrides, "1", false)
-        .await
+    run_failing_personal_archive_extract_with_options(archive_bytes, config_overrides, false).await
 }
 
 async fn run_failing_personal_archive_extract_with_options(
     archive_bytes: Vec<u8>,
     config_overrides: Vec<(&str, String)>,
-    max_attempts: &str,
     assert_retry_rejected: bool,
 ) -> Value {
     run_failing_personal_archive_extract_with_filename(
         archive_bytes,
         "security-check.zip",
         config_overrides,
-        max_attempts,
         assert_retry_rejected,
     )
     .await
@@ -918,20 +915,11 @@ async fn run_failing_personal_archive_extract_with_filename(
     archive_bytes: Vec<u8>,
     file_name: &str,
     config_overrides: Vec<(&str, String)>,
-    max_attempts: &str,
     assert_retry_rejected: bool,
 ) -> Value {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
 
-    aster_drive::services::ops::config::set(
-        &state,
-        "background_task_max_attempts",
-        max_attempts,
-        1,
-    )
-    .await
-    .expect("background task max attempts config should update");
     for (key, value) in config_overrides {
         aster_drive::services::ops::config::set(&state, key, value.as_str(), 1)
             .await
@@ -3095,15 +3083,6 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     )
     .await;
 
-    aster_drive::services::ops::config::set(
-        state.get_ref(),
-        "background_task_max_attempts",
-        "5",
-        1,
-    )
-    .await
-    .expect("background task max attempts config should update");
-
     register_user!(
         app,
         state.writer_db().clone(),
@@ -3446,9 +3425,6 @@ async fn test_archive_compress_task_keeps_long_conflict_copy_name_within_limit()
 async fn test_archive_compress_task_rejects_expanded_selection_too_large() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
     aster_drive::services::ops::config::set(&state, "archive_build_max_entries", "2", 1)
         .await
         .expect("archive build max entries config should update");
@@ -3518,9 +3494,6 @@ async fn test_archive_compress_task_rejects_expanded_selection_too_large() {
 async fn test_archive_compress_task_rejects_quota_before_building_archive() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
     let (token, _) = register_and_login!(app);
 
     let (status, body) = multipart_request!(app, "/api/v1/files", &token, "source.txt", "payload");
@@ -3777,12 +3750,6 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
-
-    // Forge handlers own their attempt budget; the legacy runtime config key is no
-    // longer read by the task runner.
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "4", 1)
-        .await
-        .expect("background task max attempts config should update");
 
     let now = Utc::now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
@@ -4499,10 +4466,6 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
 
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
-
     let (token, _) = register_and_login!(app);
     let archive_bytes = create_zip_bytes(&[(
         "payload.txt",
@@ -4602,10 +4565,6 @@ async fn test_archive_extract_task_fails_when_staging_limit_is_exceeded() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
 
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
-
     let (token, _) = register_and_login!(app);
     let payload = vec![b'a'; 256];
     let archive_bytes = create_zip_bytes(&[("payload.txt", Some(&payload))]);
@@ -4698,10 +4657,6 @@ async fn test_archive_extract_task_fails_when_staging_limit_is_exceeded() {
 async fn test_archive_extract_task_rejects_entry_size_tampering() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
-
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "3", 1)
-        .await
-        .expect("background task max attempts config should update");
 
     let (token, _) = register_and_login!(app);
     let payload = vec![b'x'; 64];
@@ -5011,7 +4966,6 @@ async fn test_archive_extract_security_validation_does_not_auto_or_manual_retry(
             "archive_extract_max_entry_compression_ratio",
             "2".to_string(),
         )],
-        "3",
         true,
     )
     .await;
@@ -5111,9 +5065,6 @@ async fn test_archive_extract_task_fails_when_downloaded_source_exceeds_declared
     let archive_bytes = create_stored_zip_bytes(&[("payload.txt", Some(b"payload".as_slice()))]);
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::post()
@@ -5200,9 +5151,6 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
     ]);
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "1", 1)
-        .await
-        .expect("background task max attempts config should update");
     let (token, _) = register_and_login!(app);
     let owner =
         aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")

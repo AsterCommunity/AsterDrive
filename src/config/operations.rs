@@ -36,9 +36,8 @@ use crate::config::offline_download::{
     OFFLINE_DOWNLOAD_TEMP_DIR, OfflineDownloadRpcUrl, OfflineDownloadTempDir,
 };
 use crate::config::settings::{
-    AttemptsBounds, AvatarUploadSizeBounds, ClusterConcurrency, DerivativeDimensionBounds,
-    IdleDispatchInterval, ListLimitBounds, ShareStreamTtlBounds, TaskConcurrencyBounds,
-    read_or_default,
+    AvatarUploadSizeBounds, ClusterConcurrency, DerivativeDimensionBounds, IdleDispatchInterval,
+    ListLimitBounds, ShareStreamTtlBounds, TaskConcurrencyBounds, read_or_default,
 };
 use crate::config::{RuntimeConfig, media_processing};
 use crate::errors::{AsterError, Result};
@@ -62,8 +61,6 @@ pub const DEFAULT_BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY: usize = 2;
 pub const DEFAULT_BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY: usize = 1;
 /// Default per-worker concurrency for storage policy migration tasks.
 pub const DEFAULT_BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY: usize = 1;
-/// Default number of attempts before a background task permanently fails.
-pub const DEFAULT_BACKGROUND_TASK_MAX_ATTEMPTS: i32 = 3;
 /// Default lifetime in seconds for shared-file stream sessions.
 pub const DEFAULT_SHARE_STREAM_SESSION_TTL_SECS: u64 = 3 * 60 * 60;
 /// Minimum accepted share stream session lifetime in seconds.
@@ -273,11 +270,6 @@ pub fn normalize_concurrency_config_value(key: &str, value: &str) -> Result<Stri
     normalize_bounded_config_value::<TaskConcurrencyBounds>(key, value)
 }
 
-/// Normalizes a background task retry-attempt value (positive integer).
-pub fn normalize_attempts_config_value(key: &str, value: &str) -> Result<String> {
-    normalize_bounded_config_value::<AttemptsBounds>(key, value)
-}
-
 /// Normalizes a byte-size value (positive integer).
 pub fn normalize_bytes_config_value(key: &str, value: &str) -> Result<String> {
     normalize_bounded_config_value::<Positive>(key, value)
@@ -427,11 +419,6 @@ pub fn background_task_storage_migration_max_concurrency(runtime_config: &Runtim
 /// Maximum number of offline download tasks executed concurrently per worker process.
 pub fn offline_download_max_concurrency(runtime_config: &RuntimeConfig) -> usize {
     read_or_default(runtime_config, &OFFLINE_DOWNLOAD_MAX_CONCURRENCY).get::<usize>()
-}
-
-/// Maximum attempts allowed before a background task permanently fails.
-pub fn background_task_max_attempts(runtime_config: &RuntimeConfig) -> i32 {
-    read_or_default(runtime_config, &BACKGROUND_TASK_MAX_ATTEMPTS).get::<i32>()
 }
 
 /// Lifetime in seconds for shared-file stream sessions, clamped to the
