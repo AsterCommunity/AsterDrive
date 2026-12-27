@@ -206,11 +206,12 @@ pub async fn delete_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql as _;
     use sea_orm::{ConnectOptions, Database, DbBackend, Schema};
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "legacy schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
     )]
     async fn build_test_db() -> sea_orm::DatabaseConnection {
         let mut options = ConnectOptions::new("sqlite::memory:");
@@ -218,7 +219,7 @@ mod tests {
         let db = Database::connect(options)
             .await
             .expect("connector credential repository test database should connect");
-        db.execute_unprepared("PRAGMA foreign_keys = OFF")
+        db.execute_sql("PRAGMA foreign_keys = OFF")
             .await
             .expect("unrelated storage policy foreign keys should be disabled");
         let schema = Schema::new(DbBackend::Sqlite);

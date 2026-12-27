@@ -15,6 +15,9 @@
 //!   the free folder row, then waits on the move's user/team row while the move waits on the
 //!   creation's folder row.
 //!
+//! PostgreSQL and MySQL write transactions run at READ COMMITTED; the row locks and foreign-key
+//! checks still serialize in this order, so the order remains required.
+//!
 //! On SQLite there is one writer; the tests still run and assert both operations succeed.
 
 use crate::common;

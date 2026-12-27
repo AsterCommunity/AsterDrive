@@ -442,6 +442,7 @@ fn failure(table: &str, id: i64, reason: &str) -> AsterError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
     const KEY: &str = "qiniu-online-upgrade-master-key-32bytes";
 
@@ -489,10 +490,6 @@ mod tests {
         json!({"format_version":1,"connector_id":CONNECTOR,"schema_version":1,"values":{"endpoint":"https://s3.cn-east-1.qiniucs.com","bucket":bucket,"s3_region":"cn-east-1","base_path":"existing/prefix","object_storage_upload_strategy":"presigned","object_storage_download_strategy":"relay_stream"}})
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn db() -> DatabaseConnection {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
@@ -503,7 +500,7 @@ mod tests {
             "CREATE TABLE background_tasks(id INTEGER PRIMARY KEY,kind TEXT,status TEXT,payload_json TEXT)",
             "CREATE TABLE upload_sessions(id TEXT PRIMARY KEY,policy_id INTEGER,status TEXT)",
         ] {
-            db.execute_unprepared(sql).await.unwrap();
+            db.execute_sql(sql).await.unwrap();
         }
         db
     }
@@ -842,14 +839,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn active_upload_and_invalid_encryption_key_stop_before_network_access() {
         let db = db().await;
         let original = insert(&db, "storage_policies", 1, "first").await;
-        db.execute_unprepared("INSERT INTO upload_sessions VALUES('active',1,'presigned')")
+        db.execute_sql("INSERT INTO upload_sessions VALUES('active',1,'presigned')")
             .await
             .unwrap();
         let resolver = resolver(None);
@@ -859,9 +852,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(resolver.calls.load(Ordering::SeqCst), 0);
-        db.execute_unprepared("DELETE FROM upload_sessions")
-            .await
-            .unwrap();
+        db.execute_sql("DELETE FROM upload_sessions").await.unwrap();
         assert!(
             convert_with(
                 &db,
@@ -886,17 +877,13 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NativeUpgradeResolver for ConcurrentChange {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-        )]
         async fn resolve(
             &self,
             _old: &LegacyConfig,
             _credentials: QiniuStaticCredentials,
         ) -> aster_drive_storage::Result<NativeLocation> {
             self.db
-                .execute_unprepared(
+                .execute_sql(
                     "UPDATE storage_policies SET storage_config='changed-by-administrator'",
                 )
                 .await
@@ -1092,10 +1079,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn upgrade_rejects_corrupt_cleanup_envelopes_and_credentials_before_provider_access() {
         for payload in [
             json!({"policy":{"id":8,"connector_id":CONNECTOR}}),
@@ -1132,11 +1115,9 @@ mod tests {
         }
         let db = db().await;
         let original = insert(&db, "storage_policies", 1, "alias").await;
-        db.execute_unprepared(
-            "UPDATE storage_policy_connector_credentials SET connector_id='other'",
-        )
-        .await
-        .unwrap();
+        db.execute_sql("UPDATE storage_policy_connector_credentials SET connector_id='other'")
+            .await
+            .unwrap();
         let resolver = resolver(None);
         assert!(
             convert_with(&db, &test_sealer(KEY), &resolver)

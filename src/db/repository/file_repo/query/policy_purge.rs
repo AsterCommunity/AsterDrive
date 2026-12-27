@@ -134,20 +134,17 @@ pub async fn find_files_referencing_policy_blobs_paginated<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database};
+    use aster_forge_db::ExecuteSql as _;
+    use sea_orm::Database;
 
     use super::{
         find_files_referencing_policy_blobs_paginated, summarize_storage_policy_purge_impact,
     };
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn retired_revisions_are_excluded_from_preview_and_execution_queries() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
+        db.execute_sql(
             "CREATE TABLE files (id INTEGER PRIMARY KEY, deleted_at TEXT); \
              CREATE TABLE file_blobs (id INTEGER PRIMARY KEY, policy_id INTEGER NOT NULL); \
              CREATE TABLE file_revision_histories (id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL); \

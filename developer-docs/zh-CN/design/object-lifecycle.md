@@ -12,7 +12,7 @@
 
 迁移的流式和分片路径都先验证本次候选的完整长度、摘要，再发布 metadata。相同 hash 的另一发布者先提交时，迁移重新验证已提交赢家并合并，不能覆盖或清理赢家对象。
 
-MySQL 上 blob 发布遇到竞争冲突后，重试使用锁定读取得已提交的记录。即使发布事务已有可重复读快照，存储 blob 和虚拟空 blob 也能采用并发提交的记录。
+blob 发布遇到竞争冲突后，重试在后续语句中读取已提交的赢家。写事务统一以 READ COMMITTED 运行，因此存储 blob 和虚拟空 blob 都能采用在事务开始后才提交的记录。
 
 ## 清理
 
@@ -34,7 +34,7 @@ Provider-resumable 完成在同一 SQL CAS 中提交 Completed、file_id 并清�
 
 ## 引用计数修复
 
-Doctor、自动 reconcile 和后台 blob 维护共用 `reconcile_blob_reference_count`。锁定 blob 后再读取文件与非当前 revision 的引用真相，并在同一短事务内修复。MySQL 的锁定读取先于一致性快照读取；SQLite 通过无值变化 UPDATE 先取得写锁。旧审计报告仅用于展示，不能作为之后 UPDATE 的真相。
+Doctor、自动 reconcile 和后台 blob 维护共用 `reconcile_blob_reference_count`。锁定 blob 后再读取文件与非当前 revision 的引用真相，并在同一短事务内修复。PostgreSQL 和 MySQL 先锁定 blob 行再重新统计引用；SQLite 通过无值变化 UPDATE 先取得写锁。旧审计报告仅用于展示，不能作为之后 UPDATE 的真相。
 
 全量 repair 仍按页批量读取观察值；只有疑似漂移进入逐 blob 的锁内复核，避免健康库变成逐条 COUNT。单个 blob 的复核、修复或认领失败（或某一页引用计数统计失败）会记录并计入 `failed_blobs`，清扫继续处理下一项；过期上传会话清扫在单个状态迁移失败时同样继续。
 

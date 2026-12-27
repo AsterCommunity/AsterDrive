@@ -177,33 +177,40 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
 #[cfg(all(test, feature = "metrics"))]
 mod tests {
     use super::*;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, MockDatabase};
+    use aster_forge_db::ExecuteSql as _;
+    use sea_orm::{DbBackend, MockDatabase};
     use std::sync::Arc;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn state() -> (PrimaryAppState, aster_forge_metrics::MetricsProvider) {
         let mut state = crate::runtime::tasks::test_support::setup_primary_state()
             .await
             .get_ref()
             .clone();
-        let db = Database::connect("sqlite::memory:").await.unwrap();
-        for sql in [
-            "CREATE TABLE upload_sessions (session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)",
-            "CREATE TABLE file_blobs (ref_count INTEGER, backing TEXT, cleanup_pending_since TEXT)",
-            "CREATE TABLE managed_followers (is_enabled BOOLEAN, last_probe_at TEXT, last_probe_error TEXT)",
-        ] {
-            db.execute_unprepared(sql).await.unwrap();
-        }
-        state.db_handles = aster_forge_db::DbHandles::single(db);
         let provider = aster_forge_metrics::MetricsProvider::builder()
             .with_prometheus()
             .unwrap()
             .build()
             .unwrap();
         state.metrics = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+        let db_metrics = aster_forge_metrics::DbClientMetrics::new(&provider).unwrap();
+        let writer = aster_forge_db::DatabaseConfig {
+            url: "sqlite::memory:".into(),
+            pool_size: 1,
+            retry_count: 0,
+        }
+        .opener()
+        .metrics(Arc::new(db_metrics))
+        .open()
+        .await
+        .unwrap();
+        for sql in [
+            "CREATE TABLE upload_sessions (session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)",
+            "CREATE TABLE file_blobs (ref_count INTEGER, backing TEXT, cleanup_pending_since TEXT)",
+            "CREATE TABLE managed_followers (is_enabled BOOLEAN, last_probe_at TEXT, last_probe_error TEXT)",
+        ] {
+            writer.writer().execute_sql(sql).await.unwrap();
+        }
+        state.db_handles = writer.attach_reader().await.unwrap();
         (state, provider)
     }
 
@@ -231,16 +238,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn successful_sample_resets_deleted_rows_and_failed_sample_preserves_last_snapshot() {
         let (state, provider) = state().await;
-        state.writer_db().execute_unprepared("INSERT INTO upload_sessions VALUES ('offset_staging', 'uploading', 42, '2000-01-01 00:00:00+00:00', '2100-01-01 00:00:00+00:00')").await.unwrap();
+        state.writer_db().execute_sql("INSERT INTO upload_sessions VALUES ('offset_staging', 'uploading', 42, '2000-01-01 00:00:00+00:00', '2100-01-01 00:00:00+00:00')").await.unwrap();
         state
             .writer_db()
-            .execute_unprepared("INSERT INTO managed_followers VALUES (false, NULL, '')")
+            .execute_sql("INSERT INTO managed_followers VALUES (false, NULL, '')")
             .await
             .unwrap();
         sample_primary(&state).await;
@@ -295,12 +298,12 @@ mod tests {
         .await;
         state
             .writer_db()
-            .execute_unprepared("DELETE FROM upload_sessions")
+            .execute_sql("DELETE FROM upload_sessions")
             .await
             .unwrap();
         state
             .writer_db()
-            .execute_unprepared("DROP TABLE managed_followers")
+            .execute_sql("DROP TABLE managed_followers")
             .await
             .unwrap();
         sample_primary(&state).await;
@@ -331,7 +334,7 @@ mod tests {
             .await,
             timestamp
         );
-        state.writer_db().execute_unprepared("CREATE TABLE managed_followers (is_enabled BOOLEAN, last_probe_at TEXT, last_probe_error TEXT)").await.unwrap();
+        state.writer_db().execute_sql("CREATE TABLE managed_followers (is_enabled BOOLEAN, last_probe_at TEXT, last_probe_error TEXT)").await.unwrap();
         sample_primary(&state).await;
         assert_eq!(
             value(
@@ -367,10 +370,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-    )]
     async fn invalid_cleanup_projection_does_not_publish_partial_database_snapshot() {
         let (state, provider) = state().await;
         state
@@ -378,7 +377,7 @@ mod tests {
             .upload_backlog("offset_staging", "uploading", 7, 42.0);
         state
             .writer_db()
-            .execute_unprepared("INSERT INTO file_blobs VALUES (0, 'stored', NULL)")
+            .execute_sql("INSERT INTO file_blobs VALUES (0, 'stored', NULL)")
             .await
             .unwrap();
         sample_primary(&state).await;

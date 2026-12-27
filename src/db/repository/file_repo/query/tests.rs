@@ -1,6 +1,7 @@
 use super::names::{add_normalization_query_variants, normalize_existing_filename};
 use crate::db::repository::file_repo::FileScope;
 use aster_drive_model::entities::file;
+use aster_forge_db::ExecuteSql as _;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DbBackend, Schema, Set,
@@ -9,7 +10,7 @@ use std::borrow::Cow;
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn build_file_query_test_db() -> sea_orm::DatabaseConnection {
     let mut options = ConnectOptions::new("sqlite::memory:");
@@ -17,7 +18,7 @@ async fn build_file_query_test_db() -> sea_orm::DatabaseConnection {
     let db = Database::connect(options)
         .await
         .expect("file query test DB should connect");
-    db.execute_unprepared("PRAGMA foreign_keys = OFF")
+    db.execute_sql("PRAGMA foreign_keys = OFF")
         .await
         .expect("file query test DB should disable unrelated foreign keys");
     let schema = Schema::new(DbBackend::Sqlite);

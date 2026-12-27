@@ -2,6 +2,7 @@
 
 use crate::common;
 use aster_drive::runtime::SharedRuntimeState;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::{App, HttpResponse, HttpServer, test, web};
 use chrono::{Duration, Utc};
@@ -5854,7 +5855,7 @@ async fn test_admin_update_user_rejects_negative_storage_quota() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     let state = common::setup().await;
@@ -5863,14 +5864,14 @@ async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     // Isolated synthetic fixture: PostgreSQL/MySQL normally reject length 65
     // before classification. Widen only this test database to compare all of
     // the issue's boundary inputs; production schema and migrations stay intact.
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let ddl = match state.writer_db().get_database_backend() {
         DbBackend::Postgres => Some("ALTER TABLE file_blobs ALTER COLUMN hash TYPE VARCHAR(256)"),
         DbBackend::MySql => Some("ALTER TABLE file_blobs MODIFY COLUMN hash VARCHAR(256) NOT NULL"),
         _ => None,
     };
     if let Some(ddl) = ddl {
-        state.writer_db().execute_unprepared(ddl).await.unwrap();
+        state.writer_db().execute_sql(ddl).await.unwrap();
     }
     let policy = policy_repo::find_default(state.reader_db())
         .await

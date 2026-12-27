@@ -1,5 +1,6 @@
 use super::owner_info::{deserialize_resource_lock_owner_info, serialize_resource_lock_owner_info};
 use super::*;
+use aster_forge_db::ExecuteSql as _;
 
 use std::sync::{
     Arc,
@@ -8,9 +9,7 @@ use std::sync::{
 
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
-use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, EntityTrait, Set, SqlxSqliteConnector,
-};
+use sea_orm::{ActiveModelTrait, ConnectOptions, EntityTrait, Set, SqlxSqliteConnector};
 
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
 use crate::db::repository::{lock_namespace_repo, lock_repo, team_repo};
@@ -158,7 +157,7 @@ async fn build_lock_test_fixture() -> LockTestFixture {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixture {
     let temp_root =
@@ -228,7 +227,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         let db = SqlxSqliteConnector::connect(options)
             .await
             .expect("multi-connection lock test DB should connect");
-        db.execute_unprepared("PRAGMA journal_mode=WAL;")
+        db.execute_sql("PRAGMA journal_mode=WAL;")
             .await
             .expect("multi-connection lock test DB should enable WAL");
 

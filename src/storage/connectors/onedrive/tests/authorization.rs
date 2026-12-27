@@ -173,14 +173,14 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn callback_reports_writer_failure_without_attempting_token_exchange() {
     let fixture = Fixture::new().await;
     let flow = fixture.flow().await;
     // Drop the authoritative table after the flow snapshot is captured. A DB
     // failure must stay a server error, not become an invalid-state response.
-    sea_orm::ConnectionTrait::execute_unprepared(
+    aster_forge_db::ExecuteSql::execute_sql(
         &fixture.db,
         "DROP TABLE storage_policy_connector_credentials",
     )

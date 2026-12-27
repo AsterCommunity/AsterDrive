@@ -7,6 +7,7 @@ use aster_drive::errors::{AsterError, Result as AsterResult};
 use aster_drive::services::storage_policy::policy::placement::{
     StoragePlacementContext, resolve_placement,
 };
+use aster_forge_db::ExecuteSql as _;
 use aster_forge_file_classification::FileCategory;
 
 use actix_web::test;
@@ -2297,14 +2298,10 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     use aster_drive::db::repository::user_repo;
     use aster_drive::services::storage_policy::policy;
-    use sea_orm::{ConnectionTrait, Set};
+    use sea_orm::Set;
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -2321,12 +2318,12 @@ async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     .await;
     state
         .writer_db()
-        .execute_unprepared("UPDATE storage_policies SET is_default = FALSE;")
+        .execute_sql("UPDATE storage_policies SET is_default = FALSE;")
         .await
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("UPDATE storage_policy_groups SET is_default = FALSE;")
+        .execute_sql("UPDATE storage_policy_groups SET is_default = FALSE;")
         .await
         .unwrap();
     state

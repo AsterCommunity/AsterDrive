@@ -6,6 +6,7 @@ use aster_drive_storage::{
     DirectDownloadOptions, DirectDownloadStorageDriver, MultipartStorageDriver, StorageDriver,
     StreamUploadDriver,
 };
+use aster_forge_db::ExecuteSql as _;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
@@ -221,14 +222,10 @@ async fn native_kodo_cloud_acceptance_and_read_only_existing_object_takeover() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
     use aster_drive::db::repository::policy_repo;
     use aster_drive_model::types::StoredStoragePolicyConfig;
-    use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+    use sea_orm::{ActiveModelTrait, Set};
     let state = crate::common::setup().await;
     let db = state.writer_db();
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
@@ -242,11 +239,9 @@ async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
         }},"behavior":{"format_version":1,"schema_version":1,"values":{}}
     }).to_string()));
     active.update(db).await.unwrap();
-    db.execute_unprepared(
-        "DELETE FROM seaql_migrations WHERE version='m20261104_000001_qiniu_native'",
-    )
-    .await
-    .unwrap();
+    db.execute_sql("DELETE FROM seaql_migrations WHERE version='m20261104_000001_qiniu_native'")
+        .await
+        .unwrap();
     let original = policy_repo::find_by_id(db, id)
         .await
         .unwrap()

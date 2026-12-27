@@ -550,7 +550,7 @@ pub(crate) async fn update(
                         )));
                     }
                     if account.user_id != actor_user_id
-                        && !team_member_repo::lock_by_team_and_user(
+                        && !team_member_repo::find_by_team_and_user(
                             txn,
                             team_id,
                             actor_user_id,

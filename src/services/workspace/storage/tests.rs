@@ -20,11 +20,11 @@ use aster_drive_storage::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::ExecuteSql as _;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1471,16 +1471,12 @@ async fn expired_empty_file_idempotency_key_can_be_reused() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn relative_empty_create_rolls_back_parent_blob_and_claim_on_file_insert_failure() {
     let (state, _temp_root, policy, user) = build_test_state().await;
     replace_test_policy(&state, &policy, policy.clone()).await;
     state
         .writer_db()
-        .execute_unprepared(
+        .execute_sql(
             "CREATE TRIGGER fail_relative_empty_insert BEFORE INSERT ON files \
              WHEN NEW.name = 'rollback-empty.txt' BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END",
         )

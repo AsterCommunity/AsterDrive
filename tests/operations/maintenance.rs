@@ -1,6 +1,7 @@
 //! 集成测试：`maintenance`。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
@@ -2038,12 +2039,11 @@ async fn test_reconcile_blob_state_continues_past_a_failing_blob() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn test_expired_upload_sweep_continues_past_a_failing_session() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive_model::types::UploadSessionStatus;
-    use sea_orm::ConnectionTrait;
 
     let state = common::setup().await;
     let user = common::create_test_account(&state, "sweepuser", "sweep@test.com", "password123")
@@ -2065,7 +2065,7 @@ async fn test_expired_upload_sweep_continues_past_a_failing_session() {
     // Both assembly leases are stale.
     state
         .writer_db()
-        .execute_unprepared(
+        .execute_sql(
             "UPDATE upload_sessions SET updated_at = '2020-01-01 00:00:00' \
              WHERE id IN ('a-sweep-failing', 'b-sweep-healthy')",
         )

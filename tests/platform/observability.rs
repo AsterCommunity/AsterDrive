@@ -4,6 +4,7 @@ use actix_web::test;
 use aster_drive::db::repository::{file_repo, observability_repo, policy_repo};
 use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::{entities::file_blob, types::file_blob::FileBlobBacking};
+use aster_forge_db::ExecuteSql as _;
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set, Statement};
 
@@ -154,10 +155,6 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn postgres_failed_concurrent_indexes_are_rebuilt_without_touching_other_schemas() {
     use sea_orm::{ConnectOptions, Database, DbBackend};
     let mut options = ConnectOptions::new(common::postgres_empty_test_database_url().await);
@@ -172,7 +169,7 @@ async fn postgres_failed_concurrent_indexes_are_rebuilt_without_touching_other_s
         "CREATE TABLE unrelated.file_blobs (ref_count INTEGER)",
         "INSERT INTO unrelated.file_blobs VALUES (0), (0)",
     ] {
-        db.execute_unprepared(sql).await.unwrap();
+        db.execute_sql(sql).await.unwrap();
     }
     // Produce genuine interrupted-build state through duplicate data, without
     // modifying PostgreSQL catalogs or relying on timing a cancellation.
@@ -181,7 +178,7 @@ async fn postgres_failed_concurrent_indexes_are_rebuilt_without_touching_other_s
         "CREATE UNIQUE INDEX CONCURRENTLY idx_file_blobs_cleanup_observation ON file_blobs(ref_count)",
         "CREATE UNIQUE INDEX CONCURRENTLY idx_file_blobs_cleanup_observation ON unrelated.file_blobs(ref_count)",
     ] {
-        assert!(db.execute_unprepared(sql).await.is_err());
+        assert!(db.execute_sql(sql).await.is_err());
     }
     let index_state = || async {
         db.query_all_raw(Statement::from_string(DbBackend::Postgres,
@@ -234,7 +231,7 @@ async fn postgres_failed_concurrent_indexes_are_rebuilt_without_touching_other_s
             .collect::<Vec<_>>(),
         "retry must preserve valid indexes and unrelated invalid indexes"
     );
-    db.execute_unprepared("DROP INDEX CONCURRENTLY idx_file_blobs_cleanup_observation")
+    db.execute_sql("DROP INDEX CONCURRENTLY idx_file_blobs_cleanup_observation")
         .await
         .unwrap();
     migration.down(&manager).await.unwrap();

@@ -2,6 +2,7 @@
 use crate::common;
 use aster_drive::db::repository::remote_request_nonce_repo::reserve;
 use aster_drive_model::entities::{auth_once_state, remote_request_nonce};
+use aster_forge_db::ExecuteSql as _;
 use chrono::{Duration, Utc};
 use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 
@@ -126,7 +127,7 @@ async fn clearing_passkey_rows_does_not_affect_remote_request_nonces() {
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn remote_request_nonce_backend_errors_fail_closed() {
     let state = common::setup().await;
@@ -136,10 +137,9 @@ async fn remote_request_nonce_backend_errors_fail_closed() {
             .await
             .unwrap()
     );
-    use sea_orm::ConnectionTrait;
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE remote_request_nonces")
+        .execute_sql("DROP TABLE remote_request_nonces")
         .await
         .unwrap();
     assert!(

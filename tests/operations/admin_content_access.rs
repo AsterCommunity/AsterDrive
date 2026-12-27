@@ -7,9 +7,8 @@ use aster_drive_model::{
     entities::{admin_content_access, file},
     types::{UserRole, UserStatus},
 };
-use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set,
-};
+use aster_forge_db::ExecuteSql as _;
+use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
 use serde_json::{Value, json};
 
 async fn enable(state: &aster_drive::runtime::PrimaryAppState) {
@@ -204,10 +203,6 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn failed_audit_rolls_back_access_grant_and_returns_no_content() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -219,7 +214,7 @@ async fn failed_audit_rolls_back_access_grant_and_returns_no_content() {
     // A database failure at the required audit write must roll back the matching authorization.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
+        .execute_sql("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -749,10 +744,6 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfers() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -772,7 +763,7 @@ async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfer
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
+        .execute_sql("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -1954,10 +1945,6 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_access() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2121,7 +2108,7 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
+        .execute_sql("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(&app, post(&admin, &uri, json!({})).to_request()).await;
