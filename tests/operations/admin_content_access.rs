@@ -179,6 +179,10 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn failed_audit_rolls_back_access_grant_and_returns_no_content() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -360,6 +364,10 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn deleted_files_empty_content_foreign_revisions_and_missing_blob_are_bounded() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -509,6 +517,10 @@ async fn browsing_filters_scope_paginates_and_validates_ancestry_and_target_stat
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn team_access_needs_no_membership_but_cannot_cross_personal_scope_and_is_audited_to_team() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -643,6 +655,10 @@ async fn team_access_needs_no_membership_but_cannot_cross_personal_scope_and_is_
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_contexts() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -671,7 +687,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
         .await
         .unwrap()
         .unwrap();
-    let sid = grant.session_id.clone();
+    let _sid = grant.session_id.clone();
     let mut expired = grant.into_active_model();
     expired.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
     expired.update(state.writer_db()).await.unwrap();
@@ -703,6 +719,10 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfers() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -751,6 +771,10 @@ async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfer
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn invalid_navigation_cycles_deleted_views_and_missing_contexts_do_not_leak_content() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1180,6 +1204,10 @@ async fn workspace_file_and_revision_reads_reuse_access_without_reauthorization(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_boundaries() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1386,6 +1414,10 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_context() {
     use aster_drive::db::repository::file_repo;
     let state = common::setup().await;
@@ -1632,6 +1664,10 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn folder_details_reuse_projection_and_context_without_impersonating_workspace_owner() {
     use aster_drive::db::repository::{folder_repo, revision_repo};
     let state = common::setup().await;
@@ -1885,6 +1921,10 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_access() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

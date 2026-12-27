@@ -264,6 +264,10 @@ impl AdminOverviewCore {
 /// Builds the administrator overview report for the requested window,
 /// time zone and event limit, serving the recent-event slice and the cached
 /// counter core independently.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn get_overview(
     state: &impl TaskRuntimeState,
     days: u32,
@@ -670,6 +674,10 @@ mod tests {
     use std::num::NonZeroU32;
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn scheduled_health_maps_to_admin_status() {
         assert_eq!(
             admin_health_status_from_scheduled(ScheduledHealth::Healthy),

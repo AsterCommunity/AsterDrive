@@ -76,6 +76,10 @@ impl StorageDriver for SparseVideo {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn blob(size: u64) -> file_blob::Model {
     file_blob::Model {
         id: 1,

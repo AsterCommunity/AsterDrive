@@ -17,6 +17,10 @@ use crate::services::{
 
 use super::{BatchResult, NormalizedSelection, load_normalized_selection_in_scope};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn batch_delete_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,

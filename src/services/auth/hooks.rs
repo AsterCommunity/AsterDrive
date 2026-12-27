@@ -22,20 +22,18 @@ use aster_forge_auth::external::store::ProviderId;
 use aster_forge_auth::flows::{
     AccountHooks, AdminRequest, AuditedAccount, FlowAudit, FlowMail, LinkPage, PurgeStep,
 };
+use aster_forge_cache::CacheBackend;
 use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::transaction::TransactionRef;
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
-use aster_forge_cache::CacheBackend;
 use aster_forge_mail::MailOutboxCreate;
 use aster_forge_validation::email::NormalizedEmail;
 
-use crate::config::auth_runtime::{
-    RuntimeAuthPolicy, AUTH_EMAIL_CODE_LOGIN_ENABLED,
-};
+use crate::config::RuntimeConfig;
+use crate::config::auth_runtime::{AUTH_EMAIL_CODE_LOGIN_ENABLED, RuntimeAuthPolicy};
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
 use crate::config::mail::runtime_mail_settings;
-use crate::config::RuntimeConfig;
 use crate::db::repository::{
     account_profile_repo, external_auth_provider_repo, passkey_repo, webdav_account_repo,
 };
@@ -92,7 +90,7 @@ impl DriveAccountHooks {
     ) -> Result<ProviderPolicy> {
         let allowed_domains =
             external_auth_normalize::parse_allowed_domains(provider.allowed_domains.as_deref())?;
-        let account_creation = if provider.auto_provision_enabled || !self.mail_configured() {
+        let account_creation = if provider.auto_provision_enabled {
             aster_forge_auth::external::sign_in::AccountCreation::Immediate
         } else {
             aster_forge_auth::external::sign_in::AccountCreation::AfterMailConfirmation
@@ -206,26 +204,18 @@ fn format_duration(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
 /// yet (tracked under the flow's issue).
 const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEntityType)> {
     Some(match event {
-        AccountEvent::ResetMailed => (
-            AuditAction::UserRequestPasswordReset,
-            AuditEntityType::User,
-        ),
-        AccountEvent::ActivationMailed => (
-            AuditAction::UserResendRegistration,
-            AuditEntityType::User,
-        ),
-        AccountEvent::Activated => (AuditAction::UserConfirmRegistration, AuditEntityType::User),
-        AccountEvent::PasswordReset => (
-            AuditAction::UserConfirmPasswordReset,
-            AuditEntityType::User,
-        ),
-        AccountEvent::PasswordChanged => {
-            (AuditAction::UserChangePassword, AuditEntityType::User)
+        AccountEvent::ResetMailed => (AuditAction::UserRequestPasswordReset, AuditEntityType::User),
+        AccountEvent::ActivationMailed => {
+            (AuditAction::UserResendRegistration, AuditEntityType::User)
         }
-        AccountEvent::EmailChangeRequested => (
-            AuditAction::UserRequestEmailChange,
-            AuditEntityType::User,
-        ),
+        AccountEvent::Activated => (AuditAction::UserConfirmRegistration, AuditEntityType::User),
+        AccountEvent::PasswordReset => {
+            (AuditAction::UserConfirmPasswordReset, AuditEntityType::User)
+        }
+        AccountEvent::PasswordChanged => (AuditAction::UserChangePassword, AuditEntityType::User),
+        AccountEvent::EmailChangeRequested => {
+            (AuditAction::UserRequestEmailChange, AuditEntityType::User)
+        }
         AccountEvent::EmailChanged | AccountEvent::ProvenByEmailChange => {
             (AuditAction::UserConfirmEmailChange, AuditEntityType::User)
         }
@@ -252,18 +242,13 @@ const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEnt
             AuditAction::UserMfaEmailCodeSend,
             AuditEntityType::MfaFactor,
         ),
-        AccountEvent::ProvenByEmailCode => (
-            AuditAction::UserConfirmEmailChange,
-            AuditEntityType::User,
-        ),
-        AccountEvent::Administered(action) => (
-            administered_action(action),
-            AuditEntityType::User,
-        ),
-        AccountEvent::AdministrationRefused(action) => (
-            administered_action(action),
-            AuditEntityType::User,
-        ),
+        AccountEvent::ProvenByEmailCode => {
+            (AuditAction::UserConfirmEmailChange, AuditEntityType::User)
+        }
+        AccountEvent::Administered(action) => (administered_action(action), AuditEntityType::User),
+        AccountEvent::AdministrationRefused(action) => {
+            (administered_action(action), AuditEntityType::User)
+        }
         // Drive records no audit action for these yet; TODO(#880) for the local flows and
         // TODO(#882) for administration once those issues migrate their routes.
         AccountEvent::AddressTakenNoticed
@@ -353,10 +338,8 @@ impl AccountHooks for DriveAccountHooks {
             }
             FlowMail::PasswordChanged(notice) => {
                 let username = notice.account().username();
-                let payload = MailTemplatePayload::password_reset_notice(
-                    username,
-                    &self.site_name(),
-                );
+                let payload =
+                    MailTemplatePayload::password_reset_notice(username, &self.site_name());
                 Self::outbox_row(mail, &payload, Some(username))
             }
             FlowMail::EmailChanged(notice) => {
@@ -409,9 +392,15 @@ impl AccountHooks for DriveAccountHooks {
                 );
                 Self::outbox_row(mail, &payload, None)
             }
-            FlowMail::SignInMethodAdded(_) => Err(AsterError::internal_error(
-                "external sign-in method notice has no Drive mail template yet (TODO(#883))",
-            )),
+            FlowMail::SignInMethodAdded(notice) => {
+                let username = notice.account().username();
+                let payload = MailTemplatePayload::external_auth_sign_in_method_added(
+                    username,
+                    notice.provider(),
+                    &self.site_name(),
+                );
+                Self::outbox_row(mail, &payload, Some(username))
+            }
             FlowMail::SecondFactorRemoved(_) => Err(AsterError::internal_error(
                 "second-factor removal notice has no Drive mail template yet (TODO(#879))",
             )),
@@ -498,16 +487,13 @@ impl AccountHooks for DriveAccountHooks {
             .collect::<Vec<_>>();
         webdav_account_repo::delete_all_by_user(&txn, account.id().get()).await?;
         for username in usernames {
-            crate::webdav::auth::invalidate_webdav_auth_for_username_cache(&self.cache, &username).await;
+            crate::webdav::auth::invalidate_webdav_auth_for_username_cache(&self.cache, &username)
+                .await;
         }
         Ok(())
     }
 
-    async fn account_deleted_in(
-        &self,
-        _txn: TransactionRef<'_>,
-        account: &Account,
-    ) -> Result<()> {
+    async fn account_deleted_in(&self, _txn: TransactionRef<'_>, account: &Account) -> Result<()> {
         // TODO(#876): Drive's purge of the account's files, folders, shares and storage rows
         // runs through `purge_deleted_in` once the account purge adoption lands.
         tracing::debug!(
@@ -570,9 +556,10 @@ impl AccountHooks for DriveAccountHooks {
         display_name: Option<&str>,
         _context: &AuditRequestInfo,
     ) -> Result<()> {
-        let policy_group_id = crate::services::system_setup::configured_default_policy_group_id(&txn)
-            .await
-            .unwrap_or(None);
+        let policy_group_id =
+            crate::services::system_setup::configured_default_policy_group_id(&txn)
+                .await
+                .unwrap_or(None);
         let storage_quota = self
             .runtime_config
             .get_i64("default_storage_quota")
@@ -616,8 +603,7 @@ impl AccountHooks for DriveAccountHooks {
             return Ok(Permission::Allowed);
         };
         let actor_profile = account_profile_repo::find_by_id(&txn, actor_id.get()).await?;
-        let actor_is_admin =
-            actor_profile.is_some_and(|profile| profile.role.is_admin());
+        let actor_is_admin = actor_profile.is_some_and(|profile| profile.role.is_admin());
         if !actor_is_admin {
             return Ok(Permission::Refused);
         }
@@ -630,7 +616,9 @@ impl AccountHooks for DriveAccountHooks {
             | AdminRequest::Invite { .. } => None,
         };
         if let Some(target_id) = target_id
-            && account_profile_repo::find_by_id(&txn, target_id).await?.is_none()
+            && account_profile_repo::find_by_id(&txn, target_id)
+                .await?
+                .is_none()
         {
             return Ok(Permission::Refused);
         }

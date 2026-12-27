@@ -7,7 +7,7 @@ use aster_forge_utils::paths;
 use aster_forge_validation::filename::{
     next_copy_name, normalize_validate_name, storage_path_from_blob_key,
 };
-use aster_forge_webdav::DavPath;
+use aster_forge_webdav::path::DavPath;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 

@@ -192,6 +192,10 @@ impl OssCorsClient {
         ))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn request(&self, method: &str, xml: Option<String>) -> Result<reqwest::Response> {
         let md5 = xml
             .as_ref()

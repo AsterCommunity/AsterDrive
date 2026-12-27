@@ -179,6 +179,10 @@ async fn compute_folder_storage_used(
     Ok(total)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -212,7 +216,8 @@ pub(crate) async fn create_in_scope(
     }
 
     let name = aster_forge_validation::filename::normalize_validate_name(name)?;
-    let created_by_username = load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
+    let created_by_username =
+        load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
     if let Some(parent_id) = parent_id {
         let parent = folder_repo::find_by_id(state.writer_db(), parent_id).await?;
         ensure_folder_model_in_scope(&parent, scope)?;
@@ -471,6 +476,14 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
 ///
 /// The tree is locked before it is re-read, so a concurrent move or child
 /// creation cannot leave part of the tree outside the deletion.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the tree deletion carries the transaction, effects, account store, storage scope, traversal limits, source and access constraints"
+)]
 pub(crate) async fn delete_tree_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
@@ -682,6 +695,14 @@ where
     Ok(updated)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the folder update carries the transaction, account store, storage scope, diff fields, source and access constraints"
+)]
 async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     accounts: &aster_forge_auth::accounts::AccountStore,
@@ -811,6 +832,10 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     Ok((updated, previous_parent_id))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn set_icon_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -890,6 +915,10 @@ pub(crate) async fn set_icon_in_scope(
     Ok((previous, updated))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn admin_set_policy(
     state: &impl StorageChangeRuntimeState,
     folder_id: i64,

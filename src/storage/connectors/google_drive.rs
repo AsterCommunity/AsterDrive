@@ -633,6 +633,10 @@ impl StorageConnector for GoogleDriveConnector {
         encode(&payload).map(Some)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn validate_credential(
         &self,
         persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,

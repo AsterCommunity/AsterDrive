@@ -710,6 +710,10 @@ mod tests {
         )
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn promotion_blob(size: i64) -> aster_drive_model::entities::file_blob::Model {
         let now = chrono::Utc::now();
         aster_drive_model::entities::file_blob::Model {

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use aster_forge_auth::credentials::{PasswordHashConcurrency, PasswordHashRuntime};
 use aster_forge_config::system::{
-    DerivedConfig, SyncRuntimeConfig, SystemConfigEntry, SystemConfigStore,
-    SYSTEM_CONFIG_VALUE_MAX_BYTES,
+    DerivedConfig, SYSTEM_CONFIG_VALUE_MAX_BYTES, SyncRuntimeConfig, SystemConfigEntry,
+    SystemConfigStore,
 };
 use aster_forge_middleware::cors::RuntimeCorsPolicy;
 use parking_lot::RwLock;
@@ -48,8 +48,8 @@ impl InitialState {
         let loaded = SyncRuntimeConfig::<Product>::load_at_startup(Vec::new());
         let audit_log_settings = DerivedConfig::new(&loaded, AuditLogRuntimeSettings::build)
             .expect("validated audit log defaults must build");
-        let cors_policy =
-            DerivedConfig::new(&loaded, build_cors_policy).expect("validated CORS defaults must build");
+        let cors_policy = DerivedConfig::new(&loaded, build_cors_policy)
+            .expect("validated CORS defaults must build");
         let values = loaded.into_config();
         Self {
             values,
@@ -155,7 +155,10 @@ impl RuntimeConfig {
 
     /// Raw stored string value for `key`, without type conversion.
     pub fn get(&self, key: &str) -> Option<String> {
-        self.entries.read().get(key).map(|entry| entry.value.clone())
+        self.entries
+            .read()
+            .get(key)
+            .map(|entry| entry.value.clone())
     }
 
     /// Stored value for `key` parsed as a boolean; `None` when missing or not
@@ -267,6 +270,10 @@ mod tests {
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn model(key: &str, value: &str, requires_restart: bool) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

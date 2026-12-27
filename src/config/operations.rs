@@ -1,7 +1,6 @@
 //! 配置子模块：`operations`。
 
 mod keys;
-pub use keys::*;
 pub use crate::config::avatar::AVATAR_MAX_UPLOAD_SIZE_BYTES_KEY;
 pub use crate::config::media_processing::{
     FRONTEND_IMAGE_PREVIEW_PREFERENCE_KEY, IMAGE_PREVIEW_MAX_DIMENSION_KEY,
@@ -19,6 +18,7 @@ pub use crate::config::offline_download::{
     OFFLINE_DOWNLOAD_MAX_MB_PER_SEC_KEY, OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS_KEY,
     OFFLINE_DOWNLOAD_TEMP_DIR_KEY,
 };
+pub use keys::*;
 
 use crate::config::avatar::AVATAR_MAX_UPLOAD_SIZE_BYTES;
 use crate::config::definitions::Product;
@@ -29,16 +29,15 @@ use crate::config::media_processing::{
 use crate::config::offline_download::{
     OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC,
     OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER, OFFLINE_DOWNLOAD_ARIA2_REQUEST_TIMEOUT_SECS,
-    OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET, OFFLINE_DOWNLOAD_ARIA2_RPC_URL, OFFLINE_DOWNLOAD_ARIA2_SPLIT,
-    OFFLINE_DOWNLOAD_ENGINE, OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON,
+    OFFLINE_DOWNLOAD_ARIA2_RPC_SECRET, OFFLINE_DOWNLOAD_ARIA2_RPC_URL,
+    OFFLINE_DOWNLOAD_ARIA2_SPLIT, OFFLINE_DOWNLOAD_ENGINE, OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON,
     OFFLINE_DOWNLOAD_MAX_CONCURRENCY, OFFLINE_DOWNLOAD_MAX_FILE_SIZE_BYTES,
     OFFLINE_DOWNLOAD_MAX_MB_PER_SEC, OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS,
     OFFLINE_DOWNLOAD_TEMP_DIR, OfflineDownloadRpcUrl, OfflineDownloadTempDir,
 };
 use crate::config::settings::{
-    AttemptsBounds, AvatarUploadSizeBounds, ClusterConcurrency, DerivativeDimensionBounds,
-    IdleDispatchInterval, ListLimitBounds, ShareStreamTtlBounds, TaskConcurrencyBounds,
-    read_or_default,
+    AvatarUploadSizeBounds, ClusterConcurrency, DerivativeDimensionBounds, IdleDispatchInterval,
+    ListLimitBounds, ShareStreamTtlBounds, TaskConcurrencyBounds, read_or_default,
 };
 use crate::config::{RuntimeConfig, media_processing};
 use crate::errors::{AsterError, Result};
@@ -62,9 +61,6 @@ pub const DEFAULT_BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY: usize = 2;
 pub const DEFAULT_BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY: usize = 1;
 /// Default per-worker concurrency for storage policy migration tasks.
 pub const DEFAULT_BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY: usize = 1;
-const MAX_BACKGROUND_TASK_CONCURRENCY: usize = 16;
-/// Default number of attempts before a background task permanently fails.
-pub const DEFAULT_BACKGROUND_TASK_MAX_ATTEMPTS: i32 = 3;
 /// Default lifetime in seconds for shared-file stream sessions.
 pub const DEFAULT_SHARE_STREAM_SESSION_TTL_SECS: u64 = 3 * 60 * 60;
 /// Minimum accepted share stream session lifetime in seconds.
@@ -120,7 +116,6 @@ pub const DEFAULT_OFFLINE_DOWNLOAD_ARIA2_SPLIT: u64 = 5;
 pub const DEFAULT_OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER: u64 = 5;
 /// Default aria2 `lowest-speed-limit` in bytes per second; zero disables the abort threshold.
 pub const DEFAULT_OFFLINE_DOWNLOAD_ARIA2_LOWEST_SPEED_LIMIT_BYTES_PER_SEC: u64 = 0;
-const MAX_OFFLINE_DOWNLOAD_TEMP_DIR_LEN: usize = 4096;
 /// Default maximum source archive size accepted for online extraction, in bytes.
 pub const DEFAULT_ARCHIVE_EXTRACT_MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Default total staging budget for one extraction (source archive plus extracted files), in bytes.
@@ -216,8 +211,6 @@ pub fn parse_offline_download_engine(value: &str) -> Option<OfflineDownloadEngin
         .find(|engine| engine.as_str() == value)
 }
 
-
-
 /// Normalizes a positive-integer interval value (seconds) for an operations config key.
 pub fn normalize_interval_config_value(key: &str, value: &str) -> Result<String> {
     normalize_bounded_config_value::<Positive>(key, value)
@@ -251,9 +244,15 @@ pub fn parse_cluster_concurrency(key: &str, value: &str) -> Result<Option<usize>
 /// when unset or `0` (no shared limit).
 pub fn task_cluster_concurrency(runtime: &RuntimeConfig, key: &str) -> Option<usize> {
     let value: u64 = match key {
-        TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY => read_bounded(runtime, &TASK_FALLBACK_CLUSTER_CONCURRENCY),
-        TASK_ARCHIVE_CLUSTER_CONCURRENCY_KEY => read_bounded(runtime, &TASK_ARCHIVE_CLUSTER_CONCURRENCY),
-        TASK_THUMBNAIL_CLUSTER_CONCURRENCY_KEY => read_bounded(runtime, &TASK_THUMBNAIL_CLUSTER_CONCURRENCY),
+        TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY => {
+            read_bounded(runtime, &TASK_FALLBACK_CLUSTER_CONCURRENCY)
+        }
+        TASK_ARCHIVE_CLUSTER_CONCURRENCY_KEY => {
+            read_bounded(runtime, &TASK_ARCHIVE_CLUSTER_CONCURRENCY)
+        }
+        TASK_THUMBNAIL_CLUSTER_CONCURRENCY_KEY => {
+            read_bounded(runtime, &TASK_THUMBNAIL_CLUSTER_CONCURRENCY)
+        }
         TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY_KEY => {
             read_bounded(runtime, &TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY)
         }
@@ -266,14 +265,9 @@ pub fn task_cluster_concurrency(runtime: &RuntimeConfig, key: &str) -> Option<us
 }
 
 /// Normalizes a per-worker concurrency value, rejecting zero and values above
-/// `MAX_BACKGROUND_TASK_CONCURRENCY`.
+/// the task concurrency bounds.
 pub fn normalize_concurrency_config_value(key: &str, value: &str) -> Result<String> {
     normalize_bounded_config_value::<TaskConcurrencyBounds>(key, value)
-}
-
-/// Normalizes a background task retry-attempt value (positive integer).
-pub fn normalize_attempts_config_value(key: &str, value: &str) -> Result<String> {
-    normalize_bounded_config_value::<AttemptsBounds>(key, value)
 }
 
 /// Normalizes a byte-size value (positive integer).
@@ -390,9 +384,12 @@ pub fn background_task_dispatch_interval_secs(runtime_config: &RuntimeConfig) ->
 /// never below the base dispatch interval and clamped to the Prometheus
 /// freshness headroom.
 pub fn background_task_dispatch_idle_max_interval_secs(runtime_config: &RuntimeConfig) -> u64 {
-    read_bounded(runtime_config, &BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS)
-        .min(MAX_BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS)
-        .max(background_task_dispatch_interval_secs(runtime_config))
+    read_bounded(
+        runtime_config,
+        &BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS,
+    )
+    .min(MAX_BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS)
+    .max(background_task_dispatch_interval_secs(runtime_config))
 }
 
 /// Maximum number of fallback-lane tasks executed concurrently per worker process.
@@ -412,18 +409,16 @@ pub fn background_task_thumbnail_max_concurrency(runtime_config: &RuntimeConfig)
 
 /// Maximum number of storage policy migration tasks executed concurrently per worker process.
 pub fn background_task_storage_migration_max_concurrency(runtime_config: &RuntimeConfig) -> usize {
-    read_or_default(runtime_config, &BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY)
-        .get::<usize>()
+    read_or_default(
+        runtime_config,
+        &BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY,
+    )
+    .get::<usize>()
 }
 
 /// Maximum number of offline download tasks executed concurrently per worker process.
 pub fn offline_download_max_concurrency(runtime_config: &RuntimeConfig) -> usize {
     read_or_default(runtime_config, &OFFLINE_DOWNLOAD_MAX_CONCURRENCY).get::<usize>()
-}
-
-/// Maximum attempts allowed before a background task permanently fails.
-pub fn background_task_max_attempts(runtime_config: &RuntimeConfig) -> i32 {
-    read_or_default(runtime_config, &BACKGROUND_TASK_MAX_ATTEMPTS).get::<i32>()
 }
 
 /// Lifetime in seconds for shared-file stream sessions, clamped to the
@@ -599,7 +594,10 @@ pub fn offline_download_aria2_split(runtime_config: &RuntimeConfig) -> u64 {
 
 /// aria2 `max-connection-per-server` option value applied to offline downloads.
 pub fn offline_download_aria2_max_connection_per_server(runtime_config: &RuntimeConfig) -> u64 {
-    read_bounded(runtime_config, &OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER)
+    read_bounded(
+        runtime_config,
+        &OFFLINE_DOWNLOAD_ARIA2_MAX_CONNECTION_PER_SERVER,
+    )
 }
 
 /// aria2 `lowest-speed-limit` option in bytes per second; `None` when `0`

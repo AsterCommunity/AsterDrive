@@ -116,6 +116,8 @@ export const ApiErrorCode = {
 	AuthInvitationRevoked: "auth.invitation_revoked",
 	AuthInvitationAccepted: "auth.invitation_accepted",
 	AuthPasswordChangeRequired: "auth.password_change_required",
+	AuthAccessReviewPending: "auth.access_review_pending",
+	AuthAccessReviewNotDue: "auth.access_review_not_due",
 	AvatarFileRequired: "avatar.file_required",
 	AvatarUploadReadFailed: "avatar.upload_read_failed",
 	AvatarProcessorUnavailable: "avatar.processor_unavailable",

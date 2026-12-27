@@ -22,6 +22,10 @@ pub async fn create<C: ConnectionTrait>(
 /// One-shot redemption by state hash: a pending, unconsumed, unexpired flow is
 /// transitioned to `Consumed` in a conditional update and the flow row is
 /// returned; concurrent consumers see the update miss and get `None`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume_by_state_hash<C: ConnectionTrait>(
     db: &C,
     state_hash: &str,
@@ -72,6 +76,10 @@ pub async fn consume_by_state_hash<C: ConnectionTrait>(
 
 /// Cancels every pending, unconsumed flow of one storage policy (e.g. after an
 /// admin changes the policy), returning the number of flows cancelled.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn cancel_pending_for_policy<C: ConnectionTrait>(
     db: &C,
     policy_id: i64,
@@ -100,6 +108,10 @@ pub async fn cancel_pending_for_policy<C: ConnectionTrait>(
 
 /// Transitions every pending flow whose expiry has passed to `Expired`,
 /// returning the number of flows marked.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_expired<C: ConnectionTrait>(db: &C, now: chrono::DateTime<Utc>) -> Result<u64> {
     let result = StoragePolicyAuthorizationFlow::update_many()
         .col_expr(

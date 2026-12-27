@@ -85,6 +85,10 @@ pub(crate) async fn list_authorized_versions(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn restore_version_inner(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,

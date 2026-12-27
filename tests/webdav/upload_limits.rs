@@ -174,7 +174,7 @@ async fn configured_route_limit_prechecks_known_local_put_and_leaves_no_file() {
     };
     let db = state.writer_db().clone();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| aster_drive::webdav::configure(cfg, &config, &db)),
     )

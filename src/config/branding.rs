@@ -37,10 +37,15 @@ aster_forge_config::define_config_group! {
         .described("Public site logo URL used on dark surfaces such as the login hero panel");
 }
 
+/// Key of [`BRANDING_TITLE`].
 pub const BRANDING_TITLE_KEY: &str = BRANDING_TITLE.key();
+/// Key of [`BRANDING_DESCRIPTION`].
 pub const BRANDING_DESCRIPTION_KEY: &str = BRANDING_DESCRIPTION.key();
+/// Key of [`BRANDING_FAVICON_URL`].
 pub const BRANDING_FAVICON_URL_KEY: &str = BRANDING_FAVICON_URL.key();
+/// Key of [`BRANDING_WORDMARK_DARK_URL`].
 pub const BRANDING_WORDMARK_DARK_URL_KEY: &str = BRANDING_WORDMARK_DARK_URL.key();
+/// Key of [`BRANDING_WORDMARK_LIGHT_URL`].
 pub const BRANDING_WORDMARK_LIGHT_URL_KEY: &str = BRANDING_WORDMARK_LIGHT_URL.key();
 
 /// Default site title shown in the UI and page metadata.
@@ -210,8 +215,14 @@ mod tests {
         wordmark_light_url_or_default,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,

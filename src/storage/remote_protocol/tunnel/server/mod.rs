@@ -112,6 +112,10 @@ pub struct RemoteTunnelInfo {
 /// Handles a follower long-poll: claims tunnel ownership in a clustered
 /// deployment, registers the connection, records a successful handshake, and
 /// waits up to the poll timeout for one queued request.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn poll<S: RemoteProtocolRuntimeState>(
     state: &S,
     remote_node: &managed_follower::Model,
@@ -239,6 +243,10 @@ async fn claim_stream_tunnel_ownership<S: RemoteProtocolRuntimeState>(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
     state: &S,
     remote_node: managed_follower::Model,

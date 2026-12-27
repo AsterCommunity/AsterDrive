@@ -436,6 +436,10 @@ impl StorageConnector for RemoteConnector {
         true
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn build_cleanup_driver(
         &self,
         context: &super::StorageConnectorContext<'_>,

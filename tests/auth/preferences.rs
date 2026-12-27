@@ -5,7 +5,7 @@ use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::user_repo;
 use aster_drive_model::types::StoredUserConfig;
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::Set;
 use serde_json::Value;
 
 #[actix_web::test]
@@ -231,12 +231,18 @@ async fn test_preferences_patch_preserves_custom_user_config_keys() {
         .await
         .unwrap()
         .expect("registered user should exist");
-    let mut active = user.clone().into_active_model();
+    let profile = aster_drive::db::repository::account_profile_repo::find_by_id(&db, user.id)
+        .await
+        .unwrap()
+        .expect("registered account should have a profile");
+    let mut active: aster_drive_model::entities::account_profile::ActiveModel = profile.into();
     active.config = Set(Some(StoredUserConfig(
         r#"{"theme_mode":"light","custom_ui":"nebula","sidebar":{"collapsed":true}}"#.to_string(),
     )));
     active.updated_at = Set(chrono::Utc::now());
-    active.update(&db).await.unwrap();
+    aster_drive::db::repository::account_profile_repo::update(&db, active)
+        .await
+        .unwrap();
 
     let req = test::TestRequest::patch()
         .uri("/api/v1/auth/preferences")
@@ -250,7 +256,9 @@ async fn test_preferences_patch_preserves_custom_user_config_keys() {
     assert_eq!(body["data"]["custom"]["custom_ui"], "nebula");
     assert_eq!(body["data"]["custom"]["sidebar"]["collapsed"], true);
 
-    let updated = user_repo::find_by_id(&db, state.account_store(), user.id).await.unwrap();
+    let updated = user_repo::find_by_id(&db, state.account_store(), user.id)
+        .await
+        .unwrap();
     let stored = updated.config.expect("config should still be stored");
     let json: Value = serde_json::from_str(stored.as_ref()).unwrap();
     assert_eq!(json["theme_mode"], "light");
@@ -432,12 +440,18 @@ async fn test_preferences_color_preset_normalizes_legacy_names() {
         .await
         .unwrap()
         .expect("registered user should exist");
-    let mut active = user.clone().into_active_model();
+    let profile = aster_drive::db::repository::account_profile_repo::find_by_id(&db, user.id)
+        .await
+        .unwrap()
+        .expect("registered account should have a profile");
+    let mut active: aster_drive_model::entities::account_profile::ActiveModel = profile.into();
     active.config = Set(Some(StoredUserConfig(
         r#"{"color_preset":"green"}"#.to_string(),
     )));
     active.updated_at = Set(chrono::Utc::now());
-    active.update(&db).await.unwrap();
+    aster_drive::db::repository::account_profile_repo::update(&db, active)
+        .await
+        .unwrap();
 
     let req = test::TestRequest::get()
         .uri("/api/v1/auth/me")

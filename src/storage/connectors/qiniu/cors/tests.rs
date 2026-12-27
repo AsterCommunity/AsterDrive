@@ -4,6 +4,10 @@ use crate::storage::connectors::{
 };
 use serde_json::json;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
     let runtime = crate::config::RuntimeConfig::new();
     runtime.apply(aster_forge_config::system::SystemConfigEntry {

@@ -5,7 +5,7 @@ use crate::{common, external_auth};
 use actix_web::{body::MessageBody, dev::ServiceResponse, test};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::{
-    entities::{external_auth_provider, forge_external_auth_identities, user},
+    entities::{external_auth_provider, forge_external_auth_identities},
     types::external_auth_provider::ExternalAuthCallbackMode,
 };
 use aster_forge_external_auth::flow::{
@@ -167,7 +167,14 @@ where
         .set_json(serde_json::json!({"return_path":"/files"}))
         .to_request();
     let resp = test::call_service(app, req).await;
-    assert_eq!(resp.status(), 200);
+    if resp.status() != 200 {
+        let status = resp.status();
+        let body = test::read_body(resp).await;
+        panic!(
+            "external start failed {status}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
     let binding = external_auth::external_auth_binding_cookie_from_response(&resp);
     let body: Value = test::read_body_json(resp).await;
     let url = reqwest::Url::parse(body["data"]["authorization_url"].as_str().unwrap()).unwrap();
@@ -207,7 +214,14 @@ async fn builtins_ignore_persisted_endpoint_overrides_without_fetching_them() {
             .set_json(serde_json::json!({}))
             .to_request();
         let resp = test::call_service(&app, req).await;
-        assert_eq!(resp.status(), 200);
+        if resp.status() != 200 {
+            let status = resp.status();
+            let body = test::read_body(resp).await;
+            panic!(
+                "builtin start failed {status}: {}",
+                String::from_utf8_lossy(&body)
+            );
+        }
         let body: Value = test::read_body_json(resp).await;
         let url = reqwest::Url::parse(body["data"]["authorization_url"].as_str().unwrap()).unwrap();
         assert_eq!(
@@ -281,11 +295,11 @@ async fn new_identity_enforces_missing_and_unverified_email_policy() {
             provider(&state, kind, "unverified", true).await;
             let flow = begin(&app, kind, "unverified").await;
             let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-            if kind == Kind::Google && email.is_none() {
-                assert!(!external_auth::oauth2::oauth2_email_required_flow(&resp).is_empty());
-            } else {
-                external_auth::oauth2::assert_oauth2_error_redirect(&resp);
-            }
+            // Forge sends every new identity without a verified address through the email step.
+            assert!(
+                !external_auth::oauth2::oauth2_email_required_flow(&resp).is_empty(),
+                "{kind:?} {email:?} {verified} should require local email verification"
+            );
             assert!(
                 forge_external_auth_identities::Entity::find()
                     .all(state.writer_db())
@@ -400,7 +414,12 @@ async fn google_subject_stays_stable_across_email_changes() {
     driver.profile(|profile| profile.email = Some("changed@example.com".into()));
     let flow = begin(&app, Kind::Google, "google").await;
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(
+        common::extract_cookie(&resp, "drive-access").is_some(),
+        "second callback status={} location={:?}",
+        resp.status(),
+        resp.headers().get("Location")
+    );
     let rows = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
@@ -413,11 +432,13 @@ async fn google_subject_stays_stable_across_email_changes() {
         Some("changed@example.com")
     );
     assert!(
-        user::Entity::find_by_id(original.account_id)
-            .one(state.writer_db())
-            .await
-            .unwrap()
-            .is_some()
+        aster_drive::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            original.account_id
+        )
+        .await
+        .is_ok()
     );
 }
 

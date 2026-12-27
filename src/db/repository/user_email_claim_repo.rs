@@ -46,6 +46,10 @@ pub async fn insert_if_unclaimed<C: ConnectionTrait>(
 }
 
 /// Releases the account's claim of the given kind, if any.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn release<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -63,6 +67,10 @@ pub async fn release<C: ConnectionTrait>(
 /// Turns the account's pending claim on `email` into its email claim; returns `false` when the
 /// account holds no such pending claim. The update locks the claim row, so the answer holds until
 /// the transaction ends. Release the account's email claim first: one claim per account and kind.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn promote_pending<C: ConnectionTrait>(
     db: &C,
     user_id: i64,

@@ -112,6 +112,10 @@ pub async fn mark_all_applied<S: FollowerRuntimeState>(state: &S) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn apply_desired_state<S: FollowerRuntimeState>(
     state: &S,
     binding: master_binding::Model,
@@ -306,6 +310,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn non_success_html_response_remains_transient_http_failure() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
             .expect("binding control test listener should bind");

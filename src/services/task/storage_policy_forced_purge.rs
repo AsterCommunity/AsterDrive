@@ -78,6 +78,10 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -594,6 +598,10 @@ mod tests {
     use aster_drive_model::types::{StoredStoragePolicyAllowedTypes, StoredStoragePolicyConfig};
 
     /// Builds a stable policy model for digest and confirmation boundary tests.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn policy(name: &str) -> storage_policy::Model {
         storage_policy::Model {
             id: 7,

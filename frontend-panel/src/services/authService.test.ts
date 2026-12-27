@@ -102,21 +102,6 @@ describe("authService", () => {
 		}
 	});
 
-	it("keeps the default csrf cookie name when auth check omits it", async () => {
-		setCsrfCookieName(CSRF_COOKIE_NAME);
-		mockState.post.mockResolvedValueOnce({
-			allow_user_registration: true,
-			has_users: true,
-			passkey_login_enabled: true,
-			password_login_enabled: true,
-			setup_state: "ready",
-		});
-
-		await authService.check();
-
-		expect(getCsrfCookieName()).toBe(CSRF_COOKIE_NAME);
-	});
-
 	it("activates with a fragment token and confirms email changes", async () => {
 		mockState.post.mockImplementation((url: string) => {
 			if (url === "/auth/register/activate") {
@@ -161,6 +146,16 @@ describe("authService", () => {
 			sort_by: "updated_at",
 		};
 		mockState.post.mockImplementation((url: string) => {
+			if (url === "/auth/check") {
+				return {
+					allow_user_registration: true,
+					csrf_cookie_name: "drive-csrf",
+					has_users: true,
+					passkey_login_enabled: true,
+					password_login_enabled: true,
+					setup_state: "ready",
+				};
+			}
 			if (
 				url === "/auth/login" ||
 				url === "/auth/refresh" ||

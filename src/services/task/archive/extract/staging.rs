@@ -61,6 +61,10 @@ struct ArchiveStagingProgressSink<'a, 'b> {
 }
 
 impl ArchiveStagingProgressSink<'_, '_> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn record_file(&mut self, relative_path: &Path, copied: u64) -> Result<()> {
         self.progress.processed_bytes = self
             .progress
@@ -273,6 +277,10 @@ where
     Ok(copied)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn stage_zip_archive_for_extract(
     params: StageArchiveForExtractParams<'_>,
     steps: &mut [TaskStepInfo],
@@ -396,6 +404,10 @@ pub(super) fn stage_zip_archive_for_extract(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn set_archive_staging_reading_step(
     handle: &tokio::runtime::Handle,
     context: &TaskContext,

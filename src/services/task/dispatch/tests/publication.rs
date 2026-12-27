@@ -23,6 +23,10 @@ use super::{
     update_task,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn publication_folder_snapshot() -> folder::Model {
     let now = Utc::now();
     folder::Model {
@@ -46,6 +50,10 @@ fn publication_folder_snapshot() -> folder::Model {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storage_writes() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     use crate::services::events::storage_change::StorageChangeKind;
@@ -181,6 +189,10 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query delete (`sea_orm::sea_query::Query::delete`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn task_publication_is_transactional_and_survives_owner_takeover() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     let state = build_dispatch_test_state().await;
@@ -301,6 +313,10 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn corrupt_publication_is_an_error_instead_of_permission_to_repeat_a_side_effect() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     let state = build_dispatch_test_state().await;

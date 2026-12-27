@@ -121,6 +121,10 @@ pub async fn export_snapshot<C: ConnectionTrait>(
 /// Removes events created before `cutoff` in bounded batches (400 ids each),
 /// yielding between batches so foreground requests keep scheduling, and returns
 /// the total number of removed rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_before<C: ConnectionTrait>(db: &C, cutoff: DateTime<Utc>) -> Result<u64> {
     let mut deleted = 0u64;
     loop {

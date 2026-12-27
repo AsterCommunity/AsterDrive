@@ -86,6 +86,10 @@ impl ResourceLockFailureEvent {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn install_resource_lock_failure_trigger(
     db: &DatabaseConnection,
     name: &str,
@@ -147,6 +151,10 @@ async fn install_resource_lock_failure_trigger(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn remove_resource_lock_failure_trigger(db: &DatabaseConnection, name: &str) {
     match db.get_database_backend() {
         DbBackend::Postgres => {
@@ -178,6 +186,10 @@ async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &s
         .expect("file download audit count should query successfully")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -196,6 +208,10 @@ fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -232,7 +248,7 @@ fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &'static str) ->
 }
 
 fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
-    let document = parse_xml(&xml);
+    let document = parse_xml(xml);
     let mut statuses = Vec::new();
 
     for response in document
@@ -268,7 +284,7 @@ fn propfind_status_for_href_property(
     expected_href: &str,
     property_name: &str,
 ) -> Option<String> {
-    let document = parse_xml(&xml);
+    let document = parse_xml(xml);
     for response in document
         .root()
         .child_elements()
@@ -296,7 +312,7 @@ fn propfind_status_for_href_property(
 }
 
 fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> {
-    let document = parse_xml(&xml);
+    let document = parse_xml(xml);
     let root = document.root();
     root.child_elements()
         .filter(|element| element.name() == "response")
@@ -314,7 +330,7 @@ fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> 
 }
 
 fn multistatus_hrefs(xml: &str) -> Vec<String> {
-    let document = parse_xml(&xml);
+    let document = parse_xml(xml);
     document
         .root()
         .child_elements()
@@ -364,7 +380,7 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
     let server = HttpServer::new(move || {
         let db = db.clone();
         let webdav_config = webdav_config.clone();
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .wrap(actix_web::middleware::Compress::default())
             .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
@@ -384,6 +400,10 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     let now = Utc::now();
     let default_policy_group =
@@ -440,6 +460,10 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
 
 /// Create team and personal WebDAV accounts through the product team-creation path.
 /// Publish the routing snapshot as a real deployment does before serving team writes.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_real_team_webdav_accounts(
     state: &PrimaryAppState,
 ) -> (String, String, String, String, i64) {
@@ -584,16 +608,18 @@ async fn setup_with_custom_webdav_config(
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
 
     test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db);
-                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits);
-                let _ = &limits;
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db);
+            aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits);
+            let _ = &limits;
+        }),
     )
     .await
 }
@@ -613,7 +639,7 @@ async fn setup_with_webdav_rate_limit(
     let db = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
@@ -752,15 +778,17 @@ async fn setup_webdav_with_runtime_config(
     let webdav_config = WebDavConfig::default();
 
     test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await
 }
@@ -1559,15 +1587,17 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state.clone()))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await;
 
@@ -1624,15 +1654,17 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state.clone()))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await;
 
@@ -1730,6 +1762,10 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
@@ -1737,15 +1773,17 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state.clone()))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await;
 
@@ -2588,7 +2626,7 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
@@ -2654,7 +2692,7 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
@@ -2715,7 +2753,7 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
@@ -2783,7 +2821,7 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
@@ -4821,17 +4859,19 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
     let db1 = state.writer_db().clone();
     let db2 = state.writer_db().clone();
     let app = test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(
-                aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
-            ))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &WebDavConfig::default(), &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(
+            aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
+        ))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state.clone()))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &WebDavConfig::default(), &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await;
 
@@ -5609,20 +5649,23 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
-        App::new()
-            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-            .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
-            .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-            }),
+        wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        )
+        .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
+        .app_data(web::JsonConfig::default().limit(1024 * 1024))
+        .app_data(web::Data::new(state.clone()))
+        .configure(move |cfg| {
+            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+        }),
     )
     .await;
 
     let (token, _) = register_and_login!(app);
-    let claims = local::verify_token(&token, &state.config.auth.jwt_secret)
+    let (claims, _) = local::authenticate_access_token(&state, &token)
+        .await
         .expect("access token should verify");
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -9856,6 +9899,10 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
     use sea_orm::ConnectionTrait;
     use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn set_purge_task_status(
         state: &aster_drive::runtime::PrimaryAppState,
         task_id: i64,

@@ -76,6 +76,10 @@ impl TestContext {
 
 const KEY: &str = "google-drive-test-master-key-32bytes";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn payload() -> GoogleDriveCredentialV1 {
     GoogleDriveCredentialV1 {
         application: GoogleDriveAuthorizationApplicationV1 {

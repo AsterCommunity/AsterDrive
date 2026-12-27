@@ -79,6 +79,10 @@ pub(super) fn map_mail_delivery_error(error: MailDeliveryError) -> crate::errors
 /// The message reports who triggered it (`triggered_by`, defaulting to
 /// `"admin"`), the current UTC timestamp, and the public site URL, letting an
 /// administrator verify SMTP settings from the config UI.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn send_test_email(
     state: &impl MailRuntimeState,
     email: &str,

@@ -653,6 +653,10 @@ pub(super) async fn try_persist_upload_session(
 }
 
 /// Create a unique multipart session and undo provider allocations after persistence failures.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn init_multipart_session_with_retry(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
@@ -790,6 +794,10 @@ pub(super) async fn reserve_provider_upload_session(
     Ok(inserted)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn upload_session_active_model(
     params: UploadSessionRecordParams<'_>,
 ) -> upload_session::ActiveModel {
@@ -847,6 +855,10 @@ fn upload_session_active_model(
 }
 
 /// Persist a stream session with required placement bindings before returning its upload instruction.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn init_stream_session(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,

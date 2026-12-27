@@ -1,13 +1,13 @@
 //! 认证 API 路由：`mfa`。
 
+use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, Result, auth_mfa_failed_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::auth::local::{
-    self, Claims, MfaVerifyOutcome, RequestClient, SessionDelivery, auth_credential, check_source,
-    cookie_headers, wants_bearer_tokens, with_cookies,
+    self, Claims, MfaVerifyOutcome, SessionDelivery, check_source, cookie_headers,
+    wants_bearer_tokens,
 };
 use crate::services::{auth::mfa, ops::audit};
 use actix_web::{HttpRequest, HttpResponse, ResponseError as _, web};
@@ -28,7 +28,7 @@ fn attach_cleared(
 ) -> Result<HttpResponse> {
     let mut response = error.error_response();
     for (name, value) in cookie_headers(state, req, &[cookie])? {
-        let name = actix_web::http::header::HeaderName::from_lowercase(name.as_bytes())
+        let name = actix_web::http::header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| AsterError::internal_error("invalid cookie header name"))?;
         let value = actix_web::http::header::HeaderValue::from_str(&value)
             .map_err(|_| AsterError::internal_error("invalid cookie header value"))?;
@@ -56,7 +56,11 @@ pub async fn verify_challenge(
     req: HttpRequest,
     body: web::Json<MfaChallengeVerifyRequest>,
 ) -> Result<HttpResponse> {
-    let checked = check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
     let delivery = if wants_bearer_tokens(&req) {
         SessionDelivery::Bearer
     } else {
@@ -133,7 +137,11 @@ pub async fn send_email_code(
     req: HttpRequest,
     _body: web::Json<MfaEmailCodeSendRequest>,
 ) -> Result<HttpResponse> {
-    check_source(state.get_ref(), &req, RequestSourceMode::OptionalWhenPresent)?;
+    let _ = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
     let audit_info = audit::AuditRequestInfo::from_request(&req);
     match mfa::send_pending_email_code(state.get_ref(), &req, &audit_info).await? {
         local::EmailCodeOutcome::Sent {
@@ -263,14 +271,8 @@ pub async fn delete_factor(
 ) -> Result<HttpResponse> {
     let factor_id = *path;
     let ctx = audit::AuditContext::from_request(&req, &claims);
-    if !mfa::delete_factor_for_request(
-        state.get_ref(),
-        &req,
-        factor_id,
-        body.into_inner(),
-        &ctx,
-    )
-    .await?
+    if !mfa::delete_factor_for_request(state.get_ref(), &req, factor_id, body.into_inner(), &ctx)
+        .await?
     {
         return Err(AsterError::record_not_found(format!(
             "mfa factor #{factor_id}"
@@ -301,12 +303,7 @@ pub async fn regenerate_recovery_codes(
 ) -> Result<HttpResponse> {
     let ctx = audit::AuditContext::from_request(&req, &claims);
     Ok(HttpResponse::Ok().json(crate::api::response::success(
-        mfa::regenerate_recovery_codes_for_request(
-            state.get_ref(),
-            &req,
-            body.into_inner(),
-            &ctx,
-        )
-        .await?,
+        mfa::regenerate_recovery_codes_for_request(state.get_ref(), &req, body.into_inner(), &ctx)
+            .await?,
     )))
 }

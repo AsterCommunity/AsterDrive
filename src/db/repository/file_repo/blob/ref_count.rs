@@ -27,6 +27,10 @@ pub async fn find_active_blob_by_hash<C: ConnectionTrait>(
 }
 
 /// 原子递增 blob ref_count（防止并发丢更新）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -50,6 +54,10 @@ pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Re
 }
 
 /// 原子增加 blob ref_count（可变增量，批量复制用）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -85,6 +93,10 @@ pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
 }
 
 /// 批量原子增加多个 blob 的 ref_count（每个 blob 可有不同增量）。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
     db: &C,
     deltas: &[(i64, i32)],
@@ -126,6 +138,10 @@ pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
 /// deleting. Returns the ids of the requested rows that were claimed and
 /// therefore skipped; a live reference to a claimed blob is a reference-count
 /// integrity violation the caller reports.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
     db: &C,
     deltas: &[(i64, i32)],
@@ -215,6 +231,10 @@ pub(super) fn blob_ref_count_decrement_expr(
 
 /// Timestamp the zero-reference interval in the same SQL statement. Keep this
 /// assignment before RefCount: MySQL evaluates SET assignments left-to-right.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) fn cleanup_pending_since_expr(
     next_ref_count: sea_orm::sea_query::Expr,
 ) -> sea_orm::sea_query::Expr {

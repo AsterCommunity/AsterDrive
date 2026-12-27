@@ -583,6 +583,10 @@ async fn test_batch_move_preserves_per_item_conflict_reporting() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_batch_move_detects_target_conflicts_without_full_target_listing() {
     let state = common::setup().await;
     let db = state.writer_db().clone();

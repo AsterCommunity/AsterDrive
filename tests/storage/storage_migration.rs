@@ -784,6 +784,10 @@ fn multipart_test_bytes(size: usize) -> Vec<u8> {
         .collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_blob_with_object(
     state: &PrimaryAppState,
     policy: &storage_policy::Model,
@@ -819,6 +823,10 @@ async fn create_blob_with_object(
     .expect("blob row should insert")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_virtual_empty_blob(
     state: &PrimaryAppState,
     policy: &storage_policy::Model,
@@ -844,6 +852,10 @@ async fn create_virtual_empty_blob(
     .expect("virtual-empty blob row should insert")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_blob_record_with_storage_path(
     state: &PrimaryAppState,
     policy: &storage_policy::Model,
@@ -871,6 +883,10 @@ async fn create_blob_record_with_storage_path(
     .expect("blob row with explicit storage path should insert")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_opaque_blob_with_object(
     state: &PrimaryAppState,
     policy: &storage_policy::Model,
@@ -907,6 +923,10 @@ async fn create_opaque_blob_with_object(
     .expect("opaque blob row should insert")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_file_for_blob(state: &PrimaryAppState, blob_id: i64, name: &str) -> file::Model {
     let now = Utc::now();
     let file = file::ActiveModel {
@@ -940,6 +960,10 @@ async fn create_file_for_blob(state: &PrimaryAppState, blob_id: i64, name: &str)
     file
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_version_for_blob(
     state: &PrimaryAppState,
     file_id: i64,
@@ -1170,6 +1194,10 @@ async fn recovery_mode_probes_and_moves_content_without_deleting_source_policy()
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn recovery_mode_moves_only_virtual_empty_without_resolving_source_driver() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3152,6 +3180,10 @@ async fn test_storage_migration_multipart_verification_failure_cleans_object_and
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_storage_migration_fails_when_policy_changes_after_task_creation() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
