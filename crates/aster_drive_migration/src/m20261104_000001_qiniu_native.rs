@@ -165,7 +165,6 @@ fn upgrade(config: &mut Value) -> Result<bool, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_db::ExecuteSql;
     use serde_json::json;
 
     #[test]
@@ -207,7 +206,7 @@ mod tests {
                 "CREATE TABLE remote_storage_targets(id INTEGER,connector_id TEXT,connector_config TEXT)",
                 "CREATE TABLE background_tasks(id INTEGER,kind TEXT,status TEXT,payload_json TEXT)",
             ] {
-                db.execute_sql(sql).await.unwrap();
+                db.execute_unprepared(sql).await.unwrap();
             }
             let mut insert = Query::insert();
             insert.into_table(Alias::new(table));

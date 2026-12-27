@@ -5,7 +5,6 @@
 //! deliberately completed before any DDL so a rejected upgrade leaves the
 //! schema and data untouched.
 
-use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -159,12 +158,12 @@ async fn drop_legacy_policy_constraints(manager: &SchemaManager<'_>) -> Result<(
         DbBackend::Sqlite => {}
         DbBackend::Postgres => {
             connection
-                .execute_sql("ALTER TABLE \"storage_policies\" DROP CONSTRAINT IF EXISTS \"fk_storage_policies_remote_node_id\"")
+                .execute_unprepared("ALTER TABLE \"storage_policies\" DROP CONSTRAINT IF EXISTS \"fk_storage_policies_remote_node_id\"")
                 .await?;
         }
         DbBackend::MySql if mysql_constraint_present => {
             connection
-                .execute_sql("ALTER TABLE `storage_policies` DROP FOREIGN KEY `fk_storage_policies_remote_node_id`")
+                .execute_unprepared("ALTER TABLE `storage_policies` DROP FOREIGN KEY `fk_storage_policies_remote_node_id`")
                 .await?;
         }
         DbBackend::MySql => {}
@@ -193,7 +192,7 @@ async fn drop_legacy_policy_columns(manager: &SchemaManager<'_>) -> Result<(), D
         if enabled {
             manager
                 .get_connection()
-                .execute_sql("PRAGMA foreign_keys = OFF")
+                .execute_unprepared("PRAGMA foreign_keys = OFF")
                 .await?;
         }
         Some(enabled)
@@ -219,7 +218,7 @@ async fn drop_legacy_policy_columns(manager: &SchemaManager<'_>) -> Result<(), D
     if sqlite_foreign_keys == Some(true) {
         manager
             .get_connection()
-            .execute_sql("PRAGMA foreign_keys = ON")
+            .execute_unprepared("PRAGMA foreign_keys = ON")
             .await?;
     }
     result
@@ -238,7 +237,7 @@ async fn drop_index_if_present(manager: &SchemaManager<'_>, index: &str) -> Resu
         }
         _ => return Ok(()),
     };
-    manager.get_connection().execute_sql(&sql).await?;
+    manager.get_connection().execute_unprepared(&sql).await?;
     Ok(())
 }
 
