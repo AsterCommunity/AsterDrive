@@ -29,6 +29,7 @@ use aster_drive_model::types::{
     EntityType, LockDepth, LockMode, LockOrigin, LockRootKind, LockWorkspaceType,
     StoredLockOwnerInfo,
 };
+use aster_forge_db::testing::interleave::Scenario;
 use aster_forge_middleware::security_headers::{
     REFERRER_POLICY_VALUE, X_CONTENT_TYPE_OPTIONS_VALUE, X_FRAME_OPTIONS_VALUE,
 };
@@ -2839,6 +2840,84 @@ async fn test_revoked_user_sessions_invalidate_wopi_access_token() {
             .is_none(),
         "revoked WOPI session should be cleaned up on access"
     );
+}
+
+#[actix_web::test]
+async fn test_wopi_launch_token_binds_the_request_session_version_during_revocation_race() {
+    let state = common::setup().await;
+    configure_test_wopi_runtime(&state);
+    let db = state.writer_db().clone();
+    let app = create_test_app!(state.clone());
+
+    let (access_cookie, _) = register_and_login!(app);
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
+        .await
+        .unwrap()
+        .expect("registered user should exist");
+    let stale_version = user.session_version;
+    let file_id = upload_test_file_named!(app, access_cookie, "race.docx");
+
+    let scenario = Scenario::new();
+    let paused = scenario
+        .arm("wopi.launch.before_token")
+        .expect("the WOPI launch pause point arms");
+    let launch_state = state.clone();
+    let launch_cookie = access_cookie.clone();
+    let launching = scenario.spawn_local("wopi-launch", async move {
+        let launch_app = create_test_app!(launch_state);
+        let req = test::TestRequest::post()
+            .uri(&format!("/api/v1/files/{file_id}/wopi/open"))
+            .insert_header(("Cookie", common::access_cookie_header(&launch_cookie)))
+            .insert_header(common::csrf_header_for(&launch_cookie))
+            .set_json(json!({ "app_key": TEST_WOPI_APP_KEY }))
+            .to_request();
+        let resp = test::call_service(&launch_app, req).await;
+        let status = resp.status().as_u16();
+        let body: Value = test::read_body_json(resp).await;
+        (status, body)
+    });
+    let held = paused
+        .reached()
+        .await
+        .expect("the launch reaches its pause after authorization");
+
+    let req = test::TestRequest::post()
+        .uri(&format!("/api/v1/admin/users/{}/sessions/revoke", user.id))
+        .insert_header(("Cookie", common::access_cookie_header(&access_cookie)))
+        .insert_header(common::csrf_header_for(&access_cookie))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    held.release();
+    let (status, body) = launching.join().await.expect("the launch task joins");
+    assert_eq!(status, 200);
+    let wopi_access_token = body["data"]["access_token"]
+        .as_str()
+        .expect("launch session should return access token")
+        .to_string();
+    let token_hash = aster_forge_crypto::sha256_hex(wopi_access_token.as_bytes());
+    let stored_session = wopi_session_repo::find_by_token_hash(&db, &token_hash)
+        .await
+        .unwrap()
+        .expect("launch session should be persisted");
+    assert_eq!(
+        stored_session.session_version, stale_version,
+        "the WOPI token must keep the session version of the request's claims"
+    );
+
+    let req = test::TestRequest::get()
+        .uri(&format!(
+            "/api/v1/wopi/files/{file_id}?access_token={}",
+            urlencoding::encode(&wopi_access_token)
+        ))
+        .insert_header(("Origin", TEST_WOPI_ORIGIN))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 401);
+    let body: Value = test::read_body_json(resp).await;
+    let message = body["msg"].as_str().unwrap();
+    assert!(message.contains("WOPI session revoked"), "{message}");
 }
 
 #[actix_web::test]
