@@ -321,6 +321,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
         self.refresh_access_token().await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn refresh_access_token(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         let application = cache.credential.application.clone();
@@ -503,6 +507,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
         self.refresh_access_token().await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn refresh_access_token(&self) -> Result<String> {
         // Cleanup tasks run from a deleted-policy snapshot. Do not write audit
         // records or mark the credential reauth-required here; the original
@@ -692,6 +700,10 @@ impl MicrosoftGraphCredentialTokenProvider {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn cached_access_token_is_fresh(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
     expires_at.is_some_and(|expires_at| expires_at > Utc::now() + Duration::seconds(60))
 }

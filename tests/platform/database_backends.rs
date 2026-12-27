@@ -24,6 +24,10 @@ const EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 512;
 const VIRTUAL_EMPTY_FILE_BLOBS_MIGRATION: &str = "m20260815_000001_virtual_empty_file_blobs";
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_constraints() {
     let state = common::setup().await;
     let policy = aster_drive::db::repository::policy_repo::find_default(state.writer_db())
@@ -123,6 +127,10 @@ async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_const
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn assert_revision_expected_head_serializes_concurrent_appends(
     database_url: &str,
     file_id: i64,
@@ -229,6 +237,10 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn assert_revision_expected_etag_serializes_concurrent_appends(
     database_url: &str,
     file_id: i64,
@@ -388,6 +400,10 @@ async fn assert_batched_folder_copy_initial_revisions<S, B, E>(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     state: &aster_drive::runtime::PrimaryAppState,
     backend: DbBackend,
@@ -814,6 +830,10 @@ async fn assert_background_task_display_name_accepts_expanded_len(
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn assert_folder_tree_staging_primary_key_and_task_cascade(
     state: &PrimaryAppState,
     db: &DatabaseConnection,
@@ -1396,6 +1416,10 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
 }
 
 /// Verify telemetry values survive the historical rename and rollback on the selected backend.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, backend: DbBackend) {
     let config = aster_drive::config::DatabaseConfig {
         url: database_url.into(),
@@ -1643,6 +1667,10 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
 /// generation as adoptable, after cleanup claimed it, must get back the
 /// generation it inserted, not the claimed one its snapshot can also see.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() {
     use aster_drive::db::repository::{file_repo, policy_repo};
     use sea_orm::{IsolationLevel, TransactionTrait};

@@ -389,6 +389,10 @@ async fn test_folder_icon_contract_validation_projection_lock_and_lifecycle() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
     const FILE_COUNT: usize =
         aster_drive::services::files::folder::REST_FOLDER_TREE_SYNCHRONOUS_MAXIMUM_RESOURCES;
@@ -770,6 +774,10 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query delete (`sea_orm::sea_query::Query::delete`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() {
     use sea_orm::sea_query::ExprTrait;
 
@@ -842,6 +850,10 @@ async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() 
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_rest_folder_tree_frontier_and_depth_exact_boundaries() {
     const MAXIMUM_FRONTIER: usize = 2_000;
     const MAXIMUM_DEPTH: usize = 128;
@@ -2034,6 +2046,10 @@ async fn test_deleted_folder_name_can_be_reused_and_restore_rejects_active_confl
 /// aggregate validation error, and an unrelated failure (a missing parent or blob) keeps its
 /// database error.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_live_name_unique_conflicts_map_to_duplicate_name_errors() {
     use aster_drive::api::api_error_code::ApiErrorCode;
 

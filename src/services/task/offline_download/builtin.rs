@@ -34,9 +34,13 @@ impl BuiltinHttpOfflineDownloadEngine {
 
 #[async_trait]
 impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn download(
         &mut self,
-        state: &PrimaryAppState,
+        _state: &PrimaryAppState,
         context: &TaskContext,
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],

@@ -175,11 +175,19 @@ impl RemoteTunnelRegistry {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) fn update_last_handshake(&self, remote_node_id: i64) {
         self.last_handshake_at
             .insert(remote_node_id, chrono::Utc::now());
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) fn record_handshake(
         self: &Arc<Self>,
         remote_node: &managed_follower::Model,
@@ -218,6 +226,10 @@ impl RemoteTunnelRegistry {
         self.schedule_lifecycle_expiry(remote_node.clone(), observation_revision);
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) fn record_stream_disconnect(
         self: &Arc<Self>,
         remote_node: &managed_follower::Model,
@@ -273,6 +285,10 @@ impl RemoteTunnelRegistry {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn expire_lifecycle_if_stale(
         &self,
         remote_node: &managed_follower::Model,
@@ -426,6 +442,10 @@ impl RemoteTunnelRegistry {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn is_recent_tunnel_handshake_at(last_handshake_at: chrono::DateTime<chrono::Utc>) -> bool {
     chrono::Duration::from_std(REMOTE_TUNNEL_ONLINE_TTL)
         .ok()
@@ -447,6 +467,10 @@ mod tests {
     use super::*;
     use aster_drive_model::types::RemoteNodeTransportMode;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn test_remote_node() -> managed_follower::Model {
         let now = chrono::Utc::now();
         managed_follower::Model {
@@ -470,6 +494,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn persisted_tunnel_handshake_time_obeys_online_ttl_boundary() {
         assert!(is_recent_tunnel_handshake_at(chrono::Utc::now()));
         let expired = chrono::Utc::now()
@@ -479,6 +507,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn online_status_uses_the_newer_local_or_persisted_handshake() {
         let registry = RemoteTunnelRegistry::new();
         let mut node = test_remote_node();
@@ -643,6 +675,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn lifecycle_details_are_redacted_and_do_not_include_credentials() {
         let node = test_remote_node();
         let state = ConnectionLifecycleState {

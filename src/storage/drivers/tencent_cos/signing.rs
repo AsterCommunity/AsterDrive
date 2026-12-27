@@ -234,6 +234,10 @@ const COS_QUERY_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'|');
 
 impl TencentCosDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) fn signed_custom_download_url(
         &self,
         path: &str,

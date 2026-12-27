@@ -116,6 +116,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量硬删除文件记录
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -129,6 +133,10 @@ pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> 
 }
 
 /// 软删除：标记 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let f = find_by_id(db, id).await?;
     let mut active: file::ActiveModel = f.into();
@@ -138,6 +146,10 @@ pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量软删除：一次 UPDATE 标记多个文件的 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn soft_delete_many<C: ConnectionTrait>(
     db: &C,
     ids: &[i64],
@@ -169,6 +181,10 @@ pub async fn restore<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// 批量恢复：一次 UPDATE 清除多个文件的 deleted_at
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn restore_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -302,6 +318,10 @@ mod cursor_budget_tests {
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`), unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     async fn purge_cursors_handle_equal_timestamps_without_counting_remaining_trash() {
         let mut db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("PRAGMA foreign_keys = OFF")

@@ -14,6 +14,10 @@ use super::avatar::{generate_avatar_variants, validate_avatar_dimensions};
 use super::resolve::resolve_avatar_processor;
 use super::shared::{known_image_preview_cache_paths, known_thumbnail_cache_paths};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn config_model(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,

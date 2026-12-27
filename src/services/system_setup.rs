@@ -167,6 +167,10 @@ mod tests {
         db
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn insert_user(
         db: &sea_orm::DatabaseConnection,
         username: &str,
@@ -197,6 +201,10 @@ mod tests {
         .expect("setup state test user should insert");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn insert_default_policy(db: &sea_orm::DatabaseConnection) -> i64 {
         let now = Utc::now();
         let mut policy = crate::storage::connectors::test_support::s3_policy(
@@ -219,6 +227,10 @@ mod tests {
             .id
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn insert_default_group(
         db: &sea_orm::DatabaseConnection,
         policy_id: i64,

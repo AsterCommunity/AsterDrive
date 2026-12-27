@@ -37,6 +37,10 @@ pub async fn find_active_by_flow_token_hash<C: ConnectionTrait>(
 /// Marks a setup flow consumed at `now`, only while unconsumed and unexpired.
 /// Returns `false` when the flow is absent, already consumed, or expired, so
 /// the final confirmation cannot run twice.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -57,6 +61,10 @@ pub async fn consume<C: ConnectionTrait>(
 }
 
 /// Removes every TOTP setup flow of a user, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = MfaTotpSetupFlow::delete_many()
         .filter(mfa_totp_setup_flow::Column::UserId.eq(user_id))
@@ -68,6 +76,10 @@ pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Re
 
 /// Removes setup flows that expired before `now`, returning the number of
 /// deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>) -> Result<u64> {
     let result = MfaTotpSetupFlow::delete_many()
         .filter(mfa_totp_setup_flow::Column::ExpiresAt.lt(now))

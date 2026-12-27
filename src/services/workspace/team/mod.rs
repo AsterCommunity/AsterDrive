@@ -111,6 +111,10 @@ pub(crate) async fn update_team_with_audit(
     Ok(team)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn archive_team_with_audit(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -168,7 +172,8 @@ pub(crate) async fn list_team_audit_entries(
     mut filters: audit::AuditLogFilters,
     limit: aster_forge_api::PageLimit,
     cursor: Option<(String, i64)>,
-) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>> {
+) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>>
+{
     let team = get_team(state, team_id, actor_user_id).await?;
     if !team.my_role.can_manage_team() {
         return Err(AsterError::auth_forbidden(
@@ -346,6 +351,10 @@ pub(crate) async fn update_admin_team_with_audit(
     Ok(team)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn archive_admin_team_with_audit(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -400,7 +409,8 @@ pub(crate) async fn list_admin_team_audit_entries(
     mut filters: audit::AuditLogFilters,
     limit: aster_forge_api::PageLimit,
     cursor: Option<(String, i64)>,
-) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>> {
+) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>>
+{
     let team = get_admin_team(state, team_id).await?;
     filters.entity_type = Some(crate::services::ops::audit::AuditEntityType::Team);
     filters.entity_id = Some(team.id);

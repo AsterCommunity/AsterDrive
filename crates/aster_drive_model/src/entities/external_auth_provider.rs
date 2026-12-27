@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_sensitive_options() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             key: "microsoft".to_string(),

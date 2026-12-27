@@ -328,6 +328,10 @@ async fn reconcile_progress_with_context(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn validate_chunk_request(session: &upload_session::Model, chunk_number: i32) -> Result<()> {
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(session));
@@ -384,6 +388,10 @@ fn provider(context: &ProviderRelayContext) -> Result<&dyn ProviderResumableUplo
         .ok_or_else(|| corrupted("provider relay resumable driver is unavailable"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn claim_or_reconcile(
     state: &PrimaryAppState,
     session: &upload_session::Model,

@@ -11,6 +11,10 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_chain(
     state: &PrimaryAppState,
     user_id: i64,
@@ -46,6 +50,10 @@ async fn insert_chain(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn folder_depth_4096_allows_exact_boundary_and_rejects_new_levels_atomically() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -223,6 +231,10 @@ async fn folder_depth_4096_checks_subtree_height_for_copy_move_and_batch_move() 
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn folder_depth_4096_team_boundary_and_cycle_reads_are_bounded() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -296,6 +308,10 @@ async fn folder_depth_4096_team_boundary_and_cycle_reads_are_bounded() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -378,6 +394,10 @@ async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn folder_depth_4096_existing_deeper_tree_can_still_be_deleted() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

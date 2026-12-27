@@ -55,6 +55,10 @@ pub async fn lock_for_verification<C: InTransaction>(
 /// verifications. When `consume_at` is set the flow is marked consumed in the
 /// same statement. Returns `false` when any guard fails, leaving the row
 /// untouched.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_attempts<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -86,6 +90,10 @@ pub async fn increment_attempts<C: ConnectionTrait>(
 /// Marks a flow consumed on successful verification, guarded by the expected
 /// attempt count, the attempt budget, expiry and non-consumption. Returns
 /// `false` when any guard fails, so a flow cannot be consumed twice.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume<C: ConnectionTrait>(
     db: &C,
     id: i64,
@@ -107,6 +115,10 @@ pub async fn consume<C: ConnectionTrait>(
 }
 
 /// Removes every login flow of a user, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let result = MfaLoginFlow::delete_many()
         .filter(mfa_login_flow::Column::UserId.eq(user_id))
@@ -117,6 +129,10 @@ pub async fn delete_all_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Re
 }
 
 /// Removes flows that expired before `now`, returning the number of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>) -> Result<u64> {
     let result = MfaLoginFlow::delete_many()
         .filter(mfa_login_flow::Column::ExpiresAt.lt(now))

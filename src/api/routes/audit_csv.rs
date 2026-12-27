@@ -22,6 +22,10 @@ fn safe_filename_component(value: &str) -> String {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
     let export_name = match export.kind {
         AuditExportKind::System => "system".to_string(),

@@ -134,6 +134,10 @@ async fn enqueue_test_task<K: TaskKind<Payload = Value>>(
 }
 
 /// Updates columns of a fixture task in Forge's queue table.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn update_test_task(
     state: &PrimaryAppState,
     task_id: i64,
@@ -1435,6 +1439,10 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
     // A processing row without a lease (imported from the legacy table) is
     // claimable at once: Forge treats the missing lease as already ended. The
@@ -1487,6 +1495,10 @@ async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_present() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -1553,6 +1565,10 @@ async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_pr
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_reclaimed_processing_task_clears_heartbeat_and_lease_on_finish() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -1647,6 +1663,10 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -1693,6 +1713,10 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -1824,6 +1848,10 @@ async fn test_dispatch_pass_respects_archive_capacity_with_backlog() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_blob_maintenance_integrity_check_reports_missing_and_size_mismatch() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2158,6 +2186,10 @@ async fn test_blob_maintenance_integrity_check_does_not_warm_shared_driver_cache
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_blob_maintenance_orphan_cleanup_does_not_warm_shared_driver_cache() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2372,6 +2404,10 @@ async fn test_blob_maintenance_ref_count_reconcile_without_targets_scans_all_blo
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2463,6 +2499,10 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_cleanup_expired_keeps_terminal_task_records() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -2514,6 +2554,10 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_cleanup_expired_scans_offline_download_temp_dir() {
     let state = common::setup().await;
     let custom_temp_root = std::env::temp_dir().join(format!(
@@ -2726,7 +2770,7 @@ async fn test_personal_archive_stream_preserves_empty_folders() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -2848,7 +2892,7 @@ async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -2946,7 +2990,7 @@ async fn test_team_archive_stream_is_scoped_to_team_routes() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -3041,7 +3085,7 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -3261,7 +3305,7 @@ async fn test_archive_compress_disabled_rejects_team_task_without_creating_recor
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -3622,6 +3666,10 @@ async fn test_archive_download_rejects_estimated_output_too_large() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3716,6 +3764,10 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_retry_task_uses_forge_kind_max_attempts() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3817,6 +3869,10 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3874,7 +3930,7 @@ async fn test_team_archive_extract_task_creates_team_folder_tree() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -5250,6 +5306,10 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_archive_publication_survives_terminal_failure_without_duplicate_quota_or_files() {
     use aster_drive_model::entities::{file, task_resource_publication, user};
     use sea_orm::{ConnectionTrait, DbBackend};
@@ -5478,6 +5538,10 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_state() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5555,6 +5619,10 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5724,6 +5792,10 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_publications() {
     use aster_drive_model::entities::{file, folder, task_resource_publication, user};
     use sea_orm::{ConnectionTrait, DbBackend};
@@ -5767,15 +5839,9 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
     // Forge keeps a canceled task terminal, so the resume path is exercised through a
     // manual-retryable failure instead.
     let trigger = match state.writer_db().get_database_backend() {
-        DbBackend::Sqlite => format!(
-            "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files WHEN NEW.name='second.txt' BEGIN SELECT RAISE(ABORT, 'injected extract failure'); END"
-        ),
-        DbBackend::Postgres => format!(
-            "CREATE FUNCTION fail_partial_extract() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='second.txt' THEN RAISE EXCEPTION 'injected extract failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW EXECUTE FUNCTION fail_partial_extract();"
-        ),
-        DbBackend::MySql => format!(
-            "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW BEGIN IF NEW.name='second.txt' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected extract failure'; END IF; END"
-        ),
+        DbBackend::Sqlite => "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files WHEN NEW.name='second.txt' BEGIN SELECT RAISE(ABORT, 'injected extract failure'); END".to_string(),
+        DbBackend::Postgres => "CREATE FUNCTION fail_partial_extract() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='second.txt' THEN RAISE EXCEPTION 'injected extract failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW EXECUTE FUNCTION fail_partial_extract();".to_string(),
+        DbBackend::MySql => "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW BEGIN IF NEW.name='second.txt' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected extract failure'; END IF; END".to_string(),
         _ => panic!("unsupported test backend"),
     };
     state
@@ -5896,6 +5962,10 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
 /// #787 gap 4: a blob whose reference reconcile fails with a database error is
 /// counted in `failed_blobs`; the maintenance pass continues with the next one.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5969,6 +6039,10 @@ async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
 /// `failed_blobs` (not `skipped_blobs`), and its row and claim stay for retry.
 #[cfg(unix)]
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
     use std::os::unix::fs::PermissionsExt;
 

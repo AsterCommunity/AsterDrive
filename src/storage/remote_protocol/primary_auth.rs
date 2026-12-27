@@ -19,6 +19,10 @@ fn declared_body_sha256(headers: &actix_web::http::header::HeaderMap) -> Result<
         .to_owned())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     state: &S,
     method: &actix_web::http::Method,

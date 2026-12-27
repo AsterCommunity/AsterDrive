@@ -1205,6 +1205,10 @@ pub(crate) struct ReconciledBlob {
     pub ref_count_fixed: bool,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn reconcile_blob_reference_count(
     db: &DatabaseConnection,
     blob_id: i64,

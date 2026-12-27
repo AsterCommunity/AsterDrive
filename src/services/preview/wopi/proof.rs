@@ -342,6 +342,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_accepts_current_signature() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();
@@ -365,6 +369,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_accepts_old_key_rotation_window() {
         let (_current, old, proof_keys) = build_test_keys();
         let now = Utc::now();
@@ -388,6 +396,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_accepts_proof_old_signed_by_current_key() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();
@@ -411,6 +423,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_rejects_proof_old_signed_by_old_key() {
         let (_current, old, proof_keys) = build_test_keys();
         let now = Utc::now();
@@ -436,6 +452,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_rejects_stale_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();
@@ -464,6 +484,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn validate_wopi_proof_rejects_future_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();

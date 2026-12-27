@@ -10,6 +10,10 @@ use super::{
     sign_internal_request,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn send_signed_master_request(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
@@ -100,6 +104,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn signed_master_requests_cover_body_and_bodyless_contracts() {
         async fn capture(
             request: HttpRequest,

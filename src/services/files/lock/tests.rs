@@ -129,6 +129,10 @@ struct LockTestFixture {
     _temp_dir_guard: aster_forge_utils::raii::TempDirGuard,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn sample_lock(owner_info: Option<StoredLockOwnerInfo>) -> resource_lock::Model {
     resource_lock::Model {
         id: 42,
@@ -152,6 +156,10 @@ async fn build_lock_test_fixture() -> LockTestFixture {
     build_lock_test_fixture_with_pool_size(1).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixture {
     let temp_root =
         std::env::temp_dir().join(format!("asterdrive-lock-service-{}", uuid::Uuid::new_v4()));
@@ -439,6 +447,10 @@ async fn projected_file_state(fixture: &LockTestFixture) -> ResourceLockState {
     state_for(&states, EntityType::File, fixture.file.id)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
@@ -627,6 +639,10 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
     let fixture = build_lock_test_fixture_with_pool_size(4).await;
     let acquired = lock(
@@ -676,6 +692,10 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn active_entity_lock_projection_stays_one_query() {
     let mut fixture = build_lock_test_fixture().await;
     lock(
@@ -997,6 +1017,10 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
     let fixture = build_lock_test_fixture_with_pool_size(4).await;
     apply_webdav_lock_limit(&fixture, "1");
@@ -1088,6 +1112,10 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
@@ -1197,6 +1225,10 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn expired_webdav_lock_does_not_consume_owner_quota() {
     let fixture = build_lock_test_fixture().await;
     apply_webdav_lock_limit(&fixture, "1");
@@ -1417,6 +1449,10 @@ async fn folder_infinity_lock_conflicts_with_descendant_file_lock() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     let fixture = build_lock_test_fixture().await;
     let first = lock(
@@ -1559,6 +1595,10 @@ async fn malformed_or_unavailable_lock_projection_cache_falls_back_to_database()
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn lock_projection_generation_change_ignores_stale_cached_timeout() {
     let fixture = build_lock_test_fixture().await;
     let lock = lock(

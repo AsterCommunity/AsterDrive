@@ -95,6 +95,10 @@ async fn init_presigned_object_storage_upload(
 }
 
 /// Allocate a presigned single-object upload and persist the frozen placement binding.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn init_presigned_object_storage_single_upload(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,

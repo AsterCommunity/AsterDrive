@@ -247,6 +247,10 @@ impl DiskMonitor {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn checkpoint(state: &aster_drive::runtime::PrimaryAppState) {
     state
         .writer_db()
@@ -300,6 +304,10 @@ fn print_metrics(
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_wide_files(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
@@ -359,6 +367,10 @@ async fn insert_wide_files(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_wide_folders(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
@@ -390,6 +402,10 @@ async fn insert_wide_folders(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_deep_chain(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,

@@ -205,6 +205,10 @@ pub async fn delete_in_txn<C: InTransaction>(db: &C, id: i64) -> Result<bool> {
 
 /// Overwrites only the provider's `updated_at`. Returns `false` when the id
 /// does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch_updated_at(
     db: &DatabaseConnection,
     id: i64,

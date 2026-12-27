@@ -25,6 +25,10 @@ use aster_forge_audit::{
 };
 use aster_forge_utils::idempotency_key::IdempotencyKey;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the audit fixture names each stored column explicitly so the created row stays readable"
+)]
 fn audit_create(
     user_id: i64,
     action: &str,
@@ -135,6 +139,10 @@ async fn enqueue_admin_test_task<K: aster_forge_tasks::TaskKind<Payload = serde_
     task_id
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn update_admin_test_task(
     state: &aster_drive::runtime::PrimaryAppState,
     task_id: i64,
@@ -692,6 +700,10 @@ async fn test_admin_scope_allows_admin_users() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_files_and_file_blobs_observability() {
     let state = common::setup().await;
     let default_policy = policy_repo::find_default(state.writer_db())
@@ -931,6 +943,10 @@ async fn test_admin_files_and_file_blobs_observability() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_file_blob_health_states_and_reference_boundaries() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2757,6 +2773,10 @@ async fn test_admin_shares_support_explicit_sorting() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_locks_support_explicit_sorting() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3015,6 +3035,10 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_overview() {
     use aster_drive::runtime::tasks::SYSTEM_HEALTH_CHECK;
     use aster_forge_runtime::FencedWrite;
@@ -3193,6 +3217,10 @@ async fn test_admin_overview_rejects_invalid_timezone() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_admin_overview_batches_large_audit_daily_reports() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3279,6 +3307,10 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_tasks_lists_all_recorded_tasks() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3415,6 +3447,10 @@ async fn test_admin_tasks_lists_all_recorded_tasks() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5682,6 +5718,10 @@ async fn test_admin_update_user_rejects_negative_storage_quota() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5790,6 +5830,10 @@ async fn test_admin_policy_keyword_filters_before_pagination() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_admin_share_filters_and_batch_target_names() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());

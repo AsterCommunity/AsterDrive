@@ -939,6 +939,10 @@ fn normalize_archive_zip_name(base: &str) -> Result<String> {
     Ok(format!("{stem}.zip"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
     if selection.folder_ids.len() == 1
         && selection.file_ids.is_empty()

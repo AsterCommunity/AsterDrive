@@ -45,6 +45,10 @@ impl aster_drive_metrics::MetricsRecorder for CleanupMetrics {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once() {
     let (mut state, _user, policy, driver) = build_deletion_test_state().await;
     let metrics = Arc::new(CleanupMetrics::default());
@@ -281,6 +285,10 @@ impl StorageDriver for TrackingDeleteDriver {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn build_deletion_test_state() -> (
     PrimaryAppState,
     user::Model,
@@ -399,6 +407,10 @@ async fn build_deletion_test_state() -> (
     (state, user, policy, driver)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_blob(
     db: &sea_orm::DatabaseConnection,
     policy_id: i64,
@@ -430,6 +442,10 @@ async fn create_blob(
     .expect("test blob should insert")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_file(
     db: &sea_orm::DatabaseConnection,
     user_id: i64,
@@ -611,6 +627,10 @@ async fn stale_cleanup_cannot_retire_a_different_physical_generation() {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn set_user_storage_used(
     db: &sea_orm::DatabaseConnection,
     user_model: &user::Model,
@@ -650,6 +670,10 @@ async fn ensure_blob_cleanup_if_unreferenced_deletes_zero_ref_blob() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn ensure_blob_cleanup_if_unreferenced_deletes_virtual_empty_metadata_only() {
     let (state, _user, policy, driver) = build_deletion_test_state().await;
     let now = Utc::now();
@@ -1021,6 +1045,10 @@ async fn batch_purge_in_scope_keeps_blob_when_other_file_still_references_it() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_once() {
     use crate::db::repository::revision_repo::{self, NewRevision, RevisionReason};
     let (state, user, policy, driver) = build_deletion_test_state().await;

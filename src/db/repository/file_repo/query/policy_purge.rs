@@ -141,6 +141,10 @@ mod tests {
     };
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn retired_revisions_are_excluded_from_preview_and_execution_queries() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(

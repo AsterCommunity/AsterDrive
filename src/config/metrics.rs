@@ -82,7 +82,10 @@ mod tests {
                 ])
                 .unwrap()
                 .remove(0);
-            ProductCounter::from_handle(handle).unwrap().inc(&[], 1);
+            ProductCounter::from_handle(handle)
+                .unwrap()
+                .bind(&[])
+                .inc(1);
             let output = provider
                 .export_prometheus(Duration::from_secs(1))
                 .await
@@ -195,7 +198,10 @@ mod tests {
             ])
             .unwrap()
             .remove(0);
-        ProductCounter::from_handle(handle).unwrap().inc(&[], 1);
+        ProductCounter::from_handle(handle)
+            .unwrap()
+            .bind(&[])
+            .inc(1);
         provider.force_flush(Duration::from_secs(3)).await.unwrap();
         receiver.join().unwrap();
         let _ = provider.shutdown(Duration::from_secs(1)).await;

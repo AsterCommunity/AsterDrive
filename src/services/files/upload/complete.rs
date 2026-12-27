@@ -46,6 +46,10 @@ use self::provider_resumable::complete_provider_resumable_upload;
 const UNRESOLVED_UPLOAD_ACTOR_USERNAME: &str = "<unresolved>";
 const ASSEMBLY_LEASE_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn run_with_assembly_lease<T, F>(
     state: &PrimaryAppState,
     upload_id: &str,

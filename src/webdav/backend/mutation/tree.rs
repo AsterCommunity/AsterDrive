@@ -69,6 +69,10 @@ pub(crate) async fn resource_is_inside_folder<C: ConnectionTrait>(
 impl AsterDavFs {
     /// Executes a whole-tree MOVE of a collection in one writer commit, keeping the source
     /// folder's row (and therefore every reference to its id) at the destination.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn transfer_tree_with_locks(
         &self,
         transfer: DavTreeTransfer<'_>,

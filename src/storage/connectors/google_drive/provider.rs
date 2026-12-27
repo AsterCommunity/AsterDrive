@@ -33,6 +33,10 @@ pub(super) struct TokenResponse {
 }
 
 impl TokenResponse {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub fn validate(&self) -> Result<()> {
         if self.access_token.is_empty()
             || self
@@ -136,6 +140,10 @@ impl GoogleTokenProvider {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn resolve(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         for _ in 0..3 {

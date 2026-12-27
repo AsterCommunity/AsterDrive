@@ -111,6 +111,10 @@ impl AzureBlobDriver {
         Ok(url)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn request_blob_service_properties(
         &self,
         client: &aster_forge_http::HttpClient,

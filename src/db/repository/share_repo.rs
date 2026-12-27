@@ -158,7 +158,9 @@ async fn share_created_cursor_page(
     if total == 0 {
         return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
     }
-    let mut query = base.order_by_desc(share::Column::CreatedAt).order_by_desc(share::Column::Id);
+    let mut query = base
+        .order_by_desc(share::Column::CreatedAt)
+        .order_by_desc(share::Column::Id);
     if let Some((created_at, id)) = after {
         query = query.filter(
             Condition::any()
@@ -202,12 +204,8 @@ pub async fn find_paginated_cursor(
     }
     if let Some(target_type) = target_type {
         query = query.filter(match target_type {
-            aster_drive_model::types::EntityType::File => {
-                share::Column::FileId.is_not_null()
-            }
-            aster_drive_model::types::EntityType::Folder => {
-                share::Column::FolderId.is_not_null()
-            }
+            aster_drive_model::types::EntityType::File => share::Column::FileId.is_not_null(),
+            aster_drive_model::types::EntityType::Folder => share::Column::FolderId.is_not_null(),
         });
     }
     let total = query.clone().count(db).await.map_err(AsterError::from)?;
@@ -393,6 +391,10 @@ pub async fn find_active_by_team_resource<C: ConnectionTrait>(
     find_active_by_resource_in_scope(db, ShareScope::Team { team_id }, file_id, folder_id).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn active_share_condition() -> Condition {
     Condition::all()
         .add(
@@ -505,6 +507,10 @@ pub async fn update<C: ConnectionTrait>(db: &C, model: share::ActiveModel) -> Re
 }
 
 /// Replaces a share password hash only when it has not changed since verification.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn update_password_hash_if_current<C: ConnectionTrait>(
     db: &C,
     share_id: i64,
@@ -531,6 +537,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 }
 
 /// Deletes the shares with the given ids.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -544,6 +554,10 @@ pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> 
 }
 
 /// Deletes all shares of the given files, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_file_ids<C: ConnectionTrait>(db: &C, file_ids: &[i64]) -> Result<u64> {
     if file_ids.is_empty() {
         return Ok(0);
@@ -557,6 +571,10 @@ pub async fn delete_by_file_ids<C: ConnectionTrait>(db: &C, file_ids: &[i64]) ->
 }
 
 /// Deletes all shares of the given folders, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_by_folder_ids<C: ConnectionTrait>(db: &C, folder_ids: &[i64]) -> Result<u64> {
     if folder_ids.is_empty() {
         return Ok(0);
@@ -570,6 +588,10 @@ pub async fn delete_by_folder_ids<C: ConnectionTrait>(db: &C, folder_ids: &[i64]
 }
 
 /// 原子递增 view_count
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_view_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     Share::update_many()
         .col_expr(
@@ -585,6 +607,10 @@ pub async fn increment_view_count<C: ConnectionTrait>(db: &C, id: i64) -> Result
 
 /// 原子递增 download_count，同时校验下载限制。
 /// 返回 false 表示已达上限未递增。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn increment_download_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let result = Share::update_many()
         .col_expr(
@@ -601,6 +627,10 @@ pub async fn increment_download_count<C: ConnectionTrait>(db: &C, id: i64) -> Re
 }
 
 /// 批量删除用户的所有分享链接
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let res = Share::delete_many()
         .filter(share::Column::UserId.eq(user_id))
@@ -611,6 +641,10 @@ pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Res
 }
 
 /// Deletes all shares owned by the team, returning the deleted row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_all_by_team<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<u64> {
     let res = Share::delete_many()
         .filter(share::Column::TeamId.eq(team_id))

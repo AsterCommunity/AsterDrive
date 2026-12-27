@@ -842,6 +842,7 @@ version = "0.7.4"
 dependencies = [
  "aster_forge_metrics",
  "aster_forge_runtime",
+ "aster_forge_utils",
  "serde_json",
  "tokio",
  "tokio-util",

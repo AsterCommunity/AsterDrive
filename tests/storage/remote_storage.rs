@@ -154,7 +154,7 @@ async fn spawn_internal_storage_server_on_listener(
         .expect("test internal storage listener should expose local addr");
     let state_for_server = state.clone();
     let server = HttpServer::new(move || {
-        App::new()
+        wrap_test_request_defaults!(App::new(), state_for_server)
             .app_data(web::Data::new(state_for_server.clone()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -214,7 +214,7 @@ async fn spawn_reverse_tunnel_primary_server(
     let shutdown_token = CancellationToken::new();
     let shutdown_data = web::Data::new(shutdown_token.clone());
     let server = HttpServer::new(move || {
-        App::new()
+        wrap_test_request_defaults!(App::new(), state_for_server)
             .app_data(web::PayloadConfig::new(REMOTE_TUNNEL_JSON_LIMIT))
             .app_data(web::JsonConfig::default().limit(REMOTE_TUNNEL_JSON_LIMIT))
             .app_data(web::Data::new(state_for_server.clone()))
@@ -249,7 +249,7 @@ async fn spawn_reverse_tunnel_poll_only_primary_server(
         .expect("test reverse tunnel poll-only primary listener should expose local addr");
     let state_for_server = state.clone();
     let server = HttpServer::new(move || {
-        App::new()
+        wrap_test_request_defaults!(App::new(), state_for_server)
             .app_data(web::PayloadConfig::new(REMOTE_TUNNEL_JSON_LIMIT))
             .app_data(web::JsonConfig::default().limit(REMOTE_TUNNEL_JSON_LIMIT))
             .app_data(web::Data::new(state_for_server.clone()))
@@ -332,7 +332,7 @@ async fn spawn_counting_internal_storage_server(
     let request_count_for_server = request_count.clone();
     let server = HttpServer::new(move || {
         let request_count = request_count_for_server.clone();
-        App::new()
+        wrap_test_request_defaults!(App::new(), state_for_server)
             .wrap_fn(move |req, srv| {
                 request_count.fetch_add(1, Ordering::Relaxed);
                 srv.call(req)
@@ -475,6 +475,10 @@ async fn reconcile_and_ack_binding_control(state: &aster_drive::runtime::Followe
     aster_drive::services::remote::binding_control::reconcile_all(state, &client).await;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn send_signed_tunnel_json_raw(
     client: &aster_forge_http::HttpClient,
     remote_node: &aster_drive_model::entities::managed_follower::Model,
@@ -563,6 +567,10 @@ async fn send_signed_binding_state_raw(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn signed_tunnel_http_headers(
     remote_node: &aster_drive_model::entities::managed_follower::Model,
     method: &str,
@@ -713,6 +721,10 @@ async fn create_remote_policy_via_service_with_options(
 /// Inserts a remote policy for protocol tests whose fake transport intentionally
 /// does not expose the target-management API. Tests of policy admission must use
 /// `create_remote_policy_via_service_with_options` instead.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_remote_policy_fixture_with_options(
     state: &aster_drive::runtime::PrimaryAppState,
     remote_node_id: i64,
@@ -768,6 +780,10 @@ async fn insert_remote_policy_fixture_with_options(
     policy
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_remote_capabilities(
     state: &aster_drive::runtime::PrimaryAppState,
     remote_node_id: i64,
@@ -801,6 +817,10 @@ fn remote_capabilities_without_capacity_endpoint() -> RemoteStorageCapabilities 
     capabilities
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn set_policy_max_file_size(
     state: &aster_drive::runtime::PrimaryAppState,
     policy: &storage_policy::Model,
@@ -893,6 +913,10 @@ async fn wait_for_stream_lane(
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn mark_remote_node_enrollment_completed(
     state: &aster_drive::runtime::PrimaryAppState,
     node_id: i64,
@@ -1435,7 +1459,7 @@ async fn test_remote_storage_target_connector_descriptors_follow_remote_capabili
 async fn test_removed_internal_ingress_profile_routes_return_not_found() {
     let provider_state = common::setup().await;
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -1954,6 +1978,10 @@ async fn test_remote_storage_target_handles_remote_writes_without_legacy_binding
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_remote_policy_uses_selected_remote_storage_target_key() {
     let provider_state = common::setup().await;
     let consumer_state = common::setup().await;
@@ -3019,6 +3047,10 @@ enum WriteAction {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_limit() {
     let provider_state = common::setup().await;
     let provider_default_policy = provider_state
@@ -3050,7 +3082,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
         create_managed_local_ingress_for_binding(&provider_state, access_key, access_key).await;
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3086,6 +3118,10 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_content_length() {
     let provider_state = common::setup().await;
 
@@ -3173,6 +3209,10 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_rejects_tampered_json_body() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3183,7 +3223,7 @@ async fn test_internal_storage_rejects_tampered_json_body() {
         .await
         .expect("provider binding registry should reload");
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3233,6 +3273,10 @@ async fn test_internal_storage_rejects_tampered_json_body() {
 
 /// v7 先承诺：声明 digest 与实际 body 不一致的 PUT 必须被拒，且对象不落盘。
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_rejects_put_object_digest_mismatch() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3245,7 +3289,7 @@ async fn test_internal_storage_rejects_put_object_digest_mismatch() {
     let target =
         create_managed_local_ingress_for_binding(&provider_state, &access_key, &access_key).await;
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3325,6 +3369,10 @@ async fn test_internal_storage_rejects_put_object_digest_mismatch() {
 /// v7 占位签（relay 直推）：成功响应必须携带 follower 签名的 body digest，
 /// 且签名可用 binding secret 验证——primary 端靠它与本地 tee 对账。
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3337,7 +3385,7 @@ async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
     let target =
         create_managed_local_ingress_for_binding(&provider_state, &access_key, &access_key).await;
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3404,6 +3452,10 @@ async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3420,7 +3472,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
         .expect("provider binding lookup should succeed")
         .expect("provider binding should exist");
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3511,6 +3563,10 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_commit_failure_aborts_local_attempt_staging() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("commit-failure-attempt").await;
@@ -3532,7 +3588,7 @@ async fn test_internal_storage_commit_failure_aborts_local_attempt_staging() {
         .await
         .expect("directory at final object path should be created");
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -3817,6 +3873,10 @@ async fn test_internal_storage_compose_missing_part_preserves_target() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_limit() {
     let provider_state = common::setup().await;
     let provider_default_policy = provider_state
@@ -3848,7 +3908,7 @@ async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_l
         create_managed_local_ingress_for_binding(&provider_state, access_key, access_key).await;
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -4161,6 +4221,10 @@ async fn setup_internal_hmac_binding_state(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profile() {
     let provider_state = common::setup().await;
     let access_key = "capabilities-no-ingress-access-key";
@@ -4185,7 +4249,7 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
         .expect("provider binding registry should reload");
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -4239,11 +4303,15 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_rejects_replayed_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-replay").await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -4277,11 +4345,15 @@ async fn test_internal_storage_rejects_replayed_hmac_nonce() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-bad-signature").await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -4321,6 +4393,10 @@ async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
     let (provider_state, access_key_a, secret_key_a) =
         setup_internal_hmac_binding_state("capabilities-nonce-scope-a").await;
@@ -4333,7 +4409,7 @@ async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
         .expect("provider binding registry should reload");
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -4369,6 +4445,10 @@ async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_rejects_concurrent_replayed_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-concurrent-replay").await;
@@ -5606,6 +5686,10 @@ async fn test_reverse_tunnel_completion_from_wrong_node_does_not_consume_pending
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_reverse_tunnel_records_offline_error_and_clears_on_poll() {
     let state = common::setup().await;
     let node = remote_node::create(
@@ -6429,6 +6513,10 @@ async fn test_binding_state_endpoint_applies_revision_ack_boundaries() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     let state = common::setup().await;
     let primary_server = spawn_reverse_tunnel_primary_server(state.clone()).await;
@@ -8366,7 +8454,7 @@ async fn test_remote_presigned_upload_browser_cors_follows_bound_master_origin()
     let presigned_path = path_and_query_from_url(&presigned_request.url);
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -8617,7 +8705,7 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
     };
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -8700,6 +8788,10 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_internal_storage_get_honors_range_header() {
     let provider_state = common::setup().await;
     let access_key = "range-header-access-key";
@@ -8749,7 +8841,7 @@ async fn test_internal_storage_get_honors_range_header() {
         .expect("provider object should be written");
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9210,7 +9302,7 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_path_
     );
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9349,7 +9441,7 @@ async fn test_remote_presigned_upload_browser_cors_rejects_disabled_binding() {
     .expect("binding should be disabled");
 
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), provider_state)
             .app_data(web::Data::new(provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9376,7 +9468,7 @@ async fn test_remote_presigned_upload_browser_cors_passthrough_without_origin_he
     )
     .await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9428,7 +9520,7 @@ async fn test_remote_presigned_upload_browser_cors_missing_access_key_passthroug
     let presigned_path =
         rewrite_path_query_param(&fixture.presigned_path, "aster_access_key", None);
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9468,7 +9560,7 @@ async fn test_remote_presigned_upload_browser_cors_invalid_origin_header_returns
     )
     .await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9516,7 +9608,7 @@ async fn test_remote_presigned_upload_browser_cors_invalid_preflight_header_name
     )
     .await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9556,7 +9648,7 @@ async fn test_remote_presigned_upload_browser_cors_keeps_headers_on_expired_sign
     let expired_path =
         rewrite_path_query_param(&fixture.presigned_path, "aster_expires", Some("1"));
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9610,7 +9702,7 @@ async fn test_remote_presigned_upload_browser_cors_keeps_headers_on_signature_mi
     let bad_signature_path =
         rewrite_path_query_param(&fixture.presigned_path, "aster_signature", Some("deadbeef"));
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9656,7 +9748,7 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_defau
     )
     .await;
     let follower_app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
             .service(
                 web::scope("/api/v1").service(aster_drive::api::routes::internal_storage::routes()),
@@ -9980,6 +10072,10 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_reverse_tunnel_completion_rejects_tampering_before_dispatch() {
     let state = common::setup().await;
     let server = spawn_reverse_tunnel_primary_server(state.clone()).await;

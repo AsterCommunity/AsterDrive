@@ -323,12 +323,12 @@ fn audit_action_strings_match_existing_contract() {
     }
 }
 
+use crate::runtime::SharedRuntimeState;
 use aster_forge_api::{PageLimit, SortOrder};
 use aster_forge_audit::{
     AuditLogEntry as ForgeAuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery,
     AuditLogSortKey, PAGE_LIMIT_MAX,
 };
-use crate::runtime::SharedRuntimeState;
 
 async fn entries_for_action<S: SharedRuntimeState>(
     state: &S,
@@ -364,6 +364,10 @@ async fn entries_for_action<S: SharedRuntimeState>(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     let state = crate::runtime::tasks::test_support::setup_primary_state().await;
     let state = state.get_ref();
@@ -430,12 +434,13 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
 
     super::flush(state).await.unwrap();
     let entries = entries_for_action(state, AuditAction::RemoteNodeConnected).await;
-    let entry = entries
-        .first()
-        .expect("remote node audit row should exist");
+    let entry = entries.first().expect("remote node audit row should exist");
     assert_eq!(entry.user_id, 0);
     assert_eq!(entry.entity_id, Some(42));
-    let details = entry.details.as_deref().expect("remote node details should exist");
+    let details = entry
+        .details
+        .as_deref()
+        .expect("remote node details should exist");
     assert!(details.contains("\"transport\":\"reverse_tunnel\""));
     assert!(!details.contains("access-key"));
     assert!(!details.contains("secret-key"));
@@ -489,5 +494,9 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     super::flush(state).await.unwrap();
-    assert!(entries_for_action(state, AuditAction::FileUpload).await.is_empty());
+    assert!(
+        entries_for_action(state, AuditAction::FileUpload)
+            .await
+            .is_empty()
+    );
 }

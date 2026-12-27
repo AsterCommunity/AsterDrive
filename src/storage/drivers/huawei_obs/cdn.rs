@@ -128,6 +128,10 @@ pub(super) struct CdnConfig {
 }
 
 impl CdnConfig {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) fn download_request(
         &self,
         path: &str,

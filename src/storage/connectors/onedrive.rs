@@ -1664,6 +1664,10 @@ impl StorageConnector for OneDriveConnector {
         )))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn validate_credential(
         &self,
         persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
@@ -2521,6 +2525,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn application_update_preserves_authorization_only_for_the_same_identity() {
         let db = crate::db::connect_with_metrics(
             &crate::config::DatabaseConfig {

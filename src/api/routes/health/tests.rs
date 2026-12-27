@@ -232,6 +232,10 @@ impl StorageDriver for ProbeDriver {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     let db = crate::db::connect_with_metrics(
         &DatabaseConfig {
@@ -398,6 +402,10 @@ fn configure_cluster(state: &mut PrimaryAppState) {
 
 #[cfg(feature = "metrics")]
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn readiness_metric_matches_both_role_endpoints_and_dependency_failures() {
     use aster_drive_model::entities::master_binding;
     use aster_drive_model::types::ResolvedRemoteTransport;
@@ -545,6 +553,10 @@ async fn ready_allows_storage_setup_when_default_policy_is_missing() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn ready_allows_initial_admin_setup() {
     let state = build_test_state(None).await;
     user::Entity::delete_many()

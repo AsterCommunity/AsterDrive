@@ -220,6 +220,10 @@ pub async fn lock_workspace_for_mutation_on<C: InTransaction>(
     lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn enforce_mutation_locks_in_namespace_on<C: InTransaction>(
     txn: &C,
     namespace_id: i64,

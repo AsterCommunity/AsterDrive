@@ -22,6 +22,10 @@ use super::super::{
 
 impl AsterDavFs {
     /// Copies one file and atomically preserves/rebinds locks rooted at an overwritten destination.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn copy_file_with_locks(
         &self,
         source: &DavPath,
@@ -381,6 +385,10 @@ impl AsterDavFs {
 #[expect(
     clippy::too_many_arguments,
     reason = "the in-place copy takes the transaction, access, destination path and name, source file and property snapshot"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,

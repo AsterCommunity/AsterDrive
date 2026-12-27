@@ -290,6 +290,10 @@ pub(crate) async fn create_empty_from_relative_path_with_idempotency(
 }
 
 /// Commit the empty file, virtual blob, quota and activity under workspace mutation coordination.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_empty_transactional(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -502,6 +506,10 @@ async fn create_empty_transactional(
     Ok(created)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn store_preuploaded_nondedup(
     state: &PrimaryAppState,
     params: StorePreuploadedNondedupParams<'_>,

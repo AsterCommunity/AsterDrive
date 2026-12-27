@@ -35,6 +35,10 @@ fn bytes(value: Option<String>) -> Result<Option<i64>> {
 }
 
 impl GoogleDriveDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) async fn observe_capacity(&self) -> Result<StorageCapacityInfo> {
         let mut info = StorageCapacityInfo {
             status: StorageCapacityStatus::Unsupported,

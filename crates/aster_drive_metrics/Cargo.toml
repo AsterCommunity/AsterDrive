@@ -22,6 +22,7 @@ otlp = ["metrics", "aster_forge_metrics/otlp"]
 [dependencies]
 aster_forge_metrics = { workspace = true }
 aster_forge_runtime = { workspace = true }
+aster_forge_utils = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [lints]

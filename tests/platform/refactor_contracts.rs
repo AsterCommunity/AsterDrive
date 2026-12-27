@@ -86,6 +86,10 @@ async fn test_login_wrong_password_returns_401_without_user_id() {
 
 /// 不同 token 的签名互不相同，同一 token 的两次签发都能通过验证
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_share_cookie_signatures_are_token_specific_and_deterministic() {
     let secret = "test-secret-key-for-integration-tests";
     let binding = aster_drive::services::share::ShareCookieBinding::from_request_parts(
@@ -153,6 +157,10 @@ async fn test_share_cookie_signature_format_is_sha256_hex() {
 
 /// token-A 的签名无法通过 token-B 的验证
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_share_cookie_forged_signature_rejected() {
     let secret = "test-secret-key-for-integration-tests";
     let binding = aster_drive::services::share::ShareCookieBinding::from_request_parts(

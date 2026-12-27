@@ -71,6 +71,10 @@ pub(crate) fn ensure_request_source_allowed(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn ensure_request_proof_valid(
     state: &impl SharedRuntimeState,
     app_config: &WopiAppConfig,

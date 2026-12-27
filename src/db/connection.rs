@@ -67,7 +67,6 @@ fn map_open_error(error: DbOpenError) -> AsterError {
 mod tests {
     use super::{connect_with_metrics, open, resolve_database_config};
     use aster_forge_db::{DatabaseConfig, DatabaseConfigInput, ExecuteSql as _};
-    use sea_orm::ConnectionTrait as _;
 
     #[test]
     fn resolve_fills_the_product_sqlite_default_and_keeps_the_settings() {
@@ -214,8 +213,7 @@ mod tests {
             &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .err()
-        .expect("unsupported URL scheme should be refused");
+        .expect_err("unsupported URL scheme should be refused");
         assert!(error.message().contains("unsupported database URL scheme"));
     }
 }

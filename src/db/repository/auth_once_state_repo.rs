@@ -12,6 +12,10 @@ fn key_hash(key: &str) -> TokenHash {
 }
 
 /// Immutable inserts prevent a consumed challenge or nonce being recreated by cache recovery.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn reserve<C: ConnectionTrait>(
     db: &C,
     key: &str,
@@ -64,6 +68,10 @@ pub async fn reserve<C: ConnectionTrait>(
 }
 
 /// Consume first; only the delete winner receives the payload. A failed DB operation fails closed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn consume<C: ConnectionTrait>(db: &C, key: &str) -> Result<Option<String>> {
     let hash = key_hash(key);
     let row = match Entity::find_by_id(hash.as_str())

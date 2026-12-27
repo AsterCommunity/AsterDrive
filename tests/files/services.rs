@@ -1503,6 +1503,10 @@ async fn test_version_restore_appends_head_and_preserves_history_blobs() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() {
     use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
 
@@ -1807,6 +1811,10 @@ async fn test_content_overwrite_revision_uses_actual_actor_username() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_revision_append_rejects_stale_expected_head_without_side_effects() {
     let state = common::setup().await;
     let user =
@@ -3191,6 +3199,10 @@ async fn test_share_download_abort_keeps_initialized_download_quota() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -3252,6 +3264,10 @@ async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_share_token_length_constraint_rejects_tokens_longer_than_32_chars() {
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -3365,6 +3381,10 @@ async fn test_team_service_clamps_negative_default_storage_quota() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_team_service_rejects_create_without_default_policy_group() {
     use sea_orm::ConnectionTrait;
 
@@ -3478,6 +3498,10 @@ async fn test_team_service_degrades_missing_creator_rows() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
     use chrono::{Duration, Utc};
     use sea_orm::Set;
@@ -3533,6 +3557,10 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
     use chrono::Utc;
     use sea_orm::Set;
@@ -3620,6 +3648,10 @@ async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_timestamps() {
     use chrono::Utc;
     use sea_orm::Set;
@@ -3830,6 +3862,10 @@ async fn test_team_service_list_user_team_ids_filters_archived_teams() {
 
 /// Verify team archive cleanup deletes expired team data.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_archive_cleanup_deletes_expired_team_data() {
     use chrono::{Duration, Utc};
     use sea_orm::{EntityTrait, IntoActiveModel, Set};
@@ -4088,6 +4124,10 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
 /// Verify team archive cleanup keeps team when upload temp delete fails.
 #[cfg(unix)]
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
     use chrono::{Duration, Utc};
     use sea_orm::{IntoActiveModel, Set};
@@ -4215,6 +4255,10 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() {
     use chrono::{Duration, Utc};
     use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set};
@@ -4434,6 +4478,10 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_archive_cleanup_respects_configured_retention() {
     use chrono::{Duration, Utc};
     use sea_orm::{IntoActiveModel, Set};
@@ -4496,6 +4544,10 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_personal_workspace()
 {
     use aster_drive::db::repository::{file_repo, policy_repo, team_repo, upload_session_repo};

@@ -115,6 +115,10 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     let now = Utc::now();
     let default_policy_group =

@@ -125,6 +125,10 @@ impl QiniuDriver {
         result
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(super) async fn upload_form(
         &self,
         path: &str,

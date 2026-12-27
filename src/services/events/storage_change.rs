@@ -215,6 +215,10 @@ pub struct StorageChangeEvent {
 }
 
 impl StorageChangeEvent {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) fn new(
         kind: StorageChangeKind,
         scope: WorkspaceStorageScope,
@@ -249,6 +253,10 @@ impl StorageChangeEvent {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub(crate) fn new_for_resource_scope(
         kind: StorageChangeKind,
         scope: WorkspaceResourceScope,
@@ -299,6 +307,10 @@ impl StorageChangeEvent {
 
     /// Instance-wide signal telling clients to re-fetch authoritative state, e.g. after
     /// a cross-instance subscription gap. Carries no entity ids or storage delta.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub fn sync_required() -> Self {
         Self {
             audience: StorageChangeAudience::Any,

@@ -484,6 +484,10 @@ async fn unknown_length_crosses_routing_gap_and_uses_final_size_policy() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn inherited_folder_policy_bounds_unknown_length_upload() {
     let (state, user, policy, _) = build_s3_direct_test_state().await;
     let mut limited = policy;
@@ -533,6 +537,10 @@ async fn inherited_folder_policy_bounds_unknown_length_upload() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn team_upload_uses_team_quota_instead_of_actor_quota() {
     let (state, user, _, _) = build_s3_direct_test_state().await;
     let group_id = state
