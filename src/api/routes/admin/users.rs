@@ -1,6 +1,5 @@
 //! 管理员 API 路由：`users`。
 
-use crate::api::api_error_code::ApiErrorCode;
 use crate::api::dto::admin::{
     AdminUserListQuery, CreateUserInvitationReq, CreateUserReq, PatchUserReq, ResetUserPasswordReq,
 };
@@ -29,11 +28,8 @@ async fn invitation_actor_proof(
     req: &HttpRequest,
 ) -> Result<SessionProof> {
     let live = local::current_live(state, req).await?;
-    SessionProof::new(&live).map_err(|_| {
-        crate::errors::auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot manage invitations",
-        )
+    SessionProof::new(&live).map_err(|error| {
+        local::session_proof_error(error, "a restricted session cannot manage invitations")
     })
 }
 

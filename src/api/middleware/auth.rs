@@ -6,12 +6,12 @@ use actix_web::{
     web,
 };
 use aster_forge_auth::browser::BrowserAuth;
+use aster_forge_auth::tokens::Restriction;
 use aster_forge_middleware::browser::BrowserHeaders;
 use futures::future::{LocalBoxFuture, Ready, ok};
 use std::rc::Rc;
 
-use crate::api::api_error_code::ApiErrorCode;
-use crate::errors::{AsterError, auth_forbidden_with_code};
+use crate::errors::AsterError;
 use crate::runtime::PrimaryAppState;
 use crate::services::auth::local::{self, AuthCredential};
 
@@ -102,11 +102,13 @@ where
             };
             let (claims, snapshot) = local::authenticate_live(state.get_ref(), &live).await?;
             if claims.password_change && !password_change_session_allowed(&req) {
-                return Err(auth_forbidden_with_code(
-                    ApiErrorCode::AuthPasswordChangeRequired,
-                    "password change required",
-                )
-                .into());
+                let message = match live.restriction() {
+                    Restriction::MustChangePassword => "password change required",
+                    Restriction::ReviewAccess | Restriction::None => {
+                        "finish the account review before continuing"
+                    }
+                };
+                return Err(local::restriction_error(live.restriction(), message).into());
             }
             tracing::Span::current().record("user_id", claims.user_id);
             req.extensions_mut().insert(claims);

@@ -492,9 +492,9 @@ pub async fn request_email_change_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<EmailChangeRequest> {
     let live = super::session::current_live(state, req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        super::session_proof_error(
+            error,
             "a restricted session cannot change the email address",
         )
     })?;
@@ -520,8 +520,11 @@ pub async fn resend_email_change_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<EmailChangeRequest> {
     let live = super::session::current_live(state, req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        AsterError::auth_forbidden("a restricted session cannot change the email address")
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        super::session_proof_error(
+            error,
+            "a restricted session cannot change the email address",
+        )
     })?;
     let origin = super::context::request_origin(req)?;
     state
@@ -539,8 +542,11 @@ pub async fn cancel_email_change_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<EmailChangeCancel> {
     let live = super::session::current_live(state, req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        AsterError::auth_forbidden("a restricted session cannot change the email address")
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        super::session_proof_error(
+            error,
+            "a restricted session cannot change the email address",
+        )
     })?;
     state
         .account_kernel()
@@ -558,8 +564,11 @@ pub async fn confirm_email_change_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<EmailChangeConfirmation> {
     let live = super::session::current_live(state, req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        AsterError::auth_forbidden("a restricted session cannot change the email address")
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        super::session_proof_error(
+            error,
+            "a restricted session cannot change the email address",
+        )
     })?;
     let secret = super::context::normalize_link_token(token);
     state
@@ -581,11 +590,8 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<PanelSession> {
     let live = super::session::current_live(state, req).await?;
-    let proof = PasswordChangeProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot change the password",
-        )
+    let proof = PasswordChangeProof::new(&live).map_err(|error| {
+        super::session_proof_error(error, "a restricted session cannot change the password")
     })?;
     let client = RequestClient::of(req)?;
     let lifetimes = token_lifetimes(state.runtime_config())?;
@@ -765,11 +771,8 @@ pub async fn current_password_change_proof<S: SharedRuntimeState>(
     req: &HttpRequest,
 ) -> Result<PasswordChangeProof> {
     let live = super::session::current_live(state, req).await?;
-    PasswordChangeProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot change the password",
-        )
+    PasswordChangeProof::new(&live).map_err(|error| {
+        super::session_proof_error(error, "a restricted session cannot change the password")
     })
 }
 

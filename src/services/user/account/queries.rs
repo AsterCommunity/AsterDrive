@@ -1,14 +1,17 @@
 use crate::db::repository::user_repo;
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
-use crate::services::{auth::local, user::profile};
+use crate::services::{
+    auth::{kernel::map_flow_error, local},
+    user::profile,
+};
 use aster_drive_model::entities::user;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use std::collections::{HashMap, HashSet};
 
 use super::models::{
-    MePartialResponse, MeResponse, MeResponseFields, UserInfo, UserListFilters, UserSummary,
-    user_core,
+    MePartialResponse, MeResponse, MeResponseFields, ReverifyMethod, UserInfo, UserListFilters,
+    UserSummary, user_core,
 };
 use super::preferences::parse_preferences;
 
@@ -146,6 +149,24 @@ pub async fn to_user_infos(
         .collect())
 }
 
+/// Loads the user projection for `/auth/me` with the account's session hints: whether an
+/// access review is due and which factor can confirm the account in place.
+async fn load_me_user(
+    state: &impl SharedRuntimeState,
+    user_id: i64,
+) -> Result<(user::Model, bool, ReverifyMethod)> {
+    let (account, user) =
+        user_repo::find_with_account(state.reader_db(), state.account_store(), user_id).await?;
+    let reverify_method = state
+        .account_kernel()
+        .flows()
+        .reverify_methods(&account)
+        .await
+        .map_err(map_flow_error)?
+        .into();
+    Ok((user, account.access_review_due(), reverify_method))
+}
+
 /// Loads the complete `/auth/me` response for the current user, including
 /// preferences and self-audience profile.
 pub async fn get_me(
@@ -153,7 +174,7 @@ pub async fn get_me(
     user_id: i64,
     access_token_expires_at: i64,
 ) -> Result<MeResponse> {
-    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
+    let (user, access_review_required, reverify_method) = load_me_user(state, user_id).await?;
     let prefs = parse_preferences(&user);
     let core = user_core(&user);
     Ok(MeResponse {
@@ -165,6 +186,8 @@ pub async fn get_me(
         role: core.role,
         status: core.status,
         must_change_password: core.must_change_password,
+        access_review_required,
+        reverify_method,
         storage_used: core.storage_used,
         storage_quota: core.storage_quota,
         policy_group_id: core.policy_group_id,
@@ -184,7 +207,7 @@ pub async fn get_me_partial(
     access_token_expires_at: i64,
     fields: MeResponseFields,
 ) -> Result<MePartialResponse> {
-    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
+    let (user, access_review_required, reverify_method) = load_me_user(state, user_id).await?;
     let prefs = fields.preferences.then(|| parse_preferences(&user));
     let profile = if fields.profile {
         Some(profile::get_profile_info(state, &user, profile::AvatarAudience::SelfUser).await?)
@@ -201,6 +224,8 @@ pub async fn get_me_partial(
         role: core.role,
         status: core.status,
         must_change_password: core.must_change_password,
+        access_review_required,
+        reverify_method,
         policy_group_id: core.policy_group_id,
         created_at: core.created_at,
         updated_at: core.updated_at,

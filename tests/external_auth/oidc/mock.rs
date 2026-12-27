@@ -33,6 +33,7 @@ pub struct MockOidcProvider {
     token_subject: Arc<Mutex<String>>,
     token_email: Arc<Mutex<Option<String>>>,
     token_email_verified: Arc<Mutex<Option<serde_json::Value>>>,
+    token_extra_claims: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     token_audience: Arc<Mutex<String>>,
     token_nonce_override: Arc<Mutex<Option<String>>>,
     discovery_issuer_override: Arc<Mutex<Option<String>>>,
@@ -72,6 +73,7 @@ impl MockOidcProvider {
             token_subject: Arc::new(Mutex::new("oidc-subject-1".to_string())),
             token_email: Arc::new(Mutex::new(Some("oidc-user@example.com".to_string()))),
             token_email_verified: Arc::new(Mutex::new(Some(serde_json::json!(true)))),
+            token_extra_claims: Arc::new(Mutex::new(serde_json::Map::new())),
             token_audience: Arc::new(Mutex::new(TEST_CLIENT_ID.to_string())),
             token_nonce_override: Arc::new(Mutex::new(None)),
             discovery_issuer_override: Arc::new(Mutex::new(None)),
@@ -159,6 +161,24 @@ impl MockOidcProvider {
             .expect("email verified lock should not be poisoned") = None;
     }
 
+    pub fn set_extra_claims(&self, claims: serde_json::Value) {
+        let object = claims
+            .as_object()
+            .cloned()
+            .expect("extra OIDC claims should be a JSON object");
+        *self
+            .token_extra_claims
+            .lock()
+            .expect("extra claims lock should not be poisoned") = object;
+    }
+
+    pub fn clear_extra_claims(&self) {
+        self.token_extra_claims
+            .lock()
+            .expect("extra claims lock should not be poisoned")
+            .clear();
+    }
+
     pub fn set_audience(&self, audience: &str) {
         *self
             .token_audience
@@ -241,6 +261,16 @@ impl MockOidcProvider {
             claims["email"] = serde_json::json!(email);
             if let Some(email_verified) = email_verified {
                 claims["email_verified"] = email_verified;
+            }
+        }
+        let extra_claims = self
+            .token_extra_claims
+            .lock()
+            .expect("extra claims lock should not be poisoned")
+            .clone();
+        if let Some(claims) = claims.as_object_mut() {
+            for (key, value) in extra_claims {
+                claims.insert(key, value);
             }
         }
         let mut header = Header::new(Algorithm::RS256);

@@ -111,6 +111,7 @@ pub struct TestOidcProviderOptions {
     pub auto_provision_enabled: bool,
     pub auto_link_verified_email_enabled: bool,
     pub require_email_verified: bool,
+    pub email_verified_claim: Option<String>,
     pub allowed_domains: Vec<String>,
 }
 
@@ -123,6 +124,7 @@ impl TestOidcProviderOptions {
             auto_provision_enabled: false,
             auto_link_verified_email_enabled: false,
             require_email_verified: true,
+            email_verified_claim: None,
             allowed_domains: vec!["example.com".to_string()],
         }
     }
@@ -158,6 +160,7 @@ where
             "auto_provision_enabled": options.auto_provision_enabled,
             "auto_link_verified_email_enabled": options.auto_link_verified_email_enabled,
             "require_email_verified": options.require_email_verified,
+            "email_verified_claim": options.email_verified_claim,
             "allowed_domains": options.allowed_domains
         }))
         .to_request();

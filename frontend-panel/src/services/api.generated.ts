@@ -10826,6 +10826,11 @@ export interface components {
          */
         MePartialResponse: {
             /**
+             * @description Whether an access review is due for the account after a password reset; the session
+             *     stays restricted to finishing it until then.
+             */
+            access_review_required: boolean;
+            /**
              * Format: int64
              * @description Unix timestamp (seconds) when the current access token expires;
              *     present only when the session group is selected.
@@ -10853,6 +10858,11 @@ export interface components {
             policy_group_id?: number | null;
             preferences?: components["schemas"]["UserPreferences"] | null;
             profile?: components["schemas"]["UserProfileInfo"] | null;
+            /**
+             * @description How the account can confirm it is you in place for an action that asks for a recent
+             *     sign-in, or `provider_only` to sign in again through a linked external provider.
+             */
+            reverify_method: components["schemas"]["ReverifyMethod"];
             /** @description Account role controlling admin capabilities. */
             role: components["schemas"]["UserRole"];
             /** @description Account status controlling login and activity. */
@@ -10879,6 +10889,11 @@ export interface components {
         };
         /** @description /auth/me 响应：用户信息 + 偏好设置 */
         MeResponse: {
+            /**
+             * @description Whether an access review is due for the account after a password reset; the session
+             *     stays restricted to finishing it until then.
+             */
+            access_review_required: boolean;
             /**
              * Format: int64
              * @description Unix timestamp (seconds) when the current access token expires.
@@ -10907,6 +10922,11 @@ export interface components {
             preferences?: components["schemas"]["UserPreferences"] | null;
             /** @description Display name and avatar resolved for the self audience. */
             profile: components["schemas"]["UserProfileInfo"];
+            /**
+             * @description How the account can confirm it is you in place for an action that asks for a recent
+             *     sign-in, or `provider_only` to sign in again through a linked external provider.
+             */
+            reverify_method: components["schemas"]["ReverifyMethod"];
             /** @description Account role controlling admin capabilities. */
             role: components["schemas"]["UserRole"];
             /** @description Account status controlling login and activity. */
@@ -12313,6 +12333,16 @@ export interface components {
             /** @enum {string} */
             state: "inherited";
         };
+        /**
+         * @description How the account can confirm it is you in place when an action asks for a recent sign-in.
+         *
+         *     This is a hint read without a lock: the action itself checks its conditions under the lock.
+         *     `provider_only` means no in-place factor exists and the user signs in again through a linked
+         *     external provider; `unavailable` means no factor and no linked provider can confirm the
+         *     account.
+         * @enum {string}
+         */
+        ReverifyMethod: "password" | "passkey" | "totp" | "provider_only" | "unavailable";
         /** @description Query parameters for content search; all filters are optional and combined conjunctively. */
         SearchParams: {
             /** @description Filter by file category (image, video, audio, document, spreadsheet, presentation, archive, code, other) */
@@ -24463,6 +24493,11 @@ export interface operations {
                         /** @description /auth/me 响应：用户信息 + 偏好设置 */
                         data?: {
                             /**
+                             * @description Whether an access review is due for the account after a password reset; the session
+                             *     stays restricted to finishing it until then.
+                             */
+                            access_review_required: boolean;
+                            /**
                              * Format: int64
                              * @description Unix timestamp (seconds) when the current access token expires.
                              */
@@ -24490,6 +24525,11 @@ export interface operations {
                             preferences?: components["schemas"]["UserPreferences"] | null;
                             /** @description Display name and avatar resolved for the self audience. */
                             profile: components["schemas"]["UserProfileInfo"];
+                            /**
+                             * @description How the account can confirm it is you in place for an action that asks for a recent
+                             *     sign-in, or `provider_only` to sign in again through a linked external provider.
+                             */
+                            reverify_method: components["schemas"]["ReverifyMethod"];
                             /** @description Account role controlling admin capabilities. */
                             role: components["schemas"]["UserRole"];
                             /** @description Account status controlling login and activity. */

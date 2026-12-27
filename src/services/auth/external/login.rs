@@ -8,8 +8,9 @@ use aster_forge_external_auth::provider::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, normalize as external_auth_normalize,
 };
 
+use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{account_profile_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
@@ -257,9 +258,10 @@ fn rejected(rejection: ExternalRejection) -> AsterError {
         ExternalRejection::AccountUnavailable => {
             AsterError::auth_invalid_credentials("invalid credentials")
         }
-        ExternalRejection::RegistrationClosed => {
-            AsterError::auth_forbidden("new user registration is disabled")
-        }
+        ExternalRejection::RegistrationClosed => auth_forbidden_with_code(
+            ApiErrorCode::AuthRegistrationDisabled,
+            "new user registration is disabled",
+        ),
         ExternalRejection::MailUnavailable => {
             AsterError::mail_not_configured("mail delivery is not configured")
         }

@@ -244,9 +244,9 @@ pub async fn delete_external_auth_provider(
     )
     .await?;
     let live = crate::services::auth::local::current_live(state.get_ref(), &req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        crate::errors::auth_forbidden_with_code(
-            crate::api::api_error_code::ApiErrorCode::AuthPasswordChangeRequired,
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        crate::services::auth::local::session_proof_error(
+            error,
             "a restricted session cannot delete external auth providers",
         )
     })?;
