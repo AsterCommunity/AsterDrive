@@ -46,6 +46,10 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "one-way adoption cleanup deletes legacy rows in a schema migration; the migration lock serializes the upgrade and no product writer runs"
+    )]
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in DROPPED {
             manager
@@ -92,6 +96,10 @@ impl MigrationTrait for Migration {
 }
 
 /// Rebuilds `user_email_claims` from the imported accounts: one `email` claim per account.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one-way adoption cleanup clears legacy rows in a schema migration; the migration lock serializes the upgrade and no product writer runs"
+)]
 async fn rebuild_email_claims(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     if !manager.has_table(USER_EMAIL_CLAIMS).await? {
         return Ok(());

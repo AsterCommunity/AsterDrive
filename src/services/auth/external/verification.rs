@@ -186,7 +186,7 @@ pub async fn start_email_verification(
         let key = crate::services::auth::local::shared::mail_idempotency_key(
             "external-auth-verification",
             &verification_token_hash,
-        )?;
+        );
         let payload = MailTemplatePayload::external_auth_email_verification(
             &email,
             &verification_token,

@@ -1,6 +1,14 @@
 //! Preserve released COS custom download domains while making delivery explicit.
 //! Rewrite persisted policies, remote targets and deferred cleanup snapshots.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::disallowed_methods,
+        reason = "shipped migration: its DDL is released"
+    )
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;

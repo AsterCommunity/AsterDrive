@@ -1,5 +1,14 @@
 //! One-time Kodo S3 -> native configuration gate. Never guesses a bucket mapping.
 //! TODO(qiniu-native-0.8.0): remove this upgrade bridge when the released V1 upgrade window closes.
+
+#![cfg_attr(
+    test,
+    expect(
+        clippy::disallowed_methods,
+        reason = "shipped migration: its DDL is released"
+    )
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;

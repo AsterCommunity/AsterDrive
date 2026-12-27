@@ -63,7 +63,7 @@ pub(super) async fn invalidate_team_access_for_member(
     let leaf = team_access_cache_leaf(user_id);
     state
         .cache()
-        .delete_in_group(&team_access_cache_group(team_id), &[&leaf])
+        .delete_one_in_group(&team_access_cache_group(team_id), &leaf)
         .await;
 }
 

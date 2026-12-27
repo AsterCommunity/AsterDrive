@@ -1,5 +1,10 @@
 //! Add provider-specific options JSON for external auth providers.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use aster_forge_db_migration::json_text_column_for_final_schema;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend};

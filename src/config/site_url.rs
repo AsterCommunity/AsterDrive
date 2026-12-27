@@ -38,11 +38,7 @@ pub fn request_origin(req: &actix_web::HttpRequest) -> Result<RequestOrigin> {
 
 /// The configured public origins as Forge's typed [`PublicSiteOrigins`].
 pub fn public_site_origins(runtime_config: &RuntimeConfig) -> PublicSiteOrigins {
-    let origins = public_site_urls(runtime_config);
-    serde_json::to_string(&origins)
-        .ok()
-        .and_then(|json| json.parse::<PublicSiteOrigins>().ok())
-        .unwrap_or_default()
+    PublicSiteOrigins::try_from(public_site_urls(runtime_config)).unwrap_or_default()
 }
 
 /// The configured public origin matching `request_origin`, else the first configured
@@ -114,9 +110,8 @@ impl SettingValue for PublicSiteUrls {
 /// serialized form: trimmed, deduplicated, browser-style origin strings.
 pub fn normalize_public_site_url_config_value(value: &str) -> Result<String> {
     let origins = parse_public_site_url_value(value)?;
-    serde_json::to_string(&origins).map_err(|_| {
-        AsterError::internal_error("failed to serialize public_site_url origins")
-    })
+    serde_json::to_string(&origins)
+        .map_err(|_| AsterError::internal_error("failed to serialize public_site_url origins"))
 }
 
 fn parse_origins(value: &str) -> std::result::Result<Vec<String>, SettingValueProblem> {
@@ -148,7 +143,9 @@ fn normalize_public_site_origin(origin: &str) -> Result<String> {
         ));
     }
     let validated = aster_forge_utils::url::normalize_origin(origin, OriginWildcard::Refused)
-        .map_err(|error| AsterError::validation_error(format!("invalid public_site_url origin: {error}")))?;
+        .map_err(|error| {
+            AsterError::validation_error(format!("invalid public_site_url origin: {error}"))
+        })?;
     // Preserve the strict origin-only validation above; URL origin serialization
     // additionally removes default ports and normalizes IPv6 as browsers do.
     url::Url::parse(&validated)
@@ -161,8 +158,11 @@ fn normalize_public_site_origin(origin: &str) -> Result<String> {
 /// Unlike the runtime reader, any invalid entry fails instead of being
 /// skipped; entries keep their configured order and are deduplicated.
 pub fn parse_public_site_url_value(value: &str) -> Result<Vec<String>> {
-    parse_origins(value)
-        .map_err(|problem| AsterError::validation_error(format!("public_site_url must be a valid origin list: {problem}")))
+    parse_origins(value).map_err(|problem| {
+        AsterError::validation_error(format!(
+            "public_site_url must be a valid origin list: {problem}"
+        ))
+    })
 }
 
 /// Raw stored `public_site_url` value, or `None` when missing, blank, or empty.
@@ -275,12 +275,13 @@ mod tests {
     use super::{
         PUBLIC_SITE_URL, PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value,
         parse_public_site_url_value, public_app_url, public_app_url_for_origin,
-        public_app_url_for_request, public_site_url, public_site_url_for_request,
-        public_site_urls,
+        public_app_url_for_request, public_site_url, public_site_url_for_request, public_site_urls,
+    };
+    use crate::config::RuntimeConfig;
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
     use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
-    use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {

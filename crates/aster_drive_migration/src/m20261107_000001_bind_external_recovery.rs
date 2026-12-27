@@ -1,5 +1,11 @@
 //! Browser-bound external recovery and pending identity association through MFA. Existing
 //! unbound recovery rows remain NULL and are rejected rather than silently gaining authority.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

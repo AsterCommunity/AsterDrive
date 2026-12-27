@@ -5,9 +5,7 @@ mod constants;
 use std::sync::Arc;
 
 use actix_web::{Error, HttpResponse, ResponseError, dev::ServiceRequest, web};
-use aster_forge_middleware::cors::actix::{
-    RuntimeCors as ForgeRuntimeCors, RuntimeCorsConfig,
-};
+use aster_forge_middleware::cors::actix::{RuntimeCors as ForgeRuntimeCors, RuntimeCorsConfig};
 use aster_forge_middleware::cors::{
     CorsMiddlewareError, CorsMiddlewareErrorKind, CorsRejection, RuntimeCorsPolicy,
 };
@@ -94,9 +92,7 @@ mod tests {
                             Ok(Arc::new(RuntimeCorsPolicy {
                                 enabled: true,
                                 allowed_origins: CorsAllowedOrigins::List(vec![]),
-                                allow_credentials: false,
-                                max_age_secs: 0,
-                                public_origins: Default::default(),
+                                ..RuntimeCorsPolicy::default()
                             }))
                         },
                         |_| false,

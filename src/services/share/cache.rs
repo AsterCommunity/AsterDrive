@@ -83,7 +83,7 @@ pub(crate) async fn invalidate_share_token_record_cache(
     let leaf = share_token_lookup_leaf(token);
     state
         .cache()
-        .delete_in_group(&share_token_lookup_group(), &[&leaf])
+        .delete_one_in_group(&share_token_lookup_group(), &leaf)
         .await;
 }
 
