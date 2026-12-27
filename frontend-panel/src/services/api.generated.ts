@@ -25330,7 +25330,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Password reset successful */
+            /** @description Password reset completed or MFA challenge required */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25338,10 +25338,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description Generic message-only response (used after email operations). */
+                        /** @description Login outcome for the password login endpoint, tagged by `status`. */
                         data?: {
-                            /** @description Human-readable confirmation message. */
-                            message: string;
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
+                            /**
+                             * Format: int64
+                             * @description Access token lifetime in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
+                            /** @enum {string} */
+                            status: "authenticated";
+                        } | {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
+                            /**
+                             * Format: int64
+                             * @description Access token lifetime in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
+                            /** @enum {string} */
+                            status: "password_change_required";
+                        } | {
+                            /**
+                             * Format: int64
+                             * @description Lifetime of the MFA flow in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Opaque token identifying the pending MFA flow. */
+                            flow_token: string;
+                            /** @description Second-factor methods available for this account. */
+                            methods: components["schemas"]["MfaChallengeMethodType"][];
+                            /** @enum {string} */
+                            status: "mfa_required";
                         };
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;

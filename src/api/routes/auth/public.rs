@@ -1,7 +1,7 @@
 //! 认证 API 路由：`public`。
 
 use super::{
-    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp,
+    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp, LoginResponse,
     PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, ResendRegisterActivationReq,
     SetupReq, apply_auth_mail_response_floor,
 };
@@ -448,7 +448,7 @@ pub async fn request_password_reset(
     operation_id = "confirm_password_reset",
     request_body = PasswordResetConfirmReq,
     responses(
-        (status = 200, description = "Password reset successful", body = inline(ApiResponse<ActionMessageResp>)),
+        (status = 200, description = "Password reset completed or MFA challenge required", body = inline(ApiResponse<LoginResponse>)),
         (status = 400, description = "Invalid token or password"),
         (status = 410, description = "Reset token expired"),
     ),
