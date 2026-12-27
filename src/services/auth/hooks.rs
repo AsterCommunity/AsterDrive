@@ -413,9 +413,15 @@ impl AccountHooks for DriveAccountHooks {
                 );
                 Self::outbox_row(mail, &payload, None)
             }
-            FlowMail::SignInMethodAdded(_) => Err(AsterError::internal_error(
-                "external sign-in method notice has no Drive mail template yet (TODO(#883))",
-            )),
+            FlowMail::SignInMethodAdded(notice) => {
+                let username = notice.account().username();
+                let payload = MailTemplatePayload::external_auth_sign_in_method_added(
+                    username,
+                    notice.provider(),
+                    &self.site_name(),
+                );
+                Self::outbox_row(mail, &payload, Some(username))
+            }
             FlowMail::SecondFactorRemoved(_) => Err(AsterError::internal_error(
                 "second-factor removal notice has no Drive mail template yet (TODO(#879))",
             )),

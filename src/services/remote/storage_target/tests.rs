@@ -295,6 +295,10 @@ impl MultipartStorageDriver for CapabilityMultipartDriver {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_binding(state: &TestFollowerState, access_key: &str) -> master_binding::Model {
     let now = Utc::now();
     master_binding_repo::create(
@@ -362,6 +366,10 @@ fn s3_create(
 }
 
 /// Build a connector-owned S3 target fixture without retired flat configuration fields.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn s3_model() -> remote_storage_target::Model {
     let now = Utc::now();
     remote_storage_target::Model {

@@ -258,6 +258,10 @@ fn stored_text_owner(value: &str) -> StoredLockOwnerInfo {
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_test_resource_lock(
     db: &DatabaseConnection,
     file_id: i64,
@@ -312,6 +316,10 @@ async fn insert_test_resource_lock(
     lock
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn insert_active_wopi_locks(db: &DatabaseConnection, file_id: i64, lock_values: &[&str]) {
     for lock_value in lock_values {
         insert_test_resource_lock(
@@ -342,6 +350,10 @@ fn assert_outside_wopi_conflict<B>(resp: &actix_web::dev::ServiceResponse<B>) {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_open_wopi_session_persists_token_and_check_file_info_succeeds() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
@@ -850,6 +862,10 @@ async fn test_wopi_get_lock_returns_outside_conflict_when_multiple_active_locks_
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_wopi_get_lock_returns_outside_conflict_for_single_non_wopi_lock() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
@@ -884,6 +900,10 @@ async fn test_wopi_get_lock_returns_outside_conflict_for_single_non_wopi_lock() 
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_wopi_get_lock_prunes_expired_locks_and_returns_empty_current_lock() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
@@ -929,6 +949,10 @@ async fn test_wopi_get_lock_prunes_expired_locks_and_returns_empty_current_lock(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_wopi_expiry_snapshot_cannot_remove_a_completed_renewal() {
     use std::sync::{
         Arc, Mutex,
@@ -2618,6 +2642,10 @@ async fn test_disabled_user_invalidates_wopi_access_token() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_expired_wopi_access_token_is_rejected_and_removed() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);

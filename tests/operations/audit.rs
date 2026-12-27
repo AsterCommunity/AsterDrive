@@ -34,6 +34,10 @@ macro_rules! fetch_audit_items {
     }};
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the audit fixture names each stored column explicitly so the created row stays readable"
+)]
 fn audit_create(
     user_id: i64,
     action: &str,
@@ -96,6 +100,10 @@ async fn audit_entries_for_action(
         .items
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk query update (`sea_orm::sea_query::Query::update`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn set_audit_row_created_at(
     state: &PrimaryAppState,
     row_id: i64,
@@ -407,6 +415,10 @@ async fn test_audit_log_redacts_generated_admin_create_user_password() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_audit_log_recorded_on_admin_task_cleanup() {
     let state = common::setup().await;
     let app = create_test_app!(state);
@@ -432,6 +444,10 @@ async fn test_audit_log_recorded_on_admin_task_cleanup() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_audit_cleanup_retention_zero_keeps_logs() {
     let state = common::setup().await;
     state
@@ -1537,6 +1553,10 @@ async fn test_audit_log_recorded_on_team_lifecycle() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_audit_log_recorded_on_team_archive_cleanup() {
     use actix_web::{App, web};
     use chrono::{Duration, Utc};
@@ -1547,7 +1567,7 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
-        App::new()
+        wrap_test_request_defaults!(App::new(), state)
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
@@ -1644,6 +1664,10 @@ async fn test_audit_ip_ignores_client_forwarded_headers_without_trusted_proxies(
 
 /// Verify migrated remote target audit supports filters presentation and csv.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv() {
     use aster_drive_migration::MigratorTrait;
     // The rename is a historical product migration: it rewrites the legacy

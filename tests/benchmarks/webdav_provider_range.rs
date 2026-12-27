@@ -329,6 +329,10 @@ struct BaselineScenario {
 }
 
 #[tokio::main]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn main() -> BenchResult<()> {
     let config = BenchConfig::from_env()?;
     let machine = machine_summary(config.baseline_profile.clone());
@@ -685,6 +689,10 @@ fn build_sftp_provider() -> BenchResult<ProviderBuild> {
     }))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn build_remote_provider() -> BenchResult<ProviderBuild> {
     let required = [
         "ASTER_BENCH_REMOTE_BASE_URL",

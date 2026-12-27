@@ -418,6 +418,10 @@ async fn test_path_resolver_prefers_folder_when_file_and_folder_share_name() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_path_resolver_hides_deleted_intermediate_folders() {
     use aster_drive::webdav::backend::path_resolver::{resolve_parent, resolve_path};
 
@@ -579,6 +583,10 @@ async fn test_aster_dav_fs_handles_deep_paths_inside_scoped_root() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
     use aster_drive::services::files::{file, folder};
     use aster_drive::webdav::backend::{AsterDavDirectoryCursor, AsterDavFs};

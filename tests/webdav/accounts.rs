@@ -18,6 +18,10 @@ pub(super) fn webdav_test_password(label: &str) -> String {
     format!("TEST_PASSWORD_{label}")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn seed_team_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
@@ -57,6 +61,10 @@ pub(super) async fn seed_team_for_webdav_account_test(
     team.id
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn add_team_member_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     team_id: i64,
@@ -77,6 +85,10 @@ pub(super) async fn add_team_member_for_webdav_account_test(
     .expect("team membership should be inserted");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn seed_active_user_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     username: &str,
@@ -561,6 +573,10 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
     let state = common::setup().await;
     let now = Utc::now();
@@ -976,6 +992,10 @@ async fn test_webdav_account_test_connection() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_webdav_account_test_connection_enforces_account_management_boundary() {
     let state = common::setup().await;
     let account_state = state.clone();
@@ -1215,9 +1235,14 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
         ..RateLimitConfig::default()
     };
     let limits = common::test_rate_limits(&rate_limit).await;
-    let app = test::init_service(App::new().app_data(web::Data::new(state)).service(
-        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(&limits)),
-    ))
+    let app = test::init_service(
+        wrap_test_request_defaults!(App::new(), state)
+            .app_data(web::Data::new(state))
+            .service(
+                web::scope("/api/v1")
+                    .service(aster_drive::api::routes::webdav_accounts::routes(&limits)),
+            ),
+    )
     .await;
 
     for expected_status in [200, 429] {
@@ -1433,6 +1458,10 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     let state = common::setup().await;
     let account_state = state.clone();
@@ -1647,6 +1676,10 @@ async fn test_webdav_account_access_mode_read_only_protocol_enforcement() {
 /// pre-check does not know about) is reported as `webdav.username_exists`; other insert
 /// failures keep their database error.
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn test_webdav_account_insert_conflict_maps_to_username_exists() {
     use aster_drive::api::api_error_code::ApiErrorCode;
     use aster_drive_model::types::WebdavAccessMode;

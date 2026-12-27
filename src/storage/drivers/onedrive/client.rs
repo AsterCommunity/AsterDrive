@@ -698,6 +698,10 @@ impl MicrosoftGraphClient {
 
     /// Reads drive quota; a drive without a quota facet reports
     /// [`StorageCapacityStatus::Unavailable`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub async fn capacity_info(&self, drive_id: &str) -> Result<StorageCapacityInfo> {
         let drive: MicrosoftGraphDrive = self
             .get_json(

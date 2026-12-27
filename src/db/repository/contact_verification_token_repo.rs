@@ -34,6 +34,10 @@ pub async fn find_by_token_hash(
 
 /// Returns the user's most recent unconsumed, unexpired token for the given
 /// channel and purpose; used for resend throttling.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_latest_active_for_user<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -54,6 +58,10 @@ pub async fn find_latest_active_for_user<C: ConnectionTrait>(
 
 /// Removes the user's unconsumed tokens for one channel and purpose,
 /// superseding them with a fresh token.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_active_for_user<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -72,6 +80,10 @@ pub async fn delete_active_for_user<C: ConnectionTrait>(
 }
 
 /// Marks the given token consumed at the current time and persists the change.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn mark_consumed<C: ConnectionTrait>(
     db: &C,
     token: contact_verification_token::Model,
@@ -84,6 +96,10 @@ pub async fn mark_consumed<C: ConnectionTrait>(
 /// One-shot consumption guard: marks the token consumed only when it is still
 /// unused and unexpired at execution time. Returns `false` when the token is
 /// absent, already consumed, or expired, so a token can never verify twice.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn mark_consumed_if_unused<C: ConnectionTrait>(db: &C, token_id: i64) -> Result<bool> {
     let execution_now = Utc::now();
     let result = ContactVerificationToken::update_many()
@@ -103,6 +119,10 @@ pub async fn mark_consumed_if_unused<C: ConnectionTrait>(db: &C, token_id: i64) 
 
 /// Removes tokens that expired before the current time, returning the number
 /// of deleted rows.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_expired(db: &DatabaseConnection) -> Result<u64> {
     let result = ContactVerificationToken::delete_many()
         .filter(contact_verification_token::Column::ExpiresAt.lt(Utc::now()))

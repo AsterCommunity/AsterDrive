@@ -80,6 +80,10 @@ impl Ending {
 
 /// Inserts the folder row directly: the REST create path publishes an event
 /// whose asynchronous cache invalidation would race the cached entry below.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_folder(state: &PrimaryAppState, user_id: i64, name: &str) -> folder_entity::Model {
     let now = Utc::now();
     folder_entity::ActiveModel {

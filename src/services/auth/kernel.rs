@@ -6,10 +6,9 @@
 //! kernel over their in-memory database. The flows' deferred mail worker is handed out once by
 //! [`AccountKernel::connect`] and runs as the process's `account_flows` component.
 //!
-//! TODO(#970): when Forge lands the `LegacyRecoveryCodes` hook and the explicit `TotpImport`
-//! preflight context (#1000), Drive's legacy `mfa_recovery_codes` and `mfa_factors` rows import
-//! into Forge's tables through those hooks; this pin keeps the legacy tables and startup bridge
-//! unchanged.
+//! Drive's pre-Forge recovery codes stay valid through Forge's `LegacyRecoveryCodes` hook.
+//! TODO(#970): Drive's legacy `mfa_factors` rows still await an explicit `TotpImport` migration
+//! into Forge's tables; this pin keeps those legacy tables unchanged.
 
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -196,10 +195,16 @@ impl AccountKernel {
                 "the external identity store refused to start: {error}"
             ))
         })?;
-        let mfa =
-            MfaStore::connect(&ready, MfaSecretKeys::new(master_key.clone())).map_err(|error| {
+        let mfa = MfaStore::connect(&ready, MfaSecretKeys::new(master_key.clone()))
+            .map_err(|error| {
                 AsterError::config_error(format!("the MFA store refused to start: {error}"))
-            })?;
+            })?
+            .with_legacy_recovery_codes(
+                crate::services::auth::mfa::legacy_recovery::DriveLegacyRecoveryCodes::new(
+                    Arc::clone(&runtime_config),
+                    clock.clone(),
+                ),
+            );
         let limiter = match rate_limiter {
             Some(limiter) => limiter.clone(),
             None => GcraLimiter::new(
@@ -501,6 +506,15 @@ fn allowance(name: &str, secs: u64) -> Result<Allowance> {
 /// A configuration error naming the stored setting that does not parse.
 pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
     let auth = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config);
+    flow_policy_with_password_sign_in(runtime_config, auth.password_login_enabled)
+}
+
+/// The account flows' policy with the password sign-in switch overridden (setup keeps the
+/// initial administrator creation available while public password sign-in is off).
+pub(crate) fn flow_policy_with_password_sign_in(
+    runtime_config: &RuntimeConfig,
+    password_login_enabled: bool,
+) -> Result<FlowPolicy> {
     let contact =
         crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
             runtime_config,
@@ -551,7 +565,7 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
         email_codes_policy.resend_cooldown_secs,
     )?;
     let email_codes = EmailCodePolicy::new(code_policy, email_code_allowance);
-    let password_sign_in = if auth.password_login_enabled {
+    let password_sign_in = if password_login_enabled {
         PasswordSignIn::Enabled
     } else {
         PasswordSignIn::Disabled

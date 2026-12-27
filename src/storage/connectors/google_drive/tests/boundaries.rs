@@ -125,6 +125,10 @@ async fn registry_entry_preserves_only_the_same_app_secret_and_requires_it_on_cr
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn flow(
     context: &TestContext,
 ) -> aster_drive_model::entities::storage_policy_authorization_flow::Model {
@@ -174,6 +178,10 @@ fn token() -> serde_json::Value {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn exchange_rejects_authenticated_but_malformed_application_snapshot_and_disconnects() {
     let context = TestContext::new(json!({}), Some(payload())).await;
     let mut flow = flow(&context).await;
@@ -235,6 +243,10 @@ async fn exchange_rejects_authenticated_but_malformed_application_snapshot_and_d
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_persistence() {
     for appdata in [false, true] {
         let context = TestContext::new(json!({"app_data_folder":appdata}), Some(payload())).await;
@@ -300,6 +312,10 @@ async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_pe
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn invalid_flow_binding_and_changed_application_are_rejected_without_network_calls() {
     for variant in 0..6 {
         let context = TestContext::new(json!({}), Some(payload())).await;
@@ -345,6 +361,10 @@ async fn invalid_flow_binding_and_changed_application_are_rejected_without_netwo
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn finish_authorization_distinguishes_invalid_state_from_server_failures_before_exchange() {
     use crate::storage::connectors::StorageAuthorizationFailureReason;
 
@@ -403,6 +423,10 @@ fn callback_error_stage_is_not_inferred_from_generic_storage_error_kinds() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn exchange_rejects_missing_offline_grant_missing_scope_and_malformed_tokens() {
     for (response, kind) in [
         (
@@ -481,6 +505,10 @@ async fn exchange_rejects_missing_offline_grant_missing_scope_and_malformed_toke
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn application_changes_during_exchange_and_before_final_commit_are_both_protected() {
     for during_exchange in [true, false] {
         let context = TestContext::new(json!({}), Some(payload())).await;
@@ -605,6 +633,10 @@ async fn cleanup_snapshot_rebuilds_the_driver_after_the_credential_row_is_delete
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn final_authorization_persistence_rejects_pool_changes_and_deleted_credentials() {
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     for pool_changed in [true, false] {
@@ -665,6 +697,10 @@ async fn final_authorization_persistence_rejects_pool_changes_and_deleted_creden
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn authorization_result_rolls_back_with_the_callers_transaction() {
     let context = TestContext::new(json!({}), Some(payload())).await;
     let flow = flow(&context).await;

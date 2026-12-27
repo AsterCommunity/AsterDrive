@@ -12,28 +12,23 @@ async fn acquire_system_config_lock<C: InTransaction>(
     purpose: &str,
     ensure_missing: bool,
 ) -> Result<()> {
-    if ensure_missing
-        && config_repo::find_by_key_in(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY)
-            .await?
-            .is_none()
-    {
-        // `SystemConfigStore::ensure_system_value_if_missing` opens its own transaction and would
-        // wait on the caller's connection; the `_in` form is tracked in AsterForge#1012. Seeding
-        // inside `db` keeps the guard row and the topology lock in one transaction.
-        config_repo::upsert_in(
-            store,
-            db,
-            AUTH_ALLOW_USER_REGISTRATION_KEY,
-            "true",
-            None,
-            None,
-            None,
-        )
-        .await?;
+    if ensure_missing {
+        store
+            .ensure_system_value_if_missing_in(db, AUTH_ALLOW_USER_REGISTRATION_KEY, "true")
+            .await
+            .map_err(config_repo::map_public_store_error)?;
     }
     // The locking read takes a row lock on PostgreSQL/MySQL and a write lock on SQLite until the
     // surrounding transaction completes.
-    config_repo::lock_by_key(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY).await?;
+    if let Err(error) = config_repo::lock_by_key(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY).await
+    {
+        if error.api_error_code() == crate::api::api_error_code::ApiErrorCode::NotFound {
+            return Err(AsterError::internal_error(format!(
+                "{purpose} lock config '{AUTH_ALLOW_USER_REGISTRATION_KEY}' is missing"
+            )));
+        }
+        return Err(error);
+    }
 
     // Check after the write-locking statement. Reading first would create a SQLite read snapshot
     // that cannot always be upgraded after another connection commits, yielding SQLITE_BUSY.

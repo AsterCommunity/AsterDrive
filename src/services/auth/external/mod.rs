@@ -321,6 +321,8 @@ pub enum ExternalAuthEmailConfirmOutcome {
     SignedIn(ExternalAuthSignedInWithoutProof),
     /// An account has the address: sign in, then link on the link page.
     SignInToLink {
+        /// The pending sign-in that continues on the link page.
+        pending: aster_forge_auth::external::sign_in::PendingLink,
         /// Where the browser goes after.
         return_path: String,
     },

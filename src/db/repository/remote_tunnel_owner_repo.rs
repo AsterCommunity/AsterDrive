@@ -55,6 +55,10 @@ pub async fn upsert<C: ConnectionTrait>(
 /// Releases a tunnel owner lease only when the caller still presents the
 /// fencing token it was granted, so a superseded owner cannot delete the
 /// current one. Returns `true` when this call removed the row.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn delete_if_fencing_token<C: ConnectionTrait>(
     db: &C,
     remote_node_id: i64,

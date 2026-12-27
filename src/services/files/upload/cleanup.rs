@@ -25,6 +25,10 @@ use aster_forge_utils::numbers::usize_to_u32;
 const DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS: i64 = 15;
 const ASSEMBLY_LEASE_TIMEOUT_SECS: i64 = 60;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn assembly_cancellation_expiry() -> chrono::DateTime<Utc> {
     Utc::now() + Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
 }
@@ -347,6 +351,10 @@ async fn cleanup_resolved_remote_upload_state(
     delete_temp_object_for_cleanup(driver, session_id, temp_key, "upload cleanup").await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn terminate_upload_stage_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -434,6 +442,10 @@ where
 }
 
 /// 取消上传
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Model) -> Result<()> {
     let upload_id = session.id.as_str();
     tracing::debug!(
@@ -662,6 +674,10 @@ pub async fn abandon_for_disaster_policy_purge(
 }
 
 /// 清理过期的上传 session（后台任务调用）
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let expired = upload_session_repo::find_expired(state.writer_db()).await?;
     let mut cleaned = 0usize;

@@ -173,6 +173,10 @@ async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_file_create_idempotency_fixture(
     db: &DatabaseConnection,
     file_id: i64,
@@ -248,6 +252,10 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
     let user_id = user.id().get();
     let now = Utc::now();
@@ -279,6 +287,10 @@ async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
     use aster_drive_model::entities::{
         mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
@@ -392,6 +404,10 @@ async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_remote_node_fixture(db: &DatabaseConnection) {
     let now = Utc::now();
 
@@ -490,6 +506,10 @@ async fn seed_remote_node_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn seed_user_invitation_fixture(db: &DatabaseConnection, user: &Account) {
     let user_id = user.id().get();
     let now = Utc::now();
@@ -538,6 +558,10 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64, user: &Account)
     .unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn seed_contact_verification_history(database_url: &str) {
     let db = db::connect_with_metrics(
         &DatabaseConfig {

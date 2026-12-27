@@ -450,6 +450,10 @@ fn prioritize_multipart_part_results(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn upload_chunk_impl(
     state: &PrimaryAppState,
     session: upload_session::Model,
@@ -676,6 +680,10 @@ async fn upload_chunk_impl(
     ))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn upload_chunk_payload_impl(
     state: &PrimaryAppState,
     session: upload_session::Model,
@@ -1263,6 +1271,10 @@ mod tests {
     use std::time::Duration;
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn relay_session(
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
@@ -1450,6 +1462,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn rejected_chunk_payloads_do_not_start_or_cancel_data_plane_transfers() {
         use std::sync::{
             Arc,

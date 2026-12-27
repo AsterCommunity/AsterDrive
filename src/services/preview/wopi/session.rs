@@ -93,6 +93,10 @@ async fn delete_wopi_session(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_launch_session_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -154,9 +158,7 @@ pub(crate) fn select_public_origin(
 ) -> Result<String> {
     require_public_origin(
         request_origin
-            .and_then(|origin| {
-                site_url::public_origin_for_request(state.runtime_config(), origin)
-            })
+            .and_then(|origin| site_url::public_origin_for_request(state.runtime_config(), origin))
             .or_else(|| site_url::public_site_url(state.runtime_config())),
     )
 }
@@ -187,6 +189,10 @@ pub(crate) fn build_public_wopi_src(
     Ok(format!("{base}/api/v1/wopi/files/{file_id}"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn create_access_token_for_file(
     state: &impl SharedRuntimeState,
     payload: &WopiAccessTokenPayload,
@@ -207,6 +213,10 @@ pub(crate) async fn create_access_token_for_file(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn resolve_access_token(
     state: &impl SharedRuntimeState,
     file_id: i64,
@@ -303,6 +313,10 @@ pub(crate) fn scope_from_payload(payload: &WopiAccessTokenPayload) -> WorkspaceS
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_access_token_session(
     state: &impl SharedRuntimeState,
     payload: &WopiAccessTokenPayload,

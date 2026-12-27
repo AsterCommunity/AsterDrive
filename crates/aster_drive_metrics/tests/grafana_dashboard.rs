@@ -196,7 +196,7 @@ async fn dashboard_resource_filters_exist_in_actual_prometheus_output() {
         })
         .unwrap()
         .with_profile(
-            "com.astercosm.drive",
+            &aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
             aster_forge_metrics::METRICS_PROFILE_VERSION,
         )
         .unwrap()

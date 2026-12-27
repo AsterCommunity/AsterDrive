@@ -520,15 +520,6 @@ pub async fn find_by_id<C: ConnectionTrait>(
     Ok(user_from_account(&account, profile.as_ref()))
 }
 
-/// Authorization reads must not materialize unrelated, account-controlled config data.
-#[derive(sea_orm::FromQueryResult)]
-pub(crate) struct UserAuthorizationFields {
-    pub status: UserStatus,
-    pub role: UserRole,
-    pub session_version: i64,
-    pub must_change_password: bool,
-}
-
 /// Lists the users with the given ids through Forge's account table; unknown ids are simply
 /// absent from the result.
 pub async fn find_by_ids<C: ConnectionTrait>(

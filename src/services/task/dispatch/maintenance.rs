@@ -20,6 +20,10 @@ pub async fn cleanup_expired(state: &impl TaskRuntimeState) -> Result<u64> {
     Ok(cleaned)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str) -> Result<u64> {
     let now = Utc::now();
     let retention = chrono::Duration::hours(load_task_retention_hours(state));

@@ -90,6 +90,10 @@ impl std::error::Error for StorageAuthorizationCallbackError {}
 /// Asks the connector for a consent URL and PKCE material, cancels any pending
 /// flow for the policy, and persists the new flow so exactly one callback with
 /// the matching state can consume it. Audits a successful start.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn start_authorization(
     state: &(impl SharedRuntimeState + Sync),
     req: &actix_web::HttpRequest,
@@ -170,6 +174,10 @@ pub async fn start_authorization(
 /// outside the transaction so a failed exchange still leaves the flow spent.
 /// On success the credential is encrypted, reloaded into the driver registry,
 /// a storage topology reload is published, and the flow is audited.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn finish_authorization_callback(
     state: &(impl SharedRuntimeState + Sync),
     query: &StorageAuthorizationCallbackQuery,

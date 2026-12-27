@@ -264,6 +264,10 @@ async fn test_health_ready_redacts_database_error() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
     let state = common::setup().await;
     common::create_test_account(
@@ -319,6 +323,10 @@ async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
 }
 
 #[actix_web::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_health_ready_returns_needs_storage_when_default_policy_is_missing() {
     let state = common::setup().await;
     common::create_test_account(

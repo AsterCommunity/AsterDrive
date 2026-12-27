@@ -76,6 +76,10 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -312,6 +316,10 @@ fn policy_snapshot(policy: &storage_policy::Model) -> StoragePolicyCleanupPolicy
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn policy_model_from_snapshot(
     policy: &StoragePolicyCleanupPolicySnapshot,
 ) -> storage_policy::Model {

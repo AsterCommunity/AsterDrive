@@ -157,6 +157,10 @@ async fn validate_cached_folder_path(
     ))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the cache lookup binds the state, writer connection, scope, path, root, cache group, leaf and cached value it revalidates"
+)]
 async fn load_cached_resolved_node(
     state: &impl SharedRuntimeState,
     db: &impl ConnectionTrait,

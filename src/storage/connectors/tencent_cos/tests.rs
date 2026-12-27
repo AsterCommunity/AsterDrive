@@ -58,6 +58,10 @@ fn saved_cos_browser_upload_mode_moves_to_relay_without_accepting_invalid_modes(
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
     let runtime = crate::config::RuntimeConfig::new();
     runtime.apply(aster_forge_config::system::SystemConfigEntry {

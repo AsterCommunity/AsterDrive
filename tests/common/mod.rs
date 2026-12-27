@@ -448,6 +448,10 @@ pub const UPLOAD_SESSION_REPAIR_MIGRATION: &str =
 
 /// Runs `migration` again on a fully migrated database: rolls back it and
 /// every later migration, then applies them through the production upgrade.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 pub async fn rerun_migration(db: &sea_orm::DatabaseConnection, migration: &str) {
     use aster_drive_migration::MigratorTrait;
 
@@ -600,6 +604,10 @@ fn init_test_process_state() {
     INIT.get_or_init(|| {});
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 pub async fn set_foreign_key_checks(
     db: &sea_orm::DatabaseConnection,
     enabled: bool,
@@ -622,6 +630,10 @@ pub async fn set_foreign_key_checks(
 /// Installs a row trigger that runs `body` for each row matching `when` (`NEW`/`OLD` refer to
 /// the row). Tests use it to land a row between a service's pre-check and its write, the way a
 /// concurrent writer would. MySQL rejects a trigger body that writes the table that fired it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 pub async fn install_row_trigger(
     db: &sea_orm::DatabaseConnection,
     name: &str,
@@ -712,6 +724,10 @@ fn test_container_suite() -> &'static TestContainerSuite {
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
     use sea_orm::ConnectionTrait;
 
@@ -970,6 +986,10 @@ fn quote_mysql_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn provision_isolated_test_database_url_with_template(
     admin_database_url: &str,
     database_url: &str,
@@ -1659,6 +1679,10 @@ async fn ensure_mysql_schema_template_locked(
     template
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
     use sea_orm::ConnectionTrait;
 
@@ -1711,6 +1735,10 @@ pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
         .0
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
@@ -2168,6 +2196,10 @@ pub async fn latest_mail_token(
     extract_verification_token_from_outbox(db, templates).await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub fn system_config_model(
     key: &str,
     value: &str,
@@ -2226,6 +2258,25 @@ pub async fn test_app_rate_limits(
     test_rate_limits(&config).await
 }
 
+/// Wraps `$app` with the shared test client-address middleware and request defaults, using
+/// `$state`'s trusted proxies. Manual `test::init_service(App::new()...)` fixtures use this
+/// instead of repeating the two wraps; `$state` is any app state (or `web::Data` of one) with a
+/// `config` field, and must still be live where the macro is expanded (before any move into app
+/// data).
+#[macro_export]
+macro_rules! wrap_test_request_defaults {
+    ($app:expr, $state:expr) => {
+        $app.wrap(
+            aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(
+                $state.config.network_trust.trusted_proxies.clone(),
+            ),
+        )
+        .wrap(actix_web::middleware::from_fn(
+            $crate::common::request_defaults::test_request_defaults,
+        ))
+    };
+}
+
 /// 创建标准测试 App
 #[macro_export]
 macro_rules! create_test_app {
@@ -2233,19 +2284,14 @@ macro_rules! create_test_app {
         use actix_web::{App, test, web};
         let state = $state;
         let db = state.writer_db().clone();
-        let trusted = state.config().network_trust.trusted_proxies.clone();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
-        let app = App::new();
+        let app = wrap_test_request_defaults!(
+            App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+            state
+        );
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
             app
-                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-                .wrap(
-                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
-                )
-                .wrap(actix_web::middleware::from_fn(
-                    common::request_defaults::test_request_defaults,
-                ))
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -2574,27 +2620,22 @@ macro_rules! setup_with_webdav {
         let state = common::setup().await;
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
-        let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
-            App::new()
-                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-                .wrap(
-                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
-                )
-                .wrap(actix_web::middleware::from_fn(
-                    common::request_defaults::test_request_defaults,
-                ))
-                .app_data(web::PayloadConfig::new(
-                    aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
-                ))
-                .app_data(web::JsonConfig::default().limit(1024 * 1024))
-                .app_data(web::Data::new(state.clone()))
-                .configure(move |cfg| {
-                    aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-                }),
+            wrap_test_request_defaults!(
+                App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+                state
+            )
+            .app_data(web::PayloadConfig::new(
+                aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
+            ))
+            .app_data(web::JsonConfig::default().limit(1024 * 1024))
+            .app_data(web::Data::new(state.clone()))
+            .configure(move |cfg| {
+                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            }),
         )
         .await;
         (app, state)
@@ -2612,27 +2653,22 @@ macro_rules! setup_with_webdav_and_mail {
         let mail_sender = state.mail_sender.clone();
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
-        let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
-            App::new()
-                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
-                .wrap(
-                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
-                )
-                .wrap(actix_web::middleware::from_fn(
-                    common::request_defaults::test_request_defaults,
-                ))
-                .app_data(web::PayloadConfig::new(
-                    aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
-                ))
-                .app_data(web::JsonConfig::default().limit(1024 * 1024))
-                .app_data(web::Data::new(state.clone()))
-                .configure(move |cfg| {
-                    aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
-                }),
+            wrap_test_request_defaults!(
+                App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
+                state
+            )
+            .app_data(web::PayloadConfig::new(
+                aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
+            ))
+            .app_data(web::JsonConfig::default().limit(1024 * 1024))
+            .app_data(web::Data::new(state.clone()))
+            .configure(move |cfg| {
+                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            }),
         )
         .await;
         (app, db, mail_sender, state)
@@ -2703,6 +2739,10 @@ pub async fn admin_download_init(
 /// rows matching `condition` (written against the old row as `OLD`) fail, on
 /// every supported backend. Tests use it to inject a database error at one
 /// precise statement.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 pub async fn install_failing_trigger(
     db: &sea_orm::DatabaseConnection,
     name: &str,
@@ -2744,6 +2784,10 @@ pub async fn install_failing_trigger(
 }
 
 /// Drops a trigger installed by [`install_failing_trigger`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, table: &str) {
     use sea_orm::ConnectionTrait;
 

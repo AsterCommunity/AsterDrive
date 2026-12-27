@@ -226,6 +226,10 @@ pub async fn get<S: RemoteProtocolRuntimeState>(state: &S, id: i64) -> Result<Re
 /// server-generated internal credentials, refreshes the driver registry,
 /// and publishes a topology reload. No probe runs here; capabilities stay
 /// empty until the first connection test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create<S: RemoteProtocolRuntimeState>(
     state: &S,
     input: CreateRemoteNodeInput,
@@ -277,6 +281,10 @@ pub async fn create<S: RemoteProtocolRuntimeState>(
 /// push protocol additionally receive the new binding state over their
 /// previous transport; newer followers pull the state themselves, so a
 /// sync failure here only logs a warning and never fails the update.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update<S: RemoteProtocolRuntimeState>(
     state: &S,
     id: i64,
@@ -457,6 +465,10 @@ async fn remote_node_info<S: RemoteProtocolRuntimeState>(
     Ok(RemoteNodeInfo::from_model(state, model, enrollment_status))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
     state: &S,
     node_ids: &[i64],
@@ -494,6 +506,10 @@ async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
         .collect())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn enrollment_status_for_node<S: RemoteProtocolRuntimeState>(
     state: &S,
     node_id: i64,
@@ -685,6 +701,10 @@ async fn ensure_transport_change_keeps_referencing_policies_valid<S: RemoteProto
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn probe_and_persist_node<S: RemoteProtocolRuntimeState>(
     state: &S,
     node: &managed_follower::Model,

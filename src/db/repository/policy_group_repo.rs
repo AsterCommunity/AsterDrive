@@ -213,6 +213,10 @@ pub async fn delete_group<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// Makes the group the only default in a single statement: its `is_default`
 /// becomes true and every other group's becomes false. No uniqueness invariant
 /// beyond this statement's atomicity is enforced here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn set_only_default_group<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     StoragePolicyGroup::update_many()
         .col_expr(

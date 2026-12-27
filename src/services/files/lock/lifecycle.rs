@@ -145,6 +145,10 @@ pub async fn acquire_on(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
     db: &C,
     namespace: resource_lock_namespace::Model,
@@ -222,6 +226,10 @@ pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
 }
 
 /// Unlock all direct locks the actor may release from one file or folder.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn unlock(
     state: &impl SharedRuntimeState,
     entity_type: EntityType,

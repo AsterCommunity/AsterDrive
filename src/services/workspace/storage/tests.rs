@@ -901,6 +901,10 @@ impl std::ops::Deref for StorageTestState {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn build_test_state() -> (
     StorageTestState,
     PathBuf,
@@ -1035,6 +1039,10 @@ pub(crate) async fn build_test_state() -> (
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(super) async fn replace_test_policy(
     state: &PrimaryAppState,
     current: &storage_policy::Model,
@@ -1271,6 +1279,10 @@ async fn empty_file_idempotency_replays_same_result_and_rejects_request_drift() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn empty_file_idempotency_rechecks_visibility_and_retains_committed_identity() {
     let (state, _temp_root, policy, user) = build_test_state().await;
     replace_test_policy(&state, &policy, policy.clone()).await;
@@ -1428,6 +1440,10 @@ async fn empty_file_idempotency_conflicts_after_result_is_purged() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn expired_empty_file_idempotency_key_can_be_reused() {
     let (state, _temp_root, policy, user) = build_test_state().await;
     replace_test_policy(&state, &policy, policy.clone()).await;
@@ -1474,6 +1490,10 @@ async fn expired_empty_file_idempotency_key_can_be_reused() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+)]
 async fn relative_empty_create_rolls_back_parent_blob_and_claim_on_file_insert_failure() {
     let (state, _temp_root, policy, user) = build_test_state().await;
     replace_test_policy(&state, &policy, policy.clone()).await;
@@ -1526,6 +1546,10 @@ async fn relative_empty_create_rolls_back_parent_blob_and_claim_on_file_insert_f
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn relative_empty_create_uses_the_final_parent_policy_override() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
@@ -1593,6 +1617,10 @@ async fn relative_empty_create_uses_the_final_parent_policy_override() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn direct_empty_create_resolves_folder_policy_inside_the_writer_transaction() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
@@ -1853,6 +1881,10 @@ async fn exact_name_conflict_cleans_preuploaded_local_blob() {
 
 /// Verify stream publish rolls back file blob quota when session completion loses claim.
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn stream_publish_rolls_back_file_blob_quota_when_session_completion_loses_claim() {
     let (state, temp_root, policy, user) = build_test_state().await;
     let scope = WorkspaceStorageScope::Personal { user_id: user.id };
@@ -2307,6 +2339,10 @@ async fn conditional_overwrite_rejects_file_changed_while_body_is_staged() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn conditional_create_rejects_file_appearing_while_body_is_staged() {
     let (state, temp_root, policy, user) = build_test_state().await;
     let scope = WorkspaceStorageScope::Personal { user_id: user.id };
@@ -2413,6 +2449,10 @@ async fn conditional_create_rejects_file_appearing_while_body_is_staged() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn team_publication_rechecks_membership_revoked_during_provider_staging() {
     let (state, temp_root, policy, user) = build_test_state().await;
     let now = Utc::now();
@@ -2534,6 +2574,10 @@ async fn team_publication_rechecks_membership_revoked_during_provider_staging() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn conditional_team_create_rejects_file_appearing_while_body_is_staged() {
     let (state, temp_root, policy, user) = build_test_state().await;
     let now = Utc::now();

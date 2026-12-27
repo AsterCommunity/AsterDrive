@@ -495,6 +495,10 @@ pub async fn summarize_missing_blobs_between_policies<C: ConnectionTrait>(
 /// backing kind). A row inserted with a non-positive ref count and no cleanup stamp is
 /// marked pending cleanup immediately, so an immediately unreferenced insert cannot
 /// linger outside the cleanup pipeline.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create_blob<C: ConnectionTrait>(
     db: &C,
     mut model: file_blob::ActiveModel,
@@ -557,6 +561,10 @@ fn validate_blob_active_model_backing(model: &file_blob::ActiveModel) -> Result<
 }
 
 /// Blob 去重：查找已有 blob 则原子递增 ref_count 并返回，否则新建 ref_count=1。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_or_create_blob<C: InTransaction>(
     db: &C,
     hash: &str,
@@ -654,6 +662,10 @@ pub async fn find_or_create_blob<C: InTransaction>(
 ///
 /// The row has no connector path. `ref_count` is incremented atomically for
 /// every file that adopts it, exactly like a content-addressed stored blob.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
     db: &C,
     hash: &str,

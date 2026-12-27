@@ -48,6 +48,10 @@ struct PartList {
 }
 
 impl QiniuDriver {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn session(&self, path: &str, id: &str) -> Result<MultipartSession> {
         let session: MultipartSession = serde_json::from_str(id).map_err(|_| invalid("invalid native Kodo multipart session; legacy S3 uploads must be canceled before upgrading"))?;
         if session.key != self.key(path)?
@@ -87,6 +91,10 @@ impl QiniuDriver {
         Ok(url)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn session_request(
         &self,
         method: Method,
@@ -154,6 +162,10 @@ impl QiniuDriver {
         Ok(parts)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn native_part_request(
         &self,
         path: &str,
@@ -253,6 +265,10 @@ impl MultipartStorageDriver for QiniuDriver {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn create_multipart_upload(&self, path: &str) -> Result<String> {
         let key = self.key(path)?;
         let token = self.upload_token(&key, chrono::Utc::now().timestamp() + 3600, None, false)?;

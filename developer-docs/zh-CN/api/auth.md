@@ -25,7 +25,7 @@
 | `GET` | `/auth/external-auth/callback` | 统一外部认证回调入口 |
 | `GET` | `/auth/external-auth/{kind}/{provider}/callback` | 兼容旧版外部认证回调入口（TODO：1.0.0 删除） |
 | `POST` | `/auth/external-auth/email-verification/start` | 为外部认证补验邮箱发送邮件 |
-| `GET` | `/auth/external-auth/email-verification/confirm` | 完成外部认证邮箱补验并重定向前端 |
+| `POST` | `/auth/external-auth/email-verification/confirm` | 完成外部认证邮箱补验并重定向前端 |
 | `POST` | `/auth/external-auth/password-link` | 用本地密码把外部身份绑定到已有账号 |
 | `POST` | `/auth/refresh` | 使用 refresh Cookie 轮换 access/refresh token |
 | `POST` | `/auth/logout` | 清除认证 Cookie |
@@ -362,22 +362,16 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 
 `oidc` driver 使用 discovery、PKCE、nonce 和 ID Token 校验；`generic_oauth2` driver 使用手动 endpoint、PKCE、token exchange 和 UserInfo claim 映射。`github`、`qq`、`google` 和 `microsoft` 是专用 provider kind，端点和默认 claim 语义由后端固定，不应在请求里传手动 OAuth endpoint；Microsoft 租户配置放在 `options.microsoft.tenant`。更完整的模块说明见 [外部认证模块](../design/external-auth.md)。
 
-如果 provider 返回的身份缺少可用邮箱，而当前策略需要邮箱确认，回调会重定向到登录页并带上 `external_auth=email_required` 和 `flow`。随后前端使用：
+如果 provider 返回的身份缺少可用邮箱，而当前策略需要邮箱确认，回调会重定向到登录页并带上 `external_auth=email_required` 和 `pending`。随后前端使用：
 
-- `POST /auth/external-auth/email-verification/start`：请求体 `{ "flow_token": "...", "email": "alice@example.com" }`
-- `GET /auth/external-auth/email-verification/confirm?token=...`：消费邮件里的 token，成功后写 Cookie 并重定向
+- `POST /auth/external-auth/email-verification/start`：请求体 `{ "pending": "...", "email": "alice@example.com" }`
+- `POST /auth/external-auth/email-verification/confirm`：请求体 `{ "pending": "...", "token": "..." }`；新建账号时写 Cookie 并重定向，已有账号时重定向到绑定页
 
-如果外部身份需要绑定已有本地账号，可以调用：
+如果外部身份需要绑定已有本地账号，先登录该账号，再通过绑定页接口完成：
 
-```json
-{
-  "flow_token": "...",
-  "identifier": "alice",
-  "password": "local-password"
-}
-```
-
-对应接口是 `POST /auth/external-auth/password-link`，成功后同样写入认证 Cookie。
+- `GET /auth/external-auth/link?pending=...`：读取待绑定身份信息
+- `POST /auth/external-auth/link`：请求体 `{ "pending": "..." }`，绑定到当前账号
+- `POST /auth/external-auth/link/decline`：请求体 `{ "pending": "..." }`，拒绝绑定
 
 登录后用户可管理自己的外部身份绑定：
 

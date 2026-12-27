@@ -197,7 +197,20 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
         .await
         .map_err(|error| new_password_error(error, password))?;
     let kernel = state.account_kernel();
-    let account_id = with_transaction(
+    let auth_policy =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
+    let previous_policy = if auth_policy.password_login_enabled {
+        None
+    } else {
+        let previous = crate::services::auth::kernel::flow_policy(state.runtime_config())?;
+        let setup_policy = crate::services::auth::kernel::flow_policy_with_password_sign_in(
+            state.runtime_config(),
+            true,
+        )?;
+        kernel.flows().set_policy(setup_policy);
+        Some(previous)
+    };
+    let result = with_transaction(
         &AuthConnection::new(state.writer_db()),
         async |auth| -> Result<AccountId> {
             let txn = auth.transaction();
@@ -234,7 +247,11 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
             }
         },
     )
-    .await?;
+    .await;
+    if let Some(previous) = previous_policy {
+        kernel.flows().set_policy(previous);
+    }
+    let account_id = result?;
     let info = load_info(state, account_id.get()).await?;
     if let Some(group_id) = info.policy_group_id {
         state
@@ -751,10 +768,6 @@ pub async fn current_password_change_proof<S: SharedRuntimeState>(
 }
 
 /// Signs in a freshly created or activated first factor through the standard path.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the flow carries the first factor, request delivery proof, client facts and audit context"
-)]
 pub async fn sign_in_factor_for_request<S: SharedRuntimeState>(
     state: &S,
     req: &HttpRequest,

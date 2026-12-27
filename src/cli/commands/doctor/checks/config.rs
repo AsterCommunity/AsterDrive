@@ -121,7 +121,7 @@ pub(in crate::cli::commands::doctor) fn doctor_mail_check(
         ),
         format!(
             "transport_security={}",
-            if settings.encryption_enabled {
+            if settings.security.encrypts() {
                 "enabled"
             } else {
                 "disabled"

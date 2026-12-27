@@ -27,6 +27,10 @@ impl<'a> ActivityBatch<'a> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn file_change(
         &mut self,
         before: &file::Model,
@@ -48,6 +52,10 @@ impl<'a> ActivityBatch<'a> {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     fn folder_change(
         &mut self,
         before: &folder::Model,
@@ -173,16 +181,28 @@ impl<'a> ActivityBatch<'a> {
         Ok(())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub fn file_copied(&mut self, source: &file::Model, target: &file::Model) {
         file_copy_records(&mut self.copies, self.context, source, target, Utc::now());
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     pub fn folder_copied(&mut self, source: &folder::Model, target: &folder::Model) {
         folder_copy_records(&mut self.copies, self.context, source, target, Utc::now());
     }
 
     /// Producers bound the batch by the API selection or staged tree page. Shared parent
     /// paths are captured before structural writes, once per batch instead of per resource.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    )]
     pub async fn persist<C: ConnectionTrait>(self, db: &C) -> Result<()> {
         let parents = self
             .changes

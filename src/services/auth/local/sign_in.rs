@@ -349,10 +349,6 @@ pub async fn complete_first_factor<S: SharedRuntimeState>(
 }
 
 /// Password sign-in: verify/admit, then complete or start a second factor.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the request carries the delivery proof, client facts and audit context the flow consumes"
-)]
 pub async fn sign_in_with_password<S: SharedRuntimeState>(
     state: &S,
     identifier: &str,
@@ -361,6 +357,7 @@ pub async fn sign_in_with_password<S: SharedRuntimeState>(
     client: &RequestClient,
     context: &AuditRequestInfo,
 ) -> Result<PasswordLoginOutcome> {
+    super::password::ensure_password_login_enabled(state)?;
     let factor = match password_first_factor(state, identifier, password, client).await? {
         Ok(factor) => factor,
         Err(retry_after_seconds) => {

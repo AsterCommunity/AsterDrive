@@ -245,6 +245,10 @@ async fn test_root_binary_doctor_reports_sqlite_search_acceleration_ready() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_root_binary_doctor_deep_fix_repairs_counters() {
     let database_url = setup_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;
@@ -331,6 +335,10 @@ async fn test_root_binary_doctor_deep_fix_repairs_counters() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn test_root_binary_doctor_scope_and_policy_filter_limit_deep_checks() {
     let database_url = setup_database_url().await;
     let state = common::setup_with_database_url(&database_url).await;

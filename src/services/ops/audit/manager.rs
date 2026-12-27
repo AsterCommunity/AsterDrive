@@ -86,14 +86,8 @@ async fn record_prechecked(
     entity_name: Option<&str>,
     details: Option<serde_json::Value>,
 ) {
-    let request = match audit_log_request(
-        ctx,
-        action,
-        entity_type,
-        entity_id,
-        entity_name,
-        details,
-    ) {
+    let request = match audit_log_request(ctx, action, entity_type, entity_id, entity_name, details)
+    {
         Ok(request) => request,
         Err(error) => {
             tracing::warn!(?error, action = action.as_str(), "audit record key refused");
@@ -137,8 +131,10 @@ async fn record_prechecked(
                     "audit direct write failed; record retained for reconciliation");
             }
             AuditRecordError::DirectPending => {
-                tracing::warn!(action = action.as_str(),
-                    "audit direct write not confirmed yet; record retained for reconciliation");
+                tracing::warn!(
+                    action = action.as_str(),
+                    "audit direct write not confirmed yet; record retained for reconciliation"
+                );
             }
         }
     }
@@ -211,6 +207,10 @@ pub async fn log_with_details<S, F>(
 ///
 /// Used by components that hold only the audit writer and runtime config instead of the
 /// shared application state (for example the mail outbox handler).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the writer, config snapshot, audit context, action, entity identity and detail builder are the complete audit record"
+)]
 pub(crate) async fn log_with_writer<F>(
     writer: &AuditWriter,
     runtime_config: &RuntimeConfig,
@@ -267,12 +267,12 @@ where
         details(),
     )
     .map_err(|_| crate::errors::AsterError::internal_error("generate audit idempotency key"))?;
-    state
+    let _created = state
         .audit_store()
         .create_in(txn, request)
         .await
-        .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))
-        .map(|_| ())
+        .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))?;
+    Ok(())
 }
 
 /// Mandatory content-access evidence: never buffered or filtered by optional audit settings.
@@ -297,7 +297,7 @@ pub async fn log_required<S: SharedRuntimeState>(
             "content access audit unavailable",
         )
     })?;
-    state
+    let _created = state
         .audit_store()
         .create_in(txn, request)
         .await

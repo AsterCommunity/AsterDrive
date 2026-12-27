@@ -83,6 +83,10 @@ impl TaskHandler for ArchiveExtractHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
     type Error = AsterError;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -329,6 +333,10 @@ fn resolve_extract_output_folder_name(
     Ok(candidate)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn default_extract_output_folder_name(source_file_name: &str) -> String {
     if let Some(stripped) = ArchiveFormat::Zip.strip_extension(source_file_name)
         && !stripped.is_empty()

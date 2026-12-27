@@ -100,6 +100,10 @@ pub struct RemoteEnrollmentAckInfo {
 /// pending session, stores hashed `token`/`ack_token` pairs with a bounded
 /// TTL, and returns the plain-text token plus a ready-to-run command. Fails
 /// once the node's enrollment has completed; it never runs again.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create_enrollment_command<S: SharedRuntimeState>(
     state: &S,
     remote_node_id: i64,
@@ -169,6 +173,10 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
 /// a transaction, so a token is redeemable exactly once; repeated, expired,
 /// replaced, or already-completed sessions fail with the terminal messages
 /// exported above.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
     state: &S,
     token: &str,

@@ -9,6 +9,10 @@ use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 use chrono::Utc;
 use sea_orm::Iterable;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     if !state.metrics().enabled() {
         return;
@@ -118,6 +122,10 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     sample_capacity(state).await;
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
     if !state.metrics().enabled() {
         return;
@@ -172,6 +180,10 @@ mod tests {
     use sea_orm::{ConnectionTrait, Database, DbBackend, MockDatabase};
     use std::sync::Arc;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn state() -> (PrimaryAppState, aster_forge_metrics::MetricsProvider) {
         let mut state = crate::runtime::tasks::test_support::setup_primary_state()
             .await
@@ -219,6 +231,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn successful_sample_resets_deleted_rows_and_failed_sample_preserves_last_snapshot() {
         let (state, provider) = state().await;
         state.writer_db().execute_unprepared("INSERT INTO upload_sessions VALUES ('offset_staging', 'uploading', 42, '2000-01-01 00:00:00+00:00', '2100-01-01 00:00:00+00:00')").await.unwrap();
@@ -351,6 +367,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn invalid_cleanup_projection_does_not_publish_partial_database_snapshot() {
         let (state, provider) = state().await;
         state

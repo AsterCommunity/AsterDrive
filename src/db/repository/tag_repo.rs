@@ -14,6 +14,10 @@ use aster_forge_db::search_query::lower_like_condition;
 
 /// Inserts a new tag with `sort_order` 0; duplicate display names within the
 /// same scope are the caller's concern, not enforced here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create(
     db: &DatabaseConnection,
     scope_type: TagScopeType,
@@ -210,6 +214,10 @@ pub async fn find_team_by_normalized_name(
 
 /// Persists the given tag model, replacing only the supplied fields (`None`
 /// keeps the stored value) and refreshing `updated_at`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn update(
     db: &DatabaseConnection,
     tag: tag::Model,
@@ -246,6 +254,10 @@ pub async fn count(db: &DatabaseConnection) -> Result<u64> {
 }
 
 /// Refreshes a tag's `updated_at` to now; succeeds even when the id is absent.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<()> {
     Tag::update_many()
         .col_expr(tag::Column::UpdatedAt, Expr::value(Utc::now()))

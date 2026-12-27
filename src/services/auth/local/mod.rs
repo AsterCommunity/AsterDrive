@@ -500,10 +500,7 @@ pub async fn resend_register_activation(
         ip_address: None,
         user_agent: None,
     };
-    let outcome = resend_activation(state, identifier, &origin, info);
-    if let Err(error) = outcome {
-        return Err(error);
-    }
+    resend_activation(state, identifier, &origin, info)?;
     let parsed = LoginIdentifier::parse(
         identifier.trim(),
         &crate::services::auth::kernel::USERNAME_POLICY,

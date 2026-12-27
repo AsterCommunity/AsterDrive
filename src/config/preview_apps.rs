@@ -4,7 +4,6 @@
 //! `services::preview::apps` 承担。默认 JSON 必须与内置应用集保持一致，
 //! 由 services 侧的对齐测试锁定。
 
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -16,13 +15,14 @@ use crate::config::settings::{SettingValueError, SettingValueProblem};
 aster_forge_config::define_config_group! {
     /// The runtime settings of this domain.
     pub group PreviewApps: ConfigGroup<Product>;
+    /// Public preview app registry used by the web frontend, including extension bindings
     pub const PREVIEW_APPS_CONFIG: PreviewAppsJson = ("frontend_preview_apps_json", PreviewAppsJson::default_value)
         .i18n("settings_item_frontend_preview_apps_json_label", "settings_item_frontend_preview_apps_json_desc")
         .in_category(CONFIG_CATEGORY_SITE_PREVIEW)
         .described("Public preview app registry used by the web frontend, including extension bindings");
 }
 
-
+/// Key of [`PREVIEW_APPS_CONFIG`].
 pub const PREVIEW_APPS_CONFIG_KEY: &str = PREVIEW_APPS_CONFIG.key();
 
 /// The public preview app registry JSON, stored normalized pretty-printed.

@@ -229,6 +229,10 @@ pub async fn create_initial<C: ConnectionTrait>(
 ///
 /// Callers must include this operation in the transaction that created the files and their user
 /// properties. Heads are published last so no visible history points at a partial snapshot.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn create_initial_many<C: ConnectionTrait>(
     db: &C,
     files: &[file::Model],
@@ -547,6 +551,10 @@ async fn insert_revision<C: ConnectionTrait>(
     .map_err(AsterError::from)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 async fn set_current_revision<C: ConnectionTrait>(
     db: &C,
     history_id: i64,
@@ -611,6 +619,10 @@ pub async fn find_history_by_file_id<C: ConnectionTrait>(
 
 /// Atomically marks the current canonical head as the RFC 3253 activation root.
 /// Repeated activation preserves the original root and timestamp.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn activate_deltav<C: ConnectionTrait>(
     db: &C,
     file_id: i64,
@@ -962,6 +974,10 @@ pub async fn find_properties<C: ConnectionTrait>(
 ///
 /// Deletes the file's current user-namespaced properties first, then reinserts the
 /// snapshot values; system namespaces are left untouched.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn restore_user_properties<C: ConnectionTrait>(
     db: &C,
     file_id: i64,
@@ -1051,6 +1067,10 @@ pub async fn find_oldest_non_current<C: ConnectionTrait>(
 ///
 /// A live successor revision is relinked to this revision's predecessor first so the
 /// version chain stays connected.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Model) -> Result<()> {
     let successor = FileRevision::find()
         .filter(file_revision::Column::HistoryId.eq(revision.history_id))
@@ -1079,6 +1099,10 @@ pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Mode
 /// and purged (already tombstoned revisions keep their timestamps); the histories are
 /// detached from their files and heads, then stamped retired. The returned pairs are
 /// `(blob_id, logical_size)` for each revision whose blob was released.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn retire_histories<C: ConnectionTrait>(
     db: &C,
     file_ids: &[i64],
@@ -1277,6 +1301,10 @@ pub async fn count_non_current_blob_refs_for_blob<C: ConnectionTrait>(
 }
 
 /// Repoints every live revision from one blob to another, returning the updated row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
+)]
 pub async fn replace_blob_refs<C: ConnectionTrait>(
     db: &C,
     old_blob_id: i64,
@@ -1320,6 +1348,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn concurrent_deltav_activation_preserves_one_root_and_timestamp() {
         let path = std::env::temp_dir().join(format!(
             "asterdrive-deltav-activation-{}.sqlite3",
@@ -1368,6 +1400,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
+    )]
     async fn retire_histories_preserves_existing_tombstone_timestamps() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(

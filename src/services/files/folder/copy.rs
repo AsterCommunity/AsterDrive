@@ -209,6 +209,10 @@ async fn load_frontier_child_plans_between_scopes(
         .collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn create_frontier_children_from_plans_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -333,38 +337,6 @@ async fn create_frontier_children_from_plans_in_scope(
         .collect()
 }
 
-pub(crate) async fn copy_folder_tree_in_scope_with_user_properties(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    src_folder_id: i64,
-    dest_parent_id: Option<i64>,
-    dest_name: &str,
-    traversal_limits: Option<FolderTreeTraversalLimits>,
-) -> Result<(folder::Model, i64)> {
-    copy_folder_tree_between_scopes(
-        state,
-        scope,
-        scope,
-        src_folder_id,
-        dest_parent_id,
-        dest_name,
-        FolderTreeCopyOptions {
-            traversal_limits,
-            copy_user_properties: true,
-            activity: Some(
-                crate::services::workspace::activity::ActivityContext::actor(
-                    state.writer_db(),
-                    state.account_store(),
-                    scope.actor_user_id(),
-                    crate::services::workspace::activity::ActivitySource::Webdav,
-                )
-                .await?,
-            ),
-        },
-    )
-    .await
-}
-
 #[cfg(test)]
 pub(crate) async fn copy_folder_tree_in_scope(
     state: &PrimaryAppState,
@@ -390,6 +362,10 @@ pub(crate) async fn copy_folder_tree_in_scope(
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn copy_folder_tree_between_scopes(
     state: &PrimaryAppState,
     source_scope: WorkspaceStorageScope,

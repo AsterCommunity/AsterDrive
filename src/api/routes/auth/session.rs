@@ -177,15 +177,22 @@ pub async fn get_storage_events(
 ) -> Result<HttpResponse> {
     let user_id = claims.user_id;
     let session_version = claims.session_version;
-    let expires_at = std::time::UNIX_EPOCH
-        .checked_add(std::time::Duration::from_secs(
-            u64::try_from(claims.exp)
-                .map_err(|_| AsterError::auth_token_invalid("invalid credential expiry"))?,
-        ))
-        .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
-    let expires_in = expires_at
-        .duration_since(std::time::SystemTime::now())
-        .map_err(|_| AsterError::auth_token_invalid("access token expired"))?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .map_err(|error| AsterError::internal_error(error.to_string()))?
+        .timestamp();
+    let now = usize::try_from(now)
+        .map_err(|_| AsterError::auth_token_invalid("invalid credential expiry"))?;
+    let remaining = claims
+        .exp
+        .checked_sub(now)
+        .filter(|seconds| *seconds > 0)
+        .ok_or_else(|| AsterError::auth_token_invalid("access token expired"))?;
+    let expires_in = std::time::Duration::from_secs(
+        u64::try_from(remaining)
+            .map_err(|_| AsterError::auth_token_invalid("access token expired"))?,
+    );
     let expires_at = tokio::time::Instant::now()
         .checked_add(expires_in)
         .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
@@ -413,26 +420,23 @@ pub async fn login(
         )
         .await?;
         let response = login_completion_response(state.get_ref(), &req, outcome)?;
-        match response.status() {
-            actix_web::http::StatusCode::OK => {
-                audit::log_with_details(
-                    state.get_ref(),
-                    &audit_info.to_context(0),
-                    audit::AuditAction::UserLogin,
-                    audit::AuditEntityType::AuthSession,
-                    None,
-                    Some(body.identifier.as_str()),
-                    || {
-                        audit::details(audit::UserLoginAuditDetails {
-                            mfa_required: false,
-                            password_change_required: None,
-                            available_methods: None,
-                        })
-                    },
-                )
-                .await;
-            }
-            _ => {}
+        if response.status() == actix_web::http::StatusCode::OK {
+            audit::log_with_details(
+                state.get_ref(),
+                &audit_info.to_context(0),
+                audit::AuditAction::UserLogin,
+                audit::AuditEntityType::AuthSession,
+                None,
+                Some(body.identifier.as_str()),
+                || {
+                    audit::details(audit::UserLoginAuditDetails {
+                        mfa_required: false,
+                        password_change_required: None,
+                        available_methods: None,
+                    })
+                },
+            )
+            .await;
         }
         Ok(response)
     }
