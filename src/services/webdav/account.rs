@@ -32,6 +32,7 @@ use aster_forge_db::transaction;
 const WEBDAV_USERNAME_MAX_BYTES: usize = 64;
 
 /// 客户端自带密码的最小长度；不提供时由服务端生成 16 位随机密码。
+#[cfg(test)]
 const WEBDAV_PASSWORD_MIN_LENGTH: usize = 8;
 
 pub(crate) fn validate_username(username: &str) -> Result<()> {
@@ -656,9 +657,9 @@ pub async fn test_credentials(
         )
         .await
         .map_err(AsterError::from)?;
-    if !owner.is_some_and(|owner| {
-        owner.status() == aster_forge_auth::accounts::AccountStatus::Active
-    }) {
+    if !owner
+        .is_some_and(|owner| owner.status() == aster_forge_auth::accounts::AccountStatus::Active)
+    {
         return Err(invalid_credentials());
     }
 

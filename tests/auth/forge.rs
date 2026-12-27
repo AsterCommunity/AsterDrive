@@ -61,7 +61,7 @@ async fn login_sets_forge_cookies_and_me_authenticates() {
 async fn refresh_requires_csrf_and_rotates_refresh_token() {
     let state = fixture().await;
     let app = create_test_app!(state.clone());
-    let (access, refresh) = login_user(&app, "forge-user", "password123").await;
+    let (_access, refresh) = login_user(&app, "forge-user", "password123").await;
 
     let missing_csrf = test::call_service(
         &app,

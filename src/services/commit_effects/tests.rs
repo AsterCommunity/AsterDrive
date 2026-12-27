@@ -430,8 +430,8 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
                 state.account_store(),
                 victim.id,
             )
-                .await
-                .is_err(),
+            .await
+            .is_err(),
             committed,
             "{ending:?}: user row"
         );

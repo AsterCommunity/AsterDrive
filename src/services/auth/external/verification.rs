@@ -89,6 +89,7 @@ pub async fn confirm_email_verification(
             });
         }
     };
+    let pending = link.clone();
     let kernel = state.account_kernel();
     let confirmed = kernel
         .external()
@@ -126,7 +127,10 @@ pub async fn confirm_email_verification(
             ))
         }
         MailStepConfirmation::SignInToLink { return_path } => {
-            Ok(ExternalAuthEmailConfirmOutcome::SignInToLink { return_path })
+            Ok(ExternalAuthEmailConfirmOutcome::SignInToLink {
+                pending,
+                return_path,
+            })
         }
         MailStepConfirmation::PasteInStartingWindow => {
             Ok(ExternalAuthEmailConfirmOutcome::PasteInStartingWindow)

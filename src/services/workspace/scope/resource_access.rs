@@ -6,9 +6,7 @@
 
 use super::{WorkspaceResourceScope, ensure_file_resource_scope, ensure_folder_resource_scope};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{
-    admin_content_access_repo, config_repo, team_repo, user_repo,
-};
+use crate::db::repository::{admin_content_access_repo, config_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
@@ -245,10 +243,6 @@ fn admin_denied(code: ApiErrorCode) -> AsterError {
 
 /// 每次查看/能力兑换都重新核对当前管理员与 session，不能让 access_id 成为永久
 /// 文件访问权。此检查故意使用 writer，不读取配置/认证缓存的旧资格。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn authorize_admin_actor(
     state: &impl SharedRuntimeState,
     claims: &Claims,
@@ -269,7 +263,9 @@ pub(crate) async fn authorize_admin_actor(
         .await
         .map_err(|_| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
     let permits = match operation {
-        AdminContentOperation::Inspect | AdminContentOperation::Download => snapshot.role.is_admin(),
+        AdminContentOperation::Inspect | AdminContentOperation::Download => {
+            snapshot.role.is_admin()
+        }
     };
     if permits
         && snapshot.status.is_active()

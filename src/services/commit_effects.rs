@@ -36,9 +36,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::services::auth::kernel::AccountKernel;
 use aster_drive_model::entities::{account_profile, upload_session};
 use aster_forge_auth::accounts::AccountStore;
-use crate::services::auth::kernel::AccountKernel;
 use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
 use futures::{StreamExt, stream};
 
@@ -223,9 +223,6 @@ enum SharedEffect {
         user_id: i64,
         operation: &'static str,
     },
-    WebdavAuthForUser {
-        user_id: i64,
-    },
     WebdavAuthForUsernames(Vec<String>),
     ShareTargets(WorkspaceResourceScope),
     ShareTokens(Vec<String>),
@@ -334,13 +331,6 @@ impl CommitEffects {
             user_id,
             operation,
         });
-    }
-
-    /// Evicts the cached WebDAV authentication of every account the user
-    /// still owns after the transaction.
-    pub(crate) fn invalidate_webdav_auth_for_user(&mut self, user_id: i64) {
-        self.effects
-            .push(SharedEffect::WebdavAuthForUser { user_id });
     }
 
     /// Evicts the cached WebDAV authentication of the named accounts. Use it
@@ -477,16 +467,6 @@ where
                         "failed to invalidate WebDAV auth cache after retry: {error}"
                     ),
                 }
-            }
-        }
-        SharedEffect::WebdavAuthForUser { user_id } => {
-            if let Err(error) =
-                crate::webdav::auth::invalidate_webdav_auth_for_user(state, user_id).await
-            {
-                tracing::warn!(
-                    user_id,
-                    "failed to invalidate WebDAV auth cache after user change: {error}"
-                );
             }
         }
         SharedEffect::WebdavAuthForUsernames(usernames) => {

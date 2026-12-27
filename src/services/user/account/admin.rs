@@ -302,13 +302,13 @@ async fn update_with_audit_diff(
             _ => {}
         }
     }
-    if let Some(new_status) = status {
-        if new_status != existing.status {
-            changes.push(AdminChange::Status(match new_status {
-                UserStatus::Active => aster_forge_auth::accounts::AccountStatus::Active,
-                UserStatus::Disabled => aster_forge_auth::accounts::AccountStatus::Disabled,
-            }));
-        }
+    if let Some(new_status) = status
+        && new_status != existing.status
+    {
+        changes.push(AdminChange::Status(match new_status {
+            UserStatus::Active => aster_forge_auth::accounts::AccountStatus::Active,
+            UserStatus::Disabled => aster_forge_auth::accounts::AccountStatus::Disabled,
+        }));
     }
     if let Some(required) = must_change_password {
         if required && !existing.must_change_password {
@@ -393,14 +393,12 @@ async fn update_with_audit_diff(
         },
     )
     .await?;
-    if policy_group_changed {
-        if let Some(group_id) = policy_group_id {
-            state.policy_snapshot().set_user_policy_group(id, group_id);
-            crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-                state, "update", id,
-            )
-            .await;
-        }
+    if policy_group_changed && let Some(group_id) = policy_group_id {
+        state.policy_snapshot().set_user_policy_group(id, group_id);
+        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
+            state, "update", id,
+        )
+        .await;
     }
     if status_changed {
         crate::webdav::auth::invalidate_webdav_auth_for_user(state, id).await?;

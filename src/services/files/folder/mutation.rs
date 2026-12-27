@@ -480,6 +480,10 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the tree deletion carries the transaction, effects, account store, storage scope, traversal limits, source and access constraints"
+)]
 pub(crate) async fn delete_tree_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
@@ -694,6 +698,10 @@ where
 #[expect(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the folder update carries the transaction, account store, storage scope, diff fields, source and access constraints"
 )]
 async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,

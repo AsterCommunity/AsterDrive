@@ -201,6 +201,10 @@ fn record_avatar_publish_observation(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn publish_staged_avatar(
     state: &PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
@@ -394,6 +398,10 @@ async fn publish_staged_avatar(
 ///
 /// Upload sources must go through [`upload_avatar`]; a `None` source on a
 /// user without a profile row is a no-op.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn set_avatar_source(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -416,8 +424,13 @@ pub async fn set_avatar_source(
         let user = user_repo::find_by_id(txn, state.account_store(), user_id).await?;
         let existing = account_profile_repo::lock_by_id(txn, user_id).await?;
 
-        if existing.is_none() && source == AvatarSource::None {
-            return Ok::<_, AsterError>((user, None, None));
+        let no_avatar = existing.as_ref().is_none_or(|profile| {
+            profile.avatar_source == AvatarSource::None
+                && profile.avatar_key.is_none()
+                && profile.avatar_version == 0
+        });
+        if no_avatar && source == AvatarSource::None {
+            return Ok::<_, AsterError>((user, existing, None));
         }
 
         let now = Utc::now();

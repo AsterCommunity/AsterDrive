@@ -285,7 +285,7 @@ jemalloc-profiling = ["jemalloc-stats", "tikv-jemallocator/profiling"]
 multi-primary-e2e = []
 
 [dependencies]
-aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external"] }
+aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external", "legacy-recovery-codes"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
 actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "cookies", "cookies-0_18", "macros", "unicode"] }

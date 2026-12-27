@@ -687,7 +687,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
         .await
         .unwrap()
         .unwrap();
-    let sid = grant.session_id.clone();
+    let _sid = grant.session_id.clone();
     let mut expired = grant.into_active_model();
     expired.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
     expired.update(state.writer_db()).await.unwrap();

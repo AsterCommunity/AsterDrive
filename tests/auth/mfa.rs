@@ -124,6 +124,42 @@ fn pending_cookie_from<B>(resp: &actix_web::dev::ServiceResponse<B>) -> Option<S
     })
 }
 
+async fn verify_recovery<S, B, E>(app: &S, code: &str) -> actix_web::dev::ServiceResponse<B>
+where
+    S: actix_web::dev::Service<
+            actix_http::Request,
+            Response = actix_web::dev::ServiceResponse<B>,
+            Error = E,
+        >,
+    B: actix_web::body::MessageBody,
+    E: std::fmt::Debug,
+{
+    let req = actix_web::test::TestRequest::post()
+        .uri("/api/v1/auth/login")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({"identifier":"mfa-user","password":"password123"}))
+        .to_request();
+    let mfa_resp = actix_web::test::call_service(app, req).await;
+    // Read cookies before consuming the body through read_body_json.
+    let pending = pending_cookie_from(&mfa_resp).expect("pending cookie");
+    let flow_token = {
+        let body = actix_web::test::read_body(mfa_resp).await;
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        json["data"]["flow_token"].as_str().unwrap().to_string()
+    };
+    let req = actix_web::test::TestRequest::post()
+        .uri("/api/v1/auth/mfa/challenge/verify")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .insert_header(("Cookie", pending))
+        .set_json(serde_json::json!({
+            "flow_token": flow_token,
+            "method": "recovery_code",
+            "code": code
+        }))
+        .to_request();
+    actix_web::test::call_service(app, req).await
+}
+
 #[actix_web::test]
 async fn recovery_code_is_single_use() {
     let state = fixture().await;
@@ -138,44 +174,92 @@ async fn recovery_code_is_single_use() {
     let (_secret, codes) = setup_totp(&app, &access).await;
     let recovery = codes[0].clone();
 
-    async fn verify_recovery<S, B, E>(app: &S, code: &str) -> actix_web::dev::ServiceResponse<B>
-    where
-        S: actix_web::dev::Service<
-                actix_http::Request,
-                Response = actix_web::dev::ServiceResponse<B>,
-                Error = E,
-            >,
-        B: actix_web::body::MessageBody,
-        E: std::fmt::Debug,
-    {
-        let req = actix_web::test::TestRequest::post()
-            .uri("/api/v1/auth/login")
-            .peer_addr("127.0.0.1:12345".parse().unwrap())
-            .set_json(serde_json::json!({"identifier":"mfa-user","password":"password123"}))
-            .to_request();
-        let mfa_resp = actix_web::test::call_service(app, req).await;
-        // Read cookies before consuming the body through read_body_json.
-        let pending = pending_cookie_from(&mfa_resp).expect("pending cookie");
-        let flow_token = {
-            let body = actix_web::test::read_body(mfa_resp).await;
-            let json: Value = serde_json::from_slice(&body).unwrap();
-            json["data"]["flow_token"].as_str().unwrap().to_string()
-        };
-        let req = actix_web::test::TestRequest::post()
-            .uri("/api/v1/auth/mfa/challenge/verify")
-            .peer_addr("127.0.0.1:12345".parse().unwrap())
-            .insert_header(("Cookie", pending))
-            .set_json(serde_json::json!({
-                "flow_token": flow_token,
-                "method": "recovery_code",
-                "code": code
-            }))
-            .to_request();
-        actix_web::test::call_service(app, req).await
-    }
-
     let first = verify_recovery(&app, &recovery).await;
     assert_eq!(first.status(), 200);
     let second = verify_recovery(&app, &recovery).await;
     assert_eq!(second.status(), 401);
+}
+
+async fn seed_legacy_recovery_code(
+    state: &PrimaryAppState,
+    user_id: i64,
+    code_hash: String,
+) -> aster_drive_model::entities::mfa_recovery_code::Model {
+    use aster_drive_model::entities::mfa_recovery_code;
+    use sea_orm::{ActiveModelTrait, Set};
+
+    mfa_recovery_code::ActiveModel {
+        user_id: Set(user_id),
+        code_hash: Set(code_hash),
+        used_at: Set(None),
+        created_at: Set(Utc::now()),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("legacy recovery code should insert")
+}
+
+async fn hash_legacy_recovery_code(state: &PrimaryAppState, code: &str) -> String {
+    state
+        .runtime_config()
+        .password_hash_runtime()
+        .hash_password(code)
+        .await
+        .expect("legacy recovery code hash")
+        .into_string()
+}
+
+#[actix_web::test]
+async fn legacy_recovery_codes_are_consumed_once_and_deleted_by_replacement() {
+    use aster_drive_model::entities::mfa_recovery_code;
+    use sea_orm::EntityTrait;
+
+    let state = common::setup().await;
+    let account = common::create_test_account(&state, "mfa-user", "mfa@example.com", "password123")
+        .await
+        .expect("fixture account");
+    let app = create_test_app!(state.clone());
+    let req = actix_web::test::TestRequest::post()
+        .uri("/api/v1/auth/login")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({"identifier":"mfa-user","password":"password123"}))
+        .to_request();
+    let resp = actix_web::test::call_service(&app, req).await;
+    let access = common::extract_cookie(&resp, "drive-access").expect("access cookie");
+
+    // Replacing the account's recovery codes (TOTP setup finish) removes the legacy rows.
+    seed_legacy_recovery_code(
+        &state,
+        account.id,
+        hash_legacy_recovery_code(&state, "OLDCODE1234").await,
+    )
+    .await;
+    let (_secret, codes) = setup_totp(&app, &access).await;
+    assert_eq!(codes.len(), 10);
+    assert!(
+        mfa_recovery_code::Entity::find()
+            .all(state.writer_db())
+            .await
+            .expect("legacy rows should query")
+            .is_empty()
+    );
+
+    // A pre-Forge recovery code still signs in once; its normalized spelling matches.
+    let legacy = seed_legacy_recovery_code(
+        &state,
+        account.id,
+        hash_legacy_recovery_code(&state, "LEGACY1234").await,
+    )
+    .await;
+    let first = verify_recovery(&app, "legacy-1234").await;
+    assert_eq!(first.status(), 200);
+    let second = verify_recovery(&app, "LEGACY1234").await;
+    assert_eq!(second.status(), 401);
+    let stored = mfa_recovery_code::Entity::find_by_id(legacy.id)
+        .one(state.writer_db())
+        .await
+        .expect("legacy row should query")
+        .expect("legacy row should remain as history");
+    assert!(stored.used_at.is_some());
 }

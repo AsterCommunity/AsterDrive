@@ -1646,12 +1646,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Email link landing endpoint that confirms an external auth email verification and
-         *     redirects the browser to the app.
+         * Confirms the emailed verification link in the browser that started the sign-in.
          */
-        get: operations["confirm_external_auth_email_verification"];
+        get?: never;
         put?: never;
-        post?: never;
+        post: operations["confirm_external_auth_email_verification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8079,11 +8078,6 @@ export interface components {
             error_description?: string | null;
             /** @description Opaque `state` value used to look up the login flow and its binding cookie. */
             state?: string | null;
-        };
-        /** @description Query parameters carried by the emailed verification link. */
-        ExternalAuthEmailVerificationConfirmQuery: {
-            /** @description One-time verification token from the email link; required to complete the flow. */
-            token?: string | null;
         };
         /** @description Body of the request that sends the verification email for a pending external login. */
         ExternalAuthEmailVerificationStartRequest: {
@@ -23231,18 +23225,26 @@ export interface operations {
     };
     confirm_external_auth_email_verification: {
         parameters: {
-            query?: {
-                /** @description One-time verification token from the email link; required to complete the flow. */
-                token?: string | null;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalAuthEmailVerificationConfirmRequest"];
+            };
+        };
         responses: {
-            /** @description External auth email verification completed and redirected */
+            /** @description Email verified: signed in and redirected, sent to the link page, or returned to login */
             302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Provider disabled or policy refused */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

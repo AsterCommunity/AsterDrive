@@ -6,10 +6,9 @@
 //! kernel over their in-memory database. The flows' deferred mail worker is handed out once by
 //! [`AccountKernel::connect`] and runs as the process's `account_flows` component.
 //!
-//! TODO(#970): when Forge lands the `LegacyRecoveryCodes` hook and the explicit `TotpImport`
-//! preflight context (#1000), Drive's legacy `mfa_recovery_codes` and `mfa_factors` rows import
-//! into Forge's tables through those hooks; this pin keeps the legacy tables and startup bridge
-//! unchanged.
+//! Drive's pre-Forge recovery codes stay valid through Forge's `LegacyRecoveryCodes` hook.
+//! TODO(#970): Drive's legacy `mfa_factors` rows still await an explicit `TotpImport` migration
+//! into Forge's tables; this pin keeps those legacy tables unchanged.
 
 use std::sync::Arc;
 
@@ -19,9 +18,9 @@ use aster_forge_auth::accounts::lifecycle::PasswordChangeDue;
 use aster_forge_auth::browser::BrowserSessions;
 use aster_forge_auth::cookies::CookiePrefix;
 use aster_forge_auth::credentials::{
-    AttemptBucket, CredentialVerifier, PasswordHashRuntime, DEFAULT_LOGIN_BACKOFF_INITIAL_DELAY,
+    AttemptBucket, CredentialVerifier, DEFAULT_LOGIN_BACKOFF_INITIAL_DELAY,
     DEFAULT_LOGIN_BACKOFF_MAX_DELAY, DEFAULT_LOGIN_BACKOFF_THRESHOLD, DEFAULT_LOGIN_BACKOFF_WINDOW,
-    LoginBackoff, LoginBackoffPolicy,
+    LoginBackoff, LoginBackoffPolicy, PasswordHashRuntime,
 };
 use aster_forge_auth::external::sign_in::{ExternalFlows, ExternalStores};
 use aster_forge_auth::external::store::ExternalIdentityStore;
@@ -35,7 +34,8 @@ use aster_forge_auth::tokens::{
     AuthTokenType, JwtDomain, JwtKey, JwtLeeway, JwtVerifier, TokenLifetime, TokenLifetimes,
 };
 use aster_forge_auth::verification::{
-    Allowance, CodeAttempts, CodeDigits, CodePolicy, CooldownKey, CooldownPeriod, Lifetime, TokenKeys,
+    Allowance, CodeAttempts, CodeDigits, CodePolicy, CooldownKey, CooldownPeriod, Lifetime,
+    TokenKeys,
 };
 use aster_forge_cache::{CacheBackend, GcraFallback, GcraLimitConfig, GcraLimiter};
 use aster_forge_db::clock::Clock;
@@ -52,7 +52,6 @@ use crate::errors::{AsterError, Result};
 use crate::services::auth::hooks::DriveAccountHooks;
 
 mod schema;
-
 
 /// Drive's one username policy: 4 to 16 ASCII letters, digits, `-` and `_`.
 pub const USERNAME_POLICY: UsernamePolicy = UsernamePolicy::ASCII_4_TO_16;
@@ -143,9 +142,7 @@ impl AccountKernel {
     ///
     /// A configuration error naming what refused to start: an invalid key, prefix, policy or
     /// schema gap, or a store's connect error.
-    pub async fn connect(
-        inputs: AccountKernelInputs<'_>,
-    ) -> Result<(Self, FlowWorker)> {
+    pub async fn connect(inputs: AccountKernelInputs<'_>) -> Result<(Self, FlowWorker)> {
         let AccountKernelInputs {
             db,
             runtime_config,
@@ -191,9 +188,16 @@ impl AccountKernel {
                 "the external identity store refused to start: {error}"
             ))
         })?;
-        let mfa = MfaStore::connect(&ready, MfaSecretKeys::new(master_key.clone())).map_err(
-            |error| AsterError::config_error(format!("the MFA store refused to start: {error}")),
-        )?;
+        let mfa = MfaStore::connect(&ready, MfaSecretKeys::new(master_key.clone()))
+            .map_err(|error| {
+                AsterError::config_error(format!("the MFA store refused to start: {error}"))
+            })?
+            .with_legacy_recovery_codes(
+                crate::services::auth::mfa::legacy_recovery::DriveLegacyRecoveryCodes::new(
+                    Arc::clone(&runtime_config),
+                    clock.clone(),
+                ),
+            );
         let limiter = match rate_limiter {
             Some(limiter) => limiter.clone(),
             None => GcraLimiter::new(
@@ -203,9 +207,7 @@ impl AccountKernel {
             )
             .await
             .map_err(|error| {
-                AsterError::config_error(format!(
-                    "the shared rate limiter cannot start: {error}"
-                ))
+                AsterError::config_error(format!("the shared rate limiter cannot start: {error}"))
             })?,
         };
         let credentials = CredentialVerifier::new(
@@ -215,9 +217,7 @@ impl AccountKernel {
         )
         .await
         .map_err(|error| {
-            AsterError::config_error(format!(
-                "the password verifier refused to start: {error}"
-            ))
+            AsterError::config_error(format!("the password verifier refused to start: {error}"))
         })?;
         let webdav_credentials = CredentialVerifier::new(
             PasswordHashRuntime::new(password_hash_concurrency(&config.auth)?),
@@ -406,7 +406,9 @@ fn password_hash_concurrency(
     aster_forge_auth::credentials::PasswordHashConcurrency::try_from(
         u64::try_from(auth.password_hash_max_concurrency).unwrap_or(u64::MAX),
     )
-    .map_err(|error| AsterError::config_error(format!("auth.password_hash_max_concurrency: {error}")))
+    .map_err(|error| {
+        AsterError::config_error(format!("auth.password_hash_max_concurrency: {error}"))
+    })
 }
 
 /// The login backoff over the shared cache, or disabled when the auth rate-limit tier is off.
@@ -434,7 +436,9 @@ fn login_backoff(
             fallback: GcraFallback::Local,
         },
     )
-    .map_err(|error| AsterError::config_error(format!("the login backoff policy is invalid: {error}")))?;
+    .map_err(|error| {
+        AsterError::config_error(format!("the login backoff policy is invalid: {error}"))
+    })?;
     Ok(LoginBackoff::new(
         Arc::clone(cache),
         limiter.clone(),
@@ -455,20 +459,15 @@ fn second_factor_limit(rate_limit: &RateLimitConfig) -> Result<GcraLimitConfig> 
 
 /// The token lifetimes stored now, read at each issue so a TTL change applies to the next pair.
 pub fn token_lifetimes(runtime_config: &RuntimeConfig) -> Result<TokenLifetimes> {
-    let policy = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config);
+    let policy =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config);
     let lifetime = |name: &str, secs: u64| -> Result<TokenLifetime> {
         TokenLifetime::try_from(secs)
             .map_err(|error| AsterError::config_error(format!("{name}: {error}")))
     };
     Ok(TokenLifetimes {
-        access: lifetime(
-            "auth_access_token_ttl_secs",
-            policy.access_token_ttl_secs,
-        )?,
-        refresh: lifetime(
-            "auth_refresh_token_ttl_secs",
-            policy.refresh_token_ttl_secs,
-        )?,
+        access: lifetime("auth_access_token_ttl_secs", policy.access_token_ttl_secs)?,
+        refresh: lifetime("auth_refresh_token_ttl_secs", policy.refresh_token_ttl_secs)?,
     })
 }
 
@@ -494,18 +493,31 @@ fn allowance(name: &str, secs: u64) -> Result<Allowance> {
 /// A configuration error naming the stored setting that does not parse.
 pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
     let auth = crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config);
-    let contact = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
-        runtime_config,
-    );
+    flow_policy_with_password_sign_in(runtime_config, auth.password_login_enabled)
+}
+
+/// The account flows' policy with the password sign-in switch overridden (setup keeps the
+/// initial administrator creation available while public password sign-in is off).
+pub(crate) fn flow_policy_with_password_sign_in(
+    runtime_config: &RuntimeConfig,
+    password_login_enabled: bool,
+) -> Result<FlowPolicy> {
+    let contact =
+        crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
+            runtime_config,
+        );
     let email_codes_policy =
         crate::config::auth_runtime::RuntimeEmailCodeLoginPolicy::from_runtime_config(
             runtime_config,
         );
-    let mail = |ttl_key: &str, ttl_secs: u64, cooldown_key: &str, cooldown_secs: u64| -> Result<MailPolicy> {
-        let lifetime = Lifetime::new(setting_secs::<aster_forge_auth::verification::TokenTtlBounds>(
-            ttl_key,
-            ttl_secs,
-        )?);
+    let mail = |ttl_key: &str,
+                ttl_secs: u64,
+                cooldown_key: &str,
+                cooldown_secs: u64|
+     -> Result<MailPolicy> {
+        let lifetime = Lifetime::new(setting_secs::<
+            aster_forge_auth::verification::TokenTtlBounds,
+        >(ttl_key, ttl_secs)?);
         let links = allowance(cooldown_key, cooldown_secs)?;
         Ok(MailPolicy::new(
             lifetime,
@@ -516,8 +528,7 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
         "auth_contact_verification_resend_cooldown_secs",
         contact.resend_cooldown_secs,
     )?;
-    let address_taken_notice_allowance =
-        Allowance::one_per(ADDRESS_TAKEN_NOTICE_PERIOD);
+    let address_taken_notice_allowance = Allowance::one_per(ADDRESS_TAKEN_NOTICE_PERIOD);
     let registration_window = setting_secs::<aster_forge_auth::flows::RegistrationWindowBounds>(
         "auth_register_activation_ttl_secs",
         contact.register_activation_ttl_secs,
@@ -529,7 +540,9 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
     let code_policy = CodePolicy::new(
         CodeDigits::new::<8>(),
         CodeAttempts::new::<5>(),
-        Lifetime::new(setting_secs::<aster_forge_auth::verification::TokenTtlBounds>(
+        Lifetime::new(setting_secs::<
+            aster_forge_auth::verification::TokenTtlBounds,
+        >(
             "auth_email_code_login_ttl_secs",
             email_codes_policy.ttl_secs,
         )?),
@@ -539,7 +552,7 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
         email_codes_policy.resend_cooldown_secs,
     )?;
     let email_codes = EmailCodePolicy::new(code_policy, email_code_allowance);
-    let password_sign_in = if auth.password_login_enabled {
+    let password_sign_in = if password_login_enabled {
         PasswordSignIn::Enabled
     } else {
         PasswordSignIn::Disabled
@@ -554,10 +567,7 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
                 "auth_password_reset_request_cooldown_secs",
                 contact.password_reset_request_cooldown_secs,
             )?,
-            activation: LinkAllowances::new(
-                activation_allowance.clone(),
-                activation_allowance,
-            ),
+            activation: LinkAllowances::new(activation_allowance.clone(), activation_allowance),
             email_change: mail(
                 "auth_contact_change_ttl_secs",
                 contact.contact_change_ttl_secs,
@@ -575,10 +585,7 @@ pub fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
 }
 
 /// Verifies every Forge auth table once for the process's account kernel.
-async fn verify_auth_schema(
-    db: &sea_orm::DatabaseConnection,
-    clock: Clock,
-) -> Result<ForgeReady> {
+async fn verify_auth_schema(db: &sea_orm::DatabaseConnection, clock: Clock) -> Result<ForgeReady> {
     let mut tables: Vec<TableSpec> = Vec::new();
     tables.extend(AccountStore::tables());
     tables.extend(MfaStore::tables());
@@ -590,28 +597,22 @@ async fn verify_auth_schema(
     tables.push(TableSpec::of::<schema::login_flow::Entity>());
     tables.push(TableSpec::of::<schema::pending_flow::Entity>());
     verify(db, tables, clock).await.map_err(|error| {
-        AsterError::config_error(format!(
-            "the Forge auth schema is not ready: {error}"
-        ))
+        AsterError::config_error(format!("the Forge auth schema is not ready: {error}"))
     })
 }
 
 /// Maps a Forge account-flow error into Drive's error type, preserving hook and database
 /// classifications.
-pub fn map_flow_error(
-    error: aster_forge_auth::flows::FlowError<AsterError>,
-) -> AsterError {
+pub fn map_flow_error(error: aster_forge_auth::flows::FlowError<AsterError>) -> AsterError {
     use aster_forge_auth::flows::FlowError as E;
     match error {
         E::Hook(error) => error,
         E::Accounts(error) => AsterError::from(error),
         E::Database(error) => AsterError::from(error),
-        E::Tokens(
-            aster_forge_auth::verification::VerificationStoreError::Database(error),
-        )
-        | E::Cooldowns(
-            aster_forge_auth::verification::CooldownStoreError::Database(error),
-        ) => AsterError::from(error),
+        E::Tokens(aster_forge_auth::verification::VerificationStoreError::Database(error))
+        | E::Cooldowns(aster_forge_auth::verification::CooldownStoreError::Database(error)) => {
+            AsterError::from(error)
+        }
         E::Outbox(
             aster_forge_mail::MailOutboxStoreError::Database(error)
             | aster_forge_mail::MailOutboxStoreError::AfterInsert(
@@ -632,9 +633,7 @@ pub fn map_flow_error(
             crate::api::api_error_code::ApiErrorCode::AuthPasswordLoginDisabled,
             "password login is disabled by administrator policy",
         ),
-        E::Mfa(error) => {
-            AsterError::database_operation(format!("MFA store failed: {error}"))
-        }
+        E::Mfa(error) => AsterError::database_operation(format!("MFA store failed: {error}")),
         other => AsterError::database_operation(format!("account flow failed: {other}")),
     }
 }
@@ -649,15 +648,11 @@ pub fn map_external_flow_error(
         E::Driver(error) => AsterError::from(error),
         E::Database(error) => AsterError::from(error),
         E::Accounts(error) => AsterError::from(error),
-        E::Store(
-            aster_forge_auth::external::store::ExternalAuthStoreError::Database(error),
-        )
-        | E::Tokens(
-            aster_forge_auth::verification::VerificationStoreError::Database(error),
-        )
-        | E::Cooldowns(
-            aster_forge_auth::verification::CooldownStoreError::Database(error),
-        ) => AsterError::from(error),
+        E::Store(aster_forge_auth::external::store::ExternalAuthStoreError::Database(error))
+        | E::Tokens(aster_forge_auth::verification::VerificationStoreError::Database(error))
+        | E::Cooldowns(aster_forge_auth::verification::CooldownStoreError::Database(error)) => {
+            AsterError::from(error)
+        }
         E::Flow(error) => map_flow_error(error),
         other => AsterError::database_operation(format!("external auth flow failed: {other}")),
     }

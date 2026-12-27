@@ -276,6 +276,10 @@ async fn apply_auth_mail_response_floor(started_at: tokio::time::Instant) {
 }
 
 #[derive(Clone, Copy)]
+#[expect(
+    dead_code,
+    reason = "frontend handles the expired/register-activated contact verification redirects while #880 restores their issuing routes"
+)]
 enum ContactVerificationRedirectStatus {
     EmailChanged,
     Expired,

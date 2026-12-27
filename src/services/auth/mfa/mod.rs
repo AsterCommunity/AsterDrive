@@ -2,12 +2,13 @@
 //! second-factor step (through the pending sign-in) and the administrator's MFA reset.
 //!
 //! Forge's public projection has one persistent TOTP factor per account and no per-factor row
-//! id; the legacy `mfa_factors` import is tracked under Forge #1000/#1015 and Drive #970, so this
-//! module only manages the Forge-owned tables. Existing Drive tables stay untouched until the
-//! Forge import lands.
+//! id; the legacy `mfa_factors` import is tracked under Drive #970, so this module only manages the
+//! Forge-owned tables. Drive's pre-Forge recovery codes stay valid through Forge's
+//! `LegacyRecoveryCodes` hook until the legacy path is removed.
 
 mod crypto;
 pub mod legacy;
+pub(crate) mod legacy_recovery;
 pub mod totp;
 
 use actix_web::HttpRequest;

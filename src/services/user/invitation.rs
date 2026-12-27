@@ -79,6 +79,10 @@ pub struct PublicUserInvitationInfo {
 /// Any earlier pending invitation for the same email is revoked first, so
 /// only the newest token stays usable. The token itself is never stored,
 /// only its SHA-256 hash.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 pub async fn create_invitation(
     state: &impl MailRuntimeState,
     email: &str,
@@ -240,6 +244,10 @@ async fn find_valid_invitation_by_token<C: ConnectionTrait>(
     Ok(invitation)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn refresh_expired_status<C: ConnectionTrait>(
     db: &C,
     mut invitation: user_invitation::Model,
@@ -254,6 +262,10 @@ async fn refresh_expired_status<C: ConnectionTrait>(
     Ok(invitation)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitation::Model {
     if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
         invitation.status = UserInvitationStatus::Expired;
@@ -261,6 +273,10 @@ fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitati
     invitation
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn ensure_invitation_not_expired<C: ConnectionTrait>(
     db: &C,
     invitation: &user_invitation::Model,
@@ -274,6 +290,10 @@ async fn ensure_invitation_not_expired<C: ConnectionTrait>(
     Err(invitation_status_error(UserInvitationStatus::Expired))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<()> {
     match invitation_snapshot(invitation, Utc::now()).state {
         AuthFlowState::RecoveryPending => Ok(()),

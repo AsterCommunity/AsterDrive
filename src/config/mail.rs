@@ -112,6 +112,16 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_mail_template_external_auth_email_verification_html_label", "settings_item_mail_template_external_auth_email_verification_html_desc")
         .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
         .described("HTML template for external auth email verification emails. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for new external sign-in method notices.
+    pub const MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_SUBJECT: MailTemplateSubject = ("mail_template_external_auth_sign_in_method_added_subject", default_template_subject_external_auth_sign_in_method_added)
+        .i18n("settings_item_mail_template_external_auth_sign_in_method_added_subject_label", "settings_item_mail_template_external_auth_sign_in_method_added_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for new external sign-in method notices");
+    /// HTML template for new external sign-in method notices.
+    pub const MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_HTML: MailTemplateBody = ("mail_template_external_auth_sign_in_method_added_html", default_template_html_external_auth_sign_in_method_added)
+        .i18n("settings_item_mail_template_external_auth_sign_in_method_added_html_label", "settings_item_mail_template_external_auth_sign_in_method_added_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for new external sign-in method notices. Prefer a complete HTML document for best client compatibility");
     /// Subject template for login email code messages.
     pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT: MailTemplateSubject = ("mail_template_login_email_code_subject", default_template_subject_login_email_code)
         .i18n("settings_item_mail_template_login_email_code_subject_label", "settings_item_mail_template_login_email_code_subject_desc")
@@ -183,6 +193,12 @@ pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY: &str =
 /// Key of [`MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML`].
 pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML_KEY: &str =
     MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML.key();
+/// Key of [`MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_SUBJECT`].
+pub const MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_SUBJECT.key();
+/// Key of [`MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_HTML`].
+pub const MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_HTML_KEY: &str =
+    MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_HTML.key();
 /// Key of [`MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT`].
 pub const MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT_KEY: &str =
     MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT.key();
@@ -233,6 +249,9 @@ fn template_subject_setting(
         "external_auth_email_verification" => {
             &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT
         }
+        "external_auth_sign_in_method_added" => {
+            &MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_SUBJECT
+        }
         "login_email_code" => &MAIL_TEMPLATE_LOGIN_EMAIL_CODE_SUBJECT,
         "user_invitation" => &MAIL_TEMPLATE_USER_INVITATION_SUBJECT,
         _ => return None,
@@ -249,6 +268,9 @@ fn template_html_setting(
         "password_reset_notice" => &MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML,
         "contact_change_notice" => &MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML,
         "external_auth_email_verification" => &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML,
+        "external_auth_sign_in_method_added" => {
+            &MAIL_TEMPLATE_EXTERNAL_AUTH_SIGN_IN_METHOD_ADDED_HTML
+        }
         "login_email_code" => &MAIL_TEMPLATE_LOGIN_EMAIL_CODE_HTML,
         "user_invitation" => &MAIL_TEMPLATE_USER_INVITATION_HTML,
         _ => return None,
@@ -278,6 +300,10 @@ fn default_subject(code: &str) -> &'static str {
             .trim_end_matches(['\r', '\n']),
         "external_auth_email_verification" => {
             include_str!("mail_templates/external_auth_email_verification.subject.txt")
+                .trim_end_matches(['\r', '\n'])
+        }
+        "external_auth_sign_in_method_added" => {
+            include_str!("mail_templates/external_auth_sign_in_method_added.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
         "login_email_code" => include_str!("mail_templates/login_email_code.subject.txt")
@@ -316,6 +342,10 @@ fn default_html(code: &str) -> &'static str {
             include_str!("mail_templates/external_auth_email_verification.html")
                 .trim_end_matches(['\r', '\n'])
         }
+        "external_auth_sign_in_method_added" => {
+            include_str!("mail_templates/external_auth_sign_in_method_added.html")
+                .trim_end_matches(['\r', '\n'])
+        }
         "login_email_code" => {
             include_str!("mail_templates/login_email_code.html").trim_end_matches(['\r', '\n'])
         }
@@ -352,6 +382,9 @@ fn default_template_subject_contact_change_notice() -> MailTemplateSubject {
 fn default_template_subject_external_auth_email_verification() -> MailTemplateSubject {
     subject_default("external_auth_email_verification")
 }
+fn default_template_subject_external_auth_sign_in_method_added() -> MailTemplateSubject {
+    subject_default("external_auth_sign_in_method_added")
+}
 fn default_template_subject_login_email_code() -> MailTemplateSubject {
     subject_default("login_email_code")
 }
@@ -375,6 +408,9 @@ fn default_template_html_contact_change_notice() -> MailTemplateBody {
 }
 fn default_template_html_external_auth_email_verification() -> MailTemplateBody {
     body_default("external_auth_email_verification")
+}
+fn default_template_html_external_auth_sign_in_method_added() -> MailTemplateBody {
+    body_default("external_auth_sign_in_method_added")
 }
 fn default_template_html_login_email_code() -> MailTemplateBody {
     body_default("login_email_code")

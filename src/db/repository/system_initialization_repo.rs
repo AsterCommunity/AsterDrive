@@ -20,7 +20,15 @@ async fn acquire_system_config_lock<C: InTransaction>(
     }
     // The locking read takes a row lock on PostgreSQL/MySQL and a write lock on SQLite until the
     // surrounding transaction completes.
-    config_repo::lock_by_key(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY).await?;
+    if let Err(error) = config_repo::lock_by_key(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY).await
+    {
+        if error.api_error_code() == crate::api::api_error_code::ApiErrorCode::NotFound {
+            return Err(AsterError::internal_error(format!(
+                "{purpose} lock config '{AUTH_ALLOW_USER_REGISTRATION_KEY}' is missing"
+            )));
+        }
+        return Err(error);
+    }
 
     // Check after the write-locking statement. Reading first would create a SQLite read snapshot
     // that cannot always be upgraded after another connection commits, yielding SQLITE_BUSY.

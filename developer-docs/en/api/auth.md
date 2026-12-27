@@ -25,7 +25,7 @@ All paths below are relative to `/api/v1`.
 | `GET` | `/auth/external-auth/callback` | Unified external-auth callback |
 | `GET` | `/auth/external-auth/{kind}/{provider}/callback` | Legacy external-auth callback (TODO: remove in 1.0.0) |
 | `POST` | `/auth/external-auth/email-verification/start` | Send email verification for external-auth fallback |
-| `GET` | `/auth/external-auth/email-verification/confirm` | Finish external-auth email verification and redirect |
+| `POST` | `/auth/external-auth/email-verification/confirm` | Finish external-auth email verification and redirect |
 | `POST` | `/auth/external-auth/password-link` | Link external identity to an existing account using local password |
 | `POST` | `/auth/refresh` | Rotate access / refresh token using refresh cookie |
 | `POST` | `/auth/logout` | Clear auth cookies |
@@ -313,9 +313,10 @@ Login flow:
 
 Fallback / binding flow:
 
-- `POST /auth/external-auth/email-verification/start`
-- `GET /auth/external-auth/email-verification/confirm`
-- `POST /auth/external-auth/password-link`
+- `POST /auth/external-auth/email-verification/start` (body `{ "pending": "...", "email": "..." }`)
+- `POST /auth/external-auth/email-verification/confirm` (body `{ "pending": "...", "token": "..." }`; redirects to the return path or the link page)
+- `GET /auth/external-auth/link?pending=...` and `POST /auth/external-auth/link` link a pending external sign-in to the signed-in account
+- `POST /auth/external-auth/link/decline` declines a pending link
 
 User self-management:
 
