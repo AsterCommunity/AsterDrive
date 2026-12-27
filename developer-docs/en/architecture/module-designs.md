@@ -404,11 +404,9 @@ Archive and thumbnail lanes keep pulling the next batch within one dispatch roun
 
 `storage_policy_migration` is isolated because it can read the source driver, write the target driver, update blob references, and needs its own recovery checkpoint.
 
-### Why system periodic tasks use the same table
+### Why scheduled tasks have their own catalog
 
-`runtime.rs` records noteworthy system periodic task results in `background_tasks`, but those rows use `SystemRuntime` and are never dispatched again. Quiet empty polls do not write rows; successful health checks refresh the most recent success row instead of creating noise.
-
-This keeps one shared observability surface for both user tasks and system tasks without pretending that system tasks are the same as ordinary user tasks.
+Periodic maintenance and each Forge domain's upkeep run through the leased scheduled group and keep their run status in Forge's `aster_forge_scheduled_tasks` catalog. `statuses` displays one row per task with its latest summary, failure code and next due time; `events` keeps the edges and runs that did work. The legacy `system_runtime` task kind is retired and imported history stays readable.
 
 ### Why steps and results are stored as JSON
 

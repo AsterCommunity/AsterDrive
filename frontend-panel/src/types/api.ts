@@ -85,8 +85,13 @@ export type ExternalAuthEmailVerificationStartRequest =
 	components["schemas"]["ExternalAuthEmailVerificationStartRequest"];
 export type ExternalAuthEmailVerificationStartResponse =
 	OperationData<"start_external_auth_email_verification">;
-export type ExternalAuthPasswordLinkRequest =
-	components["schemas"]["ExternalAuthPasswordLinkRequest"];
+export type ExternalAuthEmailVerificationConfirmRequest =
+	components["schemas"]["ExternalAuthEmailVerificationConfirmRequest"];
+export type ExternalAuthPendingSignInRequest =
+	components["schemas"]["ExternalAuthPendingSignInRequest"];
+export type ExternalLinkDescription =
+	components["schemas"]["ExternalLinkDescription"];
+export type ExternalLinkStatus = components["schemas"]["ExternalLinkStatus"];
 export type ExternalAuthPublicProvider =
 	components["schemas"]["ExternalAuthPublicProvider"];
 export type ExternalAuthStartLoginRequest =

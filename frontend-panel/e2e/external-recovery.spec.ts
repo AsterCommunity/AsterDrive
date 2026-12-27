@@ -82,22 +82,24 @@ test("external recovery completes in the initiating browser after the provider r
 			{ method: "POST", body: { return_path: "/" } },
 		);
 		await page.goto(start.authorization_url);
-		await expect(page).toHaveURL(/external_auth=email_required/);
-		const flow = new URL(page.url()).searchParams.get("flow");
-		expect(flow).toBeTruthy();
+		await expect(page).toHaveURL(/external_auth=link_required/);
+		const pending = new URL(page.url()).searchParams.get("pending");
+		expect(pending).toBeTruthy();
 		const binding = (await page.context().cookies()).find((cookie) =>
-			cookie.name.startsWith("aster_external_recovery_"),
+			cookie.name.startsWith("drive-external-sign-in-"),
 		);
 		expect(binding?.httpOnly).toBe(true);
 		expect(binding?.sameSite).toBe("Lax");
 		await page
-			.locator("#external-auth-password-link-identifier")
-			.fill(ADMIN.email);
+			.getByRole("button", { name: "Sign in to link", exact: true })
+			.click();
+		await expect(page).toHaveURL(/\/login\?next=/);
+		await page.locator("#identifier").fill(ADMIN.email);
+		await page.locator("#password").fill(ADMIN.password);
+		await page.locator("form button[type='submit']").click();
+		await expect(page).toHaveURL(/external_auth=link_required/);
 		await page
-			.locator("#external-auth-password-link-password")
-			.fill(ADMIN.password);
-		await page
-			.getByRole("button", { name: "Sign in and link", exact: true })
+			.getByRole("button", { name: "Link account", exact: true })
 			.click();
 		await expect(page).toHaveURL(/\/$/);
 		const links = await apiJsonInPage<Array<{ subject: string }>>(

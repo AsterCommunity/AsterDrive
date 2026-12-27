@@ -369,18 +369,6 @@ export default function AdminUsersPage() {
 		}
 	};
 
-	const copyInvitationLink = async (value: string) => {
-		if (!value) {
-			return;
-		}
-		try {
-			await writeTextToClipboard(value);
-			toast.success(t("core:copied_to_clipboard"));
-		} catch (error) {
-			handleApiError(error);
-		}
-	};
-
 	const isCreateCurrent = useDialogActivity(undefined, createDialogOpen);
 	const isInviteCurrent = useDialogActivity(undefined, inviteDialogOpen);
 	const handleCreateUser = async (event: FormEvent<HTMLFormElement>) => {
@@ -425,7 +413,7 @@ export default function AdminUsersPage() {
 			});
 			if (isInviteCurrent()) {
 				setCreatedInvitation(invitation);
-				setInviteForm({ email: invitation.email });
+				setInviteForm({ email: invitation.email ?? "" });
 			}
 			toast.success(t("invitation_created"));
 		} catch (e) {
@@ -647,7 +635,6 @@ export default function AdminUsersPage() {
 				errors={inviteErrors}
 				inviting={inviting}
 				createdInvitation={createdInvitation}
-				onCopyLink={(value) => void copyInvitationLink(value)}
 				onFieldChange={handleInviteFormChange}
 				onFieldValidate={validateInviteField}
 				onSubmit={handleInviteUser}

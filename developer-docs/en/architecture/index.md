@@ -273,35 +273,28 @@ Then `src/api/follower.rs` registers only:
 
 ## Background Tasks
 
-Primary background work is registered by `src/runtime/tasks.rs` and is split into resident workers plus periodic tasks:
+The runtime graph in `src/runtime/assembly.rs` mounts the product's background components:
 
-- resident workers:
-  - `background-task-dispatch` (one consumer per lane; not part of the singleton scheduler lease)
-- periodic tasks:
-  - `mail-outbox-dispatch`
-  - `upload-cleanup`
-  - `completed-upload-cleanup`
-  - `blob-reconcile`
-  - `system-health-check`, including database, cache, and remote-node health checks
-  - `trash-cleanup`
-  - `team-archive-cleanup`
-  - `lock-cleanup`
-  - `auth-session-cleanup`
-  - `external-auth-flow-cleanup`
-  - `mfa-flow-cleanup`, covering MFA login flows, TOTP setup flows, and email codes
-  - `audit-cleanup`
-  - `task-cleanup`
-  - `wopi-session-cleanup`
+- `background_tasks` (`BACKGROUND_TASKS_COMPONENT`): process maintenance that runs on every primary role — metrics sampling, runtime configuration reload and storage-change subscriptions. It does not run scheduled maintenance tasks.
+- `task_consumers`: per-instance consumers for the product task queue (`aster_forge_tasks`) on task-consuming roles (`all` and `worker`).
+- `task_scheduler` (`TASK_SCHEDULER_COMPONENT`): the leased scheduled group on task-consuming roles. Only the runtime-lease holder runs its tasks, and each run's status is stored in Forge's `aster_forge_scheduled_tasks` catalog (`statuses` and `events`).
+- `mail_outbox` (`aster_forge_mail::MAIL_OUTBOX_COMPONENT`): Forge's `MailOutboxConsumer` on task-consuming roles. It sends due transactional mail, stops claiming at shutdown, and drains due mail after the background-task groups stopped and before the audit and database components shut down.
+- `account_flows`: the account flows' deferred mail worker on every role, including follower nodes.
 
-Periodic tasks run according to runtime config intervals. They write `SystemRuntime` records only when there is an actual result or failure; empty polls use `RuntimeTaskRunOutcome::quiet()`. Consecutive healthy `system-health-check` successes refresh the latest success record instead of creating noisy rows every round.
+The leased scheduled group registers Drive's own maintenance tasks and each Forge domain's upkeep:
 
-User-visible `background_tasks` records are dispatched by `background-task-dispatch`. The dispatcher currently uses five lanes:
+- Drive maintenance: `task-cleanup`, `upload-cleanup`, `completed-upload-cleanup`, `blob-reconcile`, `system-health-check`, `trash-cleanup`, `team-archive-cleanup`, `lock-cleanup`, `workspace-activity-cleanup`, `wopi-session-cleanup`, `admin-content-access-cleanup`
+- Forge domain upkeep: `com.astercosm.forge.audit.upkeep` (audit log retention), `com.astercosm.forge.mail.upkeep` (finished mail outbox rows past retention), `com.astercosm.forge.auth.upkeep` (ended sessions and pending sign-ins, expired links and codes, free allowance slots, unactivated registrations, account purge reconciliation), `com.astercosm.forge.auth.external.upkeep` (expired external sign-in flows), `com.astercosm.forge.tasks.upkeep` (finished tasks, scheduled task events and quarantine reconciliation)
+
+Scheduled tasks read their interval and retention settings from the live runtime configuration on every run. The shared interval is `maintenance_cleanup_interval_secs` (60 seconds to one day, default one hour); retention settings are `audit_log_retention_days` (default 90), `mail_outbox_retention_days` (default 30) and `task_retention_days` (default 1), where 0 keeps rows forever. A run records `Worked`, `Idle` or `Failed` in the scheduled task status; a failed run keeps its stable error code, and an idle healthy run writes no event.
+
+User-visible tasks run on the product's Forge task queue through the task consumers. The queue currently uses five lanes:
 
 - `Archive`: `archive_compress`, `archive_extract`, `archive_preview_generate`
 - `Thumbnail`: `thumbnail_generate`, `image_preview_generate`, `media_metadata_extract`
 - `OfflineDownload`: `offline_download`
 - `StorageMigration`: `storage_policy_migration`, `storage_policy_forced_purge`
-- `Fallback`: `storage_policy_temp_cleanup`, `trash_purge_all`, `folder_tree_mutation`, `blob_maintenance`, `system_runtime`
+- `Fallback`: `storage_policy_temp_cleanup`, `trash_purge_all`, `folder_tree_mutation`, `blob_maintenance`
 
 The first four business lanes have their own runtime concurrency settings. Fallback uses the generic `background_task_max_concurrency`. Lane assignment, payload/result codecs, steps, retry behavior, and execution entry points are declared centrally in `src/services/task/spec/` and `src/services/task/registry.rs`; new task kinds must not duplicate `kind` matches across the dispatcher, presentation, and creation paths.
 
@@ -366,6 +359,7 @@ The single source of truth is `src/config/definitions.rs`. Common keys include:
 - `public_site_url`
 - `cors_*`
 - `mail_outbox_dispatch_interval_secs`
+- `mail_outbox_retention_days`
 - `background_task_dispatch_interval_secs`
 - `background_task_dispatch_idle_max_interval_secs`
 - `background_task_max_concurrency`
@@ -376,6 +370,8 @@ The single source of truth is `src/config/definitions.rs`. Common keys include:
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`
 - `remote_node_health_test_interval_secs`
+- `audit_log_retention_days`
+- `task_retention_days`
 - `task_retention_hours`
 - `archive_extract_*`
 - `archive_build_*`

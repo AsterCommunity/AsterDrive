@@ -31,7 +31,6 @@ import {
 } from "@/hooks/useManagedListQueryState";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { usePendingId } from "@/hooks/usePendingId";
-import { writeTextToClipboard } from "@/lib/clipboard";
 import { ADMIN_CONTROL_HEIGHT_CLASS } from "@/lib/constants";
 import { parsePageSizeOption } from "@/lib/pagination";
 import { emailSchema } from "@/lib/validation";
@@ -130,7 +129,7 @@ function adminUserInvitationsPageReducer(
 			return {
 				...state,
 				createdInvitation: action.invitation,
-				inviteForm: { email: action.invitation.email },
+				inviteForm: { email: action.invitation.email ?? "" },
 			};
 		case "inviteFieldChanged":
 			return {
@@ -253,18 +252,6 @@ export default function AdminUserInvitationsPage() {
 		value: string,
 	) => {
 		dispatch({ type: "inviteFieldChanged", key, value });
-	};
-
-	const copyInvitationLink = async (value: string) => {
-		if (!value) {
-			return;
-		}
-		try {
-			await writeTextToClipboard(value);
-			toast.success(t("core:copied_to_clipboard"));
-		} catch (error) {
-			handleApiError(error);
-		}
 	};
 
 	const isInviteCurrent = useDialogActivity(undefined, inviteDialogOpen);
@@ -425,7 +412,6 @@ export default function AdminUserInvitationsPage() {
 				errors={inviteErrors}
 				inviting={inviting}
 				createdInvitation={createdInvitation}
-				onCopyLink={(value) => void copyInvitationLink(value)}
 				onFieldChange={handleInviteFormChange}
 				onFieldValidate={validateInviteField}
 				onSubmit={handleInviteUser}

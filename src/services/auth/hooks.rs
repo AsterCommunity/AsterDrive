@@ -3,7 +3,7 @@
 //! and the administrator rule. Shared by the local account flows and the external sign-in; the
 //! other issues' gaps are marked with their tracking issue.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use chrono::{DateTime, Utc};
 use sea_orm::Set;
@@ -14,32 +14,39 @@ use aster_drive_model::types::{
 };
 use aster_forge_audit::AuditLogCreate;
 use aster_forge_auth::accounts::lifecycle::{
-    AccountEvent, AdminAction, ExpiredRegistration, Permission, ResetCredentials,
+    AccountEvent, AdminAction, AdminChange, ExpiredRegistration, Permission, ResetCredentials,
 };
-use aster_forge_auth::accounts::{Account, AdminActor, DeletedAccount};
+use aster_forge_auth::accounts::{
+    Account, AccountStatus, AdminActor, DeletedAccount, EmailStanding,
+};
 use aster_forge_auth::external::sign_in::{ExternalHooks, ProviderPolicy};
 use aster_forge_auth::external::store::ProviderId;
 use aster_forge_auth::flows::{
     AccountHooks, AdminRequest, AuditedAccount, FlowAudit, FlowMail, LinkPage, PurgeStep,
 };
-use aster_forge_cache::CacheBackend;
-use aster_forge_db::clock::{Clock, WaitBound};
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::TransactionRef;
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 use aster_forge_mail::MailOutboxCreate;
 use aster_forge_validation::email::NormalizedEmail;
 
-use crate::config::RuntimeConfig;
 use crate::config::auth_runtime::{AUTH_EMAIL_CODE_LOGIN_ENABLED, RuntimeAuthPolicy};
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
 use crate::config::mail::runtime_mail_settings;
 use crate::db::repository::{
-    account_profile_repo, external_auth_provider_repo, passkey_repo, webdav_account_repo,
+    account_profile_repo, external_auth_provider_repo, passkey_repo, share_repo, user_repo,
+    webdav_account_repo,
 };
 use crate::errors::{AsterError, Result};
+use crate::services::auth::account_purge;
+use crate::services::auth::account_runtime::{AccountRuntimeEffectState, AccountRuntimeHooks};
+use crate::services::auth::admin_rules;
+use crate::services::commit_effects::StorageCommitEffects;
+use crate::services::files::trash::coordination::PurgeGuard;
 use crate::services::mail::template::MailTemplatePayload;
 use crate::services::ops::audit::{self, AuditRequestInfo};
+use crate::services::workspace::scope::WorkspaceResourceScope;
 
 /// The external sign-in mail step page; the page reads `#token` and `#pending`.
 const EXTERNAL_MAIL_STEP_PAGE: LinkPage = LinkPage::new("/login");
@@ -47,40 +54,54 @@ const EXTERNAL_MAIL_STEP_PAGE: LinkPage = LinkPage::new("/login");
 const ACTIVATION_PAGE: LinkPage = LinkPage::new("/login");
 const PASSWORD_RESET_PAGE: LinkPage = LinkPage::new("/reset-password");
 const EMAIL_CHANGE_PAGE: LinkPage = LinkPage::new("/login");
-/// The invitation acceptance page; TODO(#881): align with Forge's fragment link page.
+/// The invitation acceptance page; the mail carries the secret in the fragment
+/// (`/invite#token=…`).
 const INVITATION_PAGE: LinkPage = LinkPage::new("/invite");
 
 /// Drive's account hooks over its live runtime configuration and process clock.
 #[derive(Clone)]
 pub struct DriveAccountHooks {
-    runtime_config: Arc<RuntimeConfig>,
-    clock: Clock,
-    cache: Arc<dyn CacheBackend>,
+    runtime: Arc<parking_lot::RwLock<Arc<AccountRuntimeHooks>>>,
+    kernel: Arc<OnceLock<Weak<crate::services::auth::kernel::AccountKernel>>>,
 }
 
 impl DriveAccountHooks {
-    /// The hooks over the process's live configuration and clock.
+    /// The hooks over the process's live runtime handles and the weak account
+    /// kernel installed by `AccountKernel::connect`.
     #[must_use]
     pub(crate) fn new(
-        runtime_config: Arc<RuntimeConfig>,
-        clock: Clock,
-        cache: Arc<dyn CacheBackend>,
+        runtime: Arc<parking_lot::RwLock<Arc<AccountRuntimeHooks>>>,
+        kernel: Arc<OnceLock<Weak<crate::services::auth::kernel::AccountKernel>>>,
     ) -> Self {
-        Self {
-            runtime_config,
-            clock,
-            cache,
-        }
+        Self { runtime, kernel }
+    }
+
+    /// The current runtime handles.
+    fn runtime(&self) -> Arc<AccountRuntimeHooks> {
+        Arc::clone(&self.runtime.read())
+    }
+
+    /// The temporary state view for building commit effects of one purge batch.
+    #[expect(
+        clippy::expect_used,
+        reason = "AccountKernel::connect installs the weak self-reference before any account flow runs"
+    )]
+    fn kernel(&self) -> Arc<crate::services::auth::kernel::AccountKernel> {
+        self.kernel
+            .get()
+            .and_then(Weak::upgrade)
+            .expect("account hooks were built without their account kernel")
     }
 
     /// Whether the instance takes new accounts at all (the external sign-in reads it).
     pub(crate) fn registration_open(&self) -> bool {
-        RuntimeAuthPolicy::from_runtime_config(&self.runtime_config).allow_user_registration
+        RuntimeAuthPolicy::from_runtime_config(&self.runtime().runtime_config)
+            .allow_user_registration
     }
 
     /// Whether mail delivery is configured; the external provider policy reads it.
     pub(crate) fn mail_configured(&self) -> bool {
-        runtime_mail_settings(&self.runtime_config).is_configured()
+        runtime_mail_settings(&self.runtime().runtime_config).is_configured()
     }
 
     /// The external provider row's policy for Forge's external sign-in.
@@ -111,14 +132,14 @@ impl DriveAccountHooks {
 
     /// Whether the local address policy (blocklist, then allowlist) admits `email`.
     fn address_allowed(&self, email: &str) -> bool {
-        LocalEmailPolicy::from_runtime_config(&self.runtime_config)
+        LocalEmailPolicy::from_runtime_config(&self.runtime().runtime_config)
             .check(email)
             .is_ok()
     }
 
     /// The site's name for a mail, as branded now.
     fn site_name(&self) -> String {
-        branding::title_or_default(&self.runtime_config)
+        branding::title_or_default(&self.runtime().runtime_config)
     }
 
     /// The outbox row of `payload` under `template`, with Forge's key, recipient and supersede
@@ -190,14 +211,23 @@ fn hook_error(error: impl std::fmt::Display) -> AsterError {
 
 /// Formats a remaining lifetime like the existing mail templates expect.
 fn format_duration(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let seconds = (expires_at - now).num_seconds().max(1);
-    if seconds >= 3600 && seconds % 3600 == 0 {
-        format!("{} hours", seconds / 3600)
-    } else if seconds >= 60 {
-        format!("{} minutes", (seconds + 59) / 60)
+    format_mail_duration((expires_at - now).num_seconds().max(1))
+}
+
+/// Formats a whole number of seconds as the mails' human-readable lifetime.
+fn format_mail_duration(total_secs: i64) -> String {
+    let total_secs = total_secs.max(1);
+    let (value, unit) = if total_secs >= 86_400 && total_secs % 86_400 == 0 {
+        (total_secs / 86_400, "day")
+    } else if total_secs >= 3_600 && total_secs % 3_600 == 0 {
+        (total_secs / 3_600, "hour")
+    } else if total_secs >= 60 {
+        ((total_secs + 59) / 60, "minute")
     } else {
-        format!("{seconds} seconds")
-    }
+        (total_secs, "second")
+    };
+    let suffix = if value == 1 { "" } else { "s" };
+    format!("{value} {unit}{suffix}")
 }
 
 /// The audit action and entity type of a flow event; `None` where Drive has no audit action
@@ -245,12 +275,16 @@ const fn flow_audit_target(event: AccountEvent) -> Option<(AuditAction, AuditEnt
         AccountEvent::ProvenByEmailCode => {
             (AuditAction::UserConfirmEmailChange, AuditEntityType::User)
         }
+        AccountEvent::Administered(AdminAction::Invite)
+        | AccountEvent::AdministrationRefused(AdminAction::Invite) => (
+            AuditAction::AdminCreateInvitation,
+            AuditEntityType::Invitation,
+        ),
         AccountEvent::Administered(action) => (administered_action(action), AuditEntityType::User),
         AccountEvent::AdministrationRefused(action) => {
             (administered_action(action), AuditEntityType::User)
         }
-        // Drive records no audit action for these yet; TODO(#880) for the local flows and
-        // TODO(#882) for administration once those issues migrate their routes.
+        // Drive records no audit action for these events yet.
         AccountEvent::AddressTakenNoticed
         | AccountEvent::ActivationFailed
         | AccountEvent::ActivationRefused
@@ -298,7 +332,7 @@ impl AccountHooks for DriveAccountHooks {
     type Error = AsterError;
     type Profile = account_profile::Model;
     type Context = AuditRequestInfo;
-    type PurgeEffects = ();
+    type PurgeEffects = StorageCommitEffects;
 
     async fn lock_profile_in(
         &self,
@@ -355,6 +389,7 @@ impl AccountHooks for DriveAccountHooks {
             FlowMail::EmailCode(code) => {
                 let username = code.account().username();
                 let now = self
+                    .runtime()
                     .clock
                     .now_unlocked(WaitBound::NoLock)
                     .map_err(hook_error)?;
@@ -370,6 +405,7 @@ impl AccountHooks for DriveAccountHooks {
             FlowMail::ExternalMailStep(step) => {
                 let link = step.url(EXTERNAL_MAIL_STEP_PAGE);
                 let now = self
+                    .runtime()
                     .clock
                     .now_unlocked(WaitBound::NoLock)
                     .map_err(hook_error)?;
@@ -384,11 +420,16 @@ impl AccountHooks for DriveAccountHooks {
                 Self::outbox_row(mail, &payload, None)
             }
             FlowMail::Invitation(invitation) => {
+                let runtime = self.runtime();
+                let lifetime = crate::config::auth_runtime::user_invitation_ttl_secs(
+                    &runtime.runtime_config,
+                );
+                let expires_in = format_mail_duration(i64::try_from(lifetime).unwrap_or(i64::MAX));
                 let payload = MailTemplatePayload::user_invitation(
                     invitation.to(),
                     &invitation.url(INVITATION_PAGE),
                     &self.site_name(),
-                    "72 hours",
+                    &expires_in,
                 );
                 Self::outbox_row(mail, &payload, None)
             }
@@ -418,10 +459,16 @@ impl AccountHooks for DriveAccountHooks {
         context: &AuditRequestInfo,
     ) -> Result<Option<AuditLogCreate>> {
         let event = audit_entry.event();
+        // Drive writes the creation's product snapshot (role, quota, policy
+        // group, generated password flag) itself in `create_with_audit`; the
+        // flow audit cannot see those product fields.
+        if matches!(event, AccountEvent::Administered(AdminAction::Create)) {
+            return Ok(None);
+        }
         let Some((action, entity_type)) = flow_audit_target(event) else {
             return Ok(None);
         };
-        if !audit::should_record_with_config(&self.runtime_config, action) {
+        if !audit::should_record_with_config(&self.runtime().runtime_config, action) {
             return Ok(None);
         }
         let account = audit_entry.account();
@@ -430,6 +477,31 @@ impl AccountHooks for DriveAccountHooks {
             "event".to_string(),
             serde_json::Value::String(event.as_str().to_string()),
         );
+        if matches!(
+            event,
+            AccountEvent::Administered(_) | AccountEvent::AdministrationRefused(_)
+        ) && let AuditedAccount::Live(account) = account
+        {
+            details.insert(
+                "email".to_string(),
+                serde_json::Value::String(account.email().to_owned()),
+            );
+            details.insert(
+                "email_verified".to_string(),
+                serde_json::Value::Bool(matches!(
+                    account.standing(),
+                    EmailStanding::Proven { .. } | EmailStanding::Assumed
+                )),
+            );
+            details.insert(
+                "status".to_string(),
+                serde_json::Value::String(account.status().as_str().to_owned()),
+            );
+            details.insert(
+                "must_change_password".to_string(),
+                serde_json::Value::Bool(account.must_change_password()),
+            );
+        }
         if let Some(identity) = audit_entry.identity() {
             details.insert(
                 "provider".to_string(),
@@ -487,33 +559,44 @@ impl AccountHooks for DriveAccountHooks {
             .collect::<Vec<_>>();
         webdav_account_repo::delete_all_by_user(&txn, account.id().get()).await?;
         for username in usernames {
-            crate::webdav::auth::invalidate_webdav_auth_for_username_cache(&self.cache, &username)
-                .await;
+            crate::webdav::auth::invalidate_webdav_auth_for_username_cache(
+                &self.runtime().cache,
+                &username,
+            )
+            .await;
         }
         Ok(())
     }
 
-    async fn account_deleted_in(&self, _txn: TransactionRef<'_>, account: &Account) -> Result<()> {
-        // TODO(#876): Drive's purge of the account's files, folders, shares and storage rows
-        // runs through `purge_deleted_in` once the account purge adoption lands.
+    async fn account_deleted_in(&self, txn: TransactionRef<'_>, account: &Account) -> Result<()> {
+        let account_id = account.id().get();
+        let scope = WorkspaceResourceScope::Personal {
+            user_id: account_id,
+        };
+        PurgeGuard::Mutation.enforce_on(&txn, scope).await?;
+        user_repo::lock_profile_by_id(&txn, account_id).await?;
+        let removed_shares = share_repo::delete_all_by_user(&txn, account_id).await?;
         tracing::debug!(
-            account_id = account.id().get(),
-            "account deletion hook completed; content purge awaits #876"
+            account_id,
+            removed_shares,
+            "account deletion closed the account's public shares"
         );
         Ok(())
     }
 
-    fn purge_effects(&self) {}
+    fn purge_effects(&self) -> StorageCommitEffects {
+        let runtime = self.runtime();
+        let state = AccountRuntimeEffectState::new(&runtime, self.kernel());
+        StorageCommitEffects::new(&state)
+    }
 
     async fn purge_deleted_in(
         &self,
-        _txn: TransactionRef<'_>,
-        _account: &DeletedAccount,
-        _effects: &mut (),
+        txn: TransactionRef<'_>,
+        account: &DeletedAccount,
+        effects: &mut Self::PurgeEffects,
     ) -> Result<PurgeStep> {
-        // TODO(#876): delete the account's files/folders/shares/profile rows in batches and
-        // return `PurgeStep::Done` when nothing is left.
-        Ok(PurgeStep::Done)
+        account_purge::purge_deleted_in(txn, account, effects).await
     }
 
     async fn admits_new_address_in(
@@ -541,7 +624,8 @@ impl AccountHooks for DriveAccountHooks {
         _txn: TransactionRef<'_>,
         _account: &Account,
     ) -> Result<bool> {
-        let values = self.runtime_config.values();
+        let runtime = self.runtime();
+        let values = runtime.runtime_config.values();
         let enabled = AUTH_EMAIL_CODE_LOGIN_ENABLED
             .read(values.as_ref())
             .map_err(hook_error)?
@@ -561,6 +645,7 @@ impl AccountHooks for DriveAccountHooks {
                 .await
                 .unwrap_or(None);
         let storage_quota = self
+            .runtime()
             .runtime_config
             .get_i64("default_storage_quota")
             .unwrap_or(0);
@@ -596,45 +681,106 @@ impl AccountHooks for DriveAccountHooks {
         actor: AdminActor,
         request: AdminRequest<'_>,
     ) -> Result<Permission> {
-        // Existing Drive rule: the administrator role gates every management request. The
-        // initial-account exception is still enforced by the admin routes; TODO(#882) replaces
-        // both with the last-active-administrator rule.
-        let AdminActor::Account(actor_id) = actor else {
-            return Ok(Permission::Allowed);
-        };
-        let actor_profile = account_profile_repo::find_by_id(&txn, actor_id.get()).await?;
-        let actor_is_admin = actor_profile.is_some_and(|profile| profile.role.is_admin());
-        if !actor_is_admin {
-            return Ok(Permission::Refused);
-        }
         let target_id = match request {
             AdminRequest::Change { target, .. } | AdminRequest::Delete { target } => {
-                Some(target.id().get())
+                Some(target.id())
             }
             AdminRequest::Create { .. }
             | AdminRequest::ReleaseName { .. }
             | AdminRequest::Invite { .. } => None,
         };
-        if let Some(target_id) = target_id
-            && account_profile_repo::find_by_id(&txn, target_id)
-                .await?
-                .is_none()
-        {
+        let mut lock_ids: Vec<i64> = Vec::new();
+        if let AdminActor::Account(actor_id) = actor {
+            lock_ids.push(actor_id.get());
+        }
+        if let Some(target_id) = target_id {
+            lock_ids.push(target_id.get());
+        }
+        lock_ids.sort_unstable();
+        lock_ids.dedup();
+        let mut actor_is_admin = matches!(actor, AdminActor::Offline);
+        let mut target_role = None;
+        for id in lock_ids {
+            let Some(profile) = account_profile_repo::lock_by_id(&txn, id).await? else {
+                return Ok(Permission::Refused);
+            };
+            if let AdminActor::Account(actor_id) = actor
+                && actor_id.get() == id
+            {
+                actor_is_admin = profile.role.is_admin();
+            }
+            if target_id.is_some_and(|target| target.get() == id) {
+                target_role = Some(profile.role);
+            }
+        }
+        if !actor_is_admin {
             return Ok(Permission::Refused);
         }
-        Ok(Permission::Allowed)
+        match request {
+            AdminRequest::Change { target, change } => {
+                let Some(role) = target_role else {
+                    return Ok(Permission::Refused);
+                };
+                if matches!(*change, AdminChange::Unprove)
+                    && !matches!(target.standing(), EmailStanding::Proven { .. })
+                {
+                    return Ok(Permission::Refused);
+                }
+                let disables_admin =
+                    matches!(*change, AdminChange::Status(AccountStatus::Disabled))
+                        && admin_rules::is_active_administrator(target, role);
+                if disables_admin
+                    && admin_rules::lock_and_count_active_administrators(
+                        &txn,
+                        &self.runtime().system_config,
+                    )
+                    .await?
+                        <= 1
+                {
+                    return Ok(Permission::Refused);
+                }
+                Ok(Permission::Allowed)
+            }
+            AdminRequest::Delete { target } => {
+                let Some(role) = target_role else {
+                    return Ok(Permission::Refused);
+                };
+                if admin_rules::is_active_administrator(target, role)
+                    && admin_rules::lock_and_count_active_administrators(
+                        &txn,
+                        &self.runtime().system_config,
+                    )
+                    .await?
+                        <= 1
+                {
+                    return Ok(Permission::Refused);
+                }
+                Ok(Permission::Allowed)
+            }
+            AdminRequest::Create { .. }
+            | AdminRequest::ReleaseName { .. }
+            | AdminRequest::Invite { .. } => Ok(Permission::Allowed),
+        }
     }
 
     fn is_retryable(&self, error: &AsterError) -> bool {
-        matches!(
+        is_retryable_hook_error(error)
+    }
+}
+
+/// Whether retrying the Forge transaction may cure `error`: transient locking
+/// conflicts and lost connections.
+fn is_retryable_hook_error(error: &AsterError) -> bool {
+    matches!(error, AsterError::DatabaseConnection(_))
+        || matches!(
             error.database_error_kind(),
             Some(
                 aster_forge_db::DatabaseErrorKind::Deadlock
                     | aster_forge_db::DatabaseErrorKind::SerializationFailure
                     | aster_forge_db::DatabaseErrorKind::LockTimeout
+                    | aster_forge_db::DatabaseErrorKind::ConnectionLost
             )
         )
-    }
 }
 
 impl ExternalHooks for DriveAccountHooks {
@@ -655,5 +801,37 @@ impl ExternalHooks for DriveAccountHooks {
         provider: ProviderId,
     ) -> Result<bool> {
         external_auth_provider_repo::delete_in_txn(&txn, provider.get()).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_retryable_hook_error;
+    use crate::errors::AsterError;
+    use aster_forge_db::{DatabaseErrorKind, DbError};
+
+    #[test]
+    fn purge_retryability_includes_lost_connections_and_busy_locks_only() {
+        let lost = AsterError::from(DbError::Inferred {
+            kind: DatabaseErrorKind::ConnectionLost,
+            what: "connection lost",
+        });
+        assert!(is_retryable_hook_error(&lost));
+        assert!(is_retryable_hook_error(&AsterError::database_connection(
+            "down"
+        )));
+        let locked = AsterError::from(DbError::Inferred {
+            kind: DatabaseErrorKind::LockTimeout,
+            what: "lock timeout",
+        });
+        assert!(is_retryable_hook_error(&locked));
+        let integrity = AsterError::from(DbError::Inferred {
+            kind: DatabaseErrorKind::IntegrityConstraint,
+            what: "constraint failed",
+        });
+        assert!(!is_retryable_hook_error(&integrity));
+        assert!(!is_retryable_hook_error(&AsterError::validation_error(
+            "no"
+        )));
     }
 }

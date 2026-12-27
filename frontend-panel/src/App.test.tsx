@@ -223,7 +223,7 @@ describe("App", () => {
 	});
 
 	it("skips the bootstrap auth check on invitation routes", () => {
-		window.history.replaceState({}, "", "/invite/invite-token");
+		window.history.replaceState({}, "", "/invite#token=invite-token");
 
 		render(<App />);
 
@@ -232,12 +232,34 @@ describe("App", () => {
 	});
 
 	it("skips the bootstrap auth check on password reset routes", () => {
-		window.history.replaceState({}, "", "/reset-password?token=reset-token");
+		window.history.replaceState({}, "", "/reset-password#token=reset-token");
 
 		render(<App />);
 
 		expect(mockState.authStore.checkAuth).not.toHaveBeenCalled();
 		expect(mockState.setAuthState).toHaveBeenCalledWith({ isChecking: false });
+	});
+
+	it("resolves the session on login links carrying a fragment token", () => {
+		window.history.replaceState({}, "", "/login#token=link-token");
+
+		render(<App />);
+
+		expect(mockState.authStore.checkAuth).toHaveBeenCalledTimes(1);
+		expect(mockState.setAuthState).not.toHaveBeenCalled();
+	});
+
+	it("resolves the session for an external-auth link flow", () => {
+		window.history.replaceState(
+			{},
+			"",
+			"/login?external_auth=link_required&pending=pend-1",
+		);
+
+		render(<App />);
+
+		expect(mockState.authStore.checkAuth).toHaveBeenCalledTimes(1);
+		expect(mockState.setAuthState).not.toHaveBeenCalled();
 	});
 
 	it("runs the bootstrap auth check on protected routes", async () => {

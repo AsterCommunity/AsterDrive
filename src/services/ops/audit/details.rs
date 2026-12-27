@@ -117,23 +117,6 @@ pub struct AdminUpdateUserDetails {
     pub previous_policy_group_id: Option<i64>,
 }
 
-/// Audit details for a forced user deletion, capturing the purged resource counts.
-#[derive(Serialize)]
-pub struct AdminForceDeleteUserDetails {
-    /// Files deleted with the user.
-    pub file_count: usize,
-    /// Folders deleted with the user.
-    pub folder_count: usize,
-    /// Shares deleted with the user.
-    pub share_count: u64,
-    /// WebDAV accounts deleted with the user.
-    pub webdav_account_count: u64,
-    /// Upload sessions deleted with the user.
-    pub upload_session_count: u64,
-    /// Resource locks deleted with the user.
-    pub lock_count: u64,
-}
-
 /// Audit details for a storage policy group create or update.
 #[derive(Serialize)]
 pub struct PolicyGroupAuditDetails {
@@ -813,12 +796,14 @@ pub struct RemoteEnrollmentAuditDetails<'a> {
 /// Audit details for a user invitation state transition.
 #[derive(Serialize)]
 pub struct InvitationAuditDetails<'a> {
-    /// Email address the invitation was sent to.
-    pub email: &'a str,
+    /// Email address the invitation was sent to; absent once accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<&'a str>,
     /// Invitation status at audit time.
     pub status: aster_drive_model::types::UserInvitationStatus,
-    /// User ID that created the invitation.
-    pub invited_by: i64,
+    /// User ID that created the invitation; absent for the server's command line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<i64>,
     /// User ID that accepted the invitation, once redeemed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accepted_user_id: Option<i64>,

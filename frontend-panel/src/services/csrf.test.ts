@@ -46,8 +46,8 @@ describe("csrf helpers", () => {
 	});
 
 	it("reads the csrf token from the server-selected cookie name", () => {
-		setCsrfCookieName("__Host-drive-csrf");
-		setTestCookie("__Host-drive-csrf=csrf-token-2; path=/");
+		setCsrfCookieName("server-drive-csrf");
+		setTestCookie("server-drive-csrf=csrf-token-2; path=/");
 
 		expect(getCsrfToken()).toBe("csrf-token-2");
 		setCsrfCookieName(CSRF_COOKIE_NAME);

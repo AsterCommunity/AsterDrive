@@ -532,7 +532,6 @@ function createInvitation(overrides: Record<string, unknown> = {}) {
 		email: "invitee@example.com",
 		expires_at: "2026-06-10T10:00:00Z",
 		id: 101,
-		invitation_url: "https://drive.example.test/invite/token",
 		invited_by: 1,
 		mail_queued: false,
 		revoked_at: null,
@@ -695,11 +694,10 @@ describe("AdminUsersPage", () => {
 		expect(screen.queryByText("pending_invitations")).not.toBeInTheDocument();
 	});
 
-	it("invites a user, displays the generated link, copies it, and clears the result on edit", async () => {
+	it("invites a user, shows the sent email notice, and clears the result on edit", async () => {
 		mockState.createInvitation.mockResolvedValueOnce(
 			createInvitation({
 				email: "invitee@example.com",
-				invitation_url: "https://drive.example.test/invite/generated",
 				mail_queued: true,
 			}),
 		);
@@ -730,29 +728,16 @@ describe("AdminUsersPage", () => {
 			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith("invitation_created");
-		expect(screen.getByText("invitation_mail_queued")).toBeInTheDocument();
+		expect(screen.getByText("invitation_email_sent")).toBeInTheDocument();
 		expect(
-			screen.getByDisplayValue("https://drive.example.test/invite/generated"),
-		).toBeInTheDocument();
-
-		fireEvent.click(
-			screen.getByRole("button", { name: "invitation_copy_link" }),
-		);
-
-		await waitFor(() => {
-			expect(mockState.writeTextToClipboard).toHaveBeenCalledWith(
-				"https://drive.example.test/invite/generated",
-			);
-		});
-		expect(mockState.toastSuccess).toHaveBeenCalledWith("copied_to_clipboard");
+			screen.queryByDisplayValue(/drive\.example\.test/),
+		).not.toBeInTheDocument();
 
 		fireEvent.change(screen.getByLabelText("email"), {
 			target: { value: "someone@example.com" },
 		});
 
-		expect(
-			screen.queryByText("invitation_mail_queued"),
-		).not.toBeInTheDocument();
+		expect(screen.queryByText("invitation_email_sent")).not.toBeInTheDocument();
 
 		fireEvent.click(screen.getByRole("button", { name: "cancel" }));
 		expect(screen.queryByLabelText("email")).not.toBeInTheDocument();

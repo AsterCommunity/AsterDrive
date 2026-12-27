@@ -1,5 +1,5 @@
 //! Outcome handling of the commit effects at the flows #782 names: folder
-//! trash, folder rename/move and account force-deletion.
+//! trash, folder rename/move and storage change publishing.
 //!
 //! Each test drives the flow's `*_on` form inside Forge's `with_transaction_effects` and
 //! ends the transaction three ways: a callback error (known rollback), an
@@ -7,8 +7,7 @@
 //! `fail_commit` is PostgreSQL only at Forge HEAD; these lib tests use SQLite, so the
 //! unknown-outcome ending is exercised only when they run on PostgreSQL.
 
-use aster_drive_model::entities::{file, file_blob, folder as folder_entity, user};
-use aster_drive_model::types::{UserRole, UserStatus};
+use aster_drive_model::entities::folder as folder_entity;
 use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
 use aster_forge_db::transaction::{InTransaction, with_transaction_effects};
@@ -17,7 +16,6 @@ use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 
 use super::{CommitEffects, StorageCommitEffects};
-use crate::db::repository::file_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::events::storage_change::{StorageChangeEvent, StorageChangeKind};
@@ -234,207 +232,6 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
             Vec::new()
         };
         assert_eq!(drain_events(&mut events), expected, "{ending:?}: events");
-    }
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn create_user(state: &PrimaryAppState, name: &str) -> user::Model {
-    let now = Utc::now();
-    user::ActiveModel {
-        username: Set(name.to_string()),
-        email: Set(format!("{name}@example.com")),
-        password_hash: Set("not-used".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
-    .await
-    .expect("test user should insert")
-}
-
-/// A stored blob whose object exists in the local policy root.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn create_stored_blob(
-    state: &PrimaryAppState,
-    policy: &aster_drive_model::entities::storage_policy::Model,
-    ref_count: i32,
-) -> file_blob::Model {
-    let now = Utc::now();
-    let path = format!("files/{}", uuid::Uuid::new_v4());
-    let blob = file_blob::ActiveModel {
-        hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
-        size: Set(5),
-        policy_id: Set(policy.id),
-        storage_path: Set(Some(path.clone())),
-        thumbnail_path: Set(None),
-        thumbnail_processor: Set(None),
-        thumbnail_version: Set(None),
-        ref_count: Set(ref_count),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
-    .await
-    .expect("test blob should insert");
-    state
-        .driver_registry()
-        .get_driver(policy)
-        .expect("local driver")
-        .put(&path, b"bytes")
-        .await
-        .expect("test object should be written");
-    blob
-}
-
-async fn blob_object_exists(
-    state: &PrimaryAppState,
-    policy: &aster_drive_model::entities::storage_policy::Model,
-    blob: &file_blob::Model,
-) -> bool {
-    state
-        .driver_registry()
-        .get_driver(policy)
-        .expect("local driver")
-        .exists(blob.storage_path.as_deref().expect("stored blob path"))
-        .await
-        .expect("existence probe")
-}
-
-#[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_commit() {
-    let (state, _root, policy, _owner) = build_test_state().await;
-    state
-        .driver_registry()
-        .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
-        .await
-        .expect("policy snapshot should load");
-    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
-        let victim = create_user(&state, &format!("victim-{ending:?}")).await;
-        let target = create_folder(&state, victim.id, "victim-folder").await;
-        cache_folder_path(&state, target.id).await;
-        // A bogus assignment proves the snapshot was re-read from the writer.
-        state
-            .policy_snapshot()
-            .set_user_policy_group(victim.id, i64::MAX);
-        let file_blob = create_stored_blob(&state, &policy, 1).await;
-        let now = Utc::now();
-        let victim_file = file::ActiveModel {
-            name: Set("victim.bin".to_string()),
-            folder_id: Set(None),
-            team_id: Set(None),
-            blob_id: Set(file_blob.id),
-            size: Set(file_blob.size),
-            owner_user_id: Set(Some(victim.id)),
-            created_by_user_id: Set(Some(victim.id)),
-            created_by_username: Set(victim.username.clone()),
-            mime_type: Set("application/octet-stream".to_string()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            deleted_at: Set(None),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
-        .await
-        .expect("test file should insert");
-        crate::db::repository::revision_repo::create_initial(
-            state.writer_db(),
-            &victim_file,
-            crate::db::repository::revision_repo::RevisionReason::Create,
-        )
-        .await
-        .expect("test revision should insert");
-        // An unrelated unreferenced generation makes blob cleanup observable
-        // whatever the deletion itself left behind.
-        let orphan = create_stored_blob(&state, &policy, 0).await;
-
-        let (observed, notifier) = with_recording_notifier(&state);
-        let result = with_transaction_effects(
-            state.writer_db(),
-            StorageCommitEffects::new(&observed),
-            async |txn, effects| {
-                crate::services::user::account::force_delete_on(
-                    txn,
-                    effects,
-                    state.account_store(),
-                    victim.id,
-                )
-                .await?;
-                effects.cleanup_blobs_after_commit([orphan.id]);
-                ending.apply(txn).await
-            },
-        )
-        .await;
-
-        ending.assert_result(&result);
-        let snapshot_refreshed = state
-            .policy_snapshot()
-            .resolve_default_policy_group_id(victim.id)
-            != Some(i64::MAX);
-        assert_eq!(
-            snapshot_refreshed,
-            ending.may_have_committed(),
-            "{ending:?}: user policy group refresh"
-        );
-        assert_eq!(
-            notifier.published(&user_policy_group_reload_key(victim.id)),
-            ending.may_have_committed(),
-            "{ending:?}: user policy group reload notification"
-        );
-        assert_eq!(
-            !folder_path_cached(&state, target.id).await,
-            ending.may_have_committed(),
-            "{ending:?}: folder path chain invalidation"
-        );
-        let committed = matches!(ending, Ending::Commit);
-        assert_eq!(
-            file_repo::find_blob_by_id(state.writer_db(), orphan.id)
-                .await
-                .is_err(),
-            committed,
-            "{ending:?}: orphan blob row cleanup"
-        );
-        assert_eq!(
-            !blob_object_exists(&state, &policy, &orphan).await,
-            committed,
-            "{ending:?}: orphan blob object cleanup"
-        );
-        assert_eq!(
-            !blob_object_exists(&state, &policy, &file_blob).await,
-            committed,
-            "{ending:?}: released file blob object cleanup"
-        );
-        assert_eq!(
-            crate::db::repository::user_repo::find_by_id(
-                state.writer_db(),
-                state.account_store(),
-                victim.id,
-            )
-            .await
-            .is_err(),
-            committed,
-            "{ending:?}: user row"
-        );
     }
 }
 

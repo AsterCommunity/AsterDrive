@@ -25,7 +25,6 @@ interface InviteUserDialogProps {
 	form: CreateUserInvitationRequest;
 	inviting: boolean;
 	open: boolean;
-	onCopyLink: (value: string) => void;
 	onFieldChange: (
 		key: keyof CreateUserInvitationRequest,
 		value: string,
@@ -62,14 +61,12 @@ function InviteUserDialogContent({
 	form,
 	inviting,
 	open,
-	onCopyLink,
 	onFieldChange,
 	onFieldValidate,
 	onOpenChange,
 	onSubmit,
 }: InviteUserDialogProps) {
 	const { t } = useTranslation(["admin", "core"]);
-	const invitationUrl = createdInvitation?.invitation_url?.trim() ?? "";
 	const emailErrorId = "invite-user-email-error";
 	const handleOpenChange = (nextOpen: boolean) => {
 		if (inviting && !nextOpen) {
@@ -111,36 +108,15 @@ function InviteUserDialogContent({
 						) : null}
 					</div>
 					{createdInvitation ? (
-						<div className="space-y-2 rounded-lg bg-muted/30 p-3">
-							<div className="flex items-center justify-between gap-3">
-								<p className="text-sm font-medium">{t("invitation_created")}</p>
-								{createdInvitation.mail_queued ? (
-									<span className="text-xs text-muted-foreground">
-										{t("invitation_mail_queued")}
-									</span>
-								) : null}
-							</div>
-							{invitationUrl ? (
-								<div className="flex min-w-0 items-center gap-2">
-									<Input
-										readOnly
-										value={invitationUrl}
-										className="h-9 min-w-0 font-mono text-xs"
-										onFocus={(event) => event.target.select()}
-									/>
-									<Button
-										type="button"
-										variant="outline"
-										size="icon"
-										className="size-9 shrink-0"
-										onClick={() => onCopyLink(invitationUrl)}
-										aria-label={t("invitation_copy_link")}
-										title={t("invitation_copy_link")}
-									>
-										<Icon name="Copy" className="size-4" />
-									</Button>
-								</div>
-							) : null}
+						<div className="space-y-1 rounded-lg bg-muted/30 p-3">
+							<p className="text-sm font-medium">{t("invitation_created")}</p>
+							<p className="text-xs text-muted-foreground">
+								{createdInvitation.mail_queued
+									? t("invitation_email_sent", {
+											email: createdInvitation.email ?? "",
+										})
+									: t("invitation_email_not_sent")}
+							</p>
 						</div>
 					) : null}
 					<DialogFooter>

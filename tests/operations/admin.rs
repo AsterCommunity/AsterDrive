@@ -363,6 +363,9 @@ async fn test_admin_scope_allows_admin_users() {
     assert!(keys.contains(&"auth_access_token_ttl_secs"));
     assert!(keys.contains(&"auth_refresh_token_ttl_secs"));
     assert!(keys.contains(&"mail_outbox_dispatch_interval_secs"));
+    assert!(keys.contains(&"mail_outbox_retention_days"));
+    assert!(keys.contains(&"audit_log_retention_days"));
+    assert!(keys.contains(&"task_retention_days"));
     assert!(keys.contains(&"background_task_dispatch_interval_secs"));
     assert!(keys.contains(&"background_task_dispatch_idle_max_interval_secs"));
     assert!(keys.contains(&"background_task_max_concurrency"));
@@ -2651,9 +2654,10 @@ async fn test_admin_policy_group_migration_updates_users_and_teams() {
     assert_eq!(body["data"]["affected_teams"], 0);
     assert_eq!(body["data"]["migrated_assignments"], 0);
 
-    let migrated_user = user_repo::find_by_id(state.writer_db(), state.account_store(), migrated_user_id)
-        .await
-        .expect("migrated user should exist");
+    let migrated_user =
+        user_repo::find_by_id(state.writer_db(), state.account_store(), migrated_user_id)
+            .await
+            .expect("migrated user should exist");
     assert_eq!(migrated_user.policy_group_id, Some(target_group.id));
     let active_team = team_repo::find_by_id(state.writer_db(), active_team_id)
         .await
@@ -3964,9 +3968,10 @@ async fn test_admin_create_user_rejects_short_explicit_password_without_generati
     assert!(Value::is_null(&body["data"]));
     assert!(body.get("generated_password").is_none());
 
-    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "shortpassuser")
-        .await
-        .unwrap();
+    let user =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "shortpassuser")
+            .await
+            .unwrap();
     assert!(user.is_none());
 }
 
@@ -5321,6 +5326,10 @@ async fn test_admin_force_unlock() {
 #[actix_web::test]
 async fn test_admin_batch_update_user() {
     let state = common::setup().await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["http://localhost"]"#,
+    ));
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -5380,7 +5389,7 @@ async fn test_admin_batch_update_user() {
 }
 
 #[actix_web::test]
-async fn test_admin_cannot_unverify_initial_admin() {
+async fn test_admin_cannot_unverify_an_assumed_address() {
     let state = common::setup().await;
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
@@ -5396,13 +5405,13 @@ async fn test_admin_cannot_unverify_initial_admin() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["msg"], "cannot unverify the initial admin account");
+    assert_eq!(body["msg"], "administrator change refused");
 }
 
 #[actix_web::test]
 async fn test_admin_cannot_demote_initial_admin() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::patch()
@@ -5416,13 +5425,21 @@ async fn test_admin_cannot_demote_initial_admin() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["msg"], "cannot demote the initial admin account");
+    assert_eq!(body["msg"], "cannot demote the last active administrator");
+    let user = aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(user.role, aster_drive_model::types::UserRole::Admin);
 }
 
 #[actix_web::test]
 async fn test_admin_cannot_disable_initial_admin() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::patch()
@@ -5436,7 +5453,91 @@ async fn test_admin_cannot_disable_initial_admin() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["msg"], "cannot disable the initial admin account");
+    assert_eq!(body["msg"], "administrator change refused");
+    let user = aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(user.status, aster_drive_model::types::UserStatus::Active);
+}
+
+#[actix_web::test]
+async fn test_last_active_administrator_rule_ignores_account_id() {
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (admin1_token, _) = register_and_login!(app);
+    let admin2_id = admin_create_user!(
+        app,
+        admin1_token,
+        "secondadmin",
+        "secondadmin@example.com",
+        "password123"
+    );
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/admin/users/{admin2_id}"))
+        .insert_header(("Cookie", common::access_cookie_header(&admin1_token)))
+        .insert_header(common::csrf_header_for(&admin1_token))
+        .set_json(serde_json::json!({"role": "admin"}))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    // The first account can be disabled while another active administrator exists.
+    let req = test::TestRequest::patch()
+        .uri("/api/v1/admin/users/1")
+        .insert_header(("Cookie", common::access_cookie_header(&admin1_token)))
+        .insert_header(common::csrf_header_for(&admin1_token))
+        .set_json(serde_json::json!({"status": "disabled"}))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["status"], "disabled");
+
+    let (admin2_token, _) = login_user!(app, "secondadmin", "password123");
+    for (path, method, payload) in [
+        (
+            format!("/api/v1/admin/users/{admin2_id}"),
+            test::TestRequest::patch(),
+            Some(serde_json::json!({"status": "disabled"})),
+        ),
+        (
+            format!("/api/v1/admin/users/{admin2_id}"),
+            test::TestRequest::patch(),
+            Some(serde_json::json!({"role": "user"})),
+        ),
+        (
+            format!("/api/v1/admin/users/{admin2_id}"),
+            test::TestRequest::delete(),
+            None,
+        ),
+    ] {
+        let mut req = method
+            .uri(&path)
+            .insert_header(("Cookie", common::access_cookie_header(&admin2_token)))
+            .insert_header(common::csrf_header_for(&admin2_token));
+        if let Some(payload) = payload {
+            req = req.set_json(payload);
+        }
+        let resp = test::call_service(&app, req.to_request()).await;
+        assert_eq!(
+            resp.status(),
+            400,
+            "last active administrator must not be removable through {path}"
+        );
+    }
+    let user = aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        admin2_id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(user.role, aster_drive_model::types::UserRole::Admin);
+    assert_eq!(user.status, aster_drive_model::types::UserStatus::Active);
 }
 
 #[actix_web::test]
@@ -5506,7 +5607,9 @@ async fn test_admin_can_reset_user_password() {
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        // A different client address keeps this focused check off the auth tier's
+        // five-request burst already spent by the fixture's sign-ins.
+        .peer_addr("127.0.0.2:12345".parse().unwrap())
         .set_json(serde_json::json!({
             "identifier": "resetuser",
             "password": "resetpass789"
