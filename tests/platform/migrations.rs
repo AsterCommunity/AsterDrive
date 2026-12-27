@@ -4286,9 +4286,25 @@ async fn retire_claimed_blobs_upgrade_round_trips_mysql() {
     assert_retire_claimed_blobs_upgrade_on_backend(&db).await;
 }
 
+/// The product migrations before the 20261227 account adoption, run together with Forge's
+/// migration sets so the legacy tables and the Forge-owned targets exist side by side.
+struct PreAccountAdoptionMigrator;
+
+impl MigratorTrait for PreAccountAdoptionMigrator {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let count = usize::try_from(steps_before_migration(IMPORT_ACCOUNTS_MIGRATION))
+            .expect("migration step count should fit usize");
+        let mut migrations = CurrentMigrator::migrations();
+        migrations.truncate(count);
+        migrations
+    }
+}
+
 /// Seeds the legacy account/auth rows the 20261227 adoption migrations import, reshape or clear.
 async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
-    let now = chrono::Utc::now();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
+        .expect("test timestamp should parse")
+        .with_timezone(&chrono::Utc);
     let later = now + chrono::Duration::hours(2);
     async fn exec(db: &DatabaseConnection, sql: &str, values: Vec<sea_orm::Value>) {
         db.execute_raw(Statement::from_sql_and_values(
@@ -4315,7 +4331,7 @@ async fn seed_legacy_account_adoption_fixture(db: &DatabaseConnection) {
         ),
         (
             102_i64,
-            "bob",
+            "bobby",
             "bob@legacy.example",
             "hash-b",
             "user",
@@ -4494,14 +4510,23 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("SQLite migration fixture should connect");
-    CurrentMigrator::up(&db, Some(steps_before_migration(IMPORT_ACCOUNTS_MIGRATION)))
-        .await
-        .expect("legacy Drive schema should apply");
+    aster_forge_db_migration::run_product_migrations::<PreAccountAdoptionMigrator>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("legacy Drive schema should apply");
     seed_legacy_account_adoption_fixture(&db).await;
 
-    CurrentMigrator::up(&db, None)
-        .await
-        .expect("account adoption migrations should apply");
+    if let Err(error) = Migrator::run(&db, aster_drive_migration::system_clock()).await {
+        panic!(
+            "account adoption migrations should apply: {}: {}",
+            error.kind().as_str(),
+            error.operator_detail()
+        );
+    }
 
     for legacy in [
         "users",

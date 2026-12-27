@@ -153,6 +153,10 @@ pub async fn count_by_policy_group<C: ConnectionTrait>(
 
 /// Assigns every live account without a policy group to the given group,
 /// returning the updated row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one bulk UPDATE of product profile rows for the policy-group default; the statement only touches account_profiles and keeps the caller transaction, matching the existing policy-group flow"
+)]
 pub async fn assign_policy_group_to_unassigned<C: ConnectionTrait>(
     db: &C,
     policy_group_id: i64,
@@ -174,6 +178,10 @@ pub async fn assign_policy_group_to_unassigned<C: ConnectionTrait>(
 
 /// Moves every live account from one policy group to another, returning the
 /// updated row count.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "one bulk UPDATE that moves product profile rows between policy groups; the source-group predicate is the fence and no Forge-owned row is written"
+)]
 pub async fn migrate_policy_group_assignments<C: ConnectionTrait>(
     db: &C,
     source_group_id: i64,
@@ -235,6 +243,10 @@ pub async fn check_quota<C: ConnectionTrait>(
 /// Matches the previous behavior: quota failure returns
 /// [`AsterError::storage_quota_exceeded`], a missing (or deleted) account
 /// returns [`AsterError::record_not_found`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE by the full profile primary key; the quota compare-and-swap predicate in the statement decides the winner"
+)]
 pub async fn update_storage_used<C: ConnectionTrait>(
     db: &C,
     account_id: i64,
@@ -299,6 +311,10 @@ pub async fn update_storage_used<C: ConnectionTrait>(
 ///
 /// Errors with `RecordNotFound` when the account does not exist (or is
 /// deleted).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE by the full profile primary key used by reconciliation"
+)]
 pub async fn set_storage_used<C: ConnectionTrait>(
     db: &C,
     account_id: i64,
@@ -320,6 +336,10 @@ pub async fn set_storage_used<C: ConnectionTrait>(
 /// Locks only the quota counter before reconciliation's first consistent read.
 /// An UPDATE also takes SQLite's writer lock; unlike quota charging it does not
 /// reject accounts whose recorded usage already exceeds their quota.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE by the full profile primary key that takes SQLite writer / row lock before the reconciliation read"
+)]
 pub(crate) async fn lock_storage_used<C: ConnectionTrait>(
     db: &C,
     account_id: i64,
@@ -351,7 +371,9 @@ mod tests {
     use sea_orm::{DbBackend, QueryTrait};
 
     fn profile_row(account_id: i64) -> account_profile::Model {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
+            .expect("test timestamp should parse")
+            .with_timezone(&chrono::Utc);
         account_profile::Model {
             id: account_id,
             role: UserRole::User,
@@ -382,6 +404,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test builds the storage UPDATE statement as text to inspect its quota CAS predicate and live subquery"
+    )]
     fn profile_storage_update_keeps_quota_cas_and_live_subquery() {
         let sql = AccountProfile::update_many()
             .col_expr(

@@ -606,6 +606,10 @@ pub enum IdentityConflict {
 /// transaction's REPEATABLE READ snapshot predates a concurrently committed winner, so plain
 /// reads would not see it; a locking read (`FOR SHARE`) on PostgreSQL and MySQL reads the
 /// latest committed version. SQLite serializes writers and has no row locks.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the conflict probe runs on the caller's connection after a refused insert; no transaction witness exists here and a shared lock reads the latest committed commit on MySQL/PostgreSQL"
+)]
 pub async fn find_identity_conflict<C: ConnectionTrait>(
     db: &C,
     username: &str,
@@ -674,6 +678,10 @@ pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 
 /// Replaces a password hash only when the persisted hash still matches the value that was
 /// verified. This prevents a progressive rehash from overwriting a concurrent password change.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE of the legacy user row keyed by its full primary key and fenced by the verified password hash"
+)]
 pub async fn update_password_hash_if_current<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
@@ -696,6 +704,10 @@ pub async fn update_password_hash_if_current<C: ConnectionTrait>(
 /// # Errors
 /// Returns the database error, missing-account error, or an internal error for an exhausted or
 /// corrupt generation. The caller must roll back the encompassing security change on failure.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "single-row UPDATE of the legacy user row keyed by its full primary key and fenced by the non-wrapping session-version range"
+)]
 pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let result = User::update_many()
         .col_expr(

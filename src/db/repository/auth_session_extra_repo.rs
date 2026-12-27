@@ -88,10 +88,11 @@ mod tests {
     use sea_orm::{Database, DatabaseConnection};
 
     async fn test_db() -> DatabaseConnection {
+        use aster_forge_db::ExecuteSql as _;
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite should connect");
-        db.execute_unprepared(
+        db.execute_sql(
             "CREATE TABLE auth_session_extras ( \
                  session_id TEXT PRIMARY KEY NOT NULL, \
                  user_agent TEXT NULL, \
@@ -107,7 +108,9 @@ mod tests {
     #[tokio::test]
     async fn upsert_find_and_delete_roundtrip() {
         let db = test_db().await;
-        let first = Utc::now();
+        let first = chrono::DateTime::parse_from_rfc3339("2026-12-27T00:00:00Z")
+            .expect("test timestamp should parse")
+            .with_timezone(&Utc);
         let saved = upsert(
             &db,
             "sid-1",
