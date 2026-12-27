@@ -393,7 +393,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
         "error should include the unsupported migration name: {stderr}"
     );
     assert!(
-        stderr.contains("unknown migration versions"),
+        stderr.contains("does not know"),
         "error should explain that historical migration rows are no longer accepted: {stderr}"
     );
 }
@@ -434,7 +434,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
         .expect_err("non-prefix migration history should be rejected");
     let stderr = error.to_string();
     assert!(
-        stderr.contains("non-prefix migration history"),
+        stderr.contains("older than") || stderr.contains("lacks migrations before"),
         "error should identify the non-prefix migration history: {stderr}"
     );
 }
@@ -472,7 +472,7 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
         .expect_err("existing schema with empty history should be rejected");
     let stderr = error.to_string();
     assert!(
-        stderr.contains("empty migration history with existing schema objects"),
+        stderr.contains("no product migration history"),
         "error should identify existing schema objects without migration history: {stderr}"
     );
 }

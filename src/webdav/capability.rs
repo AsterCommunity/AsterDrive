@@ -49,6 +49,9 @@ impl DriveDavCapabilityProvider {
                 (DavResourceState::File, DavVersioningState::Version) => &[
                     DavMethod::Options,
                     DavMethod::Get,
+                    DavMethod::Put,
+                    DavMethod::Delete,
+                    DavMethod::Move,
                     DavMethod::Copy,
                     DavMethod::Propfind,
                     DavMethod::Report,

@@ -2,13 +2,13 @@
 use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{config_repo, revision_repo, user_repo};
+use aster_drive::services::user::account::{self, UpdateUserInput};
 use aster_drive_model::{
-    entities::{admin_content_access, audit_log, file},
-    types::UserStatus,
+    entities::{admin_content_access, file},
+    types::{UserRole, UserStatus},
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
-    QueryFilter, Set,
+    ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set,
 };
 use serde_json::{Value, json};
 
@@ -106,11 +106,7 @@ async fn access_defaults_off_requires_reason_and_rejects_invalid_input() {
     )
     .await;
     assert_eq!(response.status(), 200);
-    let records = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-        .all(state.writer_db())
-        .await
-        .unwrap();
+    let records = common::forge_audit_entries_for_action(&state, "admin_workspace_inspect").await;
     assert_eq!(records.len(), 1);
     assert!(
         records[0]
@@ -151,12 +147,43 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     )
     .await;
     assert_eq!(response.status(), 403);
-    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), uid)
-        .await
-        .unwrap()
-        .into_active_model();
-    target.status = Set(UserStatus::Disabled);
-    target.update(state.writer_db()).await.unwrap();
+    // Keep another active administrator so the product hook allows disabling this account.
+    let backup_admin = common::create_test_account(
+        &state,
+        "audit-admin2",
+        "audit-admin2@example.com",
+        "password123",
+    )
+    .await
+    .unwrap();
+    account::update(
+        &state,
+        UpdateUserInput {
+            id: backup_admin.id,
+            email_verified: None,
+            role: Some(UserRole::Admin),
+            status: None,
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    account::update(
+        &state,
+        UpdateUserInput {
+            id: uid,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
     // Actor and target are the same here; both account and scope checks must deny.
     let response = test::try_call_service(
         &app,
@@ -169,11 +196,9 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     .await;
     assert!(response.is_err() || response.unwrap().status().is_client_error());
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         1
     );
 }
@@ -194,7 +219,7 @@ async fn failed_audit_rolls_back_access_grant_and_returns_no_content() {
     // A database failure at the required audit write must roll back the matching authorization.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -326,11 +351,11 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
     assert_ne!(current["revision_id"], revision_id);
     let response = test::call_service(&app, get(&token, &stream_uri(&current)).to_request()).await;
     assert_eq!(test::read_body(response).await.as_ref(), b"new content");
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in(["admin_revision_download", "admin_file_download"]))
-        .all(state.writer_db())
-        .await
-        .unwrap();
+    let audits = common::forge_audit_entries_for_actions(
+        &state,
+        &["admin_revision_download", "admin_file_download"],
+    )
+    .await;
     assert_eq!(
         audits.len(),
         3,
@@ -354,12 +379,9 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
         .await
         .unwrap();
     assert!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("file_download"))
-            .count(state.writer_db())
+        !common::forge_audit_entries_for_action(&state, "file_download")
             .await
-            .unwrap()
-            > 0
+            .is_empty()
     );
 }
 
@@ -504,12 +526,20 @@ async fn browsing_filters_scope_paginates_and_validates_ancestry_and_target_stat
     let own_access = grant!(app, token, uid);
     let response = test::call_service(&app, get(&token, &format!("/api/v1/admin/content-access/workspace?access_id={own_access}&folder_id={folder_id}")).to_request()).await;
     assert_eq!(response.status(), 403);
-    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), other_id)
-        .await
-        .unwrap()
-        .into_active_model();
-    target.status = Set(UserStatus::Disabled);
-    target.update(state.writer_db()).await.unwrap();
+    account::update(
+        &state,
+        UpdateUserInput {
+            id: other_id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
     let response = test::call_service(&app, get(&token, &root).to_request()).await;
     assert_eq!(response.status(), 403);
     let result: Value = test::read_body_json(response).await;
@@ -742,7 +772,7 @@ async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfer
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -793,7 +823,7 @@ async fn invalid_navigation_cycles_deleted_views_and_missing_contexts_do_not_lea
         "&file_after_value=a",
         "&folder_id=-1",
         "&file_after_id=-1&file_after_value=a",
-        "&folder_offset=-1",
+        "&folder_after_id=1",
     ] {
         let response =
             test::call_service(&app, get(&token, &format!("{root}{query}")).to_request()).await;
@@ -974,11 +1004,7 @@ async fn missing_storage_object_fails_without_returning_a_content_body_and_is_au
     let error: Value = test::read_body_json(response).await;
     assert_eq!(error["code"], "storage.not_found");
     assert!(error.get("data").is_none_or(Value::is_null));
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_file_download"))
-        .all(state.writer_db())
-        .await
-        .unwrap();
+    let audits = common::forge_audit_entries_for_action(&state, "admin_file_download").await;
     assert_eq!(audits.len(), 1);
     assert!(
         audits[0]
@@ -1009,11 +1035,10 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     enable(&state).await;
     let response = test::call_service(&app, post(&token, "/api/v1/admin/content-access", json!({"scope_kind":"personal", "target_id": target_id, "reason":"security_investigation", "remark":"用户报告缺少文件 <case-42>"})).to_request()).await;
     assert_eq!(response.status(), 200);
-    let record = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-        .one(state.writer_db())
+    let record = common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
         .await
-        .unwrap()
+        .into_iter()
+        .next()
         .unwrap();
     assert_eq!(record.entity_name.as_deref(), Some("supporttarget"));
     let response = test::call_service(
@@ -1041,12 +1066,7 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
         "用户报告缺少文件 <case-42>"
     );
     // New evidence keeps the original name after a later rename.
-    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), target_id)
-        .await
-        .unwrap()
-        .into_active_model();
-    target.username = Set("renamedtarget".to_string());
-    target.update(state.writer_db()).await.unwrap();
+    common::rename_test_account(&state, target_id, "renamedtarget").await;
     let response = test::call_service(
         &app,
         get(
@@ -1058,10 +1078,31 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     .await;
     let body: Value = test::read_body_json(response).await;
     assert_eq!(body["data"]["items"][0]["entity_name"], "supporttarget");
-    // Missing names are represented by stable IDs; do not reattribute history to the current account name.
-    let mut legacy = record.into_active_model();
-    legacy.entity_name = Set(None);
-    legacy.update(state.writer_db()).await.unwrap();
+    // Missing names are represented by stable IDs; do not reattribute history to the current
+    // account name. A second required-insight entry carries no snapshot name at all.
+    let details: Value = serde_json::from_str(record.details.as_deref().unwrap()).unwrap();
+    aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        aster_drive::services::ops::audit::log_required(
+            txn,
+            &state,
+            aster_drive::services::ops::audit::AuditLogInput {
+                ctx: &aster_drive::services::ops::audit::AuditContext {
+                    user_id: uid,
+                    ip_address: None,
+                    user_agent: None,
+                },
+                action: aster_drive::services::ops::audit::AuditAction::AdminWorkspaceInspect,
+                entity_type: aster_drive::services::ops::audit::AuditEntityType::User,
+                entity_id: Some(target_id),
+                entity_name: None,
+            },
+            details,
+        )
+        .await?;
+        Ok::<(), aster_drive::errors::AsterError>(())
+    })
+    .await
+    .unwrap();
     let response = test::call_service(
         &app,
         get(
@@ -1193,11 +1234,9 @@ async fn workspace_file_and_revision_reads_reuse_access_without_reauthorization(
     }
     // No new workspace inspection is created by details/history navigation or transfer retries.
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         1
     );
     assert_ne!(uid, other_id);
@@ -1393,11 +1432,9 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
         "a file-download grant cannot be reused to enumerate the recycle bin"
     );
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         2,
         "recycle-bin reads reuse the two existing personal/team contexts"
     );
@@ -1625,11 +1662,9 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
         assert_eq!(response.status(), 403);
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         2,
         "thumbnail reads reuse the original inspection audit"
     );
@@ -1897,11 +1932,9 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
         );
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         2
     );
     let grant = admin_content_access::Entity::find_by_id(access)
@@ -1992,11 +2025,11 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
             403
         );
     }
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in(["admin_file_download", "admin_revision_download"]))
-        .all(state.writer_db())
-        .await
-        .unwrap();
+    let audits = common::forge_audit_entries_for_actions(
+        &state,
+        &["admin_file_download", "admin_revision_download"],
+    )
+    .await;
     assert_eq!(audits.len(), 2);
     for row in &audits {
         let detail: Value = serde_json::from_str(row.details.as_deref().unwrap()).unwrap();
@@ -2006,11 +2039,9 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
         assert!(detail.get("remark").is_none());
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
+        common::forge_audit_entries_for_action(&state, "admin_workspace_inspect")
             .await
-            .unwrap(),
+            .len(),
         0
     );
     for id in ["", "unknown"] {
@@ -2090,7 +2121,7 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(&app, post(&admin, &uri, json!({})).to_request()).await;

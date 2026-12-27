@@ -127,9 +127,6 @@ impl AsterDavFs {
         let history = revision_repo::find_history_by_file_id(self.state.writer_db(), file.id)
             .await
             .map_err(backend_error)?;
-        if history.deltav_controlled_at.is_none() {
-            return Err(DavBackendError::new(DavBackendErrorKind::Conflict));
-        }
         Ok(DeltavHistoryTarget {
             file,
             history,

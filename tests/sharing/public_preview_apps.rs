@@ -133,7 +133,7 @@ async fn test_admin_preview_apps_config_rejects_invalid_json() {
     assert!(
         body["msg"]
             .as_str()
-            .is_some_and(|msg| msg.contains("valid JSON"))
+            .is_some_and(|msg| msg.contains("valid preview app registry"))
     );
 }
 

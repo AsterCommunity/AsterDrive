@@ -14,8 +14,9 @@ fn connection() -> Value {
 #[actix_web::test]
 async fn qiniu_cors_catalog_and_draft_saved_action_validation_use_generic_endpoints() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
+    common::clear_test_public_site_url(&state);
     let req = test::TestRequest::get()
         .uri("/api/v1/admin/policies/storage-drivers")
         .insert_header(("Cookie", common::access_cookie_header(&token)))

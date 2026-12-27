@@ -315,7 +315,7 @@ for key, prompt, sensitive in [("branding_title", normal_prompt, False),
 # A legacy invalid value must actually pass through the normal validation rules.
 database_path = database_url.removeprefix("sqlite://").split("?", 1)[0]
 with sqlite3.connect(database_path) as connection:
-    connection.execute("UPDATE system_config SET value = ? WHERE key = ?",
+    connection.execute("UPDATE aster_forge_system_config SET value = ? WHERE key = ?",
                        ("0", "wopi_discovery_cache_ttl_secs"))
 before = cli("get", "wopi_discovery_cache_ttl_secs")
 _, output = interact(["validate", "wopi_discovery_cache_ttl_secs"],
@@ -407,6 +407,7 @@ invalid_config = b"not valid TOML"
 with open(config_path, "wb") as stream:
     stream.write(invalid_config)
 initial_paths = sorted(os.listdir(working_dir))
+initial_data = sorted(os.listdir(os.path.join(working_dir, "data")))
 hashes = []
 for password, entered in [
         (new_secret.decode(), new_secret),
@@ -449,5 +450,5 @@ for key in (b"\x03", b"\x04", b"\x1b"):
 with open(config_path, "rb") as stream:
     assert stream.read() == invalid_config, "offline verifier command changed instance configuration"
 assert sorted(os.listdir(working_dir)) == initial_paths, "offline verifier command created instance files"
-assert os.listdir(os.path.join(working_dir, "data")) == ["config.toml"]
+assert sorted(os.listdir(os.path.join(working_dir, "data"))) == initial_data, "offline verifier command changed data files"
 json.dump(hashes, sys.stdout)

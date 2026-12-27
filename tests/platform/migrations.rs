@@ -2231,9 +2231,11 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
     )
     .await
     .expect_err("foreign-key validation should reject the rebuilt schema");
+    let detail = error.operator_detail().to_string();
     assert!(
-        error.to_string().contains("foreign-key check") && error.to_string().contains("violation"),
-        "failure should identify the integrity check: {error}"
+        detail.contains("storage policy compatibility rebuild")
+            && detail.contains("foreign key violation"),
+        "failure should identify the integrity check: {detail}"
     );
     assert!(
         !migration_is_applied(
@@ -2793,12 +2795,12 @@ async fn storage_policy_legacy_cleanup_drops_empty_legacy_surface() {
     }
     assert!(!sqlite_table_exists(&db, "storage_policy_credentials").await);
     assert!(!sqlite_table_exists(&db, "storage_connector_application_configs").await);
-    CurrentMigrator::up(
-        &db,
-        Some(steps_before_migration(EXPIRED_STORAGE_COMPAT_MIGRATION)),
-    )
-    .await
-    .expect("reapplying the current migration set should be idempotent");
+    let to_compat = steps_before_migration(EXPIRED_STORAGE_COMPAT_MIGRATION)
+        - steps_before_migration(REMOVE_STORAGE_POLICY_LEGACY_MIGRATION)
+        - 1;
+    CurrentMigrator::up(&db, Some(to_compat))
+        .await
+        .expect("reapplying the current migration set should be idempotent");
 }
 
 fn steps_to_roll_back_rename_managed_ingress_profiles() -> u32 {

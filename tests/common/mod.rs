@@ -446,25 +446,21 @@ pub fn s3_policy_base_path(policy: &aster_drive_model::entities::storage_policy:
 pub const UPLOAD_SESSION_REPAIR_MIGRATION: &str =
     "m20261217_000001_restore_completed_upload_sessions";
 
-/// Runs `migration` again on a fully migrated database: rolls back it and
-/// every later migration, then applies them through the production upgrade.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
+/// Runs `migration`'s `up` again on a fully migrated database.
+///
+/// Later migrations are irreversible (Forge adoption), so the whole history cannot be rolled
+/// back to reapply a repair migration; applying the named migration again proves that it is
+/// safe to rerun on already-repaired data.
 pub async fn rerun_migration(db: &sea_orm::DatabaseConnection, migration: &str) {
-    use aster_drive_migration::MigratorTrait;
+    use aster_drive_migration::{CurrentMigrator, MigratorTrait as _};
 
-    let migrations = aster_drive_migration::CurrentMigrator::migrations();
-    let position = migrations
-        .iter()
-        .position(|candidate| candidate.name() == migration)
+    let migrations = CurrentMigrator::migrations();
+    let target = migrations
+        .into_iter()
+        .find(|candidate| candidate.name() == migration)
         .unwrap_or_else(|| panic!("{migration} should be registered"));
-    let steps = u32::try_from(migrations.len() - position).unwrap();
-    aster_drive_migration::CurrentMigrator::down(db, Some(steps))
-        .await
-        .unwrap_or_else(|error| panic!("{migration} should roll back: {error}"));
-    aster_drive_migration::Migrator::up(db, None)
+    target
+        .up(&aster_drive_migration::SchemaManager::new(db))
         .await
         .unwrap_or_else(|error| panic!("{migration} should apply again: {error}"));
 }
@@ -1411,6 +1407,9 @@ where
     let request = actix_web::test::TestRequest::post()
         .uri(endpoint)
         .peer_addr("127.0.0.1:12345".parse().unwrap())
+        // Setup bootstraps the public site URL from the Origin header; registration links
+        // (activation mail) require a configured public origin.
+        .insert_header(("Origin", "http://localhost:8080"))
         .set_json(serde_json::json!({
             "username": username,
             "email": email,
@@ -1418,8 +1417,9 @@ where
         }))
         .to_request();
     let response = actix_web::test::call_service(app, request).await;
-    assert_eq!(response.status(), 201, "account creation should return 201");
+    let status = response.status();
     let body: serde_json::Value = actix_web::test::read_body_json(response).await;
+    assert_eq!(status, 201, "account creation should return 201: {body}");
     body["data"]["id"]
         .as_i64()
         .expect("account creation response should contain user id")
@@ -2238,6 +2238,15 @@ pub fn configure_test_public_site_url(state: &PrimaryAppState) {
     ));
 }
 
+/// Clears any public site origin bootstrapped by setup, for tests that exercise the
+/// unconfigured-origin fallback or request-origin behavior.
+pub fn clear_test_public_site_url(state: &PrimaryAppState) {
+    state.runtime_config.apply(system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        "",
+    ));
+}
+
 pub fn system_config_model(
     key: &str,
     value: &str,
@@ -2257,6 +2266,183 @@ pub fn system_config_model(
         updated_at: chrono::Utc::now(),
         updated_by: None,
     }
+}
+
+/// Builds the `after_value`/`after_id` query fragment for a `StringIdCursor` page's
+/// `next_cursor` object.
+pub fn string_id_cursor_params(cursor: &serde_json::Value) -> String {
+    let value = cursor["value"]
+        .as_str()
+        .expect("string id cursor should carry a value");
+    let id = cursor["id"]
+        .as_i64()
+        .expect("string id cursor should carry an id");
+    format!("after_value={}&after_id={id}", urlencoding::encode(value))
+}
+
+/// Builds the `after_created_at`/`after_id` query fragment for a `DateTimeIdCursor` page's
+/// `next_cursor` object.
+pub fn created_at_cursor_params(cursor: &serde_json::Value) -> String {
+    let value = cursor["value"]
+        .as_str()
+        .expect("created-at cursor should carry a timestamp");
+    let id = cursor["id"]
+        .as_i64()
+        .expect("created-at cursor should carry an id");
+    format!(
+        "after_created_at={}&after_id={id}",
+        urlencoding::encode(value)
+    )
+}
+
+/// Builds the `after_id` query fragment for an `IdCursor` page's `next_cursor` object.
+pub fn id_cursor_params(cursor: &serde_json::Value) -> String {
+    let id = cursor["id"].as_i64().expect("id cursor should carry an id");
+    format!("after_id={id}")
+}
+
+/// Edits one live account's product profile (`account_profiles`) row.
+///
+/// Account identity columns moved to Forge's account table; tests that change product fields
+/// (quota, role, policy group, preferences) update this row through its repository.
+pub async fn update_test_account_profile(
+    db: &sea_orm::DatabaseConnection,
+    user_id: i64,
+    edit: impl FnOnce(&mut aster_drive_model::entities::account_profile::ActiveModel),
+) -> aster_drive_model::entities::account_profile::Model {
+    let profile = aster_drive::db::repository::account_profile_repo::find_by_id(db, user_id)
+        .await
+        .expect("test account profile lookup should succeed")
+        .expect("test account profile should exist");
+    let mut active: aster_drive_model::entities::account_profile::ActiveModel = profile.into();
+    edit(&mut active);
+    aster_drive::db::repository::account_profile_repo::update(db, active)
+        .await
+        .expect("test account profile update should succeed")
+}
+
+/// Sets one test account's storage quota (`0` = unlimited).
+pub async fn set_test_user_quota(db: &sea_orm::DatabaseConnection, user_id: i64, quota: i64) {
+    update_test_account_profile(db, user_id, |active| {
+        active.storage_quota = sea_orm::Set(quota);
+    })
+    .await;
+}
+
+/// Sets one test account's attributed storage usage.
+pub async fn set_test_user_storage_used(db: &sea_orm::DatabaseConnection, user_id: i64, used: i64) {
+    update_test_account_profile(db, user_id, |active| {
+        active.storage_used = sea_orm::Set(used);
+    })
+    .await;
+}
+
+/// Renames a test account through Forge's administrator flow (the product's admin API does not
+/// expose username changes; account identity lives in Forge's account table).
+pub async fn rename_test_account(
+    state: &impl aster_drive::runtime::SharedRuntimeState,
+    user_id: i64,
+    username: &str,
+) {
+    use aster_drive::errors::AsterError;
+    use aster_forge_auth::accounts::lifecycle::AdminChange;
+    use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
+    use aster_forge_auth::{AccountId, AuthConnection};
+    use aster_forge_db::transaction::with_transaction;
+
+    let username = aster_drive::services::auth::kernel::USERNAME_POLICY
+        .parse(username)
+        .expect("renamed test username should satisfy the product policy");
+    let kernel = state.account_kernel();
+    let info = aster_drive::services::ops::audit::AuditRequestInfo {
+        ip_address: None,
+        user_agent: None,
+    };
+    with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> aster_drive::errors::Result<()> {
+            let AdminLock::Held(held) = kernel
+                .accounts()
+                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
+                .await
+                .map_err(AsterError::from)?
+            else {
+                return Err(AsterError::record_not_found(format!("user #{user_id}")));
+            };
+            let outcome = kernel
+                .flows()
+                .administer_in(held, &[AdminChange::Rename(&username)], &info)
+                .await
+                .map_err(aster_drive::services::auth::kernel::map_flow_error)?;
+            assert!(
+                matches!(
+                    outcome.outcome(),
+                    aster_forge_auth::flows::AdminOutcome::Done
+                        | aster_forge_auth::flows::AdminOutcome::NothingToDo
+                ),
+                "account rename should succeed: {outcome:?}"
+            );
+            Ok(())
+        },
+    )
+    .await
+    .expect("account rename should commit");
+}
+
+/// Flushes the audit writer and reads matching entries newest-first (by id) through Forge's
+/// audit store.
+pub async fn forge_audit_entries(
+    state: &impl aster_drive::runtime::SharedRuntimeState,
+    filter: aster_forge_audit::AuditLogFilter<'_>,
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    aster_drive::services::ops::audit::flush(state)
+        .await
+        .expect("audit flush should succeed");
+    state
+        .audit_store()
+        .find_with_filters_cursor(aster_forge_audit::AuditLogQuery {
+            filter,
+            order: aster_forge_audit::AuditLogOrder {
+                key: aster_forge_audit::AuditLogSortKey::Id,
+                direction: aster_forge_api::SortOrder::Desc,
+            },
+            limit: aster_forge_api::PageLimit::new(
+                aster_forge_audit::PAGE_LIMIT_MAX,
+                aster_forge_audit::PAGE_LIMIT_MAX,
+            ),
+            cursor: None,
+        })
+        .await
+        .expect("audit query should succeed")
+        .items
+}
+
+/// Reads newest-first audit entries carrying `action` through Forge's audit store.
+pub async fn forge_audit_entries_for_action(
+    state: &impl aster_drive::runtime::SharedRuntimeState,
+    action: &str,
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    forge_audit_entries(
+        state,
+        aster_forge_audit::AuditLogFilter {
+            action: Some(action),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// Reads newest-first audit entries carrying any of `actions` through Forge's audit store.
+pub async fn forge_audit_entries_for_actions(
+    state: &impl aster_drive::runtime::SharedRuntimeState,
+    actions: &[&str],
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    let mut entries = Vec::new();
+    for action in actions {
+        entries.extend(forge_audit_entries_for_action(state, action).await);
+    }
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+    entries
 }
 
 /// Builds Drive's shared rate-limit tiers on an in-memory limiter for tests.

@@ -118,11 +118,11 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
 
         match created {
             Ok(created) => {
-                crate::db::repository::revision_repo::create_initial(
+                Box::pin(crate::db::repository::revision_repo::create_initial(
                     db,
                     &created,
                     crate::db::repository::revision_repo::RevisionReason::Create,
-                )
+                ))
                 .await?;
                 crate::services::workspace::activity::file_created(
                     db,

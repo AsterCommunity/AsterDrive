@@ -103,7 +103,7 @@ async fn test_shares_crud() {
 
     // 分页列出分享
     let req = test::TestRequest::get()
-        .uri("/api/v1/shares?limit=1&offset=0")
+        .uri("/api/v1/shares?limit=1")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -112,7 +112,6 @@ async fn test_shares_crud() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["total"], 1);
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 0);
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"]["items"][0]["resource_name"], "test.txt");
     assert_eq!(body["data"]["items"][0]["resource_type"], "file");
@@ -1346,7 +1345,7 @@ async fn test_folder_share_archive_download_ticket_and_boundaries() {
     assert!(ticket.starts_with("st_"));
     assert_eq!(
         body["data"]["download_path"],
-        format!("/api/v1/s/{share_token}/archive-download/{ticket}")
+        format!("http://localhost:8080/api/v1/s/{share_token}/archive-download/{ticket}")
     );
 
     let req = test::TestRequest::post()
@@ -2516,7 +2515,7 @@ async fn test_my_shares_list_deleted_and_expired_status() {
     let expired_token = body["data"]["token"].as_str().unwrap().to_string();
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/shares?limit=10&offset=0")
+        .uri("/api/v1/shares?limit=10")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -2610,7 +2609,7 @@ async fn test_purging_trash_removes_related_shares() {
     assert_eq!(resp.status(), 200);
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/shares?limit=10&offset=0")
+        .uri("/api/v1/shares?limit=10")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -2649,7 +2648,7 @@ async fn test_purging_trash_removes_related_shares() {
     assert_eq!(resp.status(), 200);
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/shares?limit=10&offset=0")
+        .uri("/api/v1/shares?limit=10")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();

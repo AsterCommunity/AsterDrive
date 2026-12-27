@@ -1161,8 +1161,6 @@ async fn test_batch_move_normalizes_descendants_of_selected_folders() {
 
 #[actix_web::test]
 async fn test_batch_copy_preserves_partial_failures_for_quota() {
-    use sea_orm::{ActiveModelTrait, Set};
-
     let state = common::setup().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -1194,18 +1192,19 @@ async fn test_batch_copy_preserves_partial_failures_for_quota() {
         "quota-b-content"
     );
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
-        .await
-        .unwrap()
-        .unwrap();
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let file_a_model = aster_drive::db::repository::file_repo::find_by_id(&db, file_a)
         .await
         .unwrap();
     let current_used = user.storage_used;
-
-    let mut updated_user: aster_drive_model::entities::user::ActiveModel = user.into();
-    updated_user.storage_quota = Set(current_used + file_a_model.size);
-    updated_user.update(&db).await.unwrap();
+    common::set_test_user_quota(&db, user.id, current_used + file_a_model.size).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/batch/copy")
@@ -2832,7 +2831,7 @@ async fn test_batch_archive_download_ticket_respects_user_runtime_switch() {
     assert!(ticket.starts_with("st_"));
     assert_eq!(
         body["data"]["download_path"],
-        format!("/api/v1/batch/archive-download/{ticket}")
+        format!("http://localhost:8080/api/v1/batch/archive-download/{ticket}")
     );
 
     let req = test::TestRequest::post()
@@ -2852,7 +2851,9 @@ async fn test_batch_archive_download_ticket_respects_user_runtime_switch() {
     assert!(team_ticket.starts_with("st_"));
     assert_eq!(
         body["data"]["download_path"],
-        format!("/api/v1/teams/{team_id}/batch/archive-download/{team_ticket}")
+        format!(
+            "http://localhost:8080/api/v1/teams/{team_id}/batch/archive-download/{team_ticket}"
+        )
     );
 
     state.runtime_config.apply(common::system_config_model(

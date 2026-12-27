@@ -49,6 +49,11 @@ pub(super) struct InitializedCheckpoint {
 /// Creates the checkpoint table in the target database when it does not exist.
 pub(super) async fn ensure_checkpoint_table(target: &DatabaseConnection) -> Result<()> {
     let backend = target.get_database_backend();
+    let long_text = if backend == sea_orm::DbBackend::MySql {
+        "LONGTEXT"
+    } else {
+        "TEXT"
+    };
     let sql = format!(
         "CREATE TABLE IF NOT EXISTS {} (\
             {} VARCHAR(64) PRIMARY KEY, \
@@ -62,8 +67,8 @@ pub(super) async fn ensure_checkpoint_table(target: &DatabaseConnection) -> Resu
             {} BIGINT NOT NULL DEFAULT 0, \
             {} BIGINT NOT NULL DEFAULT 0, \
             {} BIGINT NOT NULL DEFAULT 0, \
-            {} TEXT NOT NULL, \
-            {} TEXT NULL, \
+            {} {long_text} NOT NULL, \
+            {} {long_text} NULL, \
             {} TEXT NULL, \
             {} BIGINT NOT NULL DEFAULT 0, \
             {} BIGINT NOT NULL DEFAULT 0\

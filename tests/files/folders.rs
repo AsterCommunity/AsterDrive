@@ -1724,8 +1724,6 @@ async fn test_nested_folder_copy() {
 
 #[actix_web::test]
 async fn test_folder_copy_quota_failure_does_not_materialize_nested_descendants() {
-    use sea_orm::{ActiveModelTrait, Set};
-
     let state = common::setup().await;
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
@@ -1759,9 +1757,7 @@ async fn test_folder_copy_quota_failure_does_not_materialize_nested_descendants(
         .unwrap()
         .unwrap();
     let storage_used = user.storage_used;
-    let mut user_active: aster_drive_model::entities::user::ActiveModel = user.into();
-    user_active.storage_quota = Set(storage_used);
-    user_active.update(&db).await.unwrap();
+    common::set_test_user_quota(&db, user.id, storage_used).await;
 
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/folders/{source_id}/copy"))

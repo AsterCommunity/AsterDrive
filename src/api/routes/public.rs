@@ -157,9 +157,19 @@ async fn request_has_unrestricted_access_token(
     state: &PrimaryAppState,
     req: &HttpRequest,
 ) -> Result<bool> {
+    let bearer_present = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| !value.trim().is_empty());
+    let session_cookie_present =
+        req.cookie("drive-access").is_some() || req.cookie("drive-refresh").is_some();
+    if !bearer_present && !session_cookie_present {
+        return Ok(false);
+    }
     match local::current_live(state, req).await {
         Ok(live) => Ok(live.restriction() == aster_forge_auth::tokens::Restriction::None),
-        Err(_) => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

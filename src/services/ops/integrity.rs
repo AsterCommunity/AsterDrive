@@ -20,6 +20,7 @@ use crate::services::media::processing;
 use crate::storage::DriverRegistry;
 use aster_drive_model::entities::account_profile::{self, Entity as AccountProfile};
 use aster_drive_model::entities::{
+    account_profile::{self, Entity as AccountProfile},
     file::{self, Entity as File},
     file_blob::{self, Entity as FileBlob},
     file_revision::{self, Entity as FileRevision},

@@ -1226,14 +1226,24 @@ async fn audit_configuration_schema_and_legacy_values_exclude_workspace_mutation
         json!({"value":["file_upload"]})
     );
     assert_eq!(status, 400);
-    aster_drive::db::repository::config_repo::upsert_with_actor(
+    let error = aster_drive::db::repository::config_repo::upsert_with_actor(
         state.system_config(),
         "audit_log_recorded_actions",
         r#"["file_upload","user_login"]"#,
         None,
     )
     .await
-    .unwrap();
+    .expect_err("a workspace mutation cannot be configured as a recorded audit action");
+    assert!(
+        error.to_string().contains("audit_log_recorded_actions")
+            || error.to_string().contains("required workspace activity"),
+        "{error}"
+    );
+    assert!(
+        !state
+            .runtime_config
+            .should_record_audit_action(aster_drive_model::types::AuditAction::FileUpload)
+    );
     let (_, config) = request!(
         app,
         token,
@@ -1241,5 +1251,11 @@ async fn audit_configuration_schema_and_legacy_values_exclude_workspace_mutation
         "/api/v1/admin/config/audit_log_recorded_actions",
         json!({})
     );
-    assert_eq!(config["data"]["value"], json!(["user_login"]));
+    assert!(
+        !config["data"]["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "file_upload")
+    );
 }

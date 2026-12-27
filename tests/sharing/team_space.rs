@@ -1791,7 +1791,7 @@ async fn test_team_shares_support_public_folder_access_and_team_management() {
     assert_eq!(body["data"]["folders"][0]["is_shared"], true);
 
     let req = test::TestRequest::get()
-        .uri(&format!("/api/v1/teams/{team_id}/shares?limit=20&offset=0"))
+        .uri(&format!("/api/v1/teams/{team_id}/shares?limit=20"))
         .insert_header(("Cookie", common::access_cookie_header(&member_token)))
         .insert_header(common::csrf_header_for(&member_token))
         .to_request();
@@ -1906,7 +1906,7 @@ async fn test_team_shares_support_public_folder_access_and_team_management() {
     assert_eq!(resp.status(), 200);
 
     let req = test::TestRequest::get()
-        .uri(&format!("/api/v1/teams/{team_id}/shares?limit=20&offset=0"))
+        .uri(&format!("/api/v1/teams/{team_id}/shares?limit=20"))
         .insert_header(("Cookie", common::access_cookie_header(&owner_token)))
         .insert_header(common::csrf_header_for(&owner_token))
         .to_request();

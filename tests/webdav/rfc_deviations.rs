@@ -17,11 +17,14 @@ async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     for (uri, body) in [
         ("/webdav/copy-inplace-source.txt", "source content"),
@@ -176,11 +179,14 @@ async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     for (uri, body) in [
         ("/webdav/copy-locked-source.txt", "copy content"),
@@ -230,7 +236,10 @@ async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
         .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
         .insert_header(("Authorization", auth.clone()))
         .insert_header(("Destination", "/webdav/copy-locked-target.txt"))
-        .insert_header(("If", format!("(<{lock_token}>)")))
+        .insert_header((
+            "If",
+            format!("</webdav/copy-locked-target.txt> (<{lock_token}>)"),
+        ))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert!(
@@ -326,11 +335,14 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     for uri in [
         "/webdav/auth-before-source.txt",
@@ -398,11 +410,14 @@ async fn test_webdav_move_case_only_renames_file_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     let req = test::TestRequest::put()
         .uri("/webdav/case-rename.txt")
@@ -512,15 +527,19 @@ async fn test_webdav_move_unicode_form_only_renames_file_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
-    // "café" as NFC (U+00E9) and as NFD (e + U+0301).
-    let nfc = "/webdav/caf\u{00e9}-form.txt";
-    let nfd = "/webdav/cafe\u{0301}-form.txt";
+    // "café" as NFC (U+00E9) and as NFD (e + U+0301). HTTP request targets carry the
+    // percent-encoded UTF-8 forms the WebDAV client sends.
+    let nfc = "/webdav/caf%C3%A9-form.txt";
+    let nfd = "/webdav/cafe%CC%81-form.txt";
 
     let req = test::TestRequest::put()
         .uri(nfc)
@@ -588,11 +607,14 @@ async fn test_webdav_same_path_copy_move_is_forbidden() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     let req = test::TestRequest::put()
         .uri("/webdav/same-path.txt")

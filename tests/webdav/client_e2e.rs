@@ -10,8 +10,7 @@ use crate::common;
 use actix_web::{App, HttpServer, web};
 use aster_drive::config::WebDavConfig;
 use aster_drive::runtime::PrimaryAppState;
-use aster_drive_model::entities::{user, webdav_account};
-use aster_drive_model::types::{UserRole, UserStatus};
+use aster_drive_model::entities::webdav_account;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use std::io::Write;
@@ -86,6 +85,9 @@ fn display_command(program: &str, args: &[String]) -> String {
 pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer {
     let db = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
+    let mut rate_limit = aster_drive::config::RateLimitConfig::default();
+    rate_limit.auth.enabled = false;
+    let network_trust = state.config.network_trust.clone();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .expect("real WebDAV client test server should bind to a random local port");
     let addr = listener
@@ -94,13 +96,23 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
     let server = HttpServer::new(move || {
         let db = db.clone();
         let webdav_config = webdav_config.clone();
+        let rate_limit = rate_limit.clone();
+        let network_trust = network_trust.clone();
         App::new()
             .wrap(actix_web::middleware::Compress::default())
             .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &db))
+            .configure(move |cfg| {
+                aster_drive::webdav::configure_with_rate_limit(
+                    cfg,
+                    &webdav_config,
+                    &db,
+                    &rate_limit,
+                    &network_trust,
+                )
+            })
     })
     .listen(listener)
     .expect("real WebDAV client test server should listen")
@@ -127,26 +139,15 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
             .expect("default policy group lookup should succeed")
             .expect("default policy group should exist");
     let user_suffix = uuid::Uuid::new_v4().simple().to_string();
-    let user = user::ActiveModel {
-        username: Set(format!("webdav-client-user-{user_suffix}")),
-        email: Set(format!("webdav-client-user-{user_suffix}@example.com")),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(Some(default_policy_group.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let username = format!("wdc-{}", &user_suffix[..8]);
+    let user = common::create_test_account(
+        state,
+        &username,
+        &format!("{username}@example.com"),
+        "password123",
+    )
     .await
-    .expect("real WebDAV client test user should be inserted");
+    .expect("real WebDAV client test user should be created");
     state
         .policy_snapshot
         .set_user_policy_group(user.id, default_policy_group.id);

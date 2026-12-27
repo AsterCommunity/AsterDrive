@@ -716,11 +716,11 @@ async fn test_admin_files_and_file_blobs_observability() {
     let files_body: Value = admin_get_json!(
         app,
         admin_token,
-        "/api/v1/admin/files?sort_by=name&sort_order=asc&limit=2&offset=0"
+        "/api/v1/admin/files?sort_by=name&sort_order=asc&limit=2"
     );
     let files = files_body["data"]["items"].as_array().unwrap();
     assert_eq!(files_body["data"]["limit"], 2);
-    assert_eq!(files_body["data"]["offset"], 0);
+    assert!(files_body["data"]["next_cursor"].is_object());
     assert!(files_body["data"]["total"].as_u64().unwrap() >= 3);
     assert_eq!(files.len(), 2);
     let names = json_string_values(files, "name");
@@ -771,20 +771,7 @@ async fn test_admin_files_and_file_blobs_observability() {
     );
     assert_eq!(uploader_page["data"]["total"], 1);
     assert_eq!(uploader_page["data"]["items"][0]["id"], blob_id);
-    let uploader_next: Value = admin_get_json!(
-        app,
-        admin_token,
-        &format!(
-            "/api/v1/admin/file-blobs?uploader_user_id={uploader}&hash={hash}&limit=1&offset=1"
-        )
-    );
-    assert_eq!(uploader_next["data"]["total"], 1);
-    assert!(
-        uploader_next["data"]["items"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(uploader_page["data"]["next_cursor"], Value::Null);
 
     let update_req = test::TestRequest::put()
         .uri(&format!("/api/v1/files/{report_id}/content"))
@@ -1178,12 +1165,18 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
             json_i64_values(filtered["data"]["items"].as_array().unwrap(), "id"),
             expected.iter().take(1).copied().collect::<Vec<_>>()
         );
+        let cursor = &filtered["data"]["next_cursor"];
+        if expected.len() < 2 {
+            assert_eq!(cursor, &Value::Null);
+            continue;
+        }
         let second: Value = admin_get_json!(
             app,
             admin_token,
             &format!(
-                "/api/v1/admin/file-blobs?policy_id={}&health={health}&sort_by=id&sort_order=asc&limit=1&offset=1",
-                default_policy.id
+                "/api/v1/admin/file-blobs?policy_id={}&health={health}&sort_by=id&sort_order=asc&limit=1&{}",
+                default_policy.id,
+                common::string_id_cursor_params(cursor)
             )
         );
         assert_eq!(second["data"]["total"], expected.len());
@@ -1509,7 +1502,7 @@ async fn test_admin_users() {
 
     // 分页列出用户
     let req = test::TestRequest::get()
-        .uri("/api/v1/admin/users?limit=2&offset=0")
+        .uri("/api/v1/admin/users?limit=2")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -1519,7 +1512,7 @@ async fn test_admin_users() {
     let data = &body["data"];
     let users = data["items"].as_array().unwrap();
     assert_eq!(data["limit"], 2);
-    assert_eq!(data["offset"], 0);
+    assert!(data["next_cursor"].is_object());
     assert_eq!(data["total"], 3);
     assert_eq!(users.len(), 2);
     assert_eq!(users[0]["username"], "user3");
@@ -1636,9 +1629,9 @@ async fn test_admin_team_crud() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body["data"][0]["id"], team_id);
-    assert_eq!(body["data"][0]["my_role"], "admin");
+    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["data"]["items"][0]["id"], team_id);
+    assert_eq!(body["data"]["items"][0]["my_role"], "admin");
 
     let req = test::TestRequest::patch()
         .uri(&format!("/api/v1/admin/teams/{team_id}"))
@@ -1672,17 +1665,13 @@ async fn test_admin_team_crud() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["storage_quota"], 0);
 
-    let req = test::TestRequest::post()
-        .uri("/api/v1/auth/register")
-        .peer_addr("127.0.0.1:12345".parse().unwrap())
-        .set_json(serde_json::json!({
-            "username": "team-analyst",
-            "email": "team-analyst@example.com",
-            "password": "password123"
-        }))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 201);
+    admin_create_user!(
+        app,
+        admin_token,
+        "team-analyst",
+        "team-analyst@example.com",
+        "password123"
+    );
 
     let req = test::TestRequest::get()
         .uri(&format!("/api/v1/admin/teams/{team_id}/members?limit=1"))
@@ -1754,19 +1743,26 @@ async fn test_admin_team_crud() {
     assert_eq!(body["data"]["total"], 1);
     assert_eq!(body["data"]["items"][0]["user"]["username"], "team-analyst");
 
-    let req = test::TestRequest::get()
-        .uri(&format!(
-            "/api/v1/admin/teams/{team_id}/members?role=admin&status=active&limit=1&offset=1"
-        ))
-        .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
-        .insert_header(common::csrf_header_for(&admin_token))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = test::read_body_json(resp).await;
+    let first_page: Value = admin_get_json!(
+        app,
+        admin_token,
+        &format!("/api/v1/admin/teams/{team_id}/members?role=admin&status=active&limit=1")
+    );
+    assert_eq!(first_page["data"]["total"], 2);
+    assert_eq!(first_page["data"]["limit"], 1);
+    assert_eq!(first_page["data"]["owner_count"], 0);
+    assert_eq!(first_page["data"]["manager_count"], 2);
+    assert_eq!(first_page["data"]["items"].as_array().unwrap().len(), 1);
+    let body: Value = admin_get_json!(
+        app,
+        admin_token,
+        &format!(
+            "/api/v1/admin/teams/{team_id}/members?role=admin&status=active&limit=1&{}",
+            common::string_id_cursor_params(&first_page["data"]["next_cursor"])
+        )
+    );
     assert_eq!(body["data"]["total"], 2);
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 1);
     assert_eq!(body["data"]["owner_count"], 0);
     assert_eq!(body["data"]["manager_count"], 2);
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
@@ -1963,7 +1959,7 @@ async fn test_admin_teams_are_sorted_by_created_at_desc() {
     }
 
     let req = test::TestRequest::get()
-        .uri("/api/v1/admin/teams?limit=2&offset=0")
+        .uri("/api/v1/admin/teams?limit=2")
         .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
         .insert_header(common::csrf_header_for(&admin_token))
         .to_request();
@@ -2844,7 +2840,12 @@ async fn test_admin_tasks_list_newest_first_with_status_and_kind_filters() {
         let task_id = enqueue_admin_test_task::<AdminArchiveCompressKind>(
             &state,
             display_name,
-            serde_json::json!({}),
+            serde_json::json!({
+                "file_ids": [1],
+                "folder_ids": [],
+                "archive_name": format!("{display_name}.zip"),
+                "target_folder_id": null
+            }),
             Some(1),
             None,
         )
@@ -3279,7 +3280,10 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
         .await
         .expect("audit rows should be listed")
         .items;
-    assert_eq!(first_id.len(), 1_005);
+    assert_eq!(
+        first_id.len(),
+        usize::try_from(aster_forge_audit::PAGE_LIMIT_MAX).expect("limit max should fit usize")
+    );
 
     let body: Value = admin_get_json!(
         app,
@@ -4315,7 +4319,7 @@ async fn test_admin_policies() {
 
     // 列出策略分页，新建的应排在最前面
     let req = test::TestRequest::get()
-        .uri("/api/v1/admin/policies?limit=1&offset=0")
+        .uri("/api/v1/admin/policies?limit=1")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -4324,7 +4328,7 @@ async fn test_admin_policies() {
     let body: Value = test::read_body_json(resp).await;
     let policies = body["data"]["items"].as_array().unwrap();
     assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 0);
+    assert!(body["data"]["next_cursor"].is_object());
     assert_eq!(body["data"]["total"], 2);
     assert_eq!(policies.len(), 1);
     assert_eq!(policies[0]["name"], "Archive S3");
@@ -4642,7 +4646,8 @@ async fn test_admin_email_code_mfa_requires_complete_mail_config() {
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("email code MFA requires complete SMTP mail configuration")
+            .contains("complete SMTP mail configuration"),
+        "{body}"
     );
 
     for (key, value) in [
@@ -4674,7 +4679,8 @@ async fn test_admin_email_code_mfa_requires_complete_mail_config() {
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("email code MFA requires complete SMTP mail configuration")
+            .contains("complete SMTP mail configuration"),
+        "{body}"
     );
 
     let req = test::TestRequest::put()
@@ -5906,10 +5912,20 @@ async fn test_admin_policy_keyword_filters_before_pagination() {
             .set_json(serde_json::json!({"name": name, "connection": common::local_connection_json("/tmp/asterdrive-lookup-test")})).to_request();
         assert_eq!(test::call_service(&app, req).await.status(), 201);
     }
+    let first_page: Value = admin_get_json!(
+        app,
+        token,
+        "/api/v1/admin/policies?keyword=%20lOoKuP%20&sort_by=name&sort_order=asc&limit=1"
+    );
+    assert_eq!(first_page["data"]["total"], 2);
+    assert_eq!(first_page["data"]["items"][0]["name"], "Lookup Alpha");
     let page: Value = admin_get_json!(
         app,
         token,
-        "/api/v1/admin/policies?keyword=%20lOoKuP%20&sort_by=name&sort_order=asc&limit=1&offset=1"
+        &format!(
+            "/api/v1/admin/policies?keyword=%20lOoKuP%20&sort_by=name&sort_order=asc&limit=1&{}",
+            common::string_id_cursor_params(&first_page["data"]["next_cursor"])
+        )
     );
     assert_eq!(page["data"]["total"], 2);
     assert_eq!(page["data"]["items"][0]["name"], "Lookup Beta");
@@ -5997,10 +6013,23 @@ async fn test_admin_share_filters_and_batch_target_names() {
         folders["data"]["items"][0]["target_name"],
         "share-folder-name"
     );
+    let first_file_page: Value = admin_get_json!(
+        app,
+        token,
+        "/api/v1/admin/shares?target_type=file&sort_by=id&sort_order=asc&limit=1"
+    );
+    assert_eq!(first_file_page["data"]["total"], 2);
+    assert_eq!(
+        first_file_page["data"]["items"][0]["target_name"],
+        "admin-share-name.txt"
+    );
     let next: Value = admin_get_json!(
         app,
         token,
-        "/api/v1/admin/shares?target_type=file&sort_by=id&sort_order=asc&limit=1&offset=1"
+        &format!(
+            "/api/v1/admin/shares?target_type=file&sort_by=id&sort_order=asc&limit=1&{}",
+            common::string_id_cursor_params(&first_file_page["data"]["next_cursor"])
+        )
     );
     assert_eq!(next["data"]["total"], 2);
     assert_eq!(

@@ -480,10 +480,11 @@ impl AsterDavFs {
                     meta,
                 })
             }
-            DriveDavTargetState::Root
-            | DriveDavTargetState::Folder(_)
-            | DriveDavTargetState::Unmapped => {
+            DriveDavTargetState::Root | DriveDavTargetState::Folder(_) => {
                 Err(DavBackendError::new(DavBackendErrorKind::Unsupported))
+            }
+            DriveDavTargetState::Unmapped => {
+                Err(DavBackendError::new(DavBackendErrorKind::NotFound))
             }
         }
     }
@@ -1253,6 +1254,26 @@ pub(crate) fn exact_length_stream(
 }
 
 impl AsterDavFs {
+    /// Refuses a recursive mutation before it starts while a trash purge owns the workspace,
+    /// so the whole request answers one 409 instead of a Multi-Status from the first child.
+    pub(crate) async fn ensure_trash_purge_allows_mutation(&self) -> Result<(), DavBackendError> {
+        let result =
+            aster_forge_db::transaction::with_transaction(self.state.writer_db(), async |txn| {
+                crate::services::files::trash::coordination::admit_mutation_on(txn, self.scope)
+                    .await
+            })
+            .await;
+        result.map_err(|error| {
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::TrashPurgeInProgress
+            {
+                DavBackendError::new(DavBackendErrorKind::Conflict)
+            } else {
+                to_backend_error(error)
+            }
+        })
+    }
+
     pub(crate) async fn open_write_for_mode(
         &self,
         target: &DriveDavTarget,

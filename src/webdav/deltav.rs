@@ -487,6 +487,9 @@ async fn load_history_report(
     prefix: &str,
 ) -> Result<(Vec<DavVersionReportItem>, String, Vec<DavVersionProperty>), DavBackendError> {
     let target = filesystem.deltav_history_target(path).await?;
+    if target.selected_revision.is_none() && target.history.deltav_controlled_at.is_none() {
+        return Err(DavBackendError::new(DavBackendErrorKind::Conflict));
+    }
     let revisions = filesystem
         .deltav_revisions(
             &target.history,

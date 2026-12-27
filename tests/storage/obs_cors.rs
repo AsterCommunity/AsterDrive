@@ -317,6 +317,10 @@ async fn obs_cors_rejects_missing_and_invalid_origins_before_network() {
     let runtime = state.runtime_config().clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
+    runtime.apply(common::system_config_model(
+        site_url::PUBLIC_SITE_URL_KEY,
+        "",
+    ));
     for value in [
         None,
         Some("[]"),

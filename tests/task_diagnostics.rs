@@ -17,6 +17,16 @@ struct TrashPurgeAllTestKind;
 
 impl TaskKind for TrashPurgeAllTestKind {
     const KIND: TaskKindName = TaskKindName::new("trash_purge_all");
+    const STEPS: &'static [aster_forge_tasks::TaskStepSpec] = &[
+        aster_forge_tasks::TaskStepSpec {
+            key: "waiting",
+            title: "waiting",
+        },
+        aster_forge_tasks::TaskStepSpec {
+            key: "purge_trash",
+            title: "purge_trash",
+        },
+    ];
     type Payload = Value;
     type Output = Value;
 }

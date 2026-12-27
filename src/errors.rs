@@ -206,6 +206,13 @@ macro_rules! define_errors {
                 }
             }
 
+            /// The task-queue stop this error came from, when it came from one.
+            pub(crate) fn task_stop(&self) -> Option<aster_forge_tasks::TaskStop> {
+                match self {
+                    $(AsterError::$variant(payload) => payload.task_stop,)*
+                }
+            }
+
             /// Attaches the whole-second retry delay rendered as `Retry-After` on a `429`.
             pub fn with_retry_after(self, seconds: u64) -> Self {
                 match self {

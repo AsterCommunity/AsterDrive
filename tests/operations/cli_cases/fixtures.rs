@@ -51,6 +51,10 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     let state = common::setup_with_database_url(database_url).await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
+    let (session_claims, _) =
+        aster_drive::services::auth::local::authenticate_access_token(&state, &token)
+            .await
+            .expect("fixture session claims should verify");
 
     let folder_req = actix_test::TestRequest::post()
         .uri("/api/v1/folders")
@@ -78,7 +82,13 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     seed_user_invitation_fixture(state.writer_db(), &seed_user).await;
     seed_tag_fixture(state.writer_db(), file_id, &seed_user).await;
     seed_runtime_coordination_fixture(state.writer_db()).await;
-    seed_admin_content_access_fixture(state.writer_db(), file_id).await;
+    seed_admin_content_access_fixture(
+        state.writer_db(),
+        file_id,
+        session_claims.user_id,
+        &session_claims.sid,
+    )
+    .await;
     // A nonempty receipt proves migration preserves recovery state, not just its table.
     let payload = aster_drive::services::task::types::ArchiveCompressTaskPayload {
         file_ids: vec![file_id],
@@ -118,6 +128,9 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     .insert(state.writer_db())
     .await
     .unwrap();
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .expect("fixture audit flush should succeed");
 
     file_id
 }
@@ -134,8 +147,12 @@ impl aster_forge_tasks::TaskKind for MigrationPublicationTask {
     type Output = aster_drive::services::task::types::ArchiveCompressTaskResult;
 }
 
-async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64) {
-    let session = auth_session::Entity::find().one(db).await.unwrap().unwrap();
+async fn seed_admin_content_access_fixture(
+    db: &DatabaseConnection,
+    file_id: i64,
+    actor_user_id: i64,
+    session_id: &str,
+) {
     let expiry = chrono::DateTime::parse_from_rfc3339("2026-10-30T01:02:03Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -145,7 +162,7 @@ async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64
             "migration-workspace-access",
             serde_json::json!({
                 "kind": "workspace",
-                "scope": {"scope_kind": "personal", "target_id": session.user_id},
+                "scope": {"scope_kind": "personal", "target_id": actor_user_id},
                 "reason": "security_investigation",
                 "remark": "迁移保真 <case-628>"
             }),
@@ -154,7 +171,7 @@ async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64
             "migration-download-access",
             serde_json::json!({
                 "kind": "download",
-                "scope": {"scope_kind": "personal", "target_id": session.user_id},
+                "scope": {"scope_kind": "personal", "target_id": actor_user_id},
                 "file_id": file_id,
                 "revision_id": 628
             }),
@@ -162,8 +179,8 @@ async fn seed_admin_content_access_fixture(db: &DatabaseConnection, file_id: i64
     ] {
         admin_content_access::ActiveModel {
             id: Set(id.to_string()),
-            actor_user_id: Set(session.user_id),
-            session_id: Set(session.id.clone()),
+            actor_user_id: Set(actor_user_id),
+            session_id: Set(session_id.to_string()),
             payload: Set(payload.to_string()),
             expires_at: Set(expiry),
         }
@@ -210,13 +227,26 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     let last_claimed_at = created_at + Duration::minutes(15);
     let last_finished_at = created_at + Duration::minutes(20);
     let next_run_at = created_at + Duration::hours(1);
+    let backend = db.get_database_backend();
+    let placeholders = |count: usize| {
+        (1..=count)
+            .map(|index| match backend {
+                DbBackend::Postgres => format!("${index}"),
+                _ => "?".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
 
     db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "INSERT INTO aster_forge_scheduled_tasks (
-            task_id, namespace, task_name, display_name, next_run_at, claim_owner_id,
-            claim_expires_at, last_claimed_at, last_finished_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        backend,
+        format!(
+            "INSERT INTO aster_forge_scheduled_tasks (
+                task_id, namespace, task_name, display_name, next_run_at, claim_owner_id,
+                claim_expires_at, last_claimed_at, last_finished_at, created_at, updated_at
+            ) VALUES ({})",
+            placeholders(11)
+        ),
         vec![
             MIGRATION_SCHEDULED_TASK_ID.into(),
             "com.astercosm.drive".into(),
@@ -235,10 +265,13 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     .unwrap();
 
     db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "INSERT INTO aster_forge_runtime_leases (
-            lease_id, owner_id, expires_at, last_renewed_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)",
+        backend,
+        format!(
+            "INSERT INTO aster_forge_runtime_leases (
+                lease_id, owner_id, expires_at, last_renewed_at, created_at, updated_at
+            ) VALUES ({})",
+            placeholders(6)
+        ),
         vec![
             MIGRATION_RUNTIME_LEASE_ID.into(),
             "old-runtime".into(),
@@ -679,24 +712,26 @@ pub(super) async fn assert_migrated_fixture(
         .await
         .unwrap();
     assert_eq!(accesses.len(), 2);
+    let seed_actor = accesses[0].actor_user_id;
+    let seed_session = accesses[0].session_id.clone();
+    assert!(
+        !seed_session.is_empty(),
+        "session binding should be preserved"
+    );
     for access in accesses {
-        let session = auth_session::Entity::find_by_id(access.session_id.clone())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("bound authentication session should migrate");
-        assert_eq!(access.actor_user_id, session.user_id);
+        assert_eq!(access.actor_user_id, seed_actor);
+        assert_eq!(access.session_id, seed_session);
         assert_eq!(access.expires_at.to_rfc3339(), "2026-10-30T01:02:03+00:00");
         let expected = match access.id.as_str() {
             "migration-workspace-access" => serde_json::json!({
                 "kind": "workspace",
-                "scope": {"scope_kind": "personal", "target_id": session.user_id},
+                "scope": {"scope_kind": "personal", "target_id": seed_actor},
                 "reason": "security_investigation",
                 "remark": "迁移保真 <case-628>"
             }),
             "migration-download-access" => serde_json::json!({
                 "kind": "download",
-                "scope": {"scope_kind": "personal", "target_id": session.user_id},
+                "scope": {"scope_kind": "personal", "target_id": seed_actor},
                 "file_id": file_id,
                 "revision_id": 628
             }),

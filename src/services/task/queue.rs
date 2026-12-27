@@ -28,6 +28,7 @@ use crate::services::task::trash::TrashPurgeAllHandler;
 
 use super::{
     LANE_ARCHIVE, LANE_FALLBACK, LANE_OFFLINE_DOWNLOAD, LANE_STORAGE_MIGRATION, LANE_THUMBNAIL,
+    steps::StepFailureReporting,
 };
 
 /// The lease a queue consumer's claim takes, and how often a running task renews it.
@@ -70,19 +71,58 @@ pub(crate) fn task_consumers_with_metrics(
         .lane(LANE_STORAGE_MIGRATION)
         .lane(LANE_FALLBACK)
         .lane(TaskLaneName::MAINTENANCE)
-        .handler(ArchiveCompressHandler::new(state.clone()))
-        .handler(ArchiveExtractHandler::new(state.clone()))
-        .handler(ArchivePreviewHandler::new(state.clone()))
-        .handler(ThumbnailGenerateHandler::new(state.clone()))
-        .handler(ImagePreviewGenerateHandler::new(state.clone()))
-        .handler(MediaMetadataHandler::new(state.clone()))
-        .handler(TrashPurgeAllHandler::new(state.clone()))
-        .handler(FolderTreeMutationHandler::new(state.clone()))
-        .handler(StoragePolicyTempCleanupHandler::new(state.clone()))
-        .handler(StoragePolicyMigrationHandler::new(state.clone()))
-        .handler(StoragePolicyForcedPurgeHandler::new(state.clone()))
-        .handler(BlobMaintenanceHandler::new(state.clone()))
-        .handler(OfflineDownloadHandler::new(state.clone()))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            ArchiveCompressHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            ArchiveExtractHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            ArchivePreviewHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            ThumbnailGenerateHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            ImagePreviewGenerateHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            MediaMetadataHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            TrashPurgeAllHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            FolderTreeMutationHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            StoragePolicyTempCleanupHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            StoragePolicyMigrationHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            StoragePolicyForcedPurgeHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            BlobMaintenanceHandler::new(state.clone()),
+        ))
+        .handler(StepFailureReporting::new(
+            state.clone(),
+            OfflineDownloadHandler::new(state.clone()),
+        ))
         .handler(state.account_kernel().flows().account_purge())
         .metrics(metrics)
 }

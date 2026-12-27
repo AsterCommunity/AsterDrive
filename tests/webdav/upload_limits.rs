@@ -30,12 +30,14 @@ async fn chunked_global_limit_returns_413_before_eof_and_removes_temp() {
 async fn assert_open_chunked_put_is_bounded(limit: Limit) {
     let mut state = common::setup().await;
     let (username, password) = seed_real_webdav_account(&state).await;
-    let owner = user::Entity::find()
-        .filter(user::Column::Username.eq("real-webdav-user"))
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .unwrap();
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "real-webdav-user",
+    )
+    .await
+    .unwrap()
+    .unwrap();
     match limit {
         Limit::Policy => {
             let policy = state.policy_snapshot.system_default_policy().unwrap();
@@ -49,9 +51,7 @@ async fn assert_open_chunked_put_is_bounded(limit: Limit) {
                 .unwrap();
         }
         Limit::Quota => {
-            let mut active: user::ActiveModel = owner.clone().into();
-            active.storage_quota = Set(8);
-            active.update(state.writer_db()).await.unwrap();
+            common::set_test_user_quota(state.writer_db(), owner.id, 8).await;
         }
         Limit::Global => Arc::make_mut(&mut state.config).webdav.payload_limit = 8,
     }
@@ -203,16 +203,16 @@ async fn known_local_put_prechecks_policy_and_quota_without_charging() {
     for quota in [false, true] {
         let state = common::setup().await;
         let (username, password) = seed_real_webdav_account(&state).await;
-        let owner = user::Entity::find()
-            .filter(user::Column::Username.eq("real-webdav-user"))
-            .one(state.writer_db())
-            .await
-            .unwrap()
-            .unwrap();
+        let owner = aster_drive::db::repository::user_repo::find_by_username(
+            state.writer_db(),
+            state.account_store(),
+            "real-webdav-user",
+        )
+        .await
+        .unwrap()
+        .unwrap();
         if quota {
-            let mut active: user::ActiveModel = owner.clone().into();
-            active.storage_quota = Set(8);
-            active.update(state.writer_db()).await.unwrap();
+            common::set_test_user_quota(state.writer_db(), owner.id, 8).await;
         } else {
             let mut active: storage_policy::ActiveModel = state
                 .policy_snapshot

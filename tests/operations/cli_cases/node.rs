@@ -65,8 +65,17 @@ fn node_inputs_override_environment_and_fail_before_bootstrap_when_incomplete() 
             .unwrap()
             .starts_with(config)
     );
-    assert_eq!(
-        std::fs::read_dir(root.path().join("data")).unwrap().count(),
-        1
+    // Forge's generated-secret write keeps one private backup beside config.toml.
+    let data_entries: Vec<String> = std::fs::read_dir(root.path().join("data"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        data_entries.iter().all(|name| {
+            name == "config.toml"
+                || name == "config.toml.lock"
+                || name.starts_with("config.toml.bak-")
+        }),
+        "unexpected files in data directory: {data_entries:?}"
     );
 }

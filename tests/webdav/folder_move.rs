@@ -12,6 +12,26 @@ use aster_drive::services::share::{self as share_service, ShareTarget};
 use aster_drive_model::entities::{share as share_entity, upload_session};
 use sea_orm::EntityTrait;
 
+async fn set_default_policy_chunk_size(
+    state: &aster_drive::runtime::PrimaryAppState,
+    chunk_size: i64,
+) {
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let policy = aster_drive::db::repository::policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy should exist");
+    let mut active: aster_drive_model::entities::storage_policy::ActiveModel = policy.into();
+    active.chunk_size = Set(chunk_size);
+    active.update(state.writer_db()).await.unwrap();
+    state
+        .driver_registry
+        .reload_policy_snapshot(&state.policy_snapshot, state.writer_db())
+        .await
+        .unwrap();
+}
+
 async fn move_folder_via_webdav(
     app: &impl actix_web::dev::Service<
         actix_http::Request,
@@ -36,11 +56,14 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     let req = test::TestRequest::with_uri("/webdav/shared-before-move/")
         .method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap())
@@ -113,11 +136,15 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
+    set_default_policy_chunk_size(&state, 8).await;
 
     let req = test::TestRequest::with_uri("/webdav/upload-session-folder/")
         .method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap())
@@ -217,11 +244,14 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
 async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
-    let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
-            .await
-            .expect("user lookup")
-            .expect("test user exists");
+    let user = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "testuser",
+    )
+    .await
+    .expect("user lookup")
+    .expect("test user exists");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/folders")

@@ -224,10 +224,7 @@ fn collected(value: &AtomicU64) -> Option<u64> {
     }
 }
 
-fn protocol_failure(
-    status: u16,
-    stream: DavStreamOutcome,
-) -> Option<DavProtocolFailureClass> {
+fn protocol_failure(status: u16, stream: DavStreamOutcome) -> Option<DavProtocolFailureClass> {
     match stream {
         DavStreamOutcome::Cancelled { .. } | DavStreamOutcome::Failed { .. } => {
             Some(DavProtocolFailureClass::Transport)
