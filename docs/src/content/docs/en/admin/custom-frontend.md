@@ -174,7 +174,7 @@ The response-header version has one extra directive: `frame-ancestors 'self'`. T
 Key constraints in the current baseline policy:
 
 - `default-src 'self'`: resources default to same-origin only
-- `script-src 'self' 'unsafe-inline'`: inline scripts are allowed
+- `script-src 'self'`: only same-origin external scripts are allowed; inline scripts are not
 - `style-src 'self' 'unsafe-inline'`: inline styles are allowed
 - `img-src 'self' data: blob: http: https:`: images may be same-origin, data URI, blob, or HTTP(S) sources
 - `font-src 'self' data:`: fonts are only same-origin or data URI
@@ -190,10 +190,20 @@ Key constraints in the current baseline policy:
 :::caution[Third-party scripts / fonts / font libraries will be blocked by CSP]
 If your frontend uses Google Fonts, external CDN scripts, Sentry, GA, or similar third-party resources, **the browser will block them directly**.
 
-There is currently no configurable CSP override mechanism. If you want external dependencies, the recommended options are:
+The default policy allows no inline scripts or third-party sources. A custom frontend that really needs a different policy (for example inline scripts or an external CDN) can override it explicitly in the `[frontend]` section of `config.toml`:
+
+```toml
+[frontend]
+# Empty string = use the built-in baseline policy; non-empty replaces the index.html
+# response header and the %ASTERDRIVE_CSP% meta policy. Must be single-line without
+# control characters; frame-ancestors stays header-only (removed from the meta copy).
+csp = ""
+```
+
+Use the override only for a `./frontend-override/` custom frontend; keep the strict baseline for the built-in frontend. Without an override, we recommend:
 
 1. Bundle dependencies into your own `dist/` (recommended)
-2. Or **open an issue first** to discuss how to allow specific sources
+2. Or explicitly allow specific sources with `[frontend] csp`
 :::
 
 ## PWA and Special Paths

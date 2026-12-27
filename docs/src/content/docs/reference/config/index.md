@@ -108,6 +108,7 @@ AsterDrive 只读取 `config.toml` 和 `ASTER__*` 环境变量，不会加载 `.
 | [webdav](/reference/config/webdav/) | WebDAV 路径前缀、上传体积硬上限 |
 | `[network_trust]` | 受信任的反向代理地址，影响真实客户端 IP 判定 |
 | [rate_limit](/reference/config/rate-limit/) | 登录、公开分享和一般访问的限流规则 |
+| `[frontend]` | 自定义前端覆盖 `index.html` 的 `Content-Security-Policy` 覆盖；默认空 = 内置基线 |
 
 ## 后台系统设置当前的分组
 

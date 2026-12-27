@@ -312,7 +312,7 @@ default-src 'self';
 base-uri 'self';
 object-src 'none';
 frame-ancestors 'self';
-script-src 'self' 'unsafe-inline';
+script-src 'self';
 style-src 'self' 'unsafe-inline';
 img-src 'self' data: blob: http: https:;
 font-src 'self' data:;
@@ -325,7 +325,7 @@ manifest-src 'self';
 
 This policy is based on current frontend behavior. Confirm impact before changing it:
 
-- `script-src 'unsafe-inline'` must remain for now; custom frontends and placeholder injection may still include inline scripts.
+- `script-src 'self'` allows only same-origin external scripts; custom frontends must not use inline scripts (set `[frontend] csp` explicitly if a custom policy is needed).
 - `style-src 'unsafe-inline'` must remain for now; the frontend uses runtime inline styles and dynamic `<style>`, and removing it may break styling.
 - `img-src 'self' data: blob: http: https:` and `media-src 'self' blob:` must remain; thumbnails, image / video preview, avatar cropping, and external-link icons use these sources.
 - `connect-src 'self' http: https: ws: wss: blob:` must remain; presigned upload / download, remote followers, and realtime push use these.

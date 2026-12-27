@@ -9,6 +9,7 @@ pub mod branding;
 pub mod cors;
 pub mod definitions;
 pub mod deployment;
+pub mod frontend;
 mod loader;
 pub mod local_email_policy;
 pub mod mail;

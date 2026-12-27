@@ -108,6 +108,7 @@ One-time bootstrap inputs such as enrollment tokens can be removed after success
 | [webdav](/en/reference/config/webdav/) | WebDAV path prefix and hard upload size limit |
 | `[network_trust]` | Trusted reverse proxy addresses, affecting real client IP detection |
 | [rate_limit](/en/reference/config/rate-limit/) | Rate limiting rules for login, public shares, and general access |
+| `[frontend]` | `Content-Security-Policy` override for a custom frontend's `index.html`; empty keeps the built-in baseline |
 
 ## Current Admin System Settings Groups
 

@@ -125,3 +125,9 @@ timeout_seconds = 5
 [worker]
 drain_timeout_secs = 20
 cancellation_timeout_secs = 5
+
+[frontend]
+# Content-Security-Policy for served index.html. Empty keeps the built-in policy
+# (script-src 'self', no unsafe-inline); set it only when a custom frontend
+# override (./frontend-override) needs a different policy. Single-line only.
+csp = ""
