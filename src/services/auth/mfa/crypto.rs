@@ -1,16 +1,13 @@
 //! MFA secret sealing and token hashing.
 
-use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
+#[cfg(test)]
+use crate::errors::MapAsterErr;
+use crate::errors::{AsterError, Result};
 use aster_forge_crypto::{MasterKey, SecretContext, SecretSealer};
 
 /// The purpose-bound context of MFA secret envelopes. A persistence contract: changing it makes
 /// existing envelopes unreadable.
 pub const MFA_SECRET_CONTEXT: SecretContext = SecretContext::new("asterdrive:mfa-secret:v1");
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
-}
 
 /// The sealer for the configured MFA master key, refusing a key outside Forge's master-key rule.
 pub fn sealer(master_key: &str) -> Result<SecretSealer> {
@@ -39,12 +36,14 @@ pub fn open_with_legacy_key(legacy_key: &str, aad: &[u8], ciphertext: &str) -> R
     })
 }
 
+#[cfg(test)]
 pub fn encrypt_secret(master_key: &str, aad: &[u8], plaintext: &[u8]) -> Result<String> {
     sealer(master_key)?
         .seal(aad, plaintext)
         .map_aster_err_ctx("failed to encrypt MFA secret", AsterError::internal_error)
 }
 
+#[cfg(test)]
 pub fn decrypt_secret(master_key: &str, aad: &[u8], ciphertext: &str) -> Result<Vec<u8>> {
     let opened = sealer(master_key)?
         .open(aad, ciphertext)

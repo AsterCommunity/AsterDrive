@@ -164,6 +164,7 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
                 folder::delete_tree_on(
                     txn,
                     effects,
+                    state.account_store(),
                     scope,
                     target.id,
                     None,
@@ -207,6 +208,7 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
                 folder::update_in_scope_on(
                     txn,
                     effects,
+                    state.account_store(),
                     scope,
                     target.id,
                     Some(format!("renamed-{ending:?}")),
@@ -371,7 +373,13 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             state.writer_db(),
             StorageCommitEffects::new(&observed),
             async |txn, effects| {
-                crate::services::user::account::force_delete_on(txn, effects, victim.id).await?;
+                crate::services::user::account::force_delete_on(
+                    txn,
+                    effects,
+                    state.account_store(),
+                    victim.id,
+                )
+                .await?;
                 effects.cleanup_blobs_after_commit([orphan.id]);
                 ending.apply(txn).await
             },
@@ -417,9 +425,13 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             "{ending:?}: released file blob object cleanup"
         );
         assert_eq!(
-            crate::db::repository::user_repo::find_by_id(state.writer_db(), victim.id)
-                .await
-                .is_err(),
+            crate::db::repository::user_repo::find_by_id(
+                state.writer_db(),
+                state.account_store(),
+                victim.id,
+            )
+            .await
+            .is_err(),
             committed,
             "{ending:?}: user row"
         );

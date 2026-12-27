@@ -194,9 +194,12 @@ pub fn assert_oauth2_error_redirect<B>(resp: &ServiceResponse<B>) {
         .get("Location")
         .and_then(|value| value.to_str().ok())
         .expect("OAuth2 error redirect location should exist");
-    assert!(location.starts_with("http://localhost:8080/login?external_auth=error"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(
+        location.starts_with("http://localhost:8080/login?external_auth=error"),
+        "unexpected location: {location}"
+    );
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
 }
 
 pub fn oauth2_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
@@ -207,8 +210,8 @@ pub fn oauth2_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
         .and_then(|value| value.to_str().ok())
         .expect("OAuth2 email required redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?external_auth=email_required"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
     let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
     parsed
         .query_pairs()
@@ -258,15 +261,18 @@ pub fn external_auth_provider_model(
 }
 
 pub async fn disable_user(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) {
-    let user = user::Entity::find_by_id(user_id)
-        .one(state.writer_db())
-        .await
-        .expect("user should query")
-        .expect("user should exist");
-    let mut active = user.into_active_model();
-    active.status = Set(aster_drive_model::types::UserStatus::Disabled);
-    active
-        .update(state.writer_db())
-        .await
-        .expect("user should update");
+    aster_drive::services::user::account::update(
+        state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: None,
+            status: Some(aster_drive_model::types::UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .expect("user should disable");
 }

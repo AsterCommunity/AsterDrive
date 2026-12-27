@@ -16,6 +16,7 @@ use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_auth::accounts::AccountStore;
+use crate::services::auth::kernel::AccountKernel;
 use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
 use aster_forge_mail::MailSender;
@@ -39,6 +40,8 @@ pub struct PrimaryAppState {
     pub audit_store: aster_forge_audit::AuditLogStore,
     /// Forge-owned account store; account identity reads go through it.
     pub account_store: AccountStore,
+    /// The process's shared account kernel (sessions, verifier, MFA, flows, external sign-in).
+    pub account_kernel: AccountKernel,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -94,6 +97,8 @@ pub struct FollowerAppState {
     pub audit_store: aster_forge_audit::AuditLogStore,
     /// Forge-owned account store; account identity reads go through it.
     pub account_store: AccountStore,
+    /// The process's shared account kernel (mirrors a primary's).
+    pub account_kernel: AccountKernel,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
     /// Forge-owned system configuration store.
@@ -152,6 +157,9 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
 
     /// Forge-owned account store.
     fn account_store(&self) -> &AccountStore;
+
+    /// The process's shared account kernel.
+    fn account_kernel(&self) -> &AccountKernel;
 
     /// Health checkpoint of the audit writer's diagnostics probe.
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint;
@@ -267,6 +275,11 @@ impl PrimaryAppState {
         &self.account_store
     }
 
+    /// The process's shared account kernel.
+    pub fn account_kernel(&self) -> &AccountKernel {
+        &self.account_kernel
+    }
+
     /// Forge-owned system configuration store.
     pub fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
         &self.system_config
@@ -318,6 +331,7 @@ impl From<&PrimaryAppState> for FollowerAppState {
             audit_writer: state.audit_writer.clone(),
             audit_store: state.audit_store.clone(),
             account_store: state.account_store.clone(),
+            account_kernel: state.account_kernel.clone(),
             audit_health_checkpoint: state.audit_health_checkpoint.clone(),
             system_config: state.system_config.clone(),
             runtime_lease_store: state.runtime_lease_store.clone(),
@@ -394,6 +408,12 @@ impl SharedRuntimeState for PrimaryAppState {
 
     fn account_store(&self) -> &AccountStore {
         &self.account_store
+    }
+
+    fn account_kernel(&self) -> &AccountKernel {
+        self.account_kernel
+            .refresh_flow_policy(&self.runtime_config);
+        &self.account_kernel
     }
 
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
@@ -496,6 +516,12 @@ impl SharedRuntimeState for FollowerAppState {
         &self.account_store
     }
 
+    fn account_kernel(&self) -> &AccountKernel {
+        self.account_kernel
+            .refresh_flow_policy(&self.runtime_config);
+        &self.account_kernel
+    }
+
     fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
         &self.audit_health_checkpoint
     }
@@ -547,6 +573,7 @@ pub mod test_support {
         AccountStore, AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState,
     };
     use crate::config::{Config, RuntimeConfig};
+    use crate::services::auth::kernel::AccountKernel;
     use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_metrics::SharedMetricsRecorder;
@@ -593,6 +620,7 @@ pub mod test_support {
         .await
         .expect("the test memory cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
+        let config = Arc::new(Config::default());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
@@ -609,12 +637,32 @@ pub mod test_support {
             aster_drive_migration::PRODUCT_NAMESPACE,
             RuntimeId::generate(),
         );
+        let (account_kernel, flow_worker) =
+            crate::services::auth::kernel::AccountKernel::connect(
+                crate::services::auth::kernel::AccountKernelInputs {
+                    db: &db,
+                    runtime_config: runtime_config.clone(),
+                    config: config.as_ref(),
+                    cache: cache.clone(),
+                    audit_store: &forge.audit_store,
+                    mail_wakeup: mail_outbox.wakeup().clone(),
+                    tasks: forge.task_queue.clone(),
+                    runtime_id: config_sync.runtime_id().clone(),
+                    clock: forge.clock.clone(),
+                    time_source: Arc::new(aster_forge_utils::time::SystemClock),
+                    rate_limiter: None,
+                },
+            )
+            .await
+            .expect("the test account kernel should connect");
+        tokio::spawn(flow_worker.run(std::future::pending::<()>()));
         let state = super::PrimaryAppState {
             db_handles: DbHandles::single(db),
             clock: forge.clock.clone(),
             audit_writer: forge.audit_writer.clone(),
             audit_store: forge.audit_store.clone(),
             account_store: forge.account_store.clone(),
+            account_kernel,
             audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
             system_config: forge.system_config.clone(),
             runtime_lease_store: forge.runtime_lease_store.clone(),
@@ -627,7 +675,7 @@ pub mod test_support {
             ),
             runtime_config,
             policy_snapshot: Arc::new(PolicySnapshot::new()),
-            config: Arc::new(Config::default()),
+            config,
             cache,
             config_sync,
             metrics: aster_drive_metrics::NoopMetrics::arc(),
@@ -668,6 +716,37 @@ pub mod test_support {
     }
 
     impl TestForgeStores {
+        /// Builds the shared account kernel over this test Forge store set.
+        pub async fn account_kernel(
+            &self,
+            db: &DatabaseConnection,
+            runtime_config: Arc<RuntimeConfig>,
+            config: impl Into<Arc<Config>>,
+            cache: Arc<dyn aster_forge_cache::CacheBackend>,
+            mail_outbox: &crate::services::mail::outbox::MailOutbox,
+        ) -> AccountKernel {
+            let config = config.into();
+            let (kernel, worker) = crate::services::auth::kernel::AccountKernel::connect(
+                crate::services::auth::kernel::AccountKernelInputs {
+                    db,
+                    runtime_config,
+                    config: config.as_ref(),
+                    cache,
+                    audit_store: &self.audit_store,
+                    mail_wakeup: mail_outbox.wakeup().clone(),
+                    tasks: self.task_queue.clone(),
+                    runtime_id: RuntimeId::generate(),
+                    clock: self.clock.clone(),
+                    time_source: Arc::new(aster_forge_utils::time::SystemClock),
+                    rate_limiter: None,
+                },
+            )
+            .await
+            .expect("the test account kernel should connect");
+            tokio::spawn(worker.run(std::future::pending::<()>()));
+            kernel
+        }
+
         /// Connects every Forge store over `db`'s verified schema.
         pub async fn connect(db: &DatabaseConnection) -> Self {
             let clock = runtime_test_clock();
@@ -822,6 +901,10 @@ pub mod test_support {
 
         fn account_store(&self) -> &AccountStore {
             &self.account_store
+        }
+
+        fn account_kernel(&self) -> &AccountKernel {
+            panic!("cache-only test state must not access account_kernel")
         }
 
         fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {

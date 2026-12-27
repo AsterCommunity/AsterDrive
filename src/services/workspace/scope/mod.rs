@@ -191,10 +191,10 @@ async fn load_team_access_from_database<C: ConnectionTrait>(
 
 pub(crate) async fn load_scope_actor_username<C: ConnectionTrait>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
 ) -> Result<String> {
-    let user = user_repo::find_by_id(db, scope.actor_user_id()).await?;
-    Ok(user.username)
+    user_repo::find_username(db, accounts, scope.actor_user_id()).await
 }
 
 pub(crate) async fn load_scope_actor_username_cached(
@@ -207,7 +207,7 @@ pub(crate) async fn load_scope_actor_username_cached(
         return Ok(username);
     }
 
-    let username = load_scope_actor_username(state.reader_db(), scope).await?;
+    let username = load_scope_actor_username(state.reader_db(), state.account_store(), scope).await?;
     cache::store_actor_username(state, user_id, &username).await;
     tracing::debug!(user_id, "actor username cache miss");
     Ok(username)
@@ -525,6 +525,15 @@ mod tests {
             clock: forge_stores.clock.clone(),
             audit_store: forge_stores.audit_store.clone(),
             account_store: forge_stores.account_store.clone(),
+            account_kernel: forge_stores
+                .account_kernel(
+                    &db,
+                    runtime_config.clone(),
+                    Config::default(),
+                    cache.clone(),
+                    &outbox_dispatcher,
+                )
+                .await,
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),

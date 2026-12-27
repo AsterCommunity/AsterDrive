@@ -140,6 +140,7 @@ pub(crate) async fn batch_transfer_between_scopes(
 ) -> Result<BatchResult> {
     let activity = crate::services::workspace::activity::ActivityContext::actor(
         state.writer_db(),
+        state.account_store(),
         dest_scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
     )

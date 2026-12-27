@@ -213,6 +213,7 @@ pub(crate) async fn batch_delete_in_scope(
                     None => {
                         crate::services::workspace::activity::ActivityContext::actor(
                             txn,
+                            state.account_store(),
                             scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Rest,
                         )

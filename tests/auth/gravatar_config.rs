@@ -10,7 +10,7 @@ use aster_drive_model::entities::user;
 use aster_drive_model::types::AvatarSource;
 
 async fn load_user_model(state: &PrimaryAppState, user_id: i64) -> user::Model {
-    user_repo::find_by_id(state.writer_db(), user_id)
+    user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .unwrap()
 }

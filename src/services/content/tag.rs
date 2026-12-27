@@ -610,6 +610,7 @@ pub(crate) async fn attach_to_entity_in_scope(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            state.account_store(),
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
         )
@@ -642,6 +643,7 @@ pub(crate) async fn detach_from_entity_in_scope(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            state.account_store(),
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
         )
@@ -675,6 +677,7 @@ pub(crate) async fn replace_entity_tags_in_scope(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            state.account_store(),
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
         )
@@ -711,6 +714,7 @@ pub(crate) async fn batch_attach_in_scope(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            state.account_store(),
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
         )
@@ -759,6 +763,7 @@ pub(crate) async fn batch_detach_in_scope(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            state.account_store(),
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
         )

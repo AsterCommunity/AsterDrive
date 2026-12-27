@@ -31,7 +31,7 @@ macro_rules! login_user {
             .to_request();
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        common::extract_cookie(&resp, "aster_access").unwrap()
+        common::extract_cookie(&resp, "drive-access").unwrap()
     }};
 }
 

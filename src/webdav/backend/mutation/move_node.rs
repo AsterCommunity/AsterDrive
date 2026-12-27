@@ -237,6 +237,7 @@ impl AsterDavFs {
                         (ResolvedNode::File(file), None) => {
                             file_ops::delete_in_scope_on(
                                 txn,
+                                self.state.account_store(),
                                 self.scope,
                                 file.id,
                                 &lock_credentials.submitted(),
@@ -250,6 +251,7 @@ impl AsterDavFs {
                         (ResolvedNode::Folder(_), Some(locked)) => {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
+                                self.state.account_store(),
                                 locked,
                                 chrono::Utc::now(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
@@ -293,6 +295,7 @@ impl AsterDavFs {
                             .map_err(super::super::map_product_mutation_error)?;
                         let ctx = crate::services::workspace::activity::ActivityContext::actor(
                             txn,
+                            self.state.account_store(),
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )
@@ -336,6 +339,7 @@ impl AsterDavFs {
                             .map_err(super::super::map_product_mutation_error)?;
                         let ctx = crate::services::workspace::activity::ActivityContext::actor(
                             txn,
+                            self.state.account_store(),
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )

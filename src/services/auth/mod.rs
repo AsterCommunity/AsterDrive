@@ -2,6 +2,8 @@
 
 pub mod external;
 pub mod flow;
+pub mod hooks;
+pub mod kernel;
 pub mod local;
 pub mod mfa;
 pub mod passkey;

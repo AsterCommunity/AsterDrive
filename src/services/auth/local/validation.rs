@@ -43,14 +43,9 @@ pub(crate) fn validate_password(password: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn normalize_username(username: &str) -> Result<String> {
-    let normalized = username.trim();
-    validate_username(normalized)?;
-    Ok(normalized.to_string())
-}
-
 pub(super) fn normalize_email(email: &str) -> Result<String> {
-    Ok(aster_forge_validation::email::NormalizedEmail::parse(email)?.into_string())
+    validate_email(email)?;
+    Ok(aster_forge_validation::email::NormalizedEmail::parse(email.trim())?.into_string())
 }
 
 #[cfg(test)]

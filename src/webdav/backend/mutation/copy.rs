@@ -229,6 +229,7 @@ impl AsterDavFs {
                         {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
+                                self.state.account_store(),
                                 locked,
                                 chrono::Utc::now(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
@@ -271,6 +272,7 @@ impl AsterDavFs {
                         // content becomes its next revision.
                         copy_over_existing_file_on(
                             txn,
+                            self.state.account_store(),
                             self.scope,
                             &access,
                             existing_file,
@@ -289,6 +291,7 @@ impl AsterDavFs {
                         let copied =
                             file_ops::duplicate_file_record_without_initial_revision_in_scope_on(
                                 &creation,
+                                self.state.account_store(),
                                 &source_file,
                                 &destination_name,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
@@ -392,6 +395,7 @@ impl AsterDavFs {
 )]
 async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: crate::services::workspace::storage::WorkspaceStorageScope,
     access: &crate::services::workspace::scope::AuthorizedWorkspaceAccess<'_, C>,
     existing: &aster_drive_model::entities::file::Model,
@@ -425,7 +429,7 @@ async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransactio
         .await
         .map_err(super::super::map_product_mutation_error)?;
 
-    let actor_username = workspace_storage::load_scope_actor_username(txn, scope)
+    let actor_username = workspace_storage::load_scope_actor_username(txn, accounts, scope)
         .await
         .map_err(super::super::map_product_mutation_error)?;
     let history = revision_repo::lock_history_by_file_id(txn, current.id)
@@ -497,6 +501,7 @@ async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransactio
 
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         txn,
+        accounts,
         scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Webdav,
     )

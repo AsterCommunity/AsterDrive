@@ -190,6 +190,7 @@ fn follower_view_with_server_port(
         audit_writer: state.audit_writer.clone(),
         audit_store: state.audit_store.clone(),
         account_store: state.account_store.clone(),
+        account_kernel: state.account_kernel.clone(),
         audit_health_checkpoint: state.audit_health_checkpoint.clone(),
         system_config: state.system_config.clone(),
         runtime_lease_store: state.runtime_lease_store.clone(),
@@ -1845,7 +1846,7 @@ async fn setup_browser_presigned_cors_fixture(
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -3102,7 +3103,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
         sign_presigned_request(secret_key, "PUT", &request_target, access_key, expires_at);
     let req = test::TestRequest::put()
         .uri(&format!(
-            "{request_target}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
+            "{request_target}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
         ))
         .insert_header((
             actix_web::http::header::CONTENT_TYPE,
@@ -3171,7 +3172,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
     let expires_at = Utc::now().timestamp() + 300;
     let signature = sign_presigned_request(secret_key, "PUT", &signed_path, access_key, expires_at);
     let request_target = format!(
-        "{signed_path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
+        "{signed_path}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
     );
     let mut request = format!(
         "PUT {request_target} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
@@ -3526,7 +3527,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
     let expires_at = Utc::now().timestamp() + 300;
     let signature = sign_presigned_request(&secret_key, "PUT", &path, &access_key, expires_at);
     let request = test::TestRequest::put()
-        .uri(&format!("{path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
+        .uri(&format!("{path}&drive-access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
         .set_payload(b"short payload".to_vec())
         .insert_header((actix_web::http::header::CONTENT_LENGTH, "64"))
         .to_request();
@@ -7013,7 +7014,7 @@ async fn test_remote_presigned_download_redirects_to_follower() {
 
     let app = create_test_app!(consumer_state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -7757,7 +7758,7 @@ async fn test_thumbnail_endpoint_returns_precondition_failed_when_remote_node_di
 
     let app = create_test_app!(consumer_state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -7892,7 +7893,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -8087,7 +8088,7 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -8446,7 +8447,7 @@ async fn test_remote_presigned_upload_browser_cors_follows_bound_master_origin()
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -8675,7 +8676,7 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -9293,7 +9294,7 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_path_
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -9413,7 +9414,7 @@ async fn test_remote_presigned_upload_browser_cors_rejects_disabled_binding() {
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");
@@ -9536,7 +9537,7 @@ async fn test_remote_presigned_upload_browser_cors_missing_access_key_passthroug
     )
     .await;
     let presigned_path =
-        rewrite_path_query_param(&fixture.presigned_path, "aster_access_key", None);
+        rewrite_path_query_param(&fixture.presigned_path, "drive-access_key", None);
     let follower_app = test::init_service(
         wrap_test_request_defaults!(App::new(), fixture.provider_state)
             .app_data(web::Data::new(fixture.provider_state.follower_view()))
@@ -9567,7 +9568,7 @@ async fn test_remote_presigned_upload_browser_cors_missing_access_key_passthroug
     );
     let body: serde_json::Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "auth.token_invalid");
-    assert_eq!(body["msg"], "missing query parameter 'aster_access_key'");
+    assert_eq!(body["msg"], "missing query parameter 'drive-access_key'");
 }
 
 #[actix_web::test]
@@ -9855,7 +9856,7 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
 
     let app = create_test_app!(consumer_state.clone());
     let _ = register_and_login!(app);
-    let user = user_repo::find_by_username(consumer_state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(consumer_state.writer_db(), consumer_state.account_store(), "testuser")
         .await
         .expect("test user lookup should succeed")
         .expect("test user should exist");

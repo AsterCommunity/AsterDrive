@@ -2,11 +2,15 @@ use super::common::prepare_common;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
+use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
 use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
+use aster_forge_utils::time::SystemClock;
 use std::sync::{Arc, Mutex};
 
 /// 准备主节点运行时（配置和日志应在此之前初始化）
-pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<PrimaryAppState> {
+pub async fn prepare_primary(
+    role: crate::runtime::role::ServeRole,
+) -> Result<(PrimaryAppState, FlowWorker)> {
     let common = prepare_common(NodeRuntimeMode::Primary, role).await?;
 
     let runtime_config = Arc::new(
@@ -42,18 +46,34 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
         .driver_registry
         .set_remote_protocol(remote_protocol.clone());
 
+    let mail_wakeup = mail_outbox.wakeup().clone();
+    let (account_kernel, flow_worker) = AccountKernel::connect(AccountKernelInputs {
+        db: &common.database,
+        runtime_config: runtime_config.clone(),
+        config: common.cfg.as_ref(),
+        cache: common.cache.clone(),
+        audit_store: &common.stores.audit_store,
+        mail_wakeup,
+        tasks: common.stores.task_queue.clone(),
+        runtime_id: common.config_sync.runtime_id().clone(),
+        clock: common.stores.clock.clone(),
+        time_source: Arc::new(SystemClock),
+        rate_limiter: None,
+    })
+    .await?;
     let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
     tracing::debug!(
         mode = NodeRuntimeMode::Primary.as_str(),
         "primary runtime state prepared"
     );
 
-    Ok(PrimaryAppState {
+    let state = PrimaryAppState {
         db_handles: common.db_handles,
         clock: common.stores.clock,
         audit_writer: common.stores.audit_writer,
         audit_store: common.stores.audit_store,
         account_store: common.stores.account_store,
+        account_kernel,
         audit_health_checkpoint,
         system_config: common.stores.system_config,
         runtime_lease_store: common.stores.runtime_lease_store,
@@ -72,5 +92,6 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
         storage_change_bus,
         storage_event_streams: Default::default(),
         remote_protocol,
-    })
+    };
+    Ok((state, flow_worker))
 }

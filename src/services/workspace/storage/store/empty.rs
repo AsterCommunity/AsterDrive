@@ -126,6 +126,7 @@ impl PreparedEmptyFile {
     pub(crate) async fn create_file_on<C: InTransaction>(
         &self,
         txn: &C,
+        accounts: &aster_forge_auth::accounts::AccountStore,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     ) -> Result<file::Model> {
@@ -142,6 +143,7 @@ impl PreparedEmptyFile {
         crate::services::workspace::storage_core::create_file_from_blob(
             crate::services::workspace::storage_core::CreateFileFromBlobParams {
                 creation: &creation,
+                accounts,
                 filename: &self.filename,
                 blob,
                 now: Utc::now(),

@@ -164,7 +164,7 @@ describe("http refresh edge cases", () => {
 		mockState.logout.mockClear();
 		mockState.refreshToken.mockReset();
 		mockState.refreshToken.mockResolvedValue(undefined);
-		setTestCookie("aster_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
+		setTestCookie("drive-csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
 		Object.defineProperty(window, "location", {
 			configurable: true,
 			value: {

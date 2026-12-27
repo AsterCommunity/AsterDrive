@@ -32,6 +32,7 @@ pub(super) struct WriteFileRecordFromTempParams<'a> {
 
 pub(super) async fn write_file_record_from_temp<C: InTransaction>(
     access: crate::services::workspace::scope::AuthorizedWorkspaceAccess<'_, C>,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     params: WriteFileRecordFromTempParams<'_>,
 ) -> Result<file::Model> {
     let WriteFileRecordFromTempParams {
@@ -84,6 +85,7 @@ pub(super) async fn write_file_record_from_temp<C: InTransaction>(
         let mut updated = active.update(txn).await.map_err(AsterError::from)?;
         let activity = crate::services::workspace::activity::ActivityContext::actor(
             txn,
+            accounts,
             scope.actor_user_id(),
             activity_source,
         )
@@ -99,7 +101,7 @@ pub(super) async fn write_file_record_from_temp<C: InTransaction>(
         let actor_username = match actor_username {
             Some(username) => username.to_owned(),
             None => {
-                crate::services::workspace::storage::load_scope_actor_username(txn, scope).await?
+                crate::services::workspace::storage::load_scope_actor_username(txn, accounts, scope).await?
             }
         };
 
@@ -141,6 +143,7 @@ pub(super) async fn write_file_record_from_temp<C: InTransaction>(
             .await?;
         create_file_from_blob(CreateFileFromBlobParams {
             creation: &creation,
+            accounts,
             activity_source,
             creation_action: aster_drive_model::types::AuditAction::FileUpload,
             filename,

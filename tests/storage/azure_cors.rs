@@ -245,7 +245,7 @@ async fn azure_cors_saved_and_draft_execute_once_with_current_target_and_saved_c
         .to_request();
     let response = test::call_service(&app, login).await;
     assert_eq!(response.status(), 200);
-    let reader = common::extract_cookie(&response, "aster_access").unwrap();
+    let reader = common::extract_cookie(&response, "drive-access").unwrap();
     for (uri, body) in [
         (
             saved_uri.as_str(),

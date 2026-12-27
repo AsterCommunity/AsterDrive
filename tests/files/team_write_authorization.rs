@@ -23,7 +23,7 @@ async fn team_folder_icon_rejects_nonmembers_and_removed_members_without_mutatio
     let app = create_test_app!(state.clone());
     let (owner_token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .unwrap();
@@ -136,7 +136,7 @@ async fn team_root_writes_reject_nonmembers_and_removed_members_before_side_effe
     let app = create_test_app!(state.clone());
     let (owner_token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .unwrap();

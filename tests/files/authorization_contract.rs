@@ -26,7 +26,7 @@ async fn personal_root_listing_rechecks_actor_lifecycle_without_http_middleware(
 
     let user_id = user.id;
     let mut disabled =
-        aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
+        aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
             .await
             .unwrap()
             .into_active_model();

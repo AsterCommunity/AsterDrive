@@ -83,6 +83,7 @@ pub(crate) async fn batch_delete_in_scope_with_audit(
     validate_batch_ids(file_ids, folder_ids)?;
     let activity = crate::services::workspace::activity::ActivityContext::actor(
         state.writer_db(),
+        state.account_store(),
         scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
     )

@@ -784,7 +784,7 @@ pub fn remember_csrf_token(session_token: &str, csrf_token: &str) {
 pub fn seed_csrf_token(session_token: &str) -> String {
     // Forge HEAD moved its CSRF middleware into `aster_forge_auth`'s browser session; Drive's
     // product-side CSRF checks own the token until the browser session transport lands (#878).
-    let csrf_token = aster_drive::api::middleware::csrf::build_csrf_token();
+    let csrf_token = format!("csrf-{}", uuid::Uuid::new_v4());
     remember_csrf_token(session_token, &csrf_token);
     csrf_token
 }
@@ -824,7 +824,7 @@ pub fn csrf_token_for(session_token: impl AsRef<str>) -> String {
 pub fn access_cookie_header(access_token: impl AsRef<str>) -> String {
     let access_token = access_token.as_ref();
     format!(
-        "aster_access={access_token}; aster_csrf={}",
+        "drive-access={access_token}; drive-csrf={}",
         csrf_token_for(access_token)
     )
 }
@@ -832,7 +832,7 @@ pub fn access_cookie_header(access_token: impl AsRef<str>) -> String {
 pub fn refresh_cookie_header(refresh_token: impl AsRef<str>) -> String {
     let refresh_token = refresh_token.as_ref();
     format!(
-        "aster_refresh={refresh_token}; aster_csrf={}",
+        "drive-refresh={refresh_token}; drive-csrf={}",
         csrf_token_for(refresh_token)
     )
 }
@@ -844,7 +844,7 @@ pub fn access_and_refresh_cookie_header(
     let access_token = access_token.as_ref();
     let refresh_token = refresh_token.as_ref();
     format!(
-        "aster_access={access_token}; aster_refresh={refresh_token}; aster_csrf={}",
+        "drive-access={access_token}; drive-refresh={refresh_token}; drive-csrf={}",
         csrf_token_for(access_token)
     )
 }
@@ -1376,7 +1376,10 @@ pub async fn create_test_account(
             aster_drive::services::auth::local::setup(state, username, email, password).await
         }
         aster_drive::services::system_setup::SystemSetupState::Ready => {
-            aster_drive::services::auth::local::register(state, username, email, password).await
+            aster_drive::services::auth::local::create_user_by_admin(
+                state, username, email, password, false,
+            )
+            .await
         }
         aster_drive::services::system_setup::SystemSetupState::NeedsStorage => {
             Err(aster_drive::errors::AsterError::internal_error(
@@ -1926,12 +1929,36 @@ async fn setup_with_database_url_and_pool_size(
     driver_registry.set_remote_protocol(remote_protocol.clone());
 
     let mail_outbox = forge.mail_outbox(runtime_config.clone(), mail_sender.clone());
+    let config_sync = aster_forge_config::system::ConfigSyncRuntime::disabled(
+        aster_drive_migration::PRODUCT_NAMESPACE,
+        aster_forge_utils::id::RuntimeId::generate(),
+    );
+    let (account_kernel, flow_worker) =
+        aster_drive::services::auth::kernel::AccountKernel::connect(
+            aster_drive::services::auth::kernel::AccountKernelInputs {
+                db: &db,
+                runtime_config: runtime_config.clone(),
+                config: config.as_ref(),
+                cache: cache.clone(),
+                audit_store: &forge.audit_store,
+                mail_wakeup: mail_outbox.wakeup().clone(),
+                tasks: forge.task_queue.clone(),
+                runtime_id: config_sync.runtime_id().clone(),
+                clock: forge.clock.clone(),
+                time_source: std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+                rate_limiter: None,
+            },
+        )
+        .await
+        .expect("the test account kernel should connect");
+    tokio::spawn(flow_worker.run(std::future::pending::<()>()));
     let state = PrimaryAppState {
         db_handles,
         clock: forge.clock.clone(),
         audit_writer: forge.audit_writer.clone(),
         audit_store: forge.audit_store.clone(),
         account_store: forge.account_store.clone(),
+        account_kernel,
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
         system_config: forge.system_config.clone(),
         runtime_lease_store: forge.runtime_lease_store.clone(),
@@ -1944,10 +1971,7 @@ async fn setup_with_database_url_and_pool_size(
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
-            aster_drive_migration::PRODUCT_NAMESPACE,
-            aster_forge_utils::id::RuntimeId::generate(),
-        ),
+        config_sync,
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -2043,14 +2067,18 @@ pub fn extract_cookie<B>(resp: &actix_web::dev::ServiceResponse<B>, name: &str) 
     let value = resp
         .response()
         .cookies()
-        .find(|c| c.name() == name)
+        .find(|c| {
+            c.name() == name
+                && !c.value().is_empty()
+                && !c.max_age().is_some_and(|age| age.whole_seconds() == 0)
+        })
         .map(|c| c.value().to_string())?;
 
-    if matches!(name, "aster_access" | "aster_refresh")
+    if matches!(name, "drive-access" | "drive-refresh")
         && let Some(csrf_token) = resp
             .response()
             .cookies()
-            .find(|cookie| cookie.name() == "aster_csrf")
+            .find(|cookie| cookie.name() == "drive-csrf")
             .map(|cookie| cookie.value().to_string())
     {
         remember_csrf_token(&value, &csrf_token);
@@ -2178,6 +2206,17 @@ pub async fn test_rate_limits(
     .expect("rate limits should build")
 }
 
+/// Builds the test app's shared rate-limit tiers: the auth per-IP tier is off so multi-step
+/// auth tests exercise their flows instead of the five-request GCRA burst. Tests that assert
+/// rate limiting call `test_rate_limits` with their own configuration.
+pub async fn test_app_rate_limits(
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RateLimits {
+    let mut config = config.clone();
+    config.auth.enabled = false;
+    test_rate_limits(&config).await
+}
+
 /// Wraps `$app` with the shared test client-address middleware and request defaults, using
 /// `$state`'s trusted proxies. Manual `test::init_service(App::new()...)` fixtures use this
 /// instead of repeating the two wraps; `$state` is any app state (or `web::Data` of one) with a
@@ -2204,7 +2243,7 @@ macro_rules! create_test_app {
         use actix_web::{App, test, web};
         let state = $state;
         let db = state.writer_db().clone();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = wrap_test_request_defaults!(
             App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
             state
@@ -2282,9 +2321,9 @@ macro_rules! register_and_login {
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200, "login should return 200");
         let access =
-            common::extract_cookie(&resp, "aster_access").expect("access cookie missing");
+            common::extract_cookie(&resp, "drive-access").expect("access cookie missing");
         let refresh =
-            common::extract_cookie(&resp, "aster_refresh").expect("refresh cookie missing");
+            common::extract_cookie(&resp, "drive-refresh").expect("refresh cookie missing");
         (access, refresh)
     }};
 }
@@ -2328,9 +2367,9 @@ macro_rules! login_user {
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200, "login should return 200");
         let access =
-            common::extract_cookie(&resp, "aster_access").expect("access cookie missing");
+            common::extract_cookie(&resp, "drive-access").expect("access cookie missing");
         let refresh =
-            common::extract_cookie(&resp, "aster_refresh").expect("refresh cookie missing");
+            common::extract_cookie(&resp, "drive-refresh").expect("refresh cookie missing");
         (access, refresh)
     }};
 }
@@ -2541,7 +2580,7 @@ macro_rules! setup_with_webdav {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             wrap_test_request_defaults!(
                 App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -2574,7 +2613,7 @@ macro_rules! setup_with_webdav_and_mail {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
-        let limits = common::test_rate_limits(&state.config.rate_limit).await;
+        let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             wrap_test_request_defaults!(
                 App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -2584,14 +2623,14 @@ macro_rules! setup_with_webdav_and_mail {
                 aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
             ))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
-            .app_data(web::Data::new(state))
+            .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
                 aster_drive::webdav::configure(cfg, &webdav_config, &db2);
                 aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
             }),
         )
         .await;
-        (app, db, mail_sender)
+        (app, db, mail_sender, state)
     }};
 }
 

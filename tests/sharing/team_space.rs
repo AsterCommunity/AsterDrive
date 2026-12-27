@@ -35,7 +35,7 @@ async fn test_team_folder_icon_uses_team_scope_and_projects_to_listing() {
     )
     .await;
     assert_eq!(response.status(), 200);
-    let token = common::extract_cookie(&response, "aster_access").unwrap();
+    let token = common::extract_cookie(&response, "drive-access").unwrap();
 
     let response = test::call_service(
         &app,
@@ -136,7 +136,7 @@ macro_rules! login_user {
             .to_request();
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        common::extract_cookie(&resp, "aster_access").unwrap()
+        common::extract_cookie(&resp, "drive-access").unwrap()
     }};
 }
 

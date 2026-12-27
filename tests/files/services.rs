@@ -109,10 +109,14 @@ async fn store_service_file(
 }
 
 async fn user_storage_used(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) -> i64 {
-    aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
-        .await
-        .unwrap()
-        .storage_used
+    aster_drive::db::repository::user_repo::find_by_id(
+        state.writer_db(),
+        state.account_store(),
+        user_id,
+    )
+    .await
+    .unwrap()
+    .storage_used
 }
 
 async fn wait_for_share_download_count(
@@ -200,11 +204,10 @@ async fn test_auth_local_change_password() {
             .await
             .unwrap();
     let login = common::expect_authenticated_login(login);
-    let claims = aster_drive::services::auth::local::verify_token(
-        &login.access_token,
-        &state.config.auth.jwt_secret,
-    )
-    .unwrap();
+    let (claims, _) =
+        aster_drive::services::auth::local::authenticate_access_token(&state, &login.access_token)
+            .await
+            .unwrap();
     aster_drive::services::auth::local::change_password(
         &state,
         &claims,
@@ -270,7 +273,11 @@ async fn test_auth_local_verify_token() {
         &state.config.auth.jwt_secret,
     )
     .unwrap();
-    assert_eq!(claims.sub, claims.user_id.to_string());
+    assert!(!claims.sub.is_empty());
+    assert_eq!(
+        claims.token_type,
+        aster_drive_model::types::TokenType::Access
+    );
 
     // 假 token
     let err = aster_drive::services::auth::local::verify_token(
@@ -2870,7 +2877,7 @@ async fn test_folder_copy_quota_failure_does_not_create_descendants() {
 
     let storage_before_copy = user_storage_used(&state, user.id).await;
     let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        aster_drive::db::repository::user_repo::find_by_id(&db, user.id)
+        aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), user.id)
             .await
             .unwrap()
             .into();

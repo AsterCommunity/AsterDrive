@@ -21,7 +21,7 @@ use crate::db::repository::account_profile_repo;
 use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::account_profile;
-use aster_drive_model::entities::user::{self, Entity as User};
+use aster_drive_model::entities::user;
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_auth::AccountId;
@@ -29,14 +29,12 @@ use aster_forge_auth::accounts::{
     Account, AccountCursor, AccountFilter, AccountOrder, AccountPageQuery, AccountScope,
     AccountSearch, AccountSortKey, AccountSortValue, AccountStatus, AccountStore, EmailStanding,
 };
-use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::sort::order_by_column_with_id;
 use aster_forge_db::transaction::InTransaction;
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 
 /// Filters and ordering for the admin user list page.
@@ -454,70 +452,212 @@ fn admin_user_cursor_value(model: &user::Model, sort_by: AdminUserSortBy) -> Str
     }
 }
 
-/// Finds a user by id.
-///
-/// Errors with `RecordNotFound` when the account does not exist.
-pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Model> {
-    User::find_by_id(id)
-        .one(db)
-        .await
-        .map_err(AsterError::from)?
-        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
+/// Locks the product profile row of a live account inside the caller's write transaction.
+/// Product quota and lock flows use this row lock in place of the legacy user-row lock.
+pub async fn lock_profile_by_id<C: InTransaction>(db: &C, id: i64) -> Result<()> {
+    account_profile_repo::lock_by_id(db, id)
+        .await?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))?;
+    Ok(())
 }
 
-/// Authorization reads must not materialize unrelated, account-controlled config data.
-#[derive(sea_orm::FromQueryResult)]
-pub(crate) struct UserAuthorizationFields {
-    pub status: UserStatus,
-    pub role: UserRole,
-    pub session_version: i64,
-    pub must_change_password: bool,
-}
-
-pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
+/// Fetches the product profile row of a live account, or `RecordNotFound`.
+pub async fn find_profile_by_id<C: ConnectionTrait>(
     db: &C,
     id: i64,
-) -> Result<UserAuthorizationFields> {
-    User::find_by_id(id)
-        .select_only()
-        .columns([
-            user::Column::Status,
-            user::Column::Role,
-            user::Column::SessionVersion,
-            user::Column::MustChangePassword,
-        ])
-        .into_model::<UserAuthorizationFields>()
-        .one(db)
-        .await
-        .map_err(AsterError::from)?
+) -> Result<account_profile::Model> {
+    account_profile_repo::find_by_id(db, id)
+        .await?
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
-/// Finds a user by id with an exclusive row lock on PostgreSQL and MySQL.
+/// Lists every live account with its profile, ordered by account id ascending.
+pub async fn find_all<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+) -> Result<Vec<user::Model>> {
+    let profiles = account_profile::Entity::find()
+        .filter(AccountFilter::default().restrict(account_profile::Column::Id))
+        .order_by_asc(account_profile::Column::Id)
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    let ids: Vec<AccountId> = profiles.iter().map(|p| AccountId::new(p.id)).collect();
+    let read = accounts
+        .find_many_in(db, &ids)
+        .await
+        .map_err(AsterError::from)?;
+    let profiles: HashMap<i64, account_profile::Model> = profiles
+        .into_iter()
+        .map(|profile| (profile.id, profile))
+        .collect();
+    let mut items = read
+        .items
+        .iter()
+        .map(|account| {
+            let id = account.id().get();
+            user_from_account(account, profiles.get(&id))
+        })
+        .collect::<Vec<_>>();
+    items.sort_by_key(|user| user.id);
+    Ok(items)
+}
+
+/// Finds a user by id through Forge's account table and its product profile.
 ///
-/// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
-/// account does not exist.
-pub async fn lock_by_id<C: InTransaction>(db: &C, id: i64) -> Result<user::Model> {
-    User::find_by_id(id)
-        .one_for_update(db)
+/// Errors with `RecordNotFound` when the account does not exist.
+pub async fn find_by_id<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    id: i64,
+) -> Result<user::Model> {
+    let account = accounts
+        .find_in(db, AccountId::new(id))
         .await
         .map_err(AsterError::from)?
-        .into_option()
-        .map(Locked::into_row)
-        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))?;
+    let profile = account_profile_repo::find_by_id(db, id).await?;
+    Ok(user_from_account(&account, profile.as_ref()))
 }
 
-/// Lists the users with the given ids; unknown ids are simply absent from the result.
-pub async fn find_by_ids<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<Vec<user::Model>> {
+/// Lists the users with the given ids through Forge's account table; unknown ids are simply
+/// absent from the result.
+pub async fn find_by_ids<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    ids: &[i64],
+) -> Result<Vec<user::Model>> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
-
-    User::find()
-        .filter(user::Column::Id.is_in(ids.iter().copied()))
-        .all(db)
+    let account_ids: Vec<AccountId> = ids.iter().copied().map(AccountId::new).collect();
+    let read = accounts
+        .find_many_in(db, &account_ids)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?;
+    let profiles = account_profile_repo::find_by_ids(db, ids).await?;
+    Ok(read
+        .items
+        .iter()
+        .map(|account| {
+            let id = account.id().get();
+            user_from_account(account, profiles.get(&id))
+        })
+        .collect())
+}
+
+/// The username of `id` from Forge's account table.
+pub async fn find_username<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    id: i64,
+) -> Result<String> {
+    let account = accounts
+        .find_in(db, AccountId::new(id))
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))?;
+    Ok(account.username().to_owned())
+}
+
+/// Whether Forge's live account `id` is active (the equality uses Forge's account filter
+/// subquery on `account_profiles`, never product-authored SQL over the Forge table).
+pub async fn is_active<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+    let filter = AccountFilter {
+        status: Some(AccountStatus::Active),
+        standing: None,
+        search: None,
+    };
+    let row = account_profile::Entity::find_by_id(id)
+        .filter(filter.restrict(account_profile::Column::Id))
+        .one(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(row.is_some())
+}
+
+/// The role of a live active account, or `None` when the account is absent or disabled.
+pub async fn active_role<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<UserRole>> {
+    let filter = AccountFilter {
+        status: Some(AccountStatus::Active),
+        standing: None,
+        search: None,
+    };
+    let row = account_profile::Entity::find_by_id(id)
+        .filter(filter.restrict(account_profile::Column::Id))
+        .one(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(row.map(|profile| profile.role))
+}
+
+/// Finds a user by exact username through Forge's login lookup.
+pub async fn find_by_username<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    username: &str,
+) -> Result<Option<user::Model>> {
+    let Ok(identifier) = aster_forge_validation::identity::login::LoginIdentifier::parse(
+        username,
+        &crate::services::auth::kernel::USERNAME_POLICY,
+    ) else {
+        return Ok(None);
+    };
+    let Some(login) = accounts
+        .find_login_in(db, &identifier)
+        .await
+        .map_err(AsterError::from)?
+    else {
+        return Ok(None);
+    };
+    let account = login.account();
+    let profile = account_profile_repo::find_by_id(db, account.id().get()).await?;
+    Ok(Some(user_from_account(account, profile.as_ref())))
+}
+
+/// Finds a user by exact email address through Forge's login lookup.
+pub async fn find_by_email<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    email: &str,
+) -> Result<Option<user::Model>> {
+    let normalized =
+        aster_forge_validation::email::NormalizedEmail::parse(email).map_err(AsterError::from)?;
+    let identifier = aster_forge_validation::identity::login::LoginIdentifier::Email(normalized);
+    let Some(login) = accounts
+        .find_login_in(db, &identifier)
+        .await
+        .map_err(AsterError::from)?
+    else {
+        return Ok(None);
+    };
+    let account = login.account();
+    let profile = account_profile_repo::find_by_id(db, account.id().get()).await?;
+    Ok(Some(user_from_account(account, profile.as_ref())))
+}
+
+/// Finds a live account by username or email for product selects (team member targets).
+pub async fn find_by_username_or_email<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    identifier: &str,
+) -> Result<Option<user::Model>> {
+    let Ok(parsed) = aster_forge_validation::identity::login::LoginIdentifier::parse(
+        identifier,
+        &crate::services::auth::kernel::USERNAME_POLICY,
+    ) else {
+        return Ok(None);
+    };
+    let Some(login) = accounts
+        .find_login_in(db, &parsed)
+        .await
+        .map_err(AsterError::from)?
+    else {
+        return Ok(None);
+    };
+    let account = login.account();
+    let profile = account_profile_repo::find_by_id(db, account.id().get()).await?;
+    Ok(Some(user_from_account(account, profile.as_ref())))
 }
 
 /// Public identity display names for a batch of ids: `account_profiles.display_name`
@@ -556,179 +696,6 @@ pub async fn find_public_display_names(
         );
     }
     Ok(names)
-}
-
-/// Finds a user by exact username.
-pub async fn find_by_username<C: ConnectionTrait>(
-    db: &C,
-    username: &str,
-) -> Result<Option<user::Model>> {
-    User::find()
-        .filter(user::Column::Username.eq(username))
-        .one(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Finds a user by exact email address.
-pub async fn find_by_email<C: ConnectionTrait>(db: &C, email: &str) -> Result<Option<user::Model>> {
-    User::find()
-        .filter(user::Column::Email.eq(email))
-        .one(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Finds a user whose pending, not yet confirmed email matches exactly.
-pub async fn find_by_pending_email<C: ConnectionTrait>(
-    db: &C,
-    email: &str,
-) -> Result<Option<user::Model>> {
-    User::find()
-        .filter(user::Column::PendingEmail.eq(email))
-        .one(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// The existing identity a new account collided with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdentityConflict {
-    /// Another account already uses the username.
-    Username,
-    /// Another account uses the email as its address or pending address.
-    Email,
-}
-
-/// Finds the committed account that a new `username`/`email` collides with.
-///
-/// Called after an account insert was rejected, inside the caller's transaction. On MySQL the
-/// transaction's REPEATABLE READ snapshot predates a concurrently committed winner, so plain
-/// reads would not see it; a locking read (`FOR SHARE`) on PostgreSQL and MySQL reads the
-/// latest committed version. SQLite serializes writers and has no row locks.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the conflict probe runs on the caller's connection after a refused insert; no transaction witness exists here and a shared lock reads the latest committed commit on MySQL/PostgreSQL"
-)]
-pub async fn find_identity_conflict<C: ConnectionTrait>(
-    db: &C,
-    username: &str,
-    email: &str,
-) -> Result<Option<IdentityConflict>> {
-    let current = |query: Select<User>| match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => query.lock_shared(),
-        _ => query,
-    };
-    if current(User::find().filter(user::Column::Username.eq(username)))
-        .one(db)
-        .await
-        .map_err(AsterError::from)?
-        .is_some()
-    {
-        return Ok(Some(IdentityConflict::Username));
-    }
-    let email_taken = current(
-        User::find().filter(
-            Condition::any()
-                .add(user::Column::Email.eq(email))
-                .add(user::Column::PendingEmail.eq(email)),
-        ),
-    )
-    .one(db)
-    .await
-    .map_err(AsterError::from)?
-    .is_some();
-    Ok(email_taken.then_some(IdentityConflict::Email))
-}
-
-/// Lists every user, ordered by id ascending.
-pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<user::Model>> {
-    User::find()
-        .order_by_asc(user::Column::Id)
-        .all(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-// ---------------------------------------------------------------------------
-// Legacy `users`-table access (pending auth-flow adoption #875/#878–#883).
-// New code must use the Forge account store/account_profiles paths above; do
-// not add callers here. These remain only until the auth flow issues move
-// sign-in, registration, MFA and administration onto Forge's account kernel.
-// ---------------------------------------------------------------------------
-
-/// Inserts a new user row.
-pub async fn create<C: ConnectionTrait>(db: &C, model: user::ActiveModel) -> Result<user::Model> {
-    model.insert(db).await.map_err(AsterError::from)
-}
-
-/// Deletes a user row by id.
-///
-/// Errors with `RecordNotFound` when no row with the id exists.
-pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
-    let result = User::delete_by_id(id)
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    if result.rows_affected == 0 {
-        return Err(AsterError::record_not_found(format!("user #{id}")));
-    }
-    Ok(())
-}
-
-/// Replaces a password hash only when the persisted hash still matches the value that was
-/// verified. This prevents a progressive rehash from overwriting a concurrent password change.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "single-row UPDATE of the legacy user row keyed by its full primary key and fenced by the verified password hash"
-)]
-pub async fn update_password_hash_if_current<C: ConnectionTrait>(
-    db: &C,
-    user_id: i64,
-    current_hash: &str,
-    new_hash: &str,
-) -> Result<bool> {
-    let result = User::update_many()
-        .col_expr(user::Column::PasswordHash, Expr::value(new_hash))
-        .filter(user::Column::Id.eq(user_id))
-        .filter(user::Column::PasswordHash.eq(current_hash))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected == 1)
-}
-
-/// Atomically advances the account generation without wrapping, saturating, or overwriting a
-/// concurrent revocation. Call inside the transaction containing the security change and purge.
-///
-/// # Errors
-/// Returns the database error, missing-account error, or an internal error for an exhausted or
-/// corrupt generation. The caller must roll back the encompassing security change on failure.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "single-row UPDATE of the legacy user row keyed by its full primary key and fenced by the non-wrapping session-version range"
-)]
-pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
-    let result = User::update_many()
-        .col_expr(
-            user::Column::SessionVersion,
-            Expr::col(user::Column::SessionVersion).add(1i64),
-        )
-        .filter(user::Column::Id.eq(id))
-        .filter(user::Column::SessionVersion.gte(0i64))
-        .filter(user::Column::SessionVersion.lt(i64::MAX))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-
-    if result.rows_affected == 0 {
-        find_by_id(db, id).await?;
-        return Err(AsterError::internal_error(
-            "session version exhausted or invalid",
-        ));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

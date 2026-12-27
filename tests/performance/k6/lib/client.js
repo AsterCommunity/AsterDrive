@@ -71,7 +71,7 @@ export function assertApi(response, context, expectedStatus = 200) {
 export function authHeaders(session, extra = {}) {
 	return {
 		Authorization: `Bearer ${session.accessToken}`,
-		Cookie: `aster_access=${session.accessToken}; aster_csrf=${session.csrfToken}`,
+		Cookie: `drive-access=${session.accessToken}; drive-csrf=${session.csrfToken}`,
 		"X-CSRF-Token": session.csrfToken,
 		...extra,
 	};
@@ -94,9 +94,9 @@ export function login(
 		},
 	);
 	const body = assertApi(response, "auth.login", 200);
-	const accessToken = cookieValue(response, "aster_access");
-	const refreshToken = cookieValue(response, "aster_refresh");
-	const csrfToken = cookieValue(response, "aster_csrf");
+	const accessToken = cookieValue(response, "drive-access");
+	const refreshToken = cookieValue(response, "drive-refresh");
+	const csrfToken = cookieValue(response, "drive-csrf");
 	if (!accessToken || !refreshToken || !csrfToken) {
 		fail("auth.login did not return required cookies");
 	}
@@ -115,14 +115,14 @@ export function login(
 export function refreshSession(session) {
 	const response = http.post(url("/api/v1/auth/refresh"), null, {
 		headers: {
-			Cookie: `aster_refresh=${session.refreshToken}; aster_csrf=${session.csrfToken}`,
+			Cookie: `drive-refresh=${session.refreshToken}; drive-csrf=${session.csrfToken}`,
 			"X-CSRF-Token": session.csrfToken,
 		},
 	});
 	const body = assertApi(response, "auth.refresh", 200);
-	const accessToken = cookieValue(response, "aster_access");
-	const refreshToken = cookieValue(response, "aster_refresh") || session.refreshToken;
-	const csrfToken = cookieValue(response, "aster_csrf") || session.csrfToken;
+	const accessToken = cookieValue(response, "drive-access");
+	const refreshToken = cookieValue(response, "drive-refresh") || session.refreshToken;
+	const csrfToken = cookieValue(response, "drive-csrf") || session.csrfToken;
 	if (!accessToken) {
 		fail("auth.refresh did not return an access cookie");
 	}

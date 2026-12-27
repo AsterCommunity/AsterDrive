@@ -37,7 +37,7 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -114,7 +114,7 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -218,7 +218,7 @@ async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");

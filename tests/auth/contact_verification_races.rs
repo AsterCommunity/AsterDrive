@@ -31,7 +31,7 @@ async fn fixture() -> PrimaryAppState {
 }
 
 async fn alice_address_owner(state: &PrimaryAppState) -> user::Model {
-    user_repo::find_by_email(state.writer_db(), "alice@example.com")
+    user_repo::find_by_email(state.writer_db(), state.account_store(), "alice@example.com")
         .await
         .unwrap()
         .expect("fixture account should exist")
@@ -40,7 +40,7 @@ async fn alice_address_owner(state: &PrimaryAppState) -> user::Model {
 /// Gives `alice@example.com` to `bobby`. Had the interleaved write run before the request's
 /// first read, the request would act on `bobby`, so the tests also prove the ordering.
 async fn hand_alice_address_to_bobby(state: &PrimaryAppState) {
-    let mut bobby = user_repo::find_by_username(state.writer_db(), "bobby")
+    let mut bobby = user_repo::find_by_username(state.writer_db(), state.account_store(), "bobby")
         .await
         .unwrap()
         .unwrap()

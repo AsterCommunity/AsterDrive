@@ -151,6 +151,7 @@ impl AsterDavFs {
                         Some(ResolvedNode::File(file)) => {
                             file_ops::delete_in_scope_on(
                                 txn,
+                                self.state.account_store(),
                                 self.scope,
                                 file.id,
                                 &lock_credentials.submitted(),
@@ -174,7 +175,9 @@ impl AsterDavFs {
                     } else {
                         let created_by_username =
                             crate::services::workspace::storage::load_scope_actor_username(
-                                txn, self.scope,
+                                txn,
+                                self.state.account_store(),
+                                self.scope,
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;

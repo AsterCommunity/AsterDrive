@@ -230,7 +230,7 @@ async fn create_frontier_children_from_plans_in_scope(
     dest_parent_ids.dedup();
 
     let now = Utc::now();
-    let created_by_username = load_scope_actor_username(db, scope).await?;
+    let created_by_username = load_scope_actor_username(db, state.account_store(), scope).await?;
     let models: Vec<folder::ActiveModel> = child_plans
         .iter()
         .map(|plan| folder::ActiveModel {
@@ -420,7 +420,8 @@ async fn copy_folder_tree_between_scopes(
             folders_by_parent,
         }
     };
-    let created_by_username = load_scope_actor_username(db, dest_scope).await?;
+    let created_by_username =
+        load_scope_actor_username(db, state.account_store(), dest_scope).await?;
     let preserve_policy_id = same_workspace_resource(source_scope, dest_scope);
 
     let creation_txn = aster_forge_db::transaction::begin_write(db).await?;
@@ -449,6 +450,7 @@ async fn copy_folder_tree_between_scopes(
         None => {
             crate::services::workspace::activity::ActivityContext::actor(
                 &creation_txn,
+                state.account_store(),
                 dest_scope.actor_user_id(),
                 crate::services::workspace::activity::ActivitySource::Rest,
             )

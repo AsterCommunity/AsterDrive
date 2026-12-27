@@ -33,6 +33,7 @@ import type {
 	UserPreferences,
 	UserProfileInfo,
 } from "@/types/api";
+import { setCsrfCookieName } from "./csrf";
 import { api } from "./http";
 
 export interface AuthSessionState {
@@ -337,7 +338,11 @@ function me(fields?: MeField[]) {
 }
 
 export const authService = {
-	check: () => api.post<CheckResp>("/auth/check"),
+	check: async () => {
+		const result = await api.post<CheckResp>("/auth/check");
+		setCsrfCookieName(result.csrf_cookie_name);
+		return result;
+	},
 	probeCurrentSession: () =>
 		api.get<MeResponse>("/auth/me", { optionalAuth: true }),
 

@@ -636,7 +636,7 @@ async fn test_zero_size_and_quota_rejected_init_do_not_create_relative_directori
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let zero_req = test::TestRequest::post()
@@ -651,7 +651,7 @@ async fn test_zero_size_and_quota_rejected_init_do_not_create_relative_directori
         .to_request();
     assert_eq!(test::call_service(&app, zero_req).await.status(), 400);
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
