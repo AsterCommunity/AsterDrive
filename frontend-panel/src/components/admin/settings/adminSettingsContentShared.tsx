@@ -526,8 +526,14 @@ const MAIL_TEMPLATE_GROUP_ORDER = [
 	"contact_change_confirmation",
 	"password_reset",
 	"password_reset_notice",
+	"second_factor_removed",
+	"address_taken",
+	"email_address_in_use",
 	"contact_change_notice",
 	"external_auth_email_verification",
+	"external_auth_sign_in_method_added",
+	"login_email_code",
+	"user_invitation",
 ] as const;
 
 export function getMailTemplateGroupOrderIndex(groupId: string) {

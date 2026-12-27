@@ -27,6 +27,10 @@ pub enum MailTemplate {
     PasswordResetNotice,
     /// The notice that an administrator removed the account's second factors.
     SecondFactorRemoved,
+    /// The notice to the owner of an address someone tried to register with.
+    AddressTaken,
+    /// The notice to the owner of an address someone tried to change an account's address to.
+    EmailAddressInUse,
     /// The notice to the old address that the email address changed.
     ContactChangeNotice,
     /// The confirmation link for an external sign-in's email address.
@@ -41,12 +45,14 @@ pub enum MailTemplate {
 
 impl MailTemplate {
     /// Every template, in registry order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::RegisterActivation,
         Self::ContactChangeConfirmation,
         Self::PasswordReset,
         Self::PasswordResetNotice,
         Self::SecondFactorRemoved,
+        Self::AddressTaken,
+        Self::EmailAddressInUse,
         Self::ContactChangeNotice,
         Self::ExternalAuthEmailVerification,
         Self::ExternalAuthSignInMethodAdded,
@@ -63,6 +69,8 @@ impl MailTemplate {
             Self::PasswordReset => "password_reset",
             Self::PasswordResetNotice => "password_reset_notice",
             Self::SecondFactorRemoved => "second_factor_removed",
+            Self::AddressTaken => "address_taken",
+            Self::EmailAddressInUse => "email_address_in_use",
             Self::ContactChangeNotice => "contact_change_notice",
             Self::ExternalAuthEmailVerification => "external_auth_email_verification",
             Self::ExternalAuthSignInMethodAdded => "external_auth_sign_in_method_added",
@@ -131,6 +139,26 @@ pub struct PasswordResetNoticePayload {
 pub struct SecondFactorRemovedPayload {
     /// Display name of the account whose second factors were removed.
     pub username: String,
+    /// Branding title shown in the mail body, defaulted for old stored rows.
+    #[serde(default = "default_site_name")]
+    pub site_name: String,
+}
+
+/// Template variables for the notice sent to the owner of an address someone tried to register
+/// with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressTakenPayload {
+    /// Display name of the account that owns the address.
+    pub username: String,
+    /// Branding title shown in the mail body, defaulted for old stored rows.
+    #[serde(default = "default_site_name")]
+    pub site_name: String,
+}
+
+/// Template variables for the notice sent to the owner of an address someone tried to change an
+/// account's address to; it names no account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailAddressInUsePayload {
     /// Branding title shown in the mail body, defaulted for old stored rows.
     #[serde(default = "default_site_name")]
     pub site_name: String,
@@ -229,6 +257,10 @@ pub enum MailTemplatePayload {
     PasswordResetNotice(PasswordResetNoticePayload),
     /// Payload for the second-factor removal notice mail.
     SecondFactorRemoved(SecondFactorRemovedPayload),
+    /// Payload for the taken-address notice mail.
+    AddressTaken(AddressTakenPayload),
+    /// Payload for the address-in-use notice mail.
+    EmailAddressInUse(EmailAddressInUsePayload),
     /// Payload for the contact-change notice mail.
     ContactChangeNotice(ContactChangeNoticePayload),
     /// Payload for the external-auth email verification mail.
@@ -286,6 +318,23 @@ impl MailTemplatePayload {
     pub fn second_factor_removed(username: &str, site_name: &str) -> Self {
         Self::SecondFactorRemoved(SecondFactorRemovedPayload {
             username: username.to_string(),
+            site_name: site_name.to_string(),
+        })
+    }
+
+    /// Builds the payload for the taken-address notice sent to the owner of an address someone
+    /// tried to register with; carries no token or link.
+    pub fn address_taken(username: &str, site_name: &str) -> Self {
+        Self::AddressTaken(AddressTakenPayload {
+            username: username.to_string(),
+            site_name: site_name.to_string(),
+        })
+    }
+
+    /// Builds the payload for the address-in-use notice sent to the owner of an address someone
+    /// tried to change an account's address to; carries no token, link or account details.
+    pub fn email_address_in_use(site_name: &str) -> Self {
+        Self::EmailAddressInUse(EmailAddressInUsePayload {
             site_name: site_name.to_string(),
         })
     }
@@ -374,6 +423,8 @@ impl MailTemplatePayload {
             Self::PasswordReset(_) => MailTemplate::PasswordReset,
             Self::PasswordResetNotice(_) => MailTemplate::PasswordResetNotice,
             Self::SecondFactorRemoved(_) => MailTemplate::SecondFactorRemoved,
+            Self::AddressTaken(_) => MailTemplate::AddressTaken,
+            Self::EmailAddressInUse(_) => MailTemplate::EmailAddressInUse,
             Self::ContactChangeNotice(_) => MailTemplate::ContactChangeNotice,
             Self::ExternalAuthEmailVerification(_) => MailTemplate::ExternalAuthEmailVerification,
             Self::ExternalAuthSignInMethodAdded(_) => MailTemplate::ExternalAuthSignInMethodAdded,
@@ -421,6 +472,8 @@ impl MailTemplatePayload {
             Self::PasswordReset(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::PasswordResetNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::SecondFactorRemoved(payload) => serialize_payload(payload).map(StoredMailPayload),
+            Self::AddressTaken(payload) => serialize_payload(payload).map(StoredMailPayload),
+            Self::EmailAddressInUse(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::ContactChangeNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::ExternalAuthEmailVerification(payload) => {
                 serialize_payload(payload).map(StoredMailPayload)
@@ -454,6 +507,14 @@ impl MailTemplatePayload {
             MailTemplate::SecondFactorRemoved => Ok(Self::SecondFactorRemoved(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
+            MailTemplate::AddressTaken => Ok(Self::AddressTaken(deserialize_payload(
+                template.code(),
+                payload.as_ref(),
+            )?)),
+            MailTemplate::EmailAddressInUse => Ok(Self::EmailAddressInUse(deserialize_payload(
+                template.code(),
+                payload.as_ref(),
+            )?)),
             MailTemplate::ContactChangeNotice => Ok(Self::ContactChangeNotice(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
@@ -552,6 +613,8 @@ const PASSWORD_RESET_NOTICE_VARIABLES: &[TemplateVariableSpec] =
     &[USERNAME_VARIABLE, SITE_NAME_VARIABLE];
 const SECOND_FACTOR_REMOVED_VARIABLES: &[TemplateVariableSpec] =
     &[USERNAME_VARIABLE, SITE_NAME_VARIABLE];
+const ADDRESS_TAKEN_VARIABLES: &[TemplateVariableSpec] = &[USERNAME_VARIABLE, SITE_NAME_VARIABLE];
+const EMAIL_ADDRESS_IN_USE_VARIABLES: &[TemplateVariableSpec] = &[SITE_NAME_VARIABLE];
 const CONTACT_CHANGE_NOTICE_VARIABLES: &[TemplateVariableSpec] = &[
     USERNAME_VARIABLE,
     PREVIOUS_EMAIL_VARIABLE,
@@ -614,6 +677,18 @@ const MAIL_TEMPLATE_DEFINITIONS: &[MailTemplateDefinition] = &[
         crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
         "settings_mail_template_group_second_factor_removed",
         SECOND_FACTOR_REMOVED_VARIABLES,
+    ),
+    MailTemplateDefinition::new(
+        MailTemplate::AddressTaken.code(),
+        crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
+        "settings_mail_template_group_address_taken",
+        ADDRESS_TAKEN_VARIABLES,
+    ),
+    MailTemplateDefinition::new(
+        MailTemplate::EmailAddressInUse.code(),
+        crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
+        "settings_mail_template_group_email_address_in_use",
+        EMAIL_ADDRESS_IN_USE_VARIABLES,
     ),
     MailTemplateDefinition::new(
         MailTemplate::ContactChangeNotice.code(),
@@ -761,6 +836,20 @@ pub fn render(
                 ("username", escape_html(&payload.username)),
                 ("site_name", escape_html(&payload.site_name)),
             ],
+        ),
+        MailTemplatePayload::AddressTaken(payload) => TemplatePlaceholderSet::new(
+            vec![
+                ("username", payload.username.clone()),
+                ("site_name", payload.site_name.clone()),
+            ],
+            vec![
+                ("username", escape_html(&payload.username)),
+                ("site_name", escape_html(&payload.site_name)),
+            ],
+        ),
+        MailTemplatePayload::EmailAddressInUse(payload) => TemplatePlaceholderSet::new(
+            vec![("site_name", payload.site_name.clone())],
+            vec![("site_name", escape_html(&payload.site_name))],
         ),
         MailTemplatePayload::ContactChangeNotice(payload) => TemplatePlaceholderSet::new(
             vec![
@@ -1153,6 +1242,59 @@ mod tests {
         let html = "<!doctype html><html><head><title>Ignore me</title><style>.note { color: red; }</style></head><body><p>Hello</p></body></html>";
 
         assert_eq!(aster_forge_mail::html_to_text(html), "Hello");
+    }
+
+    #[test]
+    fn render_address_taken_escapes_html_and_carries_no_link() {
+        let runtime_config = RuntimeConfig::new();
+        let payload = MailTemplatePayload::address_taken("A&B", "Drive & Files");
+        let stored = payload.to_stored().unwrap();
+        let rendered = render(&runtime_config, MailTemplate::AddressTaken.code(), &stored).unwrap();
+
+        assert!(rendered.subject.contains("Drive & Files"));
+        assert!(rendered.html_body.contains("A&amp;B"));
+        assert!(rendered.html_body.contains("Drive &amp; Files"));
+        assert!(!rendered.html_body.contains("{{username}}"));
+        assert!(!rendered.html_body.contains("http://"));
+        assert!(!rendered.html_body.contains("https://"));
+        assert!(rendered.text_body.contains("A&B"));
+    }
+
+    #[test]
+    fn render_email_address_in_use_escapes_html_and_names_no_account() {
+        let runtime_config = RuntimeConfig::new();
+        let payload = MailTemplatePayload::email_address_in_use("Drive & Files");
+        let stored = payload.to_stored().unwrap();
+        let rendered = render(
+            &runtime_config,
+            MailTemplate::EmailAddressInUse.code(),
+            &stored,
+        )
+        .unwrap();
+
+        assert!(rendered.subject.contains("Drive & Files"));
+        assert!(rendered.html_body.contains("Drive &amp; Files"));
+        assert!(!rendered.html_body.contains("{{site_name}}"));
+        assert!(!rendered.html_body.contains("{{username}}"));
+        assert!(!rendered.html_body.contains("http://"));
+        assert!(!rendered.html_body.contains("https://"));
+        assert!(rendered.text_body.contains("Drive & Files"));
+    }
+
+    #[test]
+    fn notice_payloads_round_trip_with_template_codes() {
+        let taken = MailTemplatePayload::address_taken("Alice", "AsterDrive");
+        let stored = taken.to_stored().unwrap();
+        assert_eq!(
+            MailTemplatePayload::from_stored(MailTemplate::AddressTaken, &stored).unwrap(),
+            taken
+        );
+        let in_use = MailTemplatePayload::email_address_in_use("AsterDrive");
+        let stored = in_use.to_stored().unwrap();
+        assert_eq!(
+            MailTemplatePayload::from_stored(MailTemplate::EmailAddressInUse, &stored).unwrap(),
+            in_use
+        );
     }
 
     #[test]
