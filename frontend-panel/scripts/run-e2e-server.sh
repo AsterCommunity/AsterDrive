@@ -25,7 +25,6 @@ printf '[e2e] serving AsterDrive at http://127.0.0.1:%s\n' "$PORT"
 
 export ASTER__SERVER__HOST=127.0.0.1
 export ASTER__SERVER__PORT="$PORT"
-export ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=true
 export ASTER__LOGGING__LEVEL=warn
 export CARGO_TARGET_DIR="${ASTER_E2E_TARGET_DIR:-$REPO_ROOT/target/e2e}"
 SERVER_BIN="$CARGO_TARGET_DIR/debug/aster_drive"

@@ -59,14 +59,7 @@ AsterDrive 是单服务交付：
 
 ### 访问方式
 
-正式上线时，**必须**通过反向代理提供 HTTPS。如果要求数据库初始化时就启用 Secure Cookie，可以显式设置：
-
-```toml
-[auth]
-bootstrap_insecure_cookies = false
-```
-
-默认值是 `true`，本地或内网 HTTP 首次引导不需要额外配置；如果管理员直接从 HTTPS 来源创建，setup 会在自动登录前开启 Secure Cookie。以后才从 HTTP 切到 HTTPS 时，再到后台系统设置里把它开启。
+正式上线时，**必须**通过反向代理提供 HTTPS。登录/会话 Cookie 与分享密码验证 Cookie 的 `Secure` 属性由请求来源和 `公开站点地址` 自动决定，没有单独开关：HTTPS 请求使用 Secure Cookie，纯 HTTP 请求不带 `Secure`。本地或内网 HTTP 首次引导无需额外配置；如果管理员直接从 HTTPS 来源创建，setup 会把该来源写入 `公开站点地址`。以后才从 HTTP 切到 HTTPS 时，请更新 `公开站点地址` 并确保代理传递 HTTPS 协议。
 
 如果站点要对外访问，最好同时确认：
 

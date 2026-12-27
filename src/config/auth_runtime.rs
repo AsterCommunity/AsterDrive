@@ -18,13 +18,6 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_admin_workspace_content_access_enabled_label", "settings_item_admin_workspace_content_access_enabled_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Allow reason-bound, mandatory-audited administrator workspace inspection and download initialization");
-    /// Whether public-share password verification cookies require HTTPS. Session and flow
-    /// cookies get `Secure` from the request origin (Forge cookie transport), independent of this
-    /// setting.
-    pub const AUTH_COOKIE_SECURE: Switch = ("auth_cookie_secure", || Switch::from(false))
-        .i18n("settings_item_auth_cookie_secure_label", "settings_item_auth_cookie_secure_desc")
-        .in_category(CONFIG_CATEGORY_AUTH)
-        .described("Whether public-share password verification cookies require HTTPS; session cookies follow the request origin");
     /// Access token lifetime in seconds
     pub const AUTH_ACCESS_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_access_token_ttl_secs", Bounded::new::<900>)
         .i18n("settings_item_auth_access_token_ttl_secs_label", "settings_item_auth_access_token_ttl_secs_desc")
@@ -120,8 +113,6 @@ aster_forge_config::define_config_group! {
 /// Key of [`ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED`].
 pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY: &str =
     ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED.key();
-/// Key of [`AUTH_COOKIE_SECURE`].
-pub const AUTH_COOKIE_SECURE_KEY: &str = AUTH_COOKIE_SECURE.key();
 /// Key of [`AUTH_ACCESS_TOKEN_TTL_SECS`].
 pub const AUTH_ACCESS_TOKEN_TTL_SECS_KEY: &str = AUTH_ACCESS_TOKEN_TTL_SECS.key();
 /// Key of [`AUTH_REFRESH_TOKEN_TTL_SECS`].
@@ -163,9 +154,6 @@ pub const AUTH_PASSKEY_LOGIN_ENABLED_KEY: &str = AUTH_PASSKEY_LOGIN_ENABLED.key(
 /// Key of [`AUTH_PASSWORD_LOGIN_ENABLED`].
 pub const AUTH_PASSWORD_LOGIN_ENABLED_KEY: &str = AUTH_PASSWORD_LOGIN_ENABLED.key();
 
-/// Default for `auth_cookie_secure` in the system_config registry: plain HTTP share
-/// verification is allowed on first boot.
-pub const DEFAULT_AUTH_COOKIE_SECURE: bool = false;
 /// Default for `auth_allow_user_registration`: public registration is open.
 pub const DEFAULT_AUTH_ALLOW_USER_REGISTRATION: bool = true;
 /// Default for `auth_register_activation_enabled`: email activation is required.
@@ -202,9 +190,6 @@ pub const DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: u64 = 60;
 /// Snapshot of the runtime auth policy read once per request scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeAuthPolicy {
-    /// Whether public-share password verification cookies are marked `Secure` (HTTPS-only).
-    /// Session and flow cookies derive `Secure` from the request origin through Forge.
-    pub cookie_secure: bool,
     /// Whether self-service user registration is allowed at all.
     pub allow_user_registration: bool,
     /// Whether passkey (WebAuthn) login is enabled.
@@ -251,7 +236,6 @@ impl RuntimeAuthPolicy {
     /// Reads the auth policy from the runtime config's typed cache.
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
         Self {
-            cookie_secure: read_or_default(runtime_config, &AUTH_COOKIE_SECURE).get(),
             allow_user_registration: read_or_default(runtime_config, &AUTH_ALLOW_USER_REGISTRATION)
                 .get(),
             register_activation_enabled: read_or_default(
@@ -322,11 +306,6 @@ impl RuntimeEmailCodeLoginPolicy {
             .get::<u64>(),
         }
     }
-}
-
-/// Normalizes the `auth_cookie_secure` value to a canonical `"true"`/`"false"`.
-pub fn normalize_cookie_secure_config_value(value: &str) -> Result<String> {
-    normalize_switch_config_value(AUTH_COOKIE_SECURE_KEY, value)
 }
 
 /// Normalizes the `auth_allow_user_registration` value to `"true"`/`"false"`.
@@ -437,18 +416,17 @@ fn read_sibling<T: SettingValue>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AUTH_ACCESS_TOKEN_TTL_SECS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY, AUTH_COOKIE_SECURE_KEY,
+        AUTH_ACCESS_TOKEN_TTL_SECS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY,
         AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY, AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
         AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY, AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY,
         AUTH_PASSKEY_LOGIN_ENABLED_KEY, AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         AUTH_REFRESH_TOKEN_TTL_SECS_KEY, AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
         DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
-        DEFAULT_AUTH_COOKIE_SECURE, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED, DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS, DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED,
-        DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED, DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS,
-        DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED, DEFAULT_AUTH_USER_INVITATION_TTL_SECS,
-        RuntimeAuthPolicy, RuntimeEmailCodeLoginPolicy,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS, DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS,
+        DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED, DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
+        DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
+        DEFAULT_AUTH_USER_INVITATION_TTL_SECS, RuntimeAuthPolicy, RuntimeEmailCodeLoginPolicy,
         normalize_email_code_login_bool_config_value, normalize_token_ttl_config_value,
         user_invitation_ttl_secs,
     };
@@ -483,11 +461,10 @@ mod tests {
     }
 
     #[test]
-    fn runtime_auth_policy_uses_defaults_when_cookie_config_is_missing() {
+    fn runtime_auth_policy_uses_defaults_when_config_is_missing() {
         let runtime_config = RuntimeConfig::new();
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert_eq!(policy.cookie_secure, DEFAULT_AUTH_COOKIE_SECURE);
         assert_eq!(
             policy.allow_user_registration,
             DEFAULT_AUTH_ALLOW_USER_REGISTRATION
@@ -517,7 +494,6 @@ mod tests {
     #[test]
     fn runtime_auth_policy_reads_runtime_values() {
         let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(AUTH_COOKIE_SECURE_KEY, "true"));
         runtime_config.apply(config_model(AUTH_ALLOW_USER_REGISTRATION_KEY, "false"));
         runtime_config.apply(config_model(AUTH_REGISTER_ACTIVATION_ENABLED_KEY, "false"));
         runtime_config.apply(config_model(AUTH_PASSKEY_LOGIN_ENABLED_KEY, "false"));
@@ -527,7 +503,6 @@ mod tests {
 
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert!(policy.cookie_secure);
         assert!(!policy.allow_user_registration);
         assert!(!policy.register_activation_enabled);
         assert!(!policy.passkey_login_enabled);
@@ -539,7 +514,6 @@ mod tests {
     #[test]
     fn runtime_auth_policy_rejects_invalid_bool_values_to_defaults() {
         let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(AUTH_COOKIE_SECURE_KEY, "maybe"));
         runtime_config.apply(config_model(AUTH_ALLOW_USER_REGISTRATION_KEY, "unknown"));
         runtime_config.apply(config_model(
             AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
@@ -550,7 +524,6 @@ mod tests {
 
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert_eq!(policy.cookie_secure, DEFAULT_AUTH_COOKIE_SECURE);
         assert_eq!(
             policy.allow_user_registration,
             DEFAULT_AUTH_ALLOW_USER_REGISTRATION

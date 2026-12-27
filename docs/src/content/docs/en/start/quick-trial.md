@@ -38,7 +38,7 @@ docker run -d \
   ghcr.io/astercommunity/asterdrive:latest
 ```
 
-This command is suitable for local, LAN, or temporary HTTP-only trials. Fresh installations allow the first login over HTTP by default. If you create the administrator directly from an HTTPS origin, AsterDrive enables Secure cookies before automatic login. For production, still confirm the cookie security switch is enabled in the admin system settings.
+This command is suitable for local, LAN, or temporary HTTP-only trials. Fresh installations allow the first login over HTTP by default. Cookie `Secure` attributes follow the request origin (or the public site origin matching the request host): plain HTTP omits `Secure`, HTTPS requests include it. For production, still configure an HTTPS reverse proxy and `Public Site URL`.
 
 :::tip[Why chown to 10001 is required]
 Inside the image, the `aster` user with UID `10001` writes to `/data`. If you bind mount a directory owned by the current shell user directly into the container, the container cannot write `config.toml`, the SQLite file, or temporary directories, and it will exit with a permission error.

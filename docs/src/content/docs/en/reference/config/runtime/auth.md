@@ -1,13 +1,12 @@
 ---
-description: "The Authentication and Cookies group of System Settings: cookie security, token TTLs, activation/email-change/reset link TTLs and cooldowns, and email-code MFA."
+description: "The Authentication and Cookies group of System Settings: token and link lifetimes, cooldowns, email-code MFA, and other authentication settings."
 title: "Authentication and Cookies"
 ---
 
 Entry point: `Admin -> System Settings -> Authentication and Cookies`. For other groups and when changes take effect, see [System Settings](/en/reference/config/runtime/).
 
-This group decides browser login behavior and session safety.
+This group decides browser login behavior and session safety. Cookie `Secure` attributes are not a system setting: login/session cookies and share password verification cookies follow the request origin (HTTPS/HTTP, or the public site origin matching the request host) automatically, with no switch.
 
-- **`Authentication Cookie Sent Only Over HTTPS`** - Fresh installations start disabled so the first login can work over HTTP; creating the administrator from an HTTPS origin enables it before automatic login. Keep it enabled in production, and leave it disabled only for local or intranet plain-HTTP environments.
 - **`Access Token TTL`, `Refresh Token TTL`** - Control how long login state is maintained.
 - **`Registration Activation Link TTL`**
 - **`Email Address Change Link TTL`**
@@ -19,7 +18,7 @@ This group decides browser login behavior and session safety.
 - **`Email Login Code TTL`** - Default is `10` minutes; actual validity never exceeds the remaining lifetime of the current MFA login flow.
 - **`Email Login Code Resend Cooldown`** - Default is `60` seconds.
 
-For normal deployments, you usually only need to confirm cookie security requirements and link TTLs match your site policy.
+For normal deployments, you usually only need to confirm link TTLs and sign-in methods match your site policy.
 
 :::caution[Email codes depend on mail security]
 Email-code MFA is useful only when SMTP delivery is reliable and user email addresses are verified. Before enabling it, send a test mail under `Mail Delivery` and confirm the `Login Email Code` template matches your site's wording.

@@ -71,7 +71,7 @@ A newly deployed instance usually also has these defaults:
 - after default-storage setup is complete, new users are automatically bound to the current default policy group
 - newly created teams also use the current default policy group unless a policy group is specified separately
 
-`auth.bootstrap_insecure_cookies` defaults to `true`; login and session cookies derive `Secure` from the request origin, so plain-HTTP first login needs no extra setting. This static value only controls the first database write of `auth_cookie_secure` (the HTTPS requirement for share password verification cookies); restart does not overwrite an existing runtime setting.
+Login/session cookies and share password verification cookies derive `Secure` from the request origin (HTTPS/HTTP, or the public site origin matching the request host), so plain-HTTP first login needs no extra setting and there is no separate cookie switch.
 
 ## What Usually Appears in the Default Directory
 

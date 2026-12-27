@@ -1,10 +1,10 @@
 ---
-description: "AsterDrive `config.toml` `[auth]` static authentication fields: the six signing and encryption secrets, the Argon2 concurrency limit, bootstrap_insecure_cookies, and the list of runtime auth settings maintained in the admin console."
+description: "AsterDrive `config.toml` `[auth]` static authentication fields: the six signing and encryption secrets, the Argon2 concurrency limit, and the list of runtime auth settings maintained in the admin console."
 title: "Login and Sessions"
 ---
 
 :::tip[This page now holds only static fields and the settings list]
-- This page: `[auth]` in `config.toml` — **static authentication startup settings** (signing secrets, the Argon2 concurrency limit, first plain-HTTP bootstrap), plus the list of runtime auth settings
+- This page: `[auth]` in `config.toml` — **static authentication startup settings** (signing secrets, the Argon2 concurrency limit), plus the list of runtime auth settings
 - The first admin and the login-page state machine — [First Start and the First Admin](/en/start/first-admin/)
 - Registration switch, MFA policy, Passkey switch, external auth onboarding — [Registration, Login and SSO](/en/admin/auth-sso/)
 - Users binding MFA / Passkeys / external identities themselves — [Account and Security](/en/using/account-security/)
@@ -21,7 +21,6 @@ mfa_secret_key = "<random secret generated on first startup>"
 storage_credential_secret_key = "<random secret generated on first startup>"
 webdav_auth_cache_secret = "<random secret generated on first startup>"
 password_hash_max_concurrency = 2
-bootstrap_insecure_cookies = true
 ```
 
 ### `jwt_secret`
@@ -90,18 +89,17 @@ The current default password policy uses about `64 MiB` of working memory per ta
 
 The service continues to verify password hashes created with the previous lower work factor. After a successful user login, WebDAV credential check, or share-password verification, it progressively upgrades the stored hash without changing the plaintext password.
 
-### `bootstrap_insecure_cookies`
+### Cookie `Secure` Attribute
 
-- **Default `true`** - a new database first stores `auth_cookie_secure = false`; when the administrator is created from an HTTPS origin, setup promotes it to `true` before automatic login
-- **Explicit `false`** - require the first database initialization to store `auth_cookie_secure = true`
+Login, session, password-reset, and external sign-in cookies derive `Secure` and the `__Host-` prefix from the request origin (or the public site origin matching the request host) through Forge; public-share password verification cookies follow the same rule. There is no separate cookie security switch: HTTPS requests use Secure cookies and plain-HTTP requests omit `Secure`.
 
-`auth_cookie_secure` now controls only the `Secure` attribute of public-share password verification cookies; login, session, password-reset, and external sign-in cookies derive `Secure` and the `__Host-` prefix from the request origin (or configured public site URL) through Forge. This setting **only affects the default value written when `auth_cookie_secure` is initialized for the first time**; it is not a persistent override. If the runtime setting already exists, changing this value does not rewrite it. See [First Start and the First Admin](/en/start/first-admin/) for the full flow.
+With a reverse proxy, pass the public protocol correctly and set `Public Site URL` to the real external origin; for a plain-HTTP intranet deployment, keep the request scheme `http` (or configure `Public Site URL` as `http://...`). The old `auth.bootstrap_insecure_cookies` setting and the `auth_cookie_secure` runtime setting are removed: the old config-file key is cleaned on startup, and setting its environment variable refuses startup. See [First Start and the First Admin](/en/start/first-admin/) for the full flow.
 
 ## Common Examples
 
 ### Local or Intranet HTTP Trial Run
 
-The default configuration already supports the first login over HTTP; no extra override is required. Writing `bootstrap_insecure_cookies = true` explicitly is equivalent to the default, not a required setting.
+The default configuration already supports the first login over HTTP; no extra override is required. Cookie `Secure` attributes follow the request origin and public site address.
 
 ### Production HTTPS Deployment
 
@@ -113,7 +111,6 @@ direct_link_secret = "replace-with-direct-link-secret"
 mfa_secret_key = "replace-with-another-stable-secret"
 storage_credential_secret_key = "replace-with-storage-credential-secret"
 webdav_auth_cache_secret = "replace-with-webdav-auth-cache-secret"
-bootstrap_insecure_cookies = false
 ```
 
 Environment variable overrides:
@@ -125,14 +122,12 @@ ASTER__AUTH__DIRECT_LINK_SECRET="replace-with-direct-link-secret"
 ASTER__AUTH__MFA_SECRET_KEY="replace-with-another-stable-secret"
 ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY="replace-with-storage-credential-secret"
 ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET="replace-with-webdav-auth-cache-secret"
-ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 ```
 
 ## The Settings You Actually Change Day to Day Are in the Admin Console
 
 The following settings are not in `config.toml`; they are all maintained in the admin console:
 
-- `auth_cookie_secure` - Whether share password verification cookies are sent only over HTTPS (session cookies follow the request origin)
 - `auth_access_token_ttl_secs` - Access token TTL
 - `auth_refresh_token_ttl_secs` - Refresh token TTL
 - `auth_register_activation_ttl_secs` - Registration activation link TTL

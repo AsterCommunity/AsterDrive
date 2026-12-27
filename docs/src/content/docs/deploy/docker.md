@@ -79,7 +79,7 @@ docker run -d \
   ghcr.io/astercommunity/asterdrive:latest
 ```
 
-新安装默认只在第一次初始化时把浏览器 Cookie 的 HTTPS 要求设成关闭，因此纯 HTTP 试跑不需要额外环境变量。如果管理员直接从 HTTPS 来源创建，setup 会在自动登录前开启 Secure Cookie；如果之后才从 HTTP 切到 HTTPS，请到后台开启对应系统设置。
+新安装默认就能完成纯 HTTP 试跑登录，不需要额外的 Cookie 环境变量。登录/会话 Cookie 和分享密码验证 Cookie 的 `Secure` 由请求来源（HTTPS/HTTP，或匹配请求 Host 的公开站点地址）自动决定：HTTPS 下带 `Secure`，纯 HTTP 下不带。
 
 启动后可以用 `docker ps` 看容器状态，正常情况下会在短时间内变成 `healthy`。
 
@@ -98,7 +98,7 @@ temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
 
-修改完成后，重启容器即可生效。`bootstrap_insecure_cookies` 是例外：它只在数据库第一次初始化前有意义，决定分享密码验证 Cookie 的 `auth_cookie_secure` 初始值；登录/会话 Cookie 按请求来源自动标记 Secure。已有实例请在后台系统设置中修改分享验证 Cookie 的安全要求。
+修改完成后，重启容器即可生效。Cookie 的 `Secure` 属性由请求来源和 `公开站点地址` 自动决定，没有需要首次初始化或在后台切换的 Cookie 开关。
 
 ## 3. Compose 示例
 
@@ -199,8 +199,8 @@ docker compose exec asterdrive /usr/local/bin/aster_drive \
 第一次部署最值得先确认的项：
 
 - `auth.jwt_secret` 是否已经固定
-- 纯 HTTP 首次登录是否正常；它默认使用 `bootstrap_insecure_cookies = true`，无需额外环境变量
-- 如果直接从 HTTPS 初始化，Cookie 安全开关是否已自动开启；如果之后才切到 HTTPS，是否已在后台手动开启
+- 纯 HTTP 首次登录是否正常；Cookie 按请求来源自动不带 `Secure`，无需额外环境变量
+- 如果通过 HTTPS 来源初始化，`公开站点地址` 和 HTTPS 请求下的 Secure Cookie 是否正常；如果之后才切到 HTTPS，是否已更新 `公开站点地址` 并让代理传递 HTTPS 协议
 - 首页响应头里是否能看到 AsterDrive 返回的页面基线 `Content-Security-Policy`，代理层有没有删掉或覆盖成不兼容的策略
 - 如果站点对外访问，`公开站点地址` 是否已经填成真实 `https://` 来源；多个公开域名逐项添加，默认来源放在最前面
 - 如果要开放注册、找回密码或邮箱改绑，测试邮件是否已经发通

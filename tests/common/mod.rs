@@ -1871,7 +1871,6 @@ async fn setup_with_database_url_and_pool_size(
             auth.webdav_auth_cache_secret =
                 "test-webdav-auth-cache-secret-for-integration-tests".to_string();
             auth.password_hash_max_concurrency = 1;
-            auth.bootstrap_insecure_cookies = true;
             auth.set_envelope_key(
                 aster_drive::config::MasterKeySetting::Master,
                 aster_forge_crypto::MasterKey::new(TEST_MFA_SECRET_KEY)
@@ -1931,14 +1930,6 @@ async fn setup_with_database_url_and_pool_size(
     aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
         &forge.system_config,
         &db,
-    )
-    .await
-    .unwrap();
-
-    aster_drive::db::repository::config_repo::ensure_system_value_if_missing(
-        &forge.system_config,
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "false",
     )
     .await
     .unwrap();

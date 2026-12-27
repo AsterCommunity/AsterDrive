@@ -83,7 +83,6 @@ AsterDrive reads only `config.toml` and `ASTER__*` environment variables; it doe
 | Type | Example | When to use |
 | --- | --- | --- |
 | Startup configuration overrides | `ASTER__DEPLOYMENT__PROFILE`, `ASTER__SERVER__HOST`, `ASTER__DATABASE__URL`, `ASTER__SERVER__START_MODE` | Configuration that must be decided before the service starts; higher priority than `config.toml` |
-| First-bootstrap switches | `ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES` | Only affects the default value written the first time system settings are initialized; after initialization, change it in admin system settings |
 | Follower node auto-enrollment | `ASTER_BOOTSTRAP_REMOTE_MASTER_URL`, `ASTER_BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN` | Automatically enroll a Docker follower on first startup; remove after success |
 | Media processing defaults | `ASTER_BOOTSTRAP_ENABLE_VIPS_CLI`, `ASTER_BOOTSTRAP_ENABLE_FFMPEG_CLI`, `ASTER_BOOTSTRAP_ENABLE_FFPROBE_CLI` | Used only when media-processing system settings do not yet exist, to decide initial default processors |
 | Operations CLI arguments | `ASTER_CLI_DATABASE_URL`, `ASTER_CLI_OUTPUT_FORMAT` | Use in scripts to avoid writing long arguments every time. See [operations CLI](/en/ops/cli/) |

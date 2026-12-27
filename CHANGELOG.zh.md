@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **移除 WebDAV 账号窄端点 toggle 与 access-mode** — `POST /api/v1/webdav-accounts/{id}/toggle`、`POST /api/v1/webdav-accounts/{id}/access-mode` 及团队对应端点已移除，改用 `PATCH` 的 `is_active` 或 `access_mode` 字段；面板行内与弹窗操作统一走更新接口。历史 `webdav_account_toggle`、`webdav_account_access_mode_update`、`team_webdav_account_toggle`、`team_webdav_account_access_mode_update` 审计记录仍可读取。（#777）
 
+- **Cookie 安全策略** — 公开分享密码验证 Cookie 的 `Secure` 属性改与 Forge 的会话和流程 Cookie 使用同一套请求来源和公开站点地址规则自动决定。移除 `auth_cookie_secure` 运行时设置与 `auth.bootstrap_insecure_cookies` 静态设置：旧配置文件中的键会在启动时删除并保留备份，`ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES` 环境变量会拒绝启动，HTTPS setup 不再写入 `auth_cookie_secure`，数据库中已有的 `auth_cookie_secure` 行会在启动时清理。
+
 - **登录与会话** — 登录、刷新、登出、CSRF 校验以及会话列表与撤销改由 Forge 的 `Sessions` 和 `BrowserSessions` 负责。Cookie 名称加上产品前缀（`<prefix>-access`、`<prefix>-refresh`、`<prefix>-csrf`，HTTPS 下带 `__Host-`），refresh Cookie 使用 `Path=/`；账号导入会推进会话版本，升级前的浏览器会话、Bearer 令牌和 WebDAV 认证缓存全部失效，所有人需要重新登录。待完成的第二步验证使用 Forge 的 pending sign-in Cookie。（#865、#878、#879）
 
 - **账号流程、邀请、密码与外部登录** — 注册、激活、密码重置、邮箱更换和修改自己的密码改由 Forge 的 `AccountFlows` 执行：邮件链接把密钥放在 URL 片段（`#token=…`）里、需要配置公开站点地址（`config.public_site_url_required`），激活要求输入密码，非 ASCII 或超出 8–128 个可打印 ASCII 字符的新密码被拒绝，注册不再暴露已占用邮箱，重置密码后会进入访问检查并结束其他会话，本版本之后注册且未在窗口内激活的账号会被删除。邀请只通过邮件发送（管理 API 和面板不再返回链接；默认有效期 7 天；按地址限制邮件频率）；升级时待处理邀请和未使用的链接与验证会失效并清除。外部登录改由 Forge 外部流程处理：统一走公开站点地址下的单个回调、临时 Cookie 由 Forge 管理、不按邮箱自动关联，已存选项损坏的提供方在管理员重新保存前无法登录。管理员通过 Forge 管理流程一次提交账号变更（全部生效或都不生效，每次变更各记一条审计）；只有最后一个活跃管理员受保护；强制删除在清理完成前就返回。永久性 SMTP 投递失败不再重试。（#865、#878、#880、#881、#882、#883、#831、#835）

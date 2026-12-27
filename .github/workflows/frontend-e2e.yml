@@ -124,7 +124,6 @@ jobs:
       ASTER_E2E_S3_BUCKET: asterdrive-e2e
       ASTER_E2E_S3_ENDPOINT: http://127.0.0.1:9000
       ASTER_E2E_S3_SECRET_KEY: rustfsadmin123
-      ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES: 'true'
       ASTER__AUTH__DIRECT_LINK_SECRET: e2e-direct-link-secret-0123456789abcdef0123456789abcdef
       ASTER__AUTH__JWT_SECRET: e2e-jwt-secret-0123456789abcdef0123456789abcdef0123456789abcdef
       ASTER__AUTH__MFA_SECRET_KEY: e2e-mfa-secret-0123456789abcdef0123456789abcdef0123456789abcdef

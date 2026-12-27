@@ -32,8 +32,7 @@ fn server_command(database_url: &str, mode: &str, port: u16) -> Command {
         .env("ASTER__SERVER__PORT", port.to_string())
         .env("ASTER__SERVER__WORKERS", "1")
         .env("ASTER__DATABASE__URL", database_url)
-        .env("ASTER__DATABASE__POOL_SIZE", "1")
-        .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true");
+        .env("ASTER__DATABASE__POOL_SIZE", "1");
     command
 }
 

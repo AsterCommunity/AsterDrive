@@ -14,7 +14,7 @@ Before making AsterDrive available to real users, use this page for the final ch
 | Data directory | `config.toml`, database, local storage directories, and avatar directory are all persisted | [Backup and Restore](/en/ops/backup/) |
 | Access entry | Users access through HTTPS, and the reverse proxy preserves required request and response headers | [Reverse Proxy](/en/deploy/reverse-proxy/) |
 | Public Site URL | `Admin -> System Settings -> Site Configuration -> Public Site URL` is a real HTTPS origin | [System Settings](/en/reference/config/runtime/site/) |
-| Login security | `jwt_secret` is fixed, and HTTPS-only Cookies are enabled | [Login and Sessions](/en/reference/config/auth/) |
+| Login security | `jwt_secret` is fixed, and the site is served over HTTPS (cookie `Secure` attributes follow the request origin and public site address) | [Login and Sessions](/en/reference/config/auth/) |
 | Storage route | Default storage policy, default policy group, and user/team bindings match expectations | [Storage Policies](/en/admin/storage-policies/) |
 | Mail | Registration activation, password reset, and email rebinding messages can be delivered | [Mail](/en/admin/mail/) |
 | Load balancing and multi-instance | Primaries share the database, Redis, static secrets, and a supported storage data plane, and cross-instance switching has been verified | [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/) |
@@ -72,19 +72,12 @@ If you have multiple public domains, log in through each domain once and confirm
 Before launch, confirm:
 
 - `auth.jwt_secret` has been fixed and is no longer a temporary random value
-- `Admin -> System Settings -> Authentication and Cookies -> Send Authentication Cookies over HTTPS Only` is enabled
+- `Public Site URL` is set to the real HTTPS origin and the reverse proxy passes the public protocol (cookie `Secure` and `__Host-` attributes follow the request origin and public site address; there is no separate switch)
 - Access Token / Refresh Token lifetimes match your security policy
 - the first administrator account password has been changed to a production password
 - there is more than one administrator account, or at least the recovery flow can recreate an administrator
 
-Fresh installations use this first-bootstrap default so the first login can work over HTTP:
-
-```toml
-[auth]
-bootstrap_insecure_cookies = true
-```
-
-If the administrator is created directly from an HTTPS origin, setup enables the cookie security requirement before automatic login. If the instance was bootstrapped over HTTP and HTTPS is added later, enable it manually in the admin system settings. This bootstrap configuration only affects first initialization; later behavior follows the runtime setting.
+Fresh installations allow the first login over plain HTTP without an extra cookie switch. Cookie `Secure` attributes follow the request origin and `Public Site URL`; serving the site over HTTPS is enough for production. If the instance was bootstrapped over HTTP and HTTPS is added later, update `Public Site URL` and make the proxy pass HTTPS.
 
 ## 4. Storage Policies and Policy Groups
 

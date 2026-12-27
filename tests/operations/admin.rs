@@ -356,7 +356,7 @@ async fn test_admin_scope_allows_admin_users() {
         .iter()
         .filter_map(|item| item.get("key").and_then(Value::as_str))
         .collect::<Vec<_>>();
-    assert!(keys.contains(&"auth_cookie_secure"));
+    assert!(!keys.contains(&"auth_cookie_secure"));
     assert!(keys.contains(&"auth_allow_user_registration"));
     assert!(keys.contains(&"auth_register_activation_enabled"));
     assert!(keys.contains(&"auth_password_login_enabled"));

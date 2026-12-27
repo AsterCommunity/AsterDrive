@@ -822,7 +822,6 @@ impl ServerProcess {
             .env("ASTER__AUTH__DIRECT_LINK_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__MFA_SECRET_KEY", SHARED_SECRET)
             .env("ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY", SHARED_SECRET)
-            .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true")
             .env("ASTER__LOGGING__LEVEL", "warn");
         let process = TestProcess::spawn(name, &mut command);
 

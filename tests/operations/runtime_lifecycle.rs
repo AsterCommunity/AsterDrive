@@ -26,7 +26,6 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
         .env("ASTER__SERVER__WORKERS", "1")
         .env("ASTER__DATABASE__URL", "sqlite://asterdrive.db?mode=rwc")
         .env("ASTER__DATABASE__POOL_SIZE", "2")
-        .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true")
         .env("ASTER__LOGGING__LEVEL", "info");
     let mut process = TestProcess::spawn(&format!("audit-{mode}"), &mut command);
     let client = aster_forge_http::HttpClient::builder()
