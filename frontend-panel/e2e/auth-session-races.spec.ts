@@ -36,7 +36,7 @@ for (const source of ["same tab", "other tab"] as const) {
 			});
 			let logoutRequests = 0;
 			const originalRefresh = (await context.cookies()).find(
-				(cookie) => cookie.name === "aster_refresh",
+				(cookie) => cookie.name === "drive-refresh",
 			)?.value;
 			let rotatedCookies: Awaited<ReturnType<typeof context.cookies>> = [];
 			context.on("request", (req) => {
@@ -55,7 +55,7 @@ for (const source of ["same tab", "other tab"] as const) {
 				expect(response.status()).toBe(200);
 				rotatedCookies = await context.cookies();
 				expect(
-					rotatedCookies.find((cookie) => cookie.name === "aster_refresh")
+					rotatedCookies.find((cookie) => cookie.name === "drive-refresh")
 						?.value,
 				).not.toBe(originalRefresh);
 				refreshCommitted();
@@ -89,7 +89,7 @@ for (const source of ["same tab", "other tab"] as const) {
 			await context.addCookies(rotatedCookies);
 			expect((await context.request.get("/api/v1/auth/me")).status()).toBe(401);
 			const csrf =
-				(await context.cookies()).find((cookie) => cookie.name === "aster_csrf")
+				(await context.cookies()).find((cookie) => cookie.name === "drive-csrf")
 					?.value ?? "";
 			expect(
 				(

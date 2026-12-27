@@ -10,7 +10,6 @@ pub use crate::api::dto::auth::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::api::request_auth::access_token;
 use crate::config::site_url;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local, events::storage_change};
@@ -20,8 +19,7 @@ use bytes::Bytes;
 use rand::RngExt;
 
 pub use self::external_auth::{
-    confirm_email_verification as confirm_external_auth_email_verification,
-    delete_link as delete_external_auth_link,
+    complete_link as complete_external_auth_link, confirm_email_verification as confirm_external_auth_email_verification, delete_link as delete_external_auth_link, describe_link as describe_external_auth_link, decline_link as decline_external_auth_link,
     finish_legacy_login as finish_legacy_external_auth_login,
     finish_login as finish_external_auth_login, list_links as list_external_auth_links,
     list_providers as list_external_auth_providers,
@@ -61,7 +59,6 @@ pub use aster_drive_model::types::{
 const AUTH_MAIL_RESPONSE_FLOOR_MS: u64 = 350;
 const AUTH_MAIL_RESPONSE_JITTER_MS: u64 = 125;
 
-pub mod cookies;
 pub mod external_auth;
 pub mod mfa;
 pub mod passkeys;
@@ -140,6 +137,14 @@ pub fn routes(
                     "/confirm",
                     web::post().to(confirm_external_auth_email_verification),
                 ),
+        )
+        .service(
+            web::scope("/external-auth/link")
+                .wrap(JwtAuth)
+                .wrap(limiters.auth())
+                .route("", web::get().to(describe_external_auth_link))
+                .route("", web::post().to(complete_external_auth_link))
+                .route("/decline", web::post().to(decline_external_auth_link)),
         )
         .service(
             web::scope("/external-auth/links")
@@ -283,13 +288,7 @@ impl ContactVerificationRedirectStatus {
 }
 
 async fn request_has_active_access_session(state: &PrimaryAppState, req: &HttpRequest) -> bool {
-    let Some(token) = access_token(req) else {
-        return false;
-    };
-
-    local::authenticate_access_token(state, &token)
-        .await
-        .is_ok()
+    local::current_live(state, req).await.is_ok()
 }
 
 fn contact_verification_redirect_url(

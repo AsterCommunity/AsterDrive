@@ -62,7 +62,7 @@ macro_rules! register_named_user_and_login {
             .to_request();
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        let access_cookie = common::extract_cookie(&resp, "aster_access").unwrap();
+        let access_cookie = common::extract_cookie(&resp, "drive-access").unwrap();
         (user_id, access_cookie)
     }};
 }
@@ -346,10 +346,10 @@ async fn test_open_wopi_session_persists_token_and_check_file_info_succeeds() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -1560,10 +1560,10 @@ async fn test_wopi_put_relative_creates_copy_for_suggested_target() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -1778,7 +1778,7 @@ async fn test_wopi_put_relative_rejects_target_changed_while_body_is_streaming()
     let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -1894,7 +1894,7 @@ async fn test_wopi_put_relative_rejects_target_created_while_body_is_streaming()
     let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -2696,7 +2696,7 @@ async fn test_wopi_lock_rejects_empty_lock_header() {
 async fn test_wopi_put_file_returns_conflict_when_file_is_locked_outside_wopi() {
     let state = common::setup().await;
     configure_test_wopi_runtime(&state);
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
     let file_id = upload_test_file_named!(app, access_cookie, "report 1.docx");
@@ -2748,7 +2748,7 @@ async fn test_revoked_user_sessions_invalidate_wopi_access_token() {
     let app = create_test_app!(state.clone());
 
     let (access_cookie, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");

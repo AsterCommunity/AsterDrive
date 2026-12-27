@@ -394,8 +394,8 @@ pub fn assert_oidc_error_redirect<B>(resp: &ServiceResponse<B>) {
         .and_then(|value| value.to_str().ok())
         .expect("OIDC error redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?external_auth=error"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
 }
 
 pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
@@ -406,8 +406,8 @@ pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
         .and_then(|value| value.to_str().ok())
         .expect("OIDC email required redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?external_auth=email_required"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
     let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
     parsed
         .query_pairs()

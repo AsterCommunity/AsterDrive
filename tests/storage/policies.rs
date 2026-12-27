@@ -1424,7 +1424,7 @@ async fn test_policy_connector_promotion_rejects_non_matching_source_config() {
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let policy_id =
         create_s3_policy_via_admin(&app, &token, "Generic S3", "https://s3.example.test").await;
@@ -1460,7 +1460,7 @@ async fn test_policy_connector_promotion_rejects_active_upload_sessions() {
         "https://media-1250000000.cos.ap-guangzhou.myqcloud.com",
     )
     .await;
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -1508,7 +1508,7 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
         "https://media-1250000000.cos.ap-guangzhou.myqcloud.com",
     )
     .await;
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -2258,7 +2258,7 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
         .await
         .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), "policy-backfill@example.com")
+    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "policy-backfill@example.com")
         .await
         .unwrap()
         .expect("user should exist");
@@ -2329,7 +2329,7 @@ async fn test_creating_first_default_policy_backfills_bootstrap_admin() {
     .await
     .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), "storage-bootstrap@example.com")
+    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "storage-bootstrap@example.com")
         .await
         .unwrap()
         .expect("bootstrap admin should still exist");
@@ -2402,7 +2402,7 @@ async fn test_promoting_policy_backfills_unassigned_users() {
     .await
     .unwrap();
 
-    let updated = user_repo::find_by_email(state.writer_db(), "promote-backfill@example.com")
+    let updated = user_repo::find_by_email(state.writer_db(), state.account_store(), "promote-backfill@example.com")
         .await
         .unwrap()
         .expect("unassigned user should still exist");
@@ -2416,7 +2416,7 @@ async fn test_promoting_policy_backfills_unassigned_users() {
 #[actix_web::test]
 async fn test_policy_crud() {
     let state = common::setup().await;
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     // 列出策略（应有 1 个默认）
@@ -2597,7 +2597,7 @@ async fn test_policy_delete_rejects_upload_sessions_unless_forced() {
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -2687,7 +2687,7 @@ async fn forced_purge_preview_ignores_completed_sessions_and_does_not_block_acti
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user");
@@ -2851,7 +2851,7 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -2981,7 +2981,7 @@ async fn test_policy_force_delete_removes_corrupted_session_without_temp_object(
     let body: Value = test::read_body_json(resp).await;
     let policy_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -3029,7 +3029,7 @@ async fn test_policy_force_delete_still_rejects_blob_references() {
     let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -4154,7 +4154,7 @@ async fn test_migrate_policy_group_assignments_moves_assignments_and_preserves_d
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let token = common::extract_cookie(&resp, "aster_access").unwrap();
+    let token = common::extract_cookie(&resp, "drive-access").unwrap();
 
     let req = test::TestRequest::get()
         .uri("/api/v1/admin/policies")
@@ -4460,7 +4460,7 @@ async fn test_delete_only_default_policy_group_and_policy_returns_to_storage_set
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     assert_eq!(
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser",)
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser",)
             .await
             .unwrap()
             .expect("setup user should exist")
@@ -4646,7 +4646,7 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
     .await
     .unwrap();
 
-    let model = user_repo::find_by_id(state.writer_db(), user.id)
+    let model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     let mut active: aster_drive_model::entities::user::ActiveModel = model.into();
@@ -4713,7 +4713,7 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     .await
     .unwrap();
 
-    let user_model = user_repo::find_by_id(state.writer_db(), user.id)
+    let user_model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     let mut user_active: aster_drive_model::entities::user::ActiveModel = user_model.into();
@@ -4832,7 +4832,7 @@ async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     .unwrap();
 
     let now = chrono::Utc::now();
-    let user_model = user_repo::find_by_id(state.writer_db(), user.id)
+    let user_model = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     let mut user_active: aster_drive_model::entities::user::ActiveModel = user_model.into();
@@ -4914,7 +4914,7 @@ async fn test_non_admin_folder_patch_cannot_set_or_clear_policy() {
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let policy_id = create_local_policy_via_admin(&app, &token, "Admin Only Policy").await;
     let folder_id = create_personal_folder(&app, &token, "admin-only-folder-policy", None).await;
@@ -4966,7 +4966,7 @@ async fn test_non_admin_folder_patch_cannot_set_or_clear_policy() {
         Some(policy_id)
     );
 
-    let user = aster_drive::db::repository::user_repo::find_by_id(&db, normal_user_id)
+    let user = aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), normal_user_id)
         .await
         .unwrap();
     assert_eq!(user.username, "folderpolicyuser");

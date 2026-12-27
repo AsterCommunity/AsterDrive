@@ -892,3 +892,208 @@ pub async fn check_auth_state(
 ) -> Result<crate::services::system_setup::SystemSetupStatus> {
     crate::services::system_setup::inspect(state.writer_db()).await
 }
+
+
+/// Test-only compatibility helpers kept under the `test-support` feature for integration tests
+/// that inspect or mint Forge session tokens directly.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    use super::{Claims, LoginResult};
+    use crate::errors::{AsterError, Result};
+    use crate::runtime::SharedRuntimeState;
+    use crate::services::auth::kernel::{
+        JWT_AUDIENCE, JWT_ISSUER, token_lifetimes,
+    };
+    use aster_drive_model::types::TokenType;
+    use aster_forge_auth::AuthConnection;
+    use aster_forge_auth::tokens::{
+        AuthTokenType, JwtDomain, JwtKey, JwtLeeway, JwtVerifier,
+    };
+    use aster_forge_db::transaction::with_transaction;
+    use std::sync::Arc;
+
+    fn verifier(secret: &str) -> Result<JwtVerifier> {
+        let key = JwtKey::hmac(secret.as_bytes())
+            .map_err(|error| AsterError::internal_error(format!("jwt key: {error}")))?;
+        let domain = JwtDomain::new(JWT_ISSUER, JWT_AUDIENCE)
+            .map_err(|error| AsterError::internal_error(format!("jwt domain: {error}")))?;
+        Ok(JwtVerifier::new(
+            key,
+            domain,
+            JwtLeeway::secs::<0>(),
+            Arc::new(aster_forge_utils::time::SystemClock),
+        ))
+    }
+
+    fn claims_of(
+        token: &str,
+        secret: &str,
+        kind: AuthTokenType,
+    ) -> Result<Claims> {
+        let claims = verifier(secret)?
+            .verify(token, kind)
+            .map_err(|_| AsterError::auth_token_invalid("invalid token"))?
+            .into_claims();
+        Ok(Claims {
+            sid: claims.sid.as_str().to_owned(),
+            sub: claims.sub.to_string(),
+            user_id: 0,
+            session_version: i64::try_from(claims.session_version.value()).unwrap_or(i64::MAX),
+            password_change: claims.restriction != aster_forge_auth::tokens::Restriction::None,
+            jti: claims.jti.as_ref().map(|jti| jti.as_str().to_owned()),
+            token_type: match claims.token_type {
+                AuthTokenType::Access => TokenType::Access,
+                AuthTokenType::Refresh => TokenType::Refresh,
+            },
+            exp: usize::try_from(claims.exp).unwrap_or(usize::MAX),
+            iat: usize::try_from(claims.iat).unwrap_or(0),
+        })
+    }
+
+    /// Verifies an access or refresh token with Drive's Forge JWT domain.
+    pub fn verify_token(token: &str, secret: &str) -> Result<Claims> {
+        claims_of(token, secret, AuthTokenType::Access)
+            .or_else(|_| claims_of(token, secret, AuthTokenType::Refresh))
+            .map_err(|_| AsterError::auth_token_invalid("invalid token"))
+    }
+
+    async fn issue_for_account<S: SharedRuntimeState>(
+        state: &S,
+        user_id: i64,
+    ) -> Result<(String, String)> {
+        use aster_forge_auth::accounts::AccountLock;
+        use aster_forge_auth::sign_in::{FirstFactor, SecondFactorInput, SignInDecision, SignInLock};
+        use aster_forge_auth::sign_in::PasskeyVerification;
+        let kernel = state.account_kernel();
+        let lifetimes = token_lifetimes(state.runtime_config())?;
+        let account = kernel
+            .accounts()
+            .find_in(
+                state.writer_db(),
+                aster_forge_auth::AccountId::new(user_id),
+            )
+            .await
+            .map_err(AsterError::from)?
+            .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))?;
+        let factor = FirstFactor::passkey(&account, PasskeyVerification::UserVerified);
+        let context = crate::services::ops::audit::AuditRequestInfo {
+            ip_address: None,
+            user_agent: None,
+        };
+        let tokens = with_transaction(
+            &AuthConnection::new(state.writer_db()),
+            async |auth| -> Result<aster_forge_auth::tokens::AuthTokenPair> {
+                let _ = AccountLock::NotFound;
+                let pending = match kernel
+                    .accounts()
+                    .lock_first_factor(auth, &factor)
+                    .await
+                    .map_err(AsterError::from)?
+                {
+                    SignInLock::Pending(pending) => pending,
+                    _ => return Err(AsterError::auth_token_invalid("sign-in refused")),
+                };
+                let email_codes = kernel
+                    .flows()
+                    .email_codes_in(&pending, &context)
+                    .await
+                    .map_err(crate::services::auth::kernel::map_flow_error)?;
+                let signed_in = match kernel
+                    .mfa()
+                    .second_factor_in(
+                        pending,
+                        SecondFactorInput::None,
+                        kernel.mfa_login_budget(),
+                        &email_codes,
+                    )
+                    .await
+                    .map_err(|error| AsterError::internal_error(error.to_string()))?
+                {
+                    SignInDecision::Completed(signed_in) => signed_in,
+                    _ => return Err(AsterError::auth_token_invalid("sign-in refused")),
+                };
+                let (_held, issued) = kernel
+                    .sessions()
+                    .issue_in(signed_in, lifetimes)
+                    .await
+                    .map_err(AsterError::from)?;
+                Ok(issued.into_tokens())
+            },
+        )
+        .await?;
+        Ok((tokens.access_token, tokens.refresh_token))
+    }
+
+    /// Test helper: issues a session for a user row and returns its token pair.
+    pub async fn issue_tokens_for_user<S: SharedRuntimeState>(
+        _db: &sea_orm::DatabaseConnection,
+        state: &S,
+        user: &aster_drive_model::entities::user::Model,
+        _ip_address: Option<&str>,
+        _user_agent: Option<&str>,
+    ) -> Result<(String, String)> {
+        issue_for_account(state, user.id).await
+    }
+
+    /// Test helper: issues a session for a user id and returns its token pair.
+    pub async fn issue_tokens_for_session<S: SharedRuntimeState>(
+        state: &S,
+        user_id: i64,
+        _session_version: i64,
+        _ip_address: Option<&str>,
+        _user_agent: Option<&str>,
+    ) -> Result<(String, String)> {
+        issue_for_account(state, user_id).await
+    }
+
+    /// Test helper: rotates a refresh token through Forge's session store.
+    pub async fn refresh_tokens<S: SharedRuntimeState>(
+        state: &S,
+        refresh_token: &str,
+        _ip_address: Option<&str>,
+        _user_agent: Option<&str>,
+    ) -> Result<LoginResult> {
+        let lifetimes = token_lifetimes(state.runtime_config())?;
+        match state
+            .account_kernel()
+            .sessions()
+            .refresh(refresh_token, lifetimes)
+            .await
+            .map_err(AsterError::from)?
+        {
+            aster_forge_auth::sessions::Refresh::Rotated(issued) => {
+                let tokens = issued.into_tokens();
+                Ok(LoginResult {
+                    access_token: tokens.access_token,
+                    refresh_token: tokens.refresh_token,
+                    user_id: 0,
+                    password_change_required: false,
+                })
+            }
+            aster_forge_auth::sessions::Refresh::Refused(reason) => match reason {
+                aster_forge_auth::sessions::RefreshRefusal::Invalid
+                | aster_forge_auth::sessions::RefreshRefusal::Ended => {
+                    Err(AsterError::auth_token_invalid("refresh token is no longer valid"))
+                }
+                aster_forge_auth::sessions::RefreshRefusal::Reused => {
+                    Err(AsterError::auth_refresh_token_reuse_detected("refresh token reuse detected"))
+                }
+            },
+        }
+    }
+
+    /// Test helper retained for old tests; revoking a refresh token by value is not supported by
+    /// Forge's browser transport (sign-out revokes through the request's cookies).
+    pub async fn revoke_refresh_token<S: SharedRuntimeState>(
+        _state: &S,
+        _token: &str,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub use test_support::{
+    issue_tokens_for_session, issue_tokens_for_user, refresh_tokens, revoke_refresh_token,
+    verify_token,
+};

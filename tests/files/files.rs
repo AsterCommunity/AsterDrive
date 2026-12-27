@@ -597,10 +597,10 @@ async fn test_file_preview_link_without_cache_backend_has_no_request_limit() {
 async fn test_file_repo_resolve_unique_filename_prefers_first_gap_and_preserves_suffix() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -628,10 +628,10 @@ async fn test_file_repo_resolve_unique_filename_prefers_first_gap_and_preserves_
 async fn test_file_repo_resolve_unique_filename_treats_nfd_and_nfc_as_same_name() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -648,10 +648,10 @@ async fn test_file_repo_resolve_unique_filename_treats_nfd_and_nfc_as_same_name(
 async fn test_file_repo_resolve_unique_filename_falls_back_after_candidate_batch() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
 
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -1601,7 +1601,7 @@ async fn test_folder_detail_storage_used_handles_paginated_file_batches() {
     let body: Value = test::read_body_json(resp).await;
     let folder_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered test user should exist");

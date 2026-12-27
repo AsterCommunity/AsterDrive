@@ -67,7 +67,7 @@ primary 上传 init 的 DEBUG 日志分别输出 `resolved upload routing decisi
   - `x-aster-nonce`
   - `x-aster-signature`
 - 预签名 query
-  - `aster_access_key`
+  - `drive-access_key`
   - `aster_expires`
   - `aster_signature`
 

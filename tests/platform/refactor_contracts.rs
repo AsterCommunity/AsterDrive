@@ -349,7 +349,7 @@ async fn test_locked_folder_blocks_other_users_delete() {
 // ── Helpers ───────────────────────────────────────────────────────────
 
 fn extract_cookies(resp: &actix_web::dev::ServiceResponse) -> Vec<String> {
-    let access = common::extract_cookie(resp, "aster_access");
-    let refresh = common::extract_cookie(resp, "aster_refresh");
+    let access = common::extract_cookie(resp, "drive-access");
+    let refresh = common::extract_cookie(resp, "drive-refresh");
     [access, refresh].into_iter().flatten().collect()
 }

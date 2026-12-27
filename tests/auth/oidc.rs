@@ -1100,7 +1100,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
         .to_request();
     let first = test::call_service(&app, req).await;
     assert_eq!(first.status(), 302);
-    assert!(common::extract_cookie(&first, "aster_access").is_some());
+    assert!(common::extract_cookie(&first, "drive-access").is_some());
     external_auth::assert_external_auth_binding_cookie_cleared(&first);
 
     let req = test::TestRequest::get()
@@ -1112,7 +1112,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
         .to_request();
     let replay = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&replay);
-    assert!(common::extract_cookie(&replay, "aster_access").is_none());
+    assert!(common::extract_cookie(&replay, "drive-access").is_none());
 
     server.stop(true).await;
 }
@@ -1165,7 +1165,7 @@ async fn callback_mode_switch_preserves_in_flight_redirect_uri_snapshots() {
 
     let resp = finish_oidc_callback(&app, &provider_key, &legacy_state).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert_eq!(
         mock_provider.last_token_redirect_uri(),
         format!("http://localhost:8080/api/v1/auth/external-auth/oidc/{provider_key}/callback")
@@ -1190,7 +1190,7 @@ async fn callback_mode_switch_preserves_in_flight_redirect_uri_snapshots() {
 
     let resp = external_auth::finish_unified_external_auth_callback(&app, &unified_state).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert_eq!(
         mock_provider.last_token_redirect_uri(),
         "http://localhost:8080/api/v1/auth/external-auth/callback"
@@ -1220,9 +1220,9 @@ async fn finish_callback_verifies_jwks_and_issues_asterdrive_cookies() {
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/settings/security")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
-    assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
+    assert!(common::extract_cookie(&resp, "drive-csrf").is_some());
     external_auth::assert_external_auth_binding_cookie_cleared(&resp);
 
     let identities = forge_external_auth_identities::Entity::find()
@@ -1249,7 +1249,7 @@ async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() 
 
     let first_state = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
     let first_resp = finish_oidc_callback(&app, &provider_key, &first_state).await;
-    let access = common::extract_cookie(&first_resp, "aster_access")
+    let access = common::extract_cookie(&first_resp, "drive-access")
         .expect("first external login should issue an access cookie");
 
     let req = test::TestRequest::post()
@@ -1292,8 +1292,8 @@ async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() 
         .expect("MFA redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?mfa=required"));
     assert!(location.contains("return_path=%2Ffiles"));
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_none());
     external_auth::assert_external_auth_binding_cookie_cleared(&resp);
 
     server.stop(true).await;
@@ -1317,8 +1317,8 @@ async fn finish_callback_requires_the_starting_browser_binding_cookie() {
     let resp = test::call_service(&app, req).await;
     assert_oidc_error_redirect(&resp);
     external_auth::assert_external_auth_binding_cookie_cleared(&resp);
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_none());
 
     server.stop(true).await;
 }
@@ -1348,7 +1348,7 @@ async fn invalid_browser_binding_does_not_consume_the_login_flow() {
 
     let resp = external_auth::finish_unified_external_auth_callback(&app, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     server.stop(true).await;
 }
@@ -1628,7 +1628,7 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/files")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     server.stop(true).await;
 }
@@ -1711,8 +1711,8 @@ async fn no_email_claim_can_register_after_local_email_verification() {
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/settings/security")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
 
     let user = user::Entity::find()
         .filter(user::Column::Email.eq("fallback-provision@example.com"))
@@ -1760,7 +1760,7 @@ async fn auto_provision_retries_username_collision_with_random_suffix() {
     let state_value = start_oidc_login(&app, &mock_provider, &provider_key, "/files").await;
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     let user = user::Entity::find()
         .filter(user::Column::Email.eq("username-collision@example.com"))
@@ -1830,7 +1830,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/files")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -1882,7 +1882,7 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/files")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -2009,7 +2009,7 @@ async fn oidc_email_verification_rejects_replay() {
 
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
     let location = resp
@@ -2021,7 +2021,7 @@ async fn oidc_email_verification_rejects_replay() {
         location,
         "http://localhost:8080/login?external_auth=email_verification_invalid"
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await
@@ -2260,7 +2260,7 @@ async fn oidc_links_can_be_listed_and_deleted_after_login() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
     let access_token =
-        common::extract_cookie(&resp, "aster_access").expect("access cookie should be set");
+        common::extract_cookie(&resp, "drive-access").expect("access cookie should be set");
 
     let req = test::TestRequest::get()
         .uri("/api/v1/auth/external-auth/links")
@@ -2344,7 +2344,7 @@ async fn finish_callback_rejects_issuer_mismatch_after_id_token_verification() {
         .and_then(|value| value.to_str().ok())
         .unwrap();
     assert!(location.starts_with("http://localhost:8080/login?external_auth=error"));
-    assert!(common::extract_cookie(&resp, "aster_access").is_none());
+    assert!(common::extract_cookie(&resp, "drive-access").is_none());
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -2426,9 +2426,9 @@ async fn dex_container_authorization_code_login_e2e() {
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/settings/security")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
-    assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
+    assert!(common::extract_cookie(&resp, "drive-csrf").is_some());
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())

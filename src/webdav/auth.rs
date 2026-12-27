@@ -552,6 +552,15 @@ mod tests {
             clock: forge_stores.clock.clone(),
             audit_store: forge_stores.audit_store.clone(),
             account_store: forge_stores.account_store.clone(),
+            account_kernel: forge_stores
+                .account_kernel(
+                    &db,
+                    runtime_config.clone(),
+                    Config::default(),
+                    cache.clone(),
+                    &outbox_dispatcher,
+                )
+                .await,
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
@@ -791,7 +800,7 @@ mod tests {
         authenticate_webdav(&basic_request(&username, &password), &state)
             .await
             .unwrap();
-        let actor = crate::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
+        let actor = crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
             .await
             .unwrap();
         let mut active = actor.into_active_model();

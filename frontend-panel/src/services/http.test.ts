@@ -152,7 +152,7 @@ describe("http api helpers", () => {
 		mockState.logout.mockClear();
 		mockState.refreshToken.mockReset();
 		mockState.refreshToken.mockResolvedValue(undefined);
-		setTestCookie("aster_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
+		setTestCookie("drive-csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
 	});
 
 	it("unwraps successful responses from api.get", async () => {
@@ -470,7 +470,7 @@ describe("http api helpers", () => {
 	});
 
 	it("adds the csrf header to unsafe requests when the cookie exists", async () => {
-		setTestCookie("aster_csrf=csrf-token-1; path=/");
+		setTestCookie("drive-csrf=csrf-token-1; path=/");
 
 		await loadHttpModule();
 		const requestHandler = mockState.getRequestHandler();
@@ -489,7 +489,7 @@ describe("http api helpers", () => {
 	});
 
 	it("does not add the csrf header to safe requests", async () => {
-		setTestCookie("aster_csrf=csrf-token-1; path=/");
+		setTestCookie("drive-csrf=csrf-token-1; path=/");
 
 		await loadHttpModule();
 		const requestHandler = mockState.getRequestHandler();

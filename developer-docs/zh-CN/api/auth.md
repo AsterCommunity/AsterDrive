@@ -136,10 +136,10 @@
 
 成功后会写入两个 HttpOnly Cookie：
 
-- `aster_access`
-- `aster_refresh`
+- `drive-access`
+- `drive-refresh`
 
-其中 `aster_refresh` 的 Cookie Path 是 `/api/v1/auth`，会随 `/api/v1/auth/*` 下的请求一起发送。
+其中 `drive-refresh` 的 Cookie Path 是 `/api/v1/auth`，会随 `/api/v1/auth/*` 下的请求一起发送。
 
 相关接口：
 
@@ -248,7 +248,7 @@
 }
 ```
 
-同时会写入 `aster_access`、`aster_refresh` 和 CSRF Cookie。MFA 登录 flow 默认 5 分钟过期，最多允许 5 次错误尝试；过期、被消费或超过尝试次数后都必须重新完成第一因子登录。
+同时会写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。MFA 登录 flow 默认 5 分钟过期，最多允许 5 次错误尝试；过期、被消费或超过尝试次数后都必须重新完成第一因子登录。
 
 ## Passkey 登录与管理
 
@@ -257,7 +257,7 @@ Passkey 使用 WebAuthn 两段式流程。所有 challenge 响应和 credential 
 登录流程：
 
 - `POST /auth/passkeys/login/start`：显式登录发送 `{}`，自动填充界面发送 `{ "conditional": true }`。两者均使用可发现凭证。
-- `POST /auth/passkeys/login/finish`：请求体是 `{ "flow_id": "...", "credential": { ... } }`；账号由验证通过的 Passkey 决定。成功后和密码登录一样写入 `aster_access`、`aster_refresh` 和 CSRF Cookie。
+- `POST /auth/passkeys/login/finish`：请求体是 `{ "flow_id": "...", "credential": { ... } }`；账号由验证通过的 Passkey 决定。成功后和密码登录一样写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。
 
 注册和管理流程需要已登录：
 

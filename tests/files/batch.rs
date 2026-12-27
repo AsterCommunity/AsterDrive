@@ -35,7 +35,7 @@ macro_rules! login_user {
             .to_request();
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        common::extract_cookie(&resp, "aster_access").unwrap()
+        common::extract_cookie(&resp, "drive-access").unwrap()
     }};
 }
 
@@ -1161,7 +1161,7 @@ async fn test_batch_copy_preserves_partial_failures_for_quota() {
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::post()
@@ -1190,7 +1190,7 @@ async fn test_batch_copy_preserves_partial_failures_for_quota() {
         "quota-b-content"
     );
 
-    let user = aster_drive::db::repository::user_repo::find_by_username(&db, "testuser")
+    let user = aster_drive::db::repository::user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();

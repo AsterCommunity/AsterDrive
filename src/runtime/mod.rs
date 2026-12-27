@@ -573,6 +573,7 @@ pub mod test_support {
         AccountStore, AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState,
     };
     use crate::config::{Config, RuntimeConfig};
+    use crate::services::auth::kernel::AccountKernel;
     use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_metrics::SharedMetricsRecorder;
@@ -715,6 +716,37 @@ pub mod test_support {
     }
 
     impl TestForgeStores {
+        /// Builds the shared account kernel over this test Forge store set.
+        pub async fn account_kernel(
+            &self,
+            db: &DatabaseConnection,
+            runtime_config: Arc<RuntimeConfig>,
+            config: impl Into<Arc<Config>>,
+            cache: Arc<dyn aster_forge_cache::CacheBackend>,
+            mail_outbox: &crate::services::mail::outbox::MailOutbox,
+        ) -> AccountKernel {
+            let config = config.into();
+            let (kernel, worker) = crate::services::auth::kernel::AccountKernel::connect(
+                crate::services::auth::kernel::AccountKernelInputs {
+                    db,
+                    runtime_config,
+                    config: config.as_ref(),
+                    cache,
+                    audit_store: &self.audit_store,
+                    mail_wakeup: mail_outbox.wakeup().clone(),
+                    tasks: self.task_queue.clone(),
+                    runtime_id: RuntimeId::generate(),
+                    clock: self.clock.clone(),
+                    time_source: Arc::new(aster_forge_utils::time::SystemClock),
+                    rate_limiter: None,
+                },
+            )
+            .await
+            .expect("the test account kernel should connect");
+            tokio::spawn(worker.run(std::future::pending::<()>()));
+            kernel
+        }
+
         /// Connects every Forge store over `db`'s verified schema.
         pub async fn connect(db: &DatabaseConnection) -> Self {
             let clock = runtime_test_clock();

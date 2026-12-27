@@ -1328,7 +1328,7 @@ async fn exercise_backend_smoke(database_url: &str, backend: DbBackend) {
     assert_eq!(overview_body["data"]["stats"]["uploads_today"], 4);
 
     let test_user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .expect("backend smoke test user should exist");

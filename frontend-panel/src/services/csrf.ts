@@ -1,5 +1,20 @@
-export const CSRF_COOKIE_NAME = "aster_csrf";
+export const CSRF_COOKIE_NAME = "drive-csrf";
 export const CSRF_HEADER_NAME = "X-CSRF-Token";
+
+let csrfCookieName =
+	typeof window !== "undefined" && window.location.protocol === "https:"
+		? `__Host-${CSRF_COOKIE_NAME}`
+		: CSRF_COOKIE_NAME;
+
+export function setCsrfCookieName(name: string): void {
+	if (name) {
+		csrfCookieName = name;
+	}
+}
+
+export function getCsrfCookieName(): string {
+	return csrfCookieName;
+}
 
 export function readCookie(name: string): string | null {
 	if (typeof document === "undefined") {
@@ -21,5 +36,5 @@ export function readCookie(name: string): string | null {
 }
 
 export function getCsrfToken(): string | null {
-	return readCookie(CSRF_COOKIE_NAME);
+	return readCookie(csrfCookieName);
 }

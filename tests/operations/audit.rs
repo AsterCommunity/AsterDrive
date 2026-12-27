@@ -943,7 +943,7 @@ async fn test_audit_log_recorded_on_setup_register_and_login_after_refactor() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let token = common::extract_cookie(&resp, "aster_access").unwrap();
+    let token = common::extract_cookie(&resp, "drive-access").unwrap();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/register")

@@ -29,7 +29,7 @@ export async function apiJsonInPage<T>(
 				headers["Content-Type"] = "application/json";
 			}
 			if (withCsrf) {
-				const token = readCookie("aster_csrf");
+				const token = readCookie("drive-csrf");
 				if (token) {
 					headers["X-CSRF-Token"] = token;
 				}
@@ -85,7 +85,7 @@ export async function uploadChunkViaApi(
 			const headers: Record<string, string> = {
 				"Content-Type": "application/octet-stream",
 			};
-			const csrfToken = readCookie("aster_csrf");
+			const csrfToken = readCookie("drive-csrf");
 			if (csrfToken) {
 				headers["X-CSRF-Token"] = csrfToken;
 			}

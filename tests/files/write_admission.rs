@@ -14,7 +14,7 @@ async fn set_admission(
     user_id: i64,
     admission: StorageAdmissionConstraints,
 ) {
-    let user = user_repo::find_by_id(state.writer_db(), user_id)
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .unwrap();
     let id = state
@@ -91,7 +91,7 @@ async fn replacement_profile_size_and_type_limits_reject_without_publishing() {
         original.blob_id
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,
@@ -158,7 +158,7 @@ async fn unknown_length_content_stream_obeys_profile_ceiling_and_keeps_old_revis
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let file_id = upload_test_file!(app, token);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();

@@ -224,10 +224,10 @@ async fn test_preferences_empty_patch_noop() {
 async fn test_preferences_patch_preserves_custom_user_config_keys() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
-    let user = user_repo::find_by_email(&db, "test@example.com")
+    let user = user_repo::find_by_email(&db, state.account_store(), "test@example.com")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -250,7 +250,7 @@ async fn test_preferences_patch_preserves_custom_user_config_keys() {
     assert_eq!(body["data"]["custom"]["custom_ui"], "nebula");
     assert_eq!(body["data"]["custom"]["sidebar"]["collapsed"], true);
 
-    let updated = user_repo::find_by_id(&db, user.id).await.unwrap();
+    let updated = user_repo::find_by_id(&db, state.account_store(), user.id).await.unwrap();
     let stored = updated.config.expect("config should still be stored");
     let json: Value = serde_json::from_str(stored.as_ref()).unwrap();
     assert_eq!(json["theme_mode"], "light");
@@ -425,10 +425,10 @@ async fn test_preferences_color_preset_rejects_invalid_color() {
 async fn test_preferences_color_preset_normalizes_legacy_names() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
-    let user = user_repo::find_by_email(&db, "test@example.com")
+    let user = user_repo::find_by_email(&db, state.account_store(), "test@example.com")
         .await
         .unwrap()
         .expect("registered user should exist");

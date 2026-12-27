@@ -406,9 +406,9 @@ async fn finish_callback_exchanges_code_fetches_userinfo_and_issues_cookies() {
             .and_then(|value| value.to_str().ok()),
         Some("http://localhost:8080/settings/security")
     );
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
-    assert!(common::extract_cookie(&resp, "aster_refresh").is_some());
-    assert!(common::extract_cookie(&resp, "aster_csrf").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
+    assert!(common::extract_cookie(&resp, "drive-csrf").is_some());
 
     let identities = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
@@ -459,7 +459,7 @@ async fn local_email_policy_does_not_apply_to_oauth2_auto_provision() {
     let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     let provisioned = user::Entity::find()
         .all(state.writer_db())
@@ -496,7 +496,7 @@ async fn finish_callback_uses_single_client_secret_post_token_request() {
     let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert_eq!(
         mock_provider.token_auth_observations(),
         vec![TokenAuthObservation::Post]
@@ -530,7 +530,7 @@ async fn finish_callback_supports_public_client_token_request() {
     let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert_eq!(
         mock_provider.token_auth_observations(),
         vec![TokenAuthObservation::None]
@@ -560,7 +560,7 @@ async fn finish_callback_rejects_state_replay() {
     let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_eq!(resp.status(), 302);
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
 
     let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
     assert_oauth2_error_redirect(&resp);

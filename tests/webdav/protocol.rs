@@ -4327,7 +4327,7 @@ async fn test_webdav_dead_property_inherits_xml_lang_from_prop_container() {
 
 #[actix_web::test]
 async fn test_webdav_copy_file_preserves_dead_properties() {
-    let (app, db, _) = setup_with_webdav_and_mail!();
+    let (app, db, _, state) = setup_with_webdav_and_mail!();
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -4356,7 +4356,7 @@ async fn test_webdav_copy_file_preserves_dead_properties() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 207);
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -4519,7 +4519,7 @@ async fn test_webdav_copy_folder_depth_zero_preserves_collection_dead_properties
 
 #[actix_web::test]
 async fn test_webdav_copy_folder_recursively_preserves_descendant_dead_properties() {
-    let (app, db, _) = setup_with_webdav_and_mail!();
+    let (app, db, _, state) = setup_with_webdav_and_mail!();
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -4608,7 +4608,7 @@ async fn test_webdav_copy_folder_recursively_preserves_descendant_dead_propertie
         );
     }
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -4647,7 +4647,7 @@ async fn test_webdav_copy_folder_recursively_preserves_descendant_dead_propertie
 
 #[actix_web::test]
 async fn test_webdav_copy_folder_batches_initial_revisions_and_property_snapshots() {
-    let (app, db, _) = setup_with_webdav_and_mail!();
+    let (app, db, _, state) = setup_with_webdav_and_mail!();
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -4668,7 +4668,7 @@ async fn test_webdav_copy_folder_batches_initial_revisions_and_property_snapshot
         assert!(resp.status() == 201 || resp.status() == 204);
     }
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();

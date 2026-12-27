@@ -151,7 +151,7 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     )
     .await;
     assert_eq!(response.status(), 403);
-    let mut target = user_repo::find_by_id(state.writer_db(), uid)
+    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), uid)
         .await
         .unwrap()
         .into_active_model();
@@ -236,7 +236,7 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -364,7 +364,7 @@ async fn deleted_files_empty_content_foreign_revisions_and_missing_blob_are_boun
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -440,7 +440,7 @@ async fn browsing_filters_scope_paginates_and_validates_ancestry_and_target_stat
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -496,7 +496,7 @@ async fn browsing_filters_scope_paginates_and_validates_ancestry_and_target_stat
     let own_access = grant!(app, token, uid);
     let response = test::call_service(&app, get(&token, &format!("/api/v1/admin/content-access/workspace?access_id={own_access}&folder_id={folder_id}")).to_request()).await;
     assert_eq!(response.status(), 403);
-    let mut target = user_repo::find_by_id(state.writer_db(), other_id)
+    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), other_id)
         .await
         .unwrap()
         .into_active_model();
@@ -513,7 +513,7 @@ async fn team_access_needs_no_membership_but_cannot_cross_personal_scope_and_is_
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -647,7 +647,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -684,14 +684,9 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
         1
     );
     let access = grant!(app, token, uid);
-    aster_drive::db::repository::auth_session_repo::revoke_by_id_for_user(
-        state.writer_db(),
-        uid,
-        &sid,
-        chrono::Utc::now(),
-    )
-    .await
-    .unwrap();
+    aster_drive::services::auth::local::revoke_user_sessions(&state, uid)
+        .await
+        .unwrap();
     let response = test::try_call_service(
         &app,
         get(
@@ -712,7 +707,7 @@ async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfer
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -760,7 +755,7 @@ async fn invalid_navigation_cycles_deleted_views_and_missing_contexts_do_not_lea
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -923,7 +918,7 @@ async fn missing_storage_object_fails_without_returning_a_content_body_and_is_au
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -975,7 +970,7 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -1022,7 +1017,7 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
         "用户报告缺少文件 <case-42>"
     );
     // New evidence keeps the original name after a later rename.
-    let mut target = user_repo::find_by_id(state.writer_db(), target_id)
+    let mut target = user_repo::find_by_id(state.writer_db(), state.account_store(), target_id)
         .await
         .unwrap()
         .into_active_model();
@@ -1081,7 +1076,7 @@ async fn workspace_file_and_revision_reads_reuse_access_without_reauthorization(
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -1189,7 +1184,7 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()
@@ -1396,7 +1391,7 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (admin, _) = register_and_login!(app);
-    let uid = user_repo::find_by_username(state.writer_db(), "testuser")
+    let uid = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap()

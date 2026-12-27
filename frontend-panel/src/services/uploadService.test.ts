@@ -126,7 +126,7 @@ describe("uploadService", () => {
 			writable: true,
 			value: MockXMLHttpRequest,
 		});
-		setTestCookie("aster_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
+		setTestCookie("drive-csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
 	});
 
 	it("binds init, progress, complete and cancel to an operation's cancellation signal", async () => {
@@ -256,7 +256,7 @@ describe("uploadService", () => {
 	});
 
 	it("uploads chunks via XHR and reports progress", async () => {
-		setTestCookie("aster_csrf=csrf-token-1; path=/");
+		setTestCookie("drive-csrf=csrf-token-1; path=/");
 		const { uploadService } = await import("@/services/uploadService");
 		const progress = vi.fn();
 		const onCreateXhr = vi.fn();
@@ -441,7 +441,7 @@ describe("uploadService", () => {
 	});
 
 	it("uploads stream bodies with csrf and progress handling", async () => {
-		setTestCookie("aster_csrf=stream-csrf; path=/");
+		setTestCookie("drive-csrf=stream-csrf; path=/");
 		const { uploadService } = await import("@/services/uploadService");
 		const progress = vi.fn();
 		const onCreateXhr = vi.fn();
@@ -622,7 +622,7 @@ describe("uploadService", () => {
 		};
 	}
 	it("executes an opaque plugin instruction without cookies, CSRF, or provider interpretation", async () => {
-		setTestCookie("aster_csrf=must-not-leak; path=/");
+		setTestCookie("drive-csrf=must-not-leak; path=/");
 		const { uploadService } = await import("@/services/uploadService");
 		const progress = vi.fn();
 		const pending = uploadService.executeBrowserUpload(

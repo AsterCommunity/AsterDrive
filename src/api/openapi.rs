@@ -882,7 +882,7 @@ impl Modify for SecurityAddon {
         );
         components.add_security_scheme(
             "cookie_auth",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("aster_access"))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("drive-access"))),
         );
     }
 }

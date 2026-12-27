@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { CSRF_COOKIE_NAME, getCsrfToken, readCookie } from "@/services/csrf";
+import {
+	CSRF_COOKIE_NAME,
+	getCsrfToken,
+	readCookie,
+	setCsrfCookieName,
+} from "@/services/csrf";
 
 function setTestCookie(cookie: string) {
 	// biome-ignore lint/suspicious/noDocumentCookie: jsdom tests need direct cookie mutation.
@@ -8,6 +13,7 @@ function setTestCookie(cookie: string) {
 
 describe("csrf helpers", () => {
 	beforeEach(() => {
+		setCsrfCookieName(CSRF_COOKIE_NAME);
 		setTestCookie("plain=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
 		setTestCookie(
 			`${CSRF_COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`,
@@ -37,5 +43,13 @@ describe("csrf helpers", () => {
 		setTestCookie(`${CSRF_COOKIE_NAME}=csrf-token-1; path=/`);
 
 		expect(getCsrfToken()).toBe("csrf-token-1");
+	});
+
+	it("reads the csrf token from the server-selected cookie name", () => {
+		setCsrfCookieName("__Host-drive-csrf");
+		setTestCookie("__Host-drive-csrf=csrf-token-2; path=/");
+
+		expect(getCsrfToken()).toBe("csrf-token-2");
+		setCsrfCookieName(CSRF_COOKIE_NAME);
 	});
 });

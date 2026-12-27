@@ -172,7 +172,7 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     assert_eq!(total, None);
 
     let mut updated_user: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .into();

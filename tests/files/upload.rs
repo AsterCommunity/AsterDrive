@@ -756,7 +756,7 @@ async fn hold_personal_quota_row(
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    user_repo::lock_by_id(&txn, user_id).await.unwrap();
+    user_repo::lock_profile_by_id(&txn, user_id).await.unwrap();
     Some(txn)
 }
 
@@ -2057,7 +2057,7 @@ async fn test_concurrent_store_from_temp_same_owner_serializes_quota_row() {
             .await
             .expect("both concurrent file transactions should commit");
     }
-    let owner = user_repo::find_by_id(state.writer_db(), user.id)
+    let owner = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(
@@ -3522,7 +3522,7 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
         result.unwrap().unwrap();
     }
 
-    let updated = user_repo::find_by_id(state.writer_db(), user.id)
+    let updated = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(updated.storage_used, 32);
@@ -3541,7 +3541,7 @@ async fn test_update_storage_used_is_atomic_under_concurrency() {
         result.unwrap().unwrap();
     }
 
-    let updated = user_repo::find_by_id(state.writer_db(), user.id)
+    let updated = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(
@@ -3601,7 +3601,7 @@ async fn test_concurrent_quota_overrun_is_rejected_by_cas() {
     assert_eq!(succeeded, 10, "exactly 10 requests should fit in quota=100");
     assert_eq!(quota_exceeded, 10, "remaining 10 must be rejected");
 
-    let final_state = user_repo::find_by_id(state.writer_db(), registered.id)
+    let final_state = user_repo::find_by_id(state.writer_db(), state.account_store(), registered.id)
         .await
         .unwrap();
     assert_eq!(final_state.storage_used, 100, "must not exceed quota");
@@ -4749,7 +4749,7 @@ async fn test_concurrent_chunked_complete_same_user_commits_all_quota_and_sessio
 
     let expected_size =
         i64::try_from(TEST_CHUNK_SIZE * 2 * PERSONAL_FINALIZATION_CONCURRENCY).unwrap();
-    let owner = user_repo::find_by_id(state.writer_db(), user.id)
+    let owner = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(owner.storage_used, expected_size);
@@ -4799,7 +4799,7 @@ async fn test_concurrent_chunked_complete_same_user_quota_boundary_rolls_back_lo
     ];
 
     let single_file_size = i64::try_from(TEST_CHUNK_SIZE * 2).unwrap();
-    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), user.id)
+    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap()
         .into();
@@ -4837,7 +4837,7 @@ async fn test_concurrent_chunked_complete_same_user_quota_boundary_rolls_back_lo
     assert_eq!(succeeded.len(), 1);
     assert_eq!(quota_errors, 1);
 
-    let owner = user_repo::find_by_id(state.writer_db(), user.id)
+    let owner = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(owner.storage_used, single_file_size);
@@ -6681,13 +6681,13 @@ async fn test_complete_upload_is_idempotent_after_completion() {
         history_after_first.current_revision_id,
         Some(revisions_after_first[0].id)
     );
-    let user_after_first = user_repo::find_by_id(state.writer_db(), user.id)
+    let user_after_first = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     let second = upload::complete_upload(&state, &upload_id, user.id, None)
         .await
         .unwrap();
-    let user_after_second = user_repo::find_by_id(state.writer_db(), user.id)
+    let user_after_second = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
 
@@ -6771,7 +6771,7 @@ async fn test_complete_chunked_upload_quota_failure_does_not_complete_session_or
         .await
         .unwrap();
 
-    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), user.id)
+    let mut active: user::ActiveModel = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap()
         .into();
@@ -6789,7 +6789,7 @@ async fn test_complete_chunked_upload_quota_failure_does_not_complete_session_or
     assert_eq!(session.status, UploadSessionStatus::Failed);
     assert_eq!(session.file_id, None);
 
-    let user_after = user_repo::find_by_id(state.writer_db(), user.id)
+    let user_after = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(user_after.storage_used, 0);
@@ -7400,9 +7400,19 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     tokio::pin!(progress);
     assert!(futures::poll!(&mut progress).is_pending());
 
-    aster_drive::db::repository::user_repo::bump_session_version(&txn, user.id)
-        .await
-        .unwrap();
+    {
+        let profile =
+            aster_drive::db::repository::account_profile_repo::lock_by_id(&txn, user.id)
+                .await
+                .unwrap()
+                .expect("user profile");
+        let mut active: aster_drive_model::entities::account_profile::ActiveModel =
+            profile.into();
+        active.updated_at = sea_orm::Set(chrono::Utc::now());
+        aster_drive::db::repository::account_profile_repo::update(&txn, active)
+            .await
+            .unwrap();
+    }
     aster_forge_db::transaction::commit(txn).await.unwrap();
     // 三个 future 已进入同一单连接 writer 的等待队列，必须共同推进，不能让
     // 先获连接的认证 future 停在未 poll 状态、反过来饿死后面的业务授权查询。
@@ -9332,7 +9342,7 @@ async fn test_metrics_quota_rejection_is_reported_once_without_a_session() {
         common::create_test_account(&state, "metricquota", "metricquota@test.com", "password123")
             .await
             .unwrap();
-    let mut active = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), user.id)
+    let mut active = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap()
         .into_active_model();
@@ -9372,7 +9382,7 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .unwrap();
@@ -9696,7 +9706,7 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
         let again = &files[1];
         assert_eq!(file.id, again.id);
         assert_eq!(
-            user_repo::find_by_id(state.writer_db(), user.id)
+            user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
                 .await
                 .unwrap()
                 .storage_used,
@@ -9750,7 +9760,7 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
         .unwrap();
         assert!(driver.native_parts.lock().unwrap().is_empty());
         assert_eq!(
-            user_repo::find_by_id(state.writer_db(), user.id)
+            user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
                 .await
                 .unwrap()
                 .storage_used,

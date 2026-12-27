@@ -412,7 +412,7 @@ async fn test_trash_purge_all() {
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["files"].as_array().unwrap().len(), 2);
-    let owner_before = user_repo::find_by_username(state.writer_db(), "testuser")
+    let owner_before = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -517,7 +517,7 @@ async fn test_trash_purge_all() {
     let resp = test::call_service(&app, req).await;
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["files"].as_array().unwrap().len(), 0);
-    let owner_after = user_repo::find_by_username(state.writer_db(), "testuser")
+    let owner_after = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();

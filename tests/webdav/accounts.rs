@@ -849,7 +849,7 @@ async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder(
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    let other_token = common::extract_cookie(&resp, "aster_access").unwrap();
+    let other_token = common::extract_cookie(&resp, "drive-access").unwrap();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/folders")

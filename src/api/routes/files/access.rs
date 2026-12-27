@@ -1307,7 +1307,20 @@ mod tests {
         );
 
         let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+        let outbox_dispatcher = forge_stores.mail_outbox(
+            runtime_config.clone(),
+            aster_forge_mail::testing::MemoryMailSender::default().sender(),
+        );
         let state = PrimaryAppState {
+            account_kernel: forge_stores
+                .account_kernel(
+                    &db,
+                    runtime_config.clone(),
+                    config.clone(),
+                    cache.clone(),
+                    &outbox_dispatcher,
+                )
+                .await,
             audit_writer: forge_stores.audit_writer.clone(),
             clock: forge_stores.clock.clone(),
             audit_store: forge_stores.audit_store.clone(),
@@ -1329,10 +1342,7 @@ mod tests {
             storage_change_bus,
             storage_event_streams: Default::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-            mail_outbox: forge_stores.mail_outbox(
-                runtime_config.clone(),
-                aster_forge_mail::testing::MemoryMailSender::default().sender(),
-            ),
+            mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),
         };
 

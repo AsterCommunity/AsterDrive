@@ -11,15 +11,13 @@ use aster_drive::config::DatabaseConfig;
 use aster_drive::db;
 use aster_drive::db::repository::{
     contact_verification_token_repo, file_create_idempotency_repo, file_repo,
-    follower_enrollment_session_repo, managed_follower_repo, master_binding_repo, mfa_factor_repo,
-    mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
+    follower_enrollment_session_repo, managed_follower_repo, master_binding_repo, policy_repo,
     property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
-    managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,
-    mfa_totp_setup_flow, passkey, storage_policy, user_invitation,
+    managed_follower, master_binding, passkey, storage_policy, user_invitation,
 };
 use aster_drive_model::types::{
     EntityType, MfaFirstFactor, MfaPersistentFactorMethod, RemoteDownloadStrategy,

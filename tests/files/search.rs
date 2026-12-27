@@ -792,7 +792,7 @@ async fn test_search_only_own_files() {
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    let token2 = common::extract_cookie(&resp, "aster_access").unwrap();
+    let token2 = common::extract_cookie(&resp, "drive-access").unwrap();
 
     // Upload file as user2
     upload_search_file(

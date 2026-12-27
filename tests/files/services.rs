@@ -109,7 +109,7 @@ async fn store_service_file(
 }
 
 async fn user_storage_used(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) -> i64 {
-    aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
+    aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .unwrap()
         .storage_used
@@ -2862,7 +2862,7 @@ async fn test_folder_copy_quota_failure_does_not_create_descendants() {
 
     let storage_before_copy = user_storage_used(&state, user.id).await;
     let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        aster_drive::db::repository::user_repo::find_by_id(&db, user.id)
+        aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), user.id)
             .await
             .unwrap()
             .into();

@@ -11,7 +11,6 @@ pub mod middleware;
 pub mod openapi;
 pub mod pagination;
 mod primary;
-pub(crate) mod request_auth;
 pub mod response;
 pub mod routes;
 

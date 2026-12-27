@@ -51,6 +51,8 @@ pub struct CheckResp {
     pub passkey_login_enabled: bool,
     /// Whether password-based login is enabled.
     pub password_login_enabled: bool,
+    /// The CSRF cookie name the browser must read for `X-CSRF-Token` on this origin.
+    pub csrf_cookie_name: String,
 }
 
 /// Initial system setup (first admin account).

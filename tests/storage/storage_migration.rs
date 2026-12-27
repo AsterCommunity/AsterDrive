@@ -1354,7 +1354,7 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user");
@@ -1419,7 +1419,7 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     .unwrap();
     let blob_id = file.blob_id;
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,
@@ -1516,7 +1516,7 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
             .is_err()
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,

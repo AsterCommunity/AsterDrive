@@ -949,7 +949,7 @@ async fn test_share_batch_delete_preserves_partial_failures_for_foreign_and_miss
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let other_token =
-        common::extract_cookie(&resp, "aster_access").expect("other access cookie missing");
+        common::extract_cookie(&resp, "drive-access").expect("other access cookie missing");
 
     let other_file = upload_test_file_named!(app, other_token, "other-share.txt");
     let req = test::TestRequest::post()

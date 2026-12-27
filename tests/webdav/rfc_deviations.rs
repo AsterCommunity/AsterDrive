@@ -18,7 +18,7 @@ async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -177,7 +177,7 @@ async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -327,7 +327,7 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -399,7 +399,7 @@ async fn test_webdav_move_case_only_renames_file_in_place() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -513,7 +513,7 @@ async fn test_webdav_move_unicode_form_only_renames_file_in_place() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");
@@ -589,7 +589,7 @@ async fn test_webdav_same_path_copy_move_is_forbidden() {
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
     let user =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("user lookup")
             .expect("test user exists");

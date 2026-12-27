@@ -410,7 +410,7 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
     let body: Value = test::read_body_json(resp).await;
     let folder_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered test user should exist");
@@ -850,7 +850,7 @@ async fn test_rest_folder_tree_frontier_and_depth_exact_boundaries() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered test user should exist");
@@ -1432,7 +1432,7 @@ async fn test_folder_name_validation_returns_400() {
 async fn test_folder_repo_find_ancestors_returns_full_chain() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::post()
@@ -1468,7 +1468,7 @@ async fn test_folder_repo_find_ancestors_returns_full_chain() {
     let body: Value = test::read_body_json(resp).await;
     let quarter_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("registered user should exist");
@@ -1716,7 +1716,7 @@ async fn test_folder_copy_quota_failure_does_not_materialize_nested_descendants(
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
 
     let req = test::TestRequest::post()
@@ -1742,7 +1742,7 @@ async fn test_folder_copy_quota_failure_does_not_materialize_nested_descendants(
     upload_test_file_to_folder!(app, token, source_id);
     upload_test_file_to_folder!(app, token, source_id);
 
-    let user = user_repo::find_by_username(&db, "testuser")
+    let user = user_repo::find_by_username(&db, state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();

@@ -241,7 +241,7 @@ async fn normalized_profiles_provision_identity_and_reject_state_replay() {
         provider(&state, kind, "profile", true).await;
         let flow = begin(&app, kind, "profile").await;
         let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-        assert!(common::extract_cookie(&resp, "aster_access").is_some());
+        assert!(common::extract_cookie(&resp, "drive-access").is_some());
         let rows = forge_external_auth_identities::Entity::find()
             .all(state.writer_db())
             .await
@@ -323,7 +323,7 @@ async fn existing_identity_survives_missing_provider_email() {
         .await;
         let flow = begin(&app, kind, "existing").await;
         let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-        assert!(common::extract_cookie(&resp, "aster_access").is_some());
+        assert!(common::extract_cookie(&resp, "drive-access").is_some());
         assert_eq!(
             forge_external_auth_identities::Entity::find()
                 .all(state.writer_db())
@@ -391,7 +391,7 @@ async fn google_subject_stays_stable_across_email_changes() {
     provider(&state, Kind::Google, "google", true).await;
     let flow = begin(&app, Kind::Google, "google").await;
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     let original = forge_external_auth_identities::Entity::find()
         .one(state.writer_db())
         .await
@@ -400,7 +400,7 @@ async fn google_subject_stays_stable_across_email_changes() {
     driver.profile(|profile| profile.email = Some("changed@example.com".into()));
     let flow = begin(&app, Kind::Google, "google").await;
     let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
-    assert!(common::extract_cookie(&resp, "aster_access").is_some());
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
     let rows = forge_external_auth_identities::Entity::find()
         .all(state.writer_db())
         .await

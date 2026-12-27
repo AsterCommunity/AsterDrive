@@ -292,11 +292,11 @@ async fn login_access_token(client: &HttpClient, base_url: &str) -> String {
     assert_eq!(response.status(), StatusCode::OK);
     for value in response.headers().get_all(reqwest::header::SET_COOKIE) {
         let cookie = value.to_str().expect("Set-Cookie should be valid UTF-8");
-        if let Some(token) = cookie.strip_prefix("aster_access=") {
+        if let Some(token) = cookie.strip_prefix("drive-access=") {
             return token.split(';').next().unwrap_or_default().to_string();
         }
     }
-    panic!("login response did not contain an aster_access cookie");
+    panic!("login response did not contain an drive-access cookie");
 }
 
 async fn create_folder(client: &HttpClient, base_url: &str, token: &str, name: &str) {

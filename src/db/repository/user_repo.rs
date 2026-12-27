@@ -474,6 +474,37 @@ pub async fn find_profile_by_id<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
+
+/// Lists every live account with its profile, ordered by account id ascending.
+pub async fn find_all<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+) -> Result<Vec<user::Model>> {
+    let profiles = account_profile::Entity::find()
+        .filter(AccountFilter::default().restrict(account_profile::Column::Id))
+        .order_by_asc(account_profile::Column::Id)
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    let ids: Vec<AccountId> = profiles.iter().map(|p| AccountId::new(p.id)).collect();
+    let read = accounts
+        .find_many_in(db, &ids)
+        .await
+        .map_err(AsterError::from)?;
+    let profiles: HashMap<i64, account_profile::Model> =
+        profiles.into_iter().map(|profile| (profile.id, profile)).collect();
+    let mut items = read
+        .items
+        .iter()
+        .map(|account| {
+            let id = account.id().get();
+            user_from_account(account, profiles.get(&id))
+        })
+        .collect::<Vec<_>>();
+    items.sort_by_key(|user| user.id);
+    Ok(items)
+}
+
 /// Finds a user by id through Forge's account table and its product profile.
 ///
 /// Errors with `RecordNotFound` when the account does not exist.

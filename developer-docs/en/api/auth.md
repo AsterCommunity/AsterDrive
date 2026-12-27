@@ -125,10 +125,10 @@ Stable error codes are `auth.invitation_invalid`, `auth.invitation_expired`, `au
 
 Successful login writes two HttpOnly cookies:
 
-- `aster_access`
-- `aster_refresh`
+- `drive-access`
+- `drive-refresh`
 
-`aster_refresh` has Cookie Path `/api/v1/auth`, so it is sent only to `/api/v1/auth/*`.
+`drive-refresh` has Cookie Path `/api/v1/auth`, so it is sent only to `/api/v1/auth/*`.
 
 Related endpoints:
 
