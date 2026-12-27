@@ -48,11 +48,10 @@ pub(crate) use password::ensure_password_login_enabled;
 pub use password::{change_password, login, set_password};
 pub use session::{
     PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
-    authenticate_access_token, authenticate_live, cleanup_expired_auth_sessions, current_live,
-    finish_access_review_for_request, get_current_auth_snapshot, list_auth_sessions,
-    refresh_browser, revoke_auth_session, revoke_other_auth_sessions,
-    revoke_other_sessions_for_request, revoke_session_for_request, revoke_user_sessions,
-    sign_out_browser,
+    authenticate_access_token, authenticate_live, current_live, finish_access_review_for_request,
+    get_current_auth_snapshot, list_auth_sessions, refresh_browser, revoke_auth_session,
+    revoke_other_auth_sessions, revoke_other_sessions_for_request, revoke_session_for_request,
+    revoke_user_sessions, sign_out_browser,
 };
 pub use sign_in::{
     EmailCodeOutcome, FactorCompletion, MfaVerifyOutcome, PasswordLoginOutcome, PendingMfa,
@@ -835,30 +834,6 @@ pub async fn set_password_with_audit(
     )
     .await;
     Ok(user)
-}
-
-/// Cleans expired contact-verification tokens (Forge owns verification tokens; no-op cleanup).
-pub async fn cleanup_expired_contact_verification_tokens(
-    _state: &impl SharedRuntimeState,
-) -> Result<u64> {
-    Ok(0)
-}
-
-/// Logs a logout for a bearer token when it names a live session (legacy helper).
-pub async fn log_logout_for_token(
-    _state: &impl SharedRuntimeState,
-    _token: &str,
-    _request_info: &AuditRequestInfo,
-) -> bool {
-    false
-}
-
-/// Re-exported old helper names for current route code while the route layer moves to the new
-/// request-scoped functions.
-pub fn ensure_password_contact_verification_result(
-    result: Result<AuthUserInfo>,
-) -> Result<AuthUserInfo> {
-    result
 }
 
 #[cfg(test)]

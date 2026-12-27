@@ -36,7 +36,7 @@
 	"settings_subcategory_runtime_background_task": "后台任务",
 	"settings_subcategory_runtime_background_task_desc": "后台任务派发频率、空闲退避、重试次数、临时文件保留，以及按任务通道设置的并发上限",
 	"settings_subcategory_runtime_maintenance": "维护任务",
-	"settings_subcategory_runtime_maintenance_desc": "上传会话、回收站、锁、团队归档、审计日志和任务产物等周期清理间隔",
+	"settings_subcategory_runtime_maintenance_desc": "上传会话、回收站、锁、团队归档、审计日志、邮件 outbox 行、账号流程、外部登录流程和已结束任务的周期清理与 Forge 领域 upkeep 间隔",
 	"settings_subcategory_runtime_limits": "运行限制",
 	"settings_subcategory_runtime_limits_desc": "管理端列表分页和后台任务列表等运行时查询上限",
 	"settings_subcategory_runtime_share_stream": "分享流会话",

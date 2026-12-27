@@ -342,42 +342,28 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 
 ## 后台任务
 
-primary 后台工作由 `src/runtime/tasks.rs` 声明，通用运行机制使用 `aster_forge_tasks`：
+`src/runtime/assembly.rs` 组装 Drive 的后台运行时组件：
 
-- `background_task_component_with_definitions_from_shutdown(...)` 直接接入 `AsterRuntime`，注册任务定义并复用 root shutdown token。
-- `LeasedScheduledRuntimeConfig` 用 `runtime_leases` 保证正常情况下只有一个实例运行 primary scheduler group。
-- `ScheduledTaskDbStore` 用 `scheduled_tasks` 持久化每个周期任务的下一次触发与 claim owner。
-- scheduled firing 写入 `background_tasks` 时使用 nullable unique `dedupe_key`，leader 切换或重复触发不会产生重复历史记录。
-- Drive 只声明 task kind、运行时 interval、执行体和结果展示；`BackgroundTasks`、dispatcher backoff、panic recovery、jitter、claim 和 shutdown mechanics 归 Forge。
+- `background_tasks`（`BACKGROUND_TASKS_COMPONENT`）：每个 primary 角色都运行的进程维护（指标采样、运行时配置 reload 和存储变更订阅），不运行计划维护任务。
+- `task_consumers`：任务消费角色（`all`、`worker`）上每个实例的产品任务队列（`aster_forge_tasks`）consumer。
+- `task_scheduler`（`TASK_SCHEDULER_COMPONENT`）：任务消费角色上的租约调度组。只有运行时租约持有者执行任务；每次运行的状态保存在 Forge 的 `aster_forge_scheduled_tasks` catalog（`statuses` 和 `events`）。
+- `mail_outbox`（`aster_forge_mail::MAIL_OUTBOX_COMPONENT`）：任务消费角色上的 Forge `MailOutboxConsumer`。它发送到期的事务邮件，关机时停止领取，并在后台任务组停止之后、审计和数据库组件关闭之前把到期邮件发完。
+- `account_flows`：每个角色（包括 follower）都运行的账号流程延迟邮件 worker。
 
-任务分成常驻 worker 和周期任务：
+租约调度组注册 Drive 自己的维护任务和各 Forge 领域的 upkeep：
 
-- 常驻 worker：`background-task-dispatch`（每条 lane 独立消费，不参与 singleton scheduler lease）
-- 周期任务：
-  - `mail-outbox-dispatch`
-  - `upload-cleanup`
-  - `completed-upload-cleanup`
-  - `blob-reconcile`
-  - `system-health-check`（包含数据库、缓存和远端节点健康检查）
-  - `trash-cleanup`
-  - `team-archive-cleanup`
-  - `lock-cleanup`
-  - `auth-session-cleanup`
-  - `external-auth-flow-cleanup`
-  - `mfa-flow-cleanup`（MFA 登录 flow、TOTP setup flow 和邮箱验证码）
-  - `audit-cleanup`
-  - `task-cleanup`
-  - `wopi-session-cleanup`
+- Drive 维护任务：`task-cleanup`、`upload-cleanup`、`completed-upload-cleanup`、`blob-reconcile`、`system-health-check`、`trash-cleanup`、`team-archive-cleanup`、`lock-cleanup`、`workspace-activity-cleanup`、`wopi-session-cleanup`、`admin-content-access-cleanup`
+- Forge 领域 upkeep：`com.astercosm.forge.audit.upkeep`（审计日志保留期）、`com.astercosm.forge.mail.upkeep`（超过保留期的已结束邮件 outbox 行）、`com.astercosm.forge.auth.upkeep`（已结束会话与待完成登录、过期链接与验证码、空闲发送额度名额、未激活注册，以及账号清理 reconcile）、`com.astercosm.forge.auth.external.upkeep`（过期的外部登录流程）、`com.astercosm.forge.tasks.upkeep`（已结束任务、计划任务事件和 quarantine reconcile）
 
-周期任务按运行时配置里的间隔执行。Forge 负责 scheduled catalog 与 claim，Drive 负责执行结果。它们只有在有实际结果或失败时才写 `SystemRuntime` 任务记录；空轮询使用 `RuntimeTaskRunOutcome::quiet()` 不灌历史表。`system-health-check` 在连续健康成功时会刷新最近一条成功记录，而不是每轮新增一条噪音记录。
+计划任务每次运行都从运行时配置读取间隔和保留期。共享间隔键是 `maintenance_cleanup_interval_secs`（60 秒到一天，默认一小时）；保留期键是 `audit_log_retention_days`（默认 90）、`mail_outbox_retention_days`（默认 30）和 `task_retention_days`（默认 1），0 表示永久保留。一次运行会在计划任务状态里记录 `Worked`、`Idle` 或 `Failed`；失败保留稳定的错误码，健康且空闲的运行不写事件。
 
-用户可见的 `background_tasks` 记录由 `background-task-dispatch` 派发。当前 dispatcher 按任务类型分五条 lane：
+用户可见任务通过任务 consumer 在产品的 Forge 任务队列上执行。队列当前分五条 lane：
 
 - `Archive`：`archive_compress`、`archive_extract`、`archive_preview_generate`
 - `Thumbnail`：`thumbnail_generate`、`image_preview_generate`、`media_metadata_extract`
 - `OfflineDownload`：`offline_download`
 - `StorageMigration`：`storage_policy_migration`、`storage_policy_forced_purge`
-- `Fallback`：`storage_policy_temp_cleanup`、`trash_purge_all`、`folder_tree_mutation`、`blob_maintenance`、`system_runtime`
+- `Fallback`：`storage_policy_temp_cleanup`、`trash_purge_all`、`folder_tree_mutation`、`blob_maintenance`
 
 前四条业务 lane 分别有自己的运行时并发配置；Fallback 使用通用 `background_task_max_concurrency`。任务的 lane、payload/result 编解码、steps、重试和执行入口统一由 `src/services/task/spec/` 与 `src/services/task/registry.rs` 声明，新增任务不要在 dispatcher、presentation 和创建路径各写一份 `kind` 分支。
 
@@ -450,6 +436,7 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 - `public_site_url`
 - `cors_*`
 - `mail_outbox_dispatch_interval_secs`
+- `mail_outbox_retention_days`
 - `background_task_dispatch_interval_secs`
 - `background_task_dispatch_idle_max_interval_secs`
 - `background_task_max_concurrency`
@@ -460,6 +447,8 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 - `maintenance_cleanup_interval_secs`
 - `blob_reconcile_interval_secs`
 - `remote_node_health_test_interval_secs`
+- `audit_log_retention_days`
+- `task_retention_days`
 - `task_retention_hours`
 - `archive_extract_*`
 - `archive_build_*`

@@ -737,16 +737,14 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `status` 只能清理终态值：`succeeded`、`failed`、`canceled`
 - 清理接口只删除终态任务，响应返回 `{ "removed": 3 }`
 
-`GET /admin/tasks` 现在能看到两类记录：
+`GET /admin/tasks` 返回产品任务队列里的用户后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空；旧版本导入的 `system_runtime` 历史记录仍可读取，但该 kind 已退役。
 
-- 用户后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空
-- 系统运行时留痕任务，例如 `mail-outbox-dispatch`、`background-task-dispatch`、`upload-cleanup`、`completed-upload-cleanup`、`blob-reconcile`、`system-health-check`、`trash-cleanup`、`team-archive-cleanup`、`lock-cleanup`、`auth-session-cleanup`、`external-auth-flow-cleanup`、`mfa-flow-cleanup`、`audit-cleanup`、`task-cleanup`、`wopi-session-cleanup`
+计划维护任务和 Forge 领域 upkeep 不在这个列表里，它们在计划任务 catalog 中记录状态（`statuses` / `events`）：
 
-系统运行时任务有几个特殊点：
+- Drive 维护：`task-cleanup`、`upload-cleanup`、`completed-upload-cleanup`、`blob-reconcile`、`system-health-check`、`trash-cleanup`、`team-archive-cleanup`、`lock-cleanup`、`workspace-activity-cleanup`、`wopi-session-cleanup`、`admin-content-access-cleanup`
+- Forge 领域 upkeep：`com.astercosm.forge.audit.upkeep`、`com.astercosm.forge.mail.upkeep`、`com.astercosm.forge.auth.upkeep`、`com.astercosm.forge.auth.external.upkeep`、`com.astercosm.forge.tasks.upkeep`
 
-- `kind = system_runtime`
-- 空轮询不会写表
-- `system-health-check` 健康成功时会刷新最近一条成功记录，而不是每次新增一行
+每次运行记录 `Worked`、`Idle` 或 `Failed`；失败保留稳定的错误码，健康且空闲的运行不写事件。
 
 ## 系统运行时配置
 
@@ -794,6 +792,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `cors_max_age_secs`
 - `gravatar_base_url`
 - `mail_outbox_dispatch_interval_secs`
+- `mail_outbox_retention_days`
 - `background_task_dispatch_interval_secs`
 - `background_task_dispatch_idle_max_interval_secs`
 - `background_task_max_concurrency`
@@ -842,6 +841,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `archive_preview_max_entries`
 - `archive_preview_max_manifest_bytes`
 - `archive_preview_max_duration_secs`
+- `task_retention_days`
 - `task_retention_hours`
 - `archive_extract_max_staging_bytes`
 - `avatar_max_upload_size_bytes`
