@@ -87,7 +87,6 @@ fn link_to_info(
 pub async fn delete_link_for_request(
     state: &PrimaryAppState,
     req: &HttpRequest,
-    _account_id: i64,
     identity_id: i64,
     audit_info: &AuditRequestInfo,
 ) -> Result<bool> {

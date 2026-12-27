@@ -34,6 +34,7 @@ pub use context::{
     json_with_cookies, normalize_link_token, refusal_error, request_origin,
     synthetic_request_origin, wants_bearer_tokens, with_cookies,
 };
+pub(crate) use flows::insert_profile;
 pub use flows::{
     ActivationFailure, cancel_email_change_for_request, change_password_for_request,
     confirm_activation_factor, confirm_email_change_for_request, confirm_password_reset_factor,

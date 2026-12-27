@@ -105,6 +105,8 @@
 - `GET /auth/invitations/{token}` 校验 token，成功返回邀请中的 `email` 和 `expires_at`
 - `POST /auth/invitations/{token}/accept` 接收下面的账号凭据，成功返回 `201` 并创建普通用户
 
+邀请只通过邮件发往被邀请邮箱；邮件链接把凭据放在 URL fragment（`/invite#token=…`），页面把该 token 提交给上面两个接口。
+
 ```json
 {
   "username": "new-user",
@@ -112,16 +114,9 @@
 }
 ```
 
-邮箱来自 invitation 记录，客户端不提交、也不能替换。邀请是一次性状态机：`pending` 可以被接受或撤销，过期后为 `expired`，成功接受后为 `accepted`。同一 token 不能重复创建用户。
+邮箱来自 invitation 记录，客户端不提交、也不能替换。邀请是一次性状态机：`pending` 可以被接受或撤销，过期后为 `expired`，成功接受后为 `accepted`。接受邀请会创建账号、把该邮箱标记为已验证，并记录接受审计。同一 token 不能重复创建用户。
 
-稳定错误码：
-
-- `auth.invitation_invalid`
-- `auth.invitation_expired`
-- `auth.invitation_revoked`
-- `auth.invitation_accepted`
-
-前端邀请页应把这两条接口当成匿名流程，不要在 `401` 后启动普通登录态的 refresh-token 轮换。
+公开邀请接口对所有失效链接（未知、过期、已撤销、已接受）统一返回 `auth.invitation_invalid`；管理员撤销非 pending 邀请时返回 `auth.invitation_expired`、`auth.invitation_revoked` 或 `auth.invitation_accepted`。前端邀请页应把这两条接口当成匿名流程，不要在 `401` 后启动普通登录态的 refresh-token 轮换。
 
 ## 登录态
 
