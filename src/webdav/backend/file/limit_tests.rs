@@ -116,10 +116,12 @@ async fn constrained_temp_and_direct_publication_rejects_parent_moved_outside_ro
 async fn exact_policy_and_remaining_quota_limit_commits_and_charges_once() {
     let (state, user, policy, driver) = build_s3_direct_test_state().await;
     set_policy_limit(&state, policy, 8).await;
-    let mut active = user.clone().into_active_model();
-    active.storage_used = Set(2);
-    active.storage_quota = Set(10);
-    active.update(state.writer_db()).await.unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user.id, |profile| {
+        profile.storage_used = Set(2);
+        profile.storage_quota = Set(10);
+    })
+    .await
+    .unwrap();
     let mut handle =
         AsterDavWriteHandle::for_write_with_audit(state.clone(), context(user.id, "exact.txt"))
             .await
@@ -326,10 +328,12 @@ async fn quota_changed_after_open_is_rechecked_at_finish() {
         .write_bytes(Bytes::from_static(b"12345678"))
         .await
         .unwrap();
-    let mut active = user.clone().into_active_model();
-    active.storage_used = Set(9);
-    active.storage_quota = Set(10);
-    active.update(state.writer_db()).await.unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user.id, |profile| {
+        profile.storage_used = Set(9);
+        profile.storage_quota = Set(10);
+    })
+    .await
+    .unwrap();
     assert_eq!(
         handle.finish().await.unwrap_err(),
         DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::QuotaExceeded))
@@ -347,9 +351,11 @@ async fn quota_changed_after_open_is_rechecked_at_finish() {
 async fn overwrite_retains_old_version_and_charges_full_new_version() {
     let (state, user, policy, driver) = build_s3_direct_test_state().await;
     set_policy_limit(&state, policy, 8).await;
-    let mut active = user.clone().into_active_model();
-    active.storage_quota = Set(12);
-    active.update(state.writer_db()).await.unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user.id, |profile| {
+        profile.storage_quota = Set(12);
+    })
+    .await
+    .unwrap();
     let mut handle =
         AsterDavWriteHandle::for_write_with_audit(state.clone(), context(user.id, "version.txt"))
             .await
@@ -586,9 +592,11 @@ async fn team_upload_uses_team_quota_instead_of_actor_quota() {
     .insert(state.writer_db())
     .await
     .unwrap();
-    let mut active = user.clone().into_active_model();
-    active.storage_quota = Set(1);
-    active.update(state.writer_db()).await.unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user.id, |profile| {
+        profile.storage_quota = Set(1);
+    })
+    .await
+    .unwrap();
     reload(&state).await;
     let scope = WorkspaceStorageScope::Team {
         team_id: team.id,
