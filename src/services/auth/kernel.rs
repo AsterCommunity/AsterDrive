@@ -217,9 +217,10 @@ impl AccountKernel {
                 AsterError::config_error(format!("the shared rate limiter cannot start: {error}"))
             })?,
         };
+        let backoff = login_backoff(&config.rate_limit, &cache, &limiter, &time_source)?;
         let credentials = CredentialVerifier::new(
             runtime_config.password_hash_runtime().clone(),
-            login_backoff(&config.rate_limit, &cache, &limiter, &time_source)?,
+            backoff.clone(),
             USERNAME_POLICY,
         )
         .await
@@ -228,7 +229,7 @@ impl AccountKernel {
         })?;
         let webdav_credentials = CredentialVerifier::new(
             runtime_config.password_hash_runtime().clone(),
-            LoginBackoff::disabled(),
+            backoff,
             crate::webdav::auth::WebdavAccounts,
         )
         .await
