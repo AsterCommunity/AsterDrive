@@ -230,6 +230,10 @@ fn resource_kind(meta: &impl DavMetaData) -> DavResourceKind {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "delete binds the request, resource, filesystem, lock system, prefix, capability snapshot, principal and response state"
+)]
 pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,

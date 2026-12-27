@@ -576,6 +576,14 @@ fn runtime_test_clock() -> aster_forge_db::clock::Clock {
 
 /// Forge stores and runtime state fixtures for unit and integration tests.
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test-support fixtures are only compiled for tests; the feature is never enabled in a production build"
+    )
+)]
 pub mod test_support {
     use super::{
         AccountStore, AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState,
