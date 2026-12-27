@@ -2136,7 +2136,7 @@ pub fn extract_cookie<B>(resp: &actix_web::dev::ServiceResponse<B>, name: &str) 
         .find(|c| {
             c.name() == name
                 && !c.value().is_empty()
-                && !c.max_age().is_some_and(|age| age.whole_seconds() == 0)
+                && c.max_age().is_none_or(|age| age.whole_seconds() != 0)
         })
         .map(|c| c.value().to_string())?;
 
