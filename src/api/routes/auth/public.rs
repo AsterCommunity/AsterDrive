@@ -17,7 +17,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 use crate::services::{auth::local, ops::config, user::account, user::invitation};
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
-use aster_drive_model::types::VerificationPurpose;
+use aster_forge_middleware::browser::BrowserHeaders;
 
 fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
     req.headers()
@@ -93,9 +93,15 @@ async fn bootstrap_runtime_config_from_setup(
         (status = 200, description = "Check result", body = inline(ApiResponse<CheckResp>)),
     ),
 )]
-pub async fn check(state: web::Data<PrimaryAppState>) -> Result<HttpResponse> {
+pub async fn check(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Result<HttpResponse> {
     let setup = local::check_auth_state(state.get_ref()).await?;
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
+    let headers = BrowserHeaders::from_actix(&req)
+        .map_err(|_| AsterError::internal_error("the request has no resolved origin"))?;
+    let csrf_cookie_name = state
+        .account_kernel()
+        .browser(state.runtime_config())
+        .csrf_cookie_name(&headers.request());
     Ok(
         HttpResponse::Ok().json(crate::api::response::success(CheckResp {
             setup_state: setup.state,
@@ -103,6 +109,7 @@ pub async fn check(state: web::Data<PrimaryAppState>) -> Result<HttpResponse> {
             allow_user_registration: auth_policy.public_registration_enabled(),
             passkey_login_enabled: auth_policy.passkey_login_enabled,
             password_login_enabled: auth_policy.password_login_enabled,
+            csrf_cookie_name,
         })),
     )
 }
@@ -128,14 +135,26 @@ pub async fn setup(
     let started_at = tokio::time::Instant::now();
     let response = async {
         let audit_info = AuditRequestInfo::from_request(&req);
-        let user = local::setup_with_audit(
+        let origin = local::request_origin(&req)?;
+        let user = local::setup_with_origin(
             state.get_ref(),
             &body.username,
             &body.email,
             &body.password,
-            &audit_info,
+            &origin,
         )
         .await?;
+        let audit_ctx = audit_info.to_context(user.id);
+        crate::services::ops::audit::log(
+            state.get_ref(),
+            &audit_ctx,
+            crate::services::ops::audit::AuditAction::SystemSetup,
+            crate::services::ops::audit::AuditEntityType::User,
+            None,
+            Some(&user.username),
+            None,
+        )
+        .await;
         bootstrap_runtime_config_from_setup(state.get_ref(), &req, user.id).await;
         let user_info = account::get_self_info(state.get_ref(), user.id).await?;
         Ok(HttpResponse::Created().json(crate::api::response::success(user_info)))
@@ -165,14 +184,27 @@ pub async fn register(
     let started_at = tokio::time::Instant::now();
     let response = async {
         let audit_info = AuditRequestInfo::from_request(&req);
-        let user = local::register_with_audit(
+        let origin = local::request_origin(&req)?;
+        let user = local::register_with_origin(
             state.get_ref(),
             &body.username,
             &body.email,
             &body.password,
+            &origin,
             &audit_info,
         )
         .await?;
+        let audit_ctx = audit_info.to_context(user.id);
+        crate::services::ops::audit::log(
+            state.get_ref(),
+            &audit_ctx,
+            crate::services::ops::audit::AuditAction::UserRegister,
+            crate::services::ops::audit::AuditEntityType::User,
+            None,
+            Some(&user.username),
+            None,
+        )
+        .await;
         let user_info = account::get_self_info(state.get_ref(), user.id).await?;
         Ok(HttpResponse::Created().json(crate::api::response::success(user_info)))
     }
@@ -201,19 +233,19 @@ pub async fn resend_register_activation(
 ) -> Result<HttpResponse> {
     let started_at = tokio::time::Instant::now();
     let audit_info = AuditRequestInfo::from_request(&req);
-    let result = local::resend_register_activation_with_audit(
-        state.get_ref(),
-        &body.identifier,
-        &audit_info,
-    )
-    .await;
-    match result {
-        Ok(user) => user,
+    let origin = match local::request_origin(&req) {
+        Ok(origin) => origin,
         Err(error) => {
             apply_auth_mail_response_floor(started_at).await;
             return Err(error);
         }
     };
+    if let Err(error) =
+        local::resend_activation(state.get_ref(), &body.identifier, &origin, audit_info)
+    {
+        apply_auth_mail_response_floor(started_at).await;
+        return Err(error);
+    }
     apply_auth_mail_response_floor(started_at).await;
 
     Ok(
@@ -322,73 +354,45 @@ pub async fn confirm_contact_verification(
     };
 
     let audit_info = AuditRequestInfo::from_request(&req);
-    let result =
-        match local::confirm_contact_verification_with_audit(state.get_ref(), token, &audit_info)
-            .await
-        {
-            Ok(result) => result,
-            Err(AsterError::ContactVerificationInvalid(_)) => {
-                return Ok(contact_verification_redirect_response(
-                    state.get_ref(),
-                    fallback_path,
-                    ContactVerificationRedirectStatus::Invalid,
-                    None,
-                ));
-            }
-            Err(AsterError::ContactVerificationExpired(_)) => {
-                return Ok(contact_verification_redirect_response(
-                    state.get_ref(),
-                    fallback_path,
-                    ContactVerificationRedirectStatus::Expired,
-                    None,
-                ));
-            }
-            Err(error) => return Err(error),
-        };
-
-    if result.purpose == VerificationPurpose::PasswordReset {
-        return Ok(contact_verification_redirect_response(
+    match local::confirm_email_change_for_request(state.get_ref(), &req, token, &audit_info).await {
+        Ok(aster_forge_auth::flows::EmailChangeConfirmation::Changed) => {
+            let path = if has_active_session {
+                "/settings/security"
+            } else {
+                "/login"
+            };
+            Ok(contact_verification_redirect_response(
+                state.get_ref(),
+                path,
+                ContactVerificationRedirectStatus::EmailChanged,
+                None,
+            ))
+        }
+        Ok(aster_forge_auth::flows::EmailChangeConfirmation::Proven) => {
+            Ok(contact_verification_redirect_response(
+                state.get_ref(),
+                fallback_path,
+                ContactVerificationRedirectStatus::EmailChanged,
+                None,
+            ))
+        }
+        Ok(aster_forge_auth::flows::EmailChangeConfirmation::ChooseAnother) => {
+            Ok(contact_verification_redirect_response(
+                state.get_ref(),
+                fallback_path,
+                ContactVerificationRedirectStatus::Invalid,
+                None,
+            ))
+        }
+        Ok(aster_forge_auth::flows::EmailChangeConfirmation::LinkNotValid)
+        | Ok(aster_forge_auth::flows::EmailChangeConfirmation::SignInAgain)
+        | Err(_) => Ok(contact_verification_redirect_response(
             state.get_ref(),
             fallback_path,
             ContactVerificationRedirectStatus::Invalid,
             None,
-        ));
+        )),
     }
-
-    let (redirect_path, redirect_status, email) = match result.purpose {
-        VerificationPurpose::RegisterActivation if has_active_session => (
-            "/settings/security",
-            ContactVerificationRedirectStatus::RegisterActivated,
-            None,
-        ),
-        VerificationPurpose::RegisterActivation => (
-            "/login",
-            ContactVerificationRedirectStatus::RegisterActivated,
-            None,
-        ),
-        VerificationPurpose::ContactChange if has_active_session => (
-            "/settings/security",
-            ContactVerificationRedirectStatus::EmailChanged,
-            Some(result.target.as_str()),
-        ),
-        VerificationPurpose::ContactChange => (
-            "/login",
-            ContactVerificationRedirectStatus::EmailChanged,
-            Some(result.target.as_str()),
-        ),
-        VerificationPurpose::PasswordReset => (
-            fallback_path,
-            ContactVerificationRedirectStatus::Invalid,
-            None,
-        ),
-    };
-
-    Ok(contact_verification_redirect_response(
-        state.get_ref(),
-        redirect_path,
-        redirect_status,
-        email,
-    ))
 }
 
 /// Requests a password reset email. The response is intentionally uniform (with a
@@ -411,13 +415,18 @@ pub async fn request_password_reset(
 ) -> Result<HttpResponse> {
     let started_at = tokio::time::Instant::now();
     let audit_info = AuditRequestInfo::from_request(&req);
-    match local::request_password_reset_with_audit(state.get_ref(), &body.email, &audit_info).await
-    {
-        Ok(_) => {}
+    let origin = match local::request_origin(&req) {
+        Ok(origin) => origin,
         Err(error) => {
             apply_auth_mail_response_floor(started_at).await;
             return Err(error);
         }
+    };
+    if let Err(error) =
+        local::request_password_reset_for(state.get_ref(), &body.email, &origin, audit_info)
+    {
+        apply_auth_mail_response_floor(started_at).await;
+        return Err(error);
     }
     apply_auth_mail_response_floor(started_at).await;
 
@@ -448,13 +457,21 @@ pub async fn confirm_password_reset(
     body: web::Json<PasswordResetConfirmReq>,
 ) -> Result<HttpResponse> {
     let audit_info = AuditRequestInfo::from_request(&req);
-    local::confirm_password_reset_with_audit(
+    match local::confirm_password_reset_factor(
         state.get_ref(),
         &body.token,
         &body.new_password,
         &audit_info,
     )
-    .await?;
+    .await?
+    {
+        Ok(_) => {}
+        Err(()) => {
+            return Err(AsterError::contact_verification_invalid(
+                "password reset link is invalid",
+            ));
+        }
+    }
 
     Ok(
         HttpResponse::Ok().json(crate::api::response::success(ActionMessageResp {

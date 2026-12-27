@@ -1100,7 +1100,7 @@ async fn test_purge_releases_all_versioned_storage_used() {
     .await
     .unwrap();
 
-    let before_purge = user_repo::find_by_id(state.writer_db(), user.id)
+    let before_purge = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(
@@ -1127,7 +1127,7 @@ async fn test_purge_releases_all_versioned_storage_used() {
 
     file::purge(&state, file.id, user.id).await.unwrap();
 
-    let after_purge = user_repo::find_by_id(state.writer_db(), user.id)
+    let after_purge = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(after_purge.storage_used, 0);
@@ -1206,7 +1206,7 @@ async fn test_batch_purge_releases_all_versioned_storage_used() {
     .await
     .unwrap();
 
-    let before_purge = user_repo::find_by_id(state.writer_db(), user.id)
+    let before_purge = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(
@@ -1220,7 +1220,7 @@ async fn test_batch_purge_releases_all_versioned_storage_used() {
     let purged = file::batch_purge(&state, files, user.id).await.unwrap();
     assert_eq!(purged, 2);
 
-    let after_purge = user_repo::find_by_id(state.writer_db(), user.id)
+    let after_purge = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap();
     assert_eq!(after_purge.storage_used, 0);
@@ -1302,7 +1302,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
     }));
 
     let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .into();
@@ -1608,7 +1608,7 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
         .unwrap();
 
     let mut user_active: aster_drive_model::entities::user::ActiveModel =
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .into();
@@ -1715,7 +1715,7 @@ async fn quota_repair_recounts_after_a_concurrent_upload_commits() {
     assert!(paused.load(Ordering::SeqCst));
     assert_eq!(upload.size, 12);
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,
@@ -1834,7 +1834,7 @@ async fn quota_repair_reconciles_team_and_personal_owners_even_above_quota() {
         13
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,

@@ -270,7 +270,7 @@ macro_rules! login_user {
             .to_request();
         let resp = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        common::extract_cookie(&resp, "aster_access").unwrap()
+        common::extract_cookie(&resp, "drive-access").unwrap()
     }};
 }
 
@@ -3501,7 +3501,7 @@ async fn test_archive_compress_task_rejects_quota_before_building_archive() {
     let file_id = body["data"]["id"].as_i64().unwrap();
 
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -3656,7 +3656,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
         "password123",
     )
     .await;
-    let actor = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), actor_id)
+    let actor = aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), actor_id)
         .await
         .unwrap();
     let mut active = actor.clone().into_active_model();
@@ -3746,7 +3746,7 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -3805,7 +3805,7 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -3845,7 +3845,7 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -4494,7 +4494,7 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
     assert_eq!(resp.status(), 200);
 
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -5153,7 +5153,7 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let owner =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .expect("owner lookup should succeed")
             .expect("owner should exist");
@@ -5600,7 +5600,7 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
         .to_request();
     let response = test::call_service(&app, login).await;
     assert_eq!(response.status(), 200);
-    let other = common::extract_cookie(&response, "aster_access").unwrap();
+    let other = common::extract_cookie(&response, "drive-access").unwrap();
     let denied = test::TestRequest::post()
         .uri(&format!("/api/v1/tasks/{id}/cancel"))
         .insert_header(("Cookie", common::access_cookie_header(&other)))
@@ -5703,7 +5703,7 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
         );
     }
     let member =
-        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "cancel-other")
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), state.account_store(), "cancel-other")
             .await
             .unwrap()
             .unwrap();

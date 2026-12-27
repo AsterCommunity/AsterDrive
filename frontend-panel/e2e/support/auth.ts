@@ -204,7 +204,7 @@ export async function ensureCurrentPublicSiteUrl(page: Page) {
 			}
 			return null;
 		};
-		const csrfToken = readCookie("aster_csrf");
+		const csrfToken = readCookie("drive-csrf");
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
 		};

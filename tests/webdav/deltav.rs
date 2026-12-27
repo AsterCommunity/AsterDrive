@@ -509,7 +509,7 @@ async fn deltav_proppatch_revisions_require_a_real_controlled_property_change() 
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_auth(&app, &token).await;
     put_file(&app, &auth, "/webdav/property-revisions.txt").await;
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("test user should exist");
@@ -640,7 +640,7 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
     let auth = create_webdav_auth(&app, &token).await;
     put_file(&app, &auth, "/webdav/refcounted-property.txt").await;
 
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("test user should exist");
@@ -715,14 +715,14 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
         1
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,
         7
     );
 
-    let mut quota_restored = user_repo::find_by_id(state.writer_db(), user.id)
+    let mut quota_restored = user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .unwrap()
         .into_active_model();
@@ -755,7 +755,7 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
         2
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,
@@ -782,7 +782,7 @@ async fn deltav_property_revision_refcount_quota_and_rollback_stay_balanced() {
         1
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), user.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
             .await
             .unwrap()
             .storage_used,

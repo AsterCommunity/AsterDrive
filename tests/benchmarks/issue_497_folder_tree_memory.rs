@@ -509,7 +509,7 @@ async fn measure_folder_delete_restore_memory() {
     let body: Value = test::read_body_json(response).await;
     let folder_id = body["data"]["id"].as_i64().unwrap();
 
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .expect("benchmark user should exist");

@@ -986,14 +986,14 @@ async fn login(
         .await
         .expect("send login request");
     let login_status = login_response.status();
-    let access_token = cookie_value(&login_response, "aster_access");
+    let access_token = cookie_value(&login_response, "drive-access");
     let login_body = login_response.text().await.expect("read login response");
     assert!(
         login_status.is_success(),
         "login for {identifier} failed with {login_status}: {login_body}"
     );
     access_token.unwrap_or_else(|| {
-        panic!("login response for {identifier} omitted aster_access: {login_body}")
+        panic!("login response for {identifier} omitted drive-access: {login_body}")
     })
 }
 

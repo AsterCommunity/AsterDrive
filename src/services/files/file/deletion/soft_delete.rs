@@ -21,6 +21,7 @@ pub(crate) async fn delete_in_scope(
         async |txn, effects| {
             let file = delete_in_scope_on(
                 txn,
+                state.account_store(),
                 scope,
                 id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
@@ -57,6 +58,7 @@ pub(crate) async fn delete_in_scope(
 )]
 pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
+    accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     id: i64,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
@@ -85,6 +87,7 @@ pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransac
     file_repo::soft_delete(db, id).await?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         db,
+        accounts,
         scope.actor_user_id(),
         source,
     )

@@ -11,7 +11,7 @@ use aster_drive_model::types::external_auth_provider::{
 use aster_forge_api::NullablePatch;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_db::clock::WaitBound;
-use aster_forge_db::transaction;
+use aster_forge_db::transaction::{self, with_transaction};
 use aster_forge_external_auth::provider::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
 };
@@ -880,38 +880,52 @@ pub async fn update_provider(
 ///
 /// Like enablement changes, the deletion runs inside the login-method lock and is
 /// rejected if it would leave no enabled external provider while local login is disabled.
-pub async fn delete_provider(state: &impl SharedRuntimeState, id: i64) -> Result<()> {
+pub async fn delete_provider(
+    state: &impl SharedRuntimeState,
+    by: &aster_forge_auth::sessions::SessionProof,
+    id: i64,
+) -> Result<()> {
     let provider = external_auth_provider_repo::find_by_id(state.writer_db(), id).await?;
     if !default_registry().contains(provider.provider_kind) {
         return Err(AsterError::record_not_found(format!(
             "external auth provider #{id}"
         )));
     }
-    let txn = transaction::begin_write(state.writer_db()).await?;
-    let result = async {
-        auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
-        let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
-        if current.enabled
-            && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn)
-                .await?
-        {
-            ensure_external_provider_remains_available(&txn, Some(id)).await?;
-        }
-        external_auth_provider_repo::delete_in_txn(&txn, id).await?;
-        // TODO(#878): call `ExternalFlows::delete_provider_in` once the admin route carries a
-        // Forge `HeldSession`; the external hook deletes the row first and Forge deletes the
-        // provider's identities right after, as this transaction does.
-        super::links::delete_for_provider_in_txn(&txn, id).await?;
-        Ok::<(), AsterError>(())
+    let kernel = state.account_kernel();
+    let deleted = with_transaction(
+        &aster_forge_auth::AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<bool> {
+            let aster_forge_auth::sessions::SessionLock::Held(held) = kernel
+                .accounts()
+                .lock_session(auth, by, aster_forge_auth::sessions::Recency::Any)
+                .await
+                .map_err(AsterError::from)?
+            else {
+                return Err(AsterError::auth_token_invalid("the session ended"));
+            };
+            let txn = held.held().auth().transaction();
+            auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
+            let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
+            if current.enabled
+                && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn)
+                    .await?
+            {
+                ensure_external_provider_remains_available(&txn, Some(id)).await?;
+            }
+            let found = kernel
+                .external()
+                .delete_provider_in(held, aster_forge_auth::external::store::ProviderId::new(id))
+                .await
+                .map_err(super::super::kernel::map_external_flow_error)?;
+            Ok(found)
+        },
+    )
+    .await?;
+    if !deleted {
+        // Forge still removed any identities left for the provider even when the row was gone.
+        return Ok(());
     }
-    .await;
-    match result {
-        Ok(()) => transaction::commit(txn).await.map_err(AsterError::from),
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            Err(error)
-        }
-    }
+    Ok(())
 }
 
 async fn ensure_external_provider_remains_available<C: ConnectionTrait>(

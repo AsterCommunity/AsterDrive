@@ -32,6 +32,7 @@ use aster_forge_db::transaction;
 const WEBDAV_USERNAME_MAX_BYTES: usize = 64;
 
 /// 客户端自带密码的最小长度；不提供时由服务端生成 16 位随机密码。
+#[cfg(test)]
 const WEBDAV_PASSWORD_MIN_LENGTH: usize = 8;
 
 pub(crate) fn validate_username(username: &str) -> Result<()> {
@@ -266,19 +267,19 @@ async fn create_in_scope(
         return Err(webdav_username_exists_error());
     }
 
-    // 生成或使用指定密码
+    // 生成或使用指定密码；新密码通过 Forge 的密码策略检查后散列。
     let plain_password = match password {
-        Some(p) if !p.is_empty() => {
-            if p.chars().count() < WEBDAV_PASSWORD_MIN_LENGTH {
-                return Err(AsterError::validation_error(format!(
-                    "WebDAV password must contain at least {WEBDAV_PASSWORD_MIN_LENGTH} characters"
-                )));
-            }
-            p.to_string()
-        }
+        Some(p) if !p.is_empty() => p.to_string(),
         _ => generate_random_password(16),
     };
-
+    state
+        .account_kernel()
+        .webdav_credentials()
+        .password_policy()
+        .check(&plain_password)
+        .map_err(|rejected| {
+            crate::services::auth::local::password_rejected_error(rejected, &plain_password)
+        })?;
     let password_hash = state
         .runtime_config()
         .password_hash_runtime()
@@ -619,7 +620,7 @@ pub(crate) async fn update(
 
 /// 测试 WebDAV 凭据是否正确
 pub async fn test_credentials(
-    state: &impl SharedRuntimeState,
+    state: &(impl SharedRuntimeState + Sync),
     actor_user_id: i64,
     username: &str,
     password: &str,
@@ -647,86 +648,25 @@ pub async fn test_credentials(
         return Err(invalid_credentials());
     }
 
-    let verification = state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(password, &account.password_hash)
-        .await?;
-    if !verification.is_valid() {
-        return Err(invalid_credentials());
-    }
-
-    let user =
-        crate::db::repository::user_repo::find_by_id(state.writer_db(), account.user_id).await?;
-    if !user.status.is_active() {
-        return Err(invalid_credentials());
-    }
-
-    if let Some(team_id) = account.team_id
-        && crate::services::workspace::scope::authorize_workspace_on(
+    let owner = state
+        .account_kernel()
+        .accounts()
+        .find_in(
             state.writer_db(),
-            crate::services::workspace::scope::WorkspaceStorageScope::Team {
-                team_id,
-                actor_user_id: account.user_id,
-            },
-            crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+            aster_forge_auth::AccountId::new(account.user_id),
         )
         .await
-        .is_err()
+        .map_err(AsterError::from)?;
+    if !owner
+        .is_some_and(|owner| owner.status() == aster_forge_auth::accounts::AccountStatus::Active)
     {
         return Err(invalid_credentials());
     }
 
-    if verification.needs_rehash() {
-        upgrade_password_hash_if_needed(state, &account, password).await;
+    if !crate::webdav::auth::admit_password_for_account(state, &account, password).await? {
+        return Err(invalid_credentials());
     }
-
     Ok(())
-}
-
-pub(crate) async fn upgrade_password_hash_if_needed(
-    state: &impl SharedRuntimeState,
-    account: &webdav_account::Model,
-    password: &str,
-) {
-    let new_hash = match state
-        .runtime_config()
-        .password_hash_runtime()
-        .hash_password(password)
-        .await
-    {
-        Ok(hash) => hash.into_string(),
-        Err(error) => {
-            tracing::warn!(
-                webdav_account_id = account.id,
-                "failed to generate upgraded WebDAV password hash: {error}"
-            );
-            return;
-        }
-    };
-
-    match webdav_account_repo::update_password_hash_if_current(
-        state.writer_db(),
-        account.id,
-        &account.password_hash,
-        &new_hash,
-    )
-    .await
-    {
-        Ok(true) => tracing::info!(
-            webdav_account_id = account.id,
-            "upgraded WebDAV password hash policy"
-        ),
-        Ok(false) => tracing::debug!(
-            webdav_account_id = account.id,
-            "skipped WebDAV password hash upgrade after concurrent credential change"
-        ),
-        Err(error) => tracing::warn!(
-            webdav_account_id = account.id,
-            "failed to persist upgraded WebDAV password hash: {error}"
-        ),
-    }
 }
 
 /// 生成随机密码

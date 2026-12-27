@@ -2651,7 +2651,7 @@ async fn test_admin_policy_group_migration_updates_users_and_teams() {
     assert_eq!(body["data"]["affected_teams"], 0);
     assert_eq!(body["data"]["migrated_assignments"], 0);
 
-    let migrated_user = user_repo::find_by_id(state.writer_db(), migrated_user_id)
+    let migrated_user = user_repo::find_by_id(state.writer_db(), state.account_store(), migrated_user_id)
         .await
         .expect("migrated user should exist");
     assert_eq!(migrated_user.policy_group_id, Some(target_group.id));
@@ -3933,9 +3933,9 @@ async fn test_admin_create_user_can_force_change_with_explicit_password() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let access = common::extract_cookie(&resp, "aster_access").expect("access cookie missing");
+    let access = common::extract_cookie(&resp, "drive-access").expect("access cookie missing");
     assert!(!access.is_empty());
-    let csrf = common::extract_cookie(&resp, "aster_csrf").expect("csrf cookie missing");
+    let csrf = common::extract_cookie(&resp, "drive-csrf").expect("csrf cookie missing");
     assert!(!csrf.is_empty());
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "password_change_required");
@@ -3964,7 +3964,7 @@ async fn test_admin_create_user_rejects_short_explicit_password_without_generati
     assert!(Value::is_null(&body["data"]));
     assert!(body.get("generated_password").is_none());
 
-    let user = user_repo::find_by_username(state.writer_db(), "shortpassuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "shortpassuser")
         .await
         .unwrap();
     assert!(user.is_none());
@@ -3996,7 +3996,7 @@ async fn test_admin_create_user_generates_temporary_password_when_omitted() {
         .to_string();
     assert_generated_password_policy(&generated_password);
     assert_eq!(body["data"]["user"]["must_change_password"], true);
-    let user = user_repo::find_by_id(state.writer_db(), user_id)
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .unwrap();
     assert!(user.must_change_password);
@@ -4033,7 +4033,7 @@ async fn test_admin_create_user_generates_temporary_password_when_omitted() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let access = common::extract_cookie(&resp, "aster_access").expect("access cookie missing");
+    let access = common::extract_cookie(&resp, "drive-access").expect("access cookie missing");
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "password_change_required");
 
@@ -4064,7 +4064,7 @@ async fn test_admin_create_user_generates_temporary_password_when_omitted() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let user = user_repo::find_by_id(state.writer_db(), user_id)
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
         .await
         .unwrap();
     assert!(!user.must_change_password);
@@ -5611,7 +5611,7 @@ async fn test_admin_role_change_removes_admin_access_without_revoking_session() 
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let rotated_access = common::extract_cookie(&resp, "aster_access").unwrap();
+    let rotated_access = common::extract_cookie(&resp, "drive-access").unwrap();
 
     let req = test::TestRequest::get()
         .uri("/api/v1/admin/config/schema")

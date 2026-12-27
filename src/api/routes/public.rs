@@ -2,7 +2,6 @@
 
 use crate::api::dto::validate_request;
 use crate::api::middleware::rate_limit;
-use crate::api::request_auth::{access_cookie_token, bearer_token};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -158,13 +157,10 @@ async fn request_has_unrestricted_access_token(
     state: &PrimaryAppState,
     req: &HttpRequest,
 ) -> Result<bool> {
-    let token = access_cookie_token(req).or_else(|| bearer_token(req));
-    let Some(token) = token else {
-        return Ok(false);
-    };
-
-    let (claims, _) = local::authenticate_access_token(state, &token).await?;
-    Ok(!claims.password_change)
+    match local::current_live(state, req).await {
+        Ok(live) => Ok(live.restriction() == aster_forge_auth::tokens::Restriction::None),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Exchanges a remote node enrollment token for node bootstrap credentials, and

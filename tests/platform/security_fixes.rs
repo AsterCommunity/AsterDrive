@@ -43,7 +43,7 @@ macro_rules! register_user2 {
             .to_request();
         let resp: actix_web::dev::ServiceResponse = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 200);
-        common::extract_cookie(&resp, "aster_access").unwrap()
+        common::extract_cookie(&resp, "drive-access").unwrap()
     }};
 }
 

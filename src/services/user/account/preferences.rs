@@ -1,9 +1,9 @@
 use chrono::Utc;
 use chrono_tz::Tz;
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::Set;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::db::repository::user_repo;
+use crate::db::repository::{account_profile_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::user;
@@ -39,7 +39,7 @@ pub async fn get_preferences(
     state: &impl SharedRuntimeState,
     user_id: i64,
 ) -> Result<Option<UserPreferences>> {
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     Ok(parse_preferences(&user))
 }
 
@@ -114,6 +114,10 @@ fn normalize_custom_preference_removals(remove_custom_keys: Vec<String>) -> Resu
 }
 
 /// 将用户配置写回 DB。空配置会清空 `users.config`。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+)]
 async fn save_user_config(
     state: &impl SharedRuntimeState,
     user: user::Model,
@@ -136,10 +140,22 @@ async fn save_user_config(
         }
         Some(stored)
     };
-    let mut active = user.into_active_model();
-    active.config = Set(stored);
-    active.updated_at = Set(Utc::now());
-    active.save(state.writer_db()).await?;
+    let now = Utc::now();
+    match account_profile_repo::find_by_id(state.writer_db(), user.id).await? {
+        Some(current) => {
+            let mut active: aster_drive_model::entities::account_profile::ActiveModel =
+                current.into();
+            active.config = Set(stored);
+            active.updated_at = Set(now);
+            account_profile_repo::update(state.writer_db(), active).await?;
+        }
+        None => {
+            let mut active =
+                crate::services::user::profile::shared::default_profile_active_model(user.id, now);
+            active.config = Set(stored);
+            account_profile_repo::create(state.writer_db(), active).await?;
+        }
+    }
     Ok(())
 }
 
@@ -162,7 +178,7 @@ pub async fn update_preferences(
         custom,
         remove_custom_keys,
     } = patch;
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     let mut config = parse_user_config(&user).unwrap_or_default();
     let original_config = config.clone();
     let prefs = &mut config.preferences;

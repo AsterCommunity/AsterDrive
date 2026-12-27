@@ -190,7 +190,7 @@ async function login() {
 		};
 	}
 
-	const accessToken = extractCookieValue(response, "aster_access");
+	const accessToken = extractCookieValue(response, "drive-access");
 	if (!accessToken) {
 		throw new Error("login succeeded but access cookie was missing");
 	}

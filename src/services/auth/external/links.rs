@@ -1,22 +1,25 @@
-//! Linked external identities: Forge's identity store for reads, and the temporary drive-side
-//! unlink bridge until Forge's browser sessions give the routes a `SessionProof` (#878).
+//! Linked external identities: Forge's identity store for reads, and unlink through
+//! `ExternalFlows::unlink_in` under the request's live session proof.
 
 use std::num::NonZeroU32;
 
-use aster_drive_model::entities::{external_auth_provider, forge_external_auth_identities};
+use actix_web::HttpRequest;
 use aster_forge_api::PageLimit;
 use aster_forge_auth::AccountId;
-use aster_forge_auth::external::store::IdentityCursor;
-use aster_forge_db::lock::KeyOrdered;
+use aster_forge_auth::AuthConnection;
+use aster_forge_auth::external::store::{IdentityCursor, IdentityId, Unlink};
+use aster_forge_auth::sessions::{Recency, SessionLock, SessionProof};
 use aster_forge_db::transaction::with_transaction;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::db::repository::external_auth_provider_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
+use crate::services::auth::kernel::map_external_flow_error;
+use crate::services::auth::local;
+use crate::services::ops::audit::AuditRequestInfo;
 
 use super::ExternalAuthLinkInfo;
-use super::kernel::ExternalAuthKernel;
+use aster_drive_model::entities::external_auth_provider;
 
 /// Lists every external identity linked to an account, enriched with the current provider
 /// display data. Identities whose provider row no longer resolves are omitted.
@@ -24,7 +27,7 @@ pub async fn list_links(
     state: &PrimaryAppState,
     account_id: i64,
 ) -> Result<Vec<ExternalAuthLinkInfo>> {
-    let kernel = ExternalAuthKernel::connect(state).await?;
+    let kernel = state.account_kernel();
     let page_limit = PageLimit::new(
         aster_forge_auth::external::store::MAX_IDENTITY_PAGE,
         aster_forge_auth::external::store::MAX_IDENTITY_PAGE,
@@ -78,48 +81,64 @@ fn link_to_info(
     }
 }
 
-/// Removes one external identity link owned by the account.
-///
-/// TODO(#878): route through `ExternalFlows::unlink_in` once Drive's request authentication
-/// carries a Forge `SessionProof`; the Forge store exposes no unlink without one. Until then the
-/// row is deleted under the account filter in the same table Forge owns, and no audit row is
-/// written here (the route writes Drive's audit entry).
-pub async fn delete_link(state: &PrimaryAppState, account_id: i64, id: i64) -> Result<bool> {
-    let removed = with_transaction(state.writer_db(), async |txn| -> Result<u64> {
-        KeyOrdered::rows(
-            forge_external_auth_identities::Entity::find()
-                .filter(forge_external_auth_identities::Column::Id.eq(id))
-                .filter(forge_external_auth_identities::Column::AccountId.eq(account_id)),
+/// Unlinks one external identity owned by the signed-in account through
+/// `ExternalFlows::unlink_in`, under the request's session proof. `true` when unlinked, `false`
+/// when no identity of this account has the id.
+pub async fn delete_link_for_request(
+    state: &PrimaryAppState,
+    req: &HttpRequest,
+    _account_id: i64,
+    identity_id: i64,
+    audit_info: &AuditRequestInfo,
+) -> Result<bool> {
+    let live = local::current_live(state, req).await?;
+    let proof = SessionProof::new(&live).map_err(|_| {
+        crate::errors::auth_forbidden_with_code(
+            crate::api::api_error_code::ApiErrorCode::AuthPasswordChangeRequired,
+            "a restricted session cannot unlink external accounts",
         )
-        .delete(txn)
-        .await
-        .map_err(AsterError::from)
-    })
+    })?;
+    let external = state.account_kernel().external();
+    let result = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<Unlink> {
+            let SessionLock::Held(held) = state
+                .account_kernel()
+                .accounts()
+                .lock_session(auth, &proof, Recency::Any)
+                .await
+                .map_err(AsterError::from)?
+            else {
+                return Err(AsterError::auth_token_invalid("the session ended"));
+            };
+            unlink_in_session(external, held, identity_id, audit_info).await
+        },
+    )
     .await?;
-    Ok(removed == 1)
+    Ok(result == Unlink::Unlinked)
 }
 
-/// Deletes identities through `provider` inside the provider-deletion transaction.
-pub async fn delete_for_provider_in_txn<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
-    provider_id: i64,
-) -> Result<u64> {
-    KeyOrdered::rows(
-        forge_external_auth_identities::Entity::find()
-            .filter(forge_external_auth_identities::Column::ProviderId.eq(provider_id)),
-    )
-    .delete(db)
-    .await
-    .map_err(AsterError::from)
+async fn unlink_in_session(
+    external: &aster_forge_auth::external::sign_in::ExternalFlows<
+        crate::services::auth::hooks::DriveAccountHooks,
+    >,
+    held: aster_forge_auth::sessions::HeldSession<'_>,
+    identity_id: i64,
+    audit_info: &AuditRequestInfo,
+) -> Result<Unlink> {
+    external
+        .unlink_in(held, IdentityId::new(identity_id), audit_info)
+        .await
+        .map_err(map_external_flow_error)
 }
 
 /// Deletes expired external login and pending flows (Forge upkeep).
 pub async fn cleanup_expired_flows(state: &PrimaryAppState) -> Result<u64> {
-    let kernel = ExternalAuthKernel::connect(state).await?;
     let limit = NonZeroU32::new(1000).ok_or_else(|| {
         AsterError::internal_error("external auth cleanup limit must be positive")
     })?;
-    kernel
+    state
+        .account_kernel()
         .external_stores()
         .delete_expired_flows(limit)
         .await

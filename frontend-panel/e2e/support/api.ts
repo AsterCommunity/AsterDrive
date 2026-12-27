@@ -151,7 +151,7 @@ export async function uploadFileViaApi(
 			const binary = atob(bufferBase64);
 			const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
 
-			const csrfToken = readCookie("aster_csrf");
+			const csrfToken = readCookie("drive-csrf");
 			const headers: Record<string, string> = csrfToken
 				? { "X-CSRF-Token": csrfToken }
 				: {};

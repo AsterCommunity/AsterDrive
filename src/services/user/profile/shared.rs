@@ -18,7 +18,7 @@ pub(super) fn stored_avatar_prefix(profile: Option<&account_profile::Model>) -> 
         .filter(|prefix| !prefix.is_empty())
 }
 
-pub(super) fn default_profile_active_model(
+pub(crate) fn default_profile_active_model(
     account_id: i64,
     now: DateTime<Utc>,
 ) -> account_profile::ActiveModel {

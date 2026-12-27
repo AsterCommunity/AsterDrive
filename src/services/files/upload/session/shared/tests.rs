@@ -214,7 +214,7 @@ async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_fi
         .file_id
         .expect("the committed completion recorded its file");
     let files_before = file::Entity::find().count(db).await.expect("files count");
-    let used_before = crate::db::repository::user_repo::find_by_id(db, session.user_id)
+    let used_before = crate::db::repository::user_repo::find_by_id(db, state.account_store(), session.user_id)
         .await
         .expect("the user reloads")
         .storage_used;
@@ -234,7 +234,7 @@ async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_fi
         files_before
     );
     assert_eq!(
-        crate::db::repository::user_repo::find_by_id(db, session.user_id)
+        crate::db::repository::user_repo::find_by_id(db, state.account_store(), session.user_id)
             .await
             .expect("the user reloads")
             .storage_used,

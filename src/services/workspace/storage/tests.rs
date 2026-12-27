@@ -996,6 +996,15 @@ pub(crate) async fn build_test_state() -> (
         clock: forge_stores.clock.clone(),
         audit_store: forge_stores.audit_store.clone(),
         account_store: forge_stores.account_store.clone(),
+        account_kernel: forge_stores
+            .account_kernel(
+                &db,
+                runtime_config.clone(),
+                config.clone(),
+                cache.clone(),
+                &outbox_dispatcher,
+            )
+            .await,
         audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
         system_config: forge_stores.system_config.clone(),
         runtime_lease_store: forge_stores.runtime_lease_store.clone(),
@@ -2034,7 +2043,7 @@ async fn temp_store_silent_exact_name_updates_storage_without_storage_event() {
     .expect("silent temp store should succeed");
     assert_eq!(silent.name, "silent.txt");
 
-    let owner = crate::db::repository::user_repo::find_by_id(state.writer_db(), user.id)
+    let owner = crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user.id)
         .await
         .expect("owner should still exist");
     assert_eq!(

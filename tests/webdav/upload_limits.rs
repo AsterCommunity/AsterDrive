@@ -109,7 +109,7 @@ async fn assert_open_chunked_put_is_bounded(limit: Limit) {
         blobs_before
     );
     assert_eq!(
-        user_repo::find_by_id(state.writer_db(), owner.id)
+        user_repo::find_by_id(state.writer_db(), state.account_store(), owner.id)
             .await
             .unwrap()
             .storage_used,
@@ -245,7 +245,7 @@ async fn known_local_put_prechecks_policy_and_quota_without_charging() {
                 .is_none()
         );
         assert_eq!(
-            user_repo::find_by_id(state.writer_db(), owner.id)
+            user_repo::find_by_id(state.writer_db(), state.account_store(), owner.id)
                 .await
                 .unwrap()
                 .storage_used,

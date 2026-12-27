@@ -157,6 +157,7 @@ pub async fn set(
         property_repo::upsert(&txn, entity_type, entity_id, namespace, name, value).await?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         &txn,
+        state.account_store(),
         user_id,
         crate::services::workspace::activity::ActivitySource::Rest,
     )
@@ -204,6 +205,7 @@ pub async fn delete(
         property_repo::delete_prop(&txn, entity_type, entity_id, namespace, name).await?;
         let ctx = crate::services::workspace::activity::ActivityContext::actor(
             &txn,
+            state.account_store(),
             user_id,
             crate::services::workspace::activity::ActivitySource::Rest,
         )

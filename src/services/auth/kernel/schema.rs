@@ -1,7 +1,7 @@
 //! Minimal SeaORM views of Forge tables whose stores are crate-private, used only to verify the
 //! schema before connecting Forge's stores. Forge owns the tables and their stores; Drive never
 //! reads or writes these entities.
-// TODO(#878): remove once the account kernel holds one verified `ForgeReady` at startup.
+// Schema verification for the shared account kernel: Forge keeps these tables crate-private, so Drive maps only their columns for the one startup check.
 
 use sea_orm::entity::prelude::*;
 

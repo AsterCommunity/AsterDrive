@@ -8,6 +8,7 @@ use actix_web::{App, HttpServer};
 use aster_forge_runtime::{
     RuntimeComponentKind, RuntimeServiceComponent, TryRuntimeComponentWithShutdown,
 };
+use aster_forge_tasks::{BackgroundTaskComponent, BackgroundTasks};
 use tokio_util::sync::CancellationToken;
 
 use super::{FollowerAppState, PrimaryAppState, SharedRuntimeState};
@@ -17,6 +18,8 @@ use crate::api::middleware::rate_limit::RateLimits;
 pub(crate) const TASK_CONSUMERS_COMPONENT: &str = "task_consumers";
 /// Component name of the leased scheduled maintenance group.
 pub(crate) const TASK_SCHEDULER_COMPONENT: &str = "task_scheduler";
+/// Component identity of the account flows' deferred mail worker.
+pub(crate) const ACCOUNT_FLOWS_COMPONENT: &str = "account_flows";
 /// Components the mail outbox drains after: background task groups that may still queue mail.
 pub(crate) const MAIL_OUTBOX_AFTER: &[&str] = &[
     aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
@@ -26,6 +29,19 @@ pub(crate) const MAIL_OUTBOX_AFTER: &[&str] = &[
 
 /// Graceful drain budget for the HTTP server before worker threads are killed.
 const HTTP_SHUTDOWN_TIMEOUT_SECS: u64 = 8;
+
+/// The account flows' deferred mail worker as a runtime component; every role runs it, and the
+/// database shuts down after it.
+pub(crate) fn flow_worker_component(
+    worker: crate::services::auth::kernel::FlowWorker,
+) -> BackgroundTaskComponent {
+    BackgroundTaskComponent::new(ACCOUNT_FLOWS_COMPONENT).spawn(move |stop| {
+        let mut tasks = BackgroundTasks::with_shutdown_token(stop);
+        let shutdown = tasks.shutdown_token();
+        tasks.push(worker.run(shutdown.cancelled_owned()));
+        tasks
+    })
+}
 
 type HttpServiceComponent = RuntimeServiceComponent<actix_web::dev::Server>;
 

@@ -91,6 +91,15 @@ pub async fn update<C: ConnectionTrait>(
     model.update(db).await.map_err(AsterError::from)
 }
 
+/// Deletes one profile row by its primary key (an unactivated account's removal).
+pub async fn delete_by_id<C: ConnectionTrait>(db: &C, account_id: i64) -> Result<()> {
+    AccountProfile::delete_by_id(account_id)
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// Counts live accounts that have a profile row.
 pub async fn count_live<C: ConnectionTrait>(db: &C) -> Result<u64> {
     AccountProfile::find()

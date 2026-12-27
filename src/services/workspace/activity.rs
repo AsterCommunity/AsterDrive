@@ -235,10 +235,11 @@ impl ActivityContext {
     /// Builds the context for an authenticated actor, loading the current username from the database.
     pub async fn actor<C: ConnectionTrait>(
         db: &C,
+        accounts: &aster_forge_auth::accounts::AccountStore,
         user_id: i64,
         source: ActivitySource,
     ) -> Result<Self> {
-        let user = user_repo::find_by_id(db, user_id).await?;
+        let user = user_repo::find_by_id(db, accounts, user_id).await?;
         Ok(Self {
             actor_user_id: Some(user_id),
             actor_name: user.username,

@@ -4,14 +4,16 @@ use super::{
     ActionMessageResp, RequestEmailChangeReq, UpdateAvatarSourceReq, UpdatePreferencesReq,
     UpdateProfileReq, apply_auth_mail_response_floor,
 };
+use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::errors::Result;
+use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::auth::local::Claims;
-use crate::services::ops::audit::{self, AuditContext};
+use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use crate::services::{auth::local, user::account, user::profile};
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_auth::flows::EmailChangeRequest;
 
 /// Requests an email change for the current account by queuing a confirmation email
 /// to the new address.
@@ -34,15 +36,50 @@ pub async fn request_email_change(
     claims: web::ReqData<Claims>,
     body: web::Json<RequestEmailChangeReq>,
 ) -> Result<HttpResponse> {
-    let ctx = AuditContext::from_request(&req, &claims);
-    let user = local::request_email_change_with_audit(
+    let _ = &claims;
+    let audit_info = AuditRequestInfo::from_request(&req);
+    match local::request_email_change_for_request(
         state.get_ref(),
-        claims.user_id,
+        &req,
         &body.new_email,
-        &ctx,
+        &audit_info,
     )
-    .await?;
-    let user_info = account::get_self_info(state.get_ref(), user.id).await?;
+    .await?
+    {
+        EmailChangeRequest::Sent => {}
+        EmailChangeRequest::SameAddress => {
+            return Err(AsterError::validation_error(
+                "new email must be different from current email",
+            ));
+        }
+        EmailChangeRequest::InvalidAddress => {
+            return Err(AsterError::validation_error("email address is invalid"));
+        }
+        EmailChangeRequest::Refused => {
+            return Err(validation_error_with_code(
+                ApiErrorCode::AuthEmailBlocked,
+                "this email address is not allowed",
+            ));
+        }
+        EmailChangeRequest::Limited { retry_after } => {
+            let seconds = retry_after.as_secs().max(1);
+            return Err(AsterError::rate_limited(format!(
+                "too many email changes; retry in {seconds} seconds"
+            ))
+            .with_retry_after(seconds));
+        }
+        EmailChangeRequest::NothingPending => {
+            return Err(AsterError::validation_error(
+                "no pending email change request",
+            ));
+        }
+        EmailChangeRequest::SignInAgain => {
+            return Err(AsterError::auth_forbidden(
+                "confirm it's you to change your email address",
+            ));
+        }
+    }
+    let user_info = account::get_self_info(state.get_ref(), claims.user_id).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(user_info)))
 }
 
@@ -65,11 +102,37 @@ pub async fn resend_email_change(
     req: HttpRequest,
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
+    let _ = &claims;
     let started_at = tokio::time::Instant::now();
-    let ctx = AuditContext::from_request(&req, &claims);
-    let result = local::resend_email_change_with_audit(state.get_ref(), claims.user_id, &ctx).await;
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let result = local::resend_email_change_for_request(state.get_ref(), &req, &audit_info).await;
     match result {
-        Ok(_) => {}
+        Ok(EmailChangeRequest::Sent | EmailChangeRequest::NothingPending) => {}
+        Ok(EmailChangeRequest::InvalidAddress) => {
+            apply_auth_mail_response_floor(started_at).await;
+            return Err(AsterError::validation_error("email address is invalid"));
+        }
+        Ok(EmailChangeRequest::Refused) => {
+            apply_auth_mail_response_floor(started_at).await;
+            return Err(validation_error_with_code(
+                ApiErrorCode::AuthEmailBlocked,
+                "this email address is not allowed",
+            ));
+        }
+        Ok(EmailChangeRequest::Limited { retry_after }) => {
+            apply_auth_mail_response_floor(started_at).await;
+            let seconds = retry_after.as_secs().max(1);
+            return Err(AsterError::rate_limited(format!(
+                "too many email changes; retry in {seconds} seconds"
+            ))
+            .with_retry_after(seconds));
+        }
+        Ok(EmailChangeRequest::SameAddress | EmailChangeRequest::SignInAgain) => {
+            apply_auth_mail_response_floor(started_at).await;
+            return Err(AsterError::auth_forbidden(
+                "confirm it's you to change your email address",
+            ));
+        }
         Err(error) => {
             apply_auth_mail_response_floor(started_at).await;
             return Err(error);

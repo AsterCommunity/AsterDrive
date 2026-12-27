@@ -292,6 +292,10 @@ async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
+    use aster_drive_model::entities::{
+        mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
+    };
+
     let user_id = user.id().get();
     let session_version =
         i64::try_from(user.session_version().value()).expect("session version should fit i64");
@@ -327,79 +331,75 @@ async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
         .unwrap();
     }
 
-    mfa_factor_repo::create(
-        db,
-        mfa_factor::ActiveModel {
-            user_id: Set(user_id),
-            method: Set(MfaPersistentFactorMethod::Totp),
-            name: Set("Migrated TOTP".to_string()),
-            secret_ciphertext: Set("migrate-factor-secret-ciphertext".to_string()),
-            secret_version: Set(1),
-            enabled_at: Set(now - Duration::minutes(20)),
-            last_used_at: Set(Some(now - Duration::minutes(5))),
-            created_at: Set(now - Duration::minutes(25)),
-            updated_at: Set(now - Duration::minutes(5)),
-            ..Default::default()
-        },
-    )
+    mfa_factor::ActiveModel {
+        user_id: Set(user_id),
+        method: Set(MfaPersistentFactorMethod::Totp),
+        name: Set("Migrated TOTP".to_string()),
+        secret_ciphertext: Set("migrate-factor-secret-ciphertext".to_string()),
+        secret_version: Set(1),
+        enabled_at: Set(now - Duration::minutes(20)),
+        last_used_at: Set(Some(now - Duration::minutes(5))),
+        created_at: Set(now - Duration::minutes(25)),
+        updated_at: Set(now - Duration::minutes(5)),
+        ..Default::default()
+    }
+    .insert(db)
     .await
     .unwrap();
 
-    mfa_recovery_code_repo::create_many(
-        db,
-        vec![
-            mfa_recovery_code::ActiveModel {
-                user_id: Set(user_id),
-                code_hash: Set("migrate-recovery-code-unused".to_string()),
-                used_at: Set(None),
-                created_at: Set(now - Duration::minutes(20)),
-                ..Default::default()
-            },
-            mfa_recovery_code::ActiveModel {
-                user_id: Set(user_id),
-                code_hash: Set("migrate-recovery-code-used".to_string()),
-                used_at: Set(Some(now - Duration::minutes(10))),
-                created_at: Set(now - Duration::minutes(30)),
-                ..Default::default()
-            },
-        ],
-    )
+    for (code_hash, used_at, created_at) in [
+        (
+            "migrate-recovery-code-unused",
+            None,
+            now - Duration::minutes(20),
+        ),
+        (
+            "migrate-recovery-code-used",
+            Some(now - Duration::minutes(10)),
+            now - Duration::minutes(30),
+        ),
+    ] {
+        mfa_recovery_code::ActiveModel {
+            user_id: Set(user_id),
+            code_hash: Set(code_hash.to_string()),
+            used_at: Set(used_at),
+            created_at: Set(created_at),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .unwrap();
+    }
+
+    mfa_login_flow::ActiveModel {
+        flow_token_hash: Set("migrate-login-flow-token-hash".to_string()),
+        user_id: Set(user_id),
+        user_session_version: Set(session_version),
+        first_factor: Set(MfaFirstFactor::Password),
+        return_path: Set(Some("/files".to_string())),
+        ip_address: Set(Some("127.0.0.1".to_string())),
+        user_agent: Set(Some("migration-test".to_string())),
+        attempt_count: Set(1),
+        expires_at: Set(now + Duration::minutes(10)),
+        consumed_at: Set(None),
+        created_at: Set(now - Duration::minutes(1)),
+        ..Default::default()
+    }
+    .insert(db)
     .await
     .unwrap();
 
-    mfa_login_flow_repo::create(
-        db,
-        mfa_login_flow::ActiveModel {
-            flow_token_hash: Set("migrate-login-flow-token-hash".to_string()),
-            user_id: Set(user_id),
-            user_session_version: Set(session_version),
-            first_factor: Set(MfaFirstFactor::Password),
-            return_path: Set(Some("/files".to_string())),
-            ip_address: Set(Some("127.0.0.1".to_string())),
-            user_agent: Set(Some("migration-test".to_string())),
-            attempt_count: Set(1),
-            expires_at: Set(now + Duration::minutes(10)),
-            consumed_at: Set(None),
-            created_at: Set(now - Duration::minutes(1)),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    mfa_totp_setup_flow_repo::create(
-        db,
-        mfa_totp_setup_flow::ActiveModel {
-            flow_token_hash: Set("migrate-totp-setup-token-hash".to_string()),
-            user_id: Set(user_id),
-            secret_ciphertext: Set("migrate-setup-secret-ciphertext".to_string()),
-            secret_version: Set(1),
-            expires_at: Set(now + Duration::minutes(10)),
-            consumed_at: Set(Some(now - Duration::minutes(1))),
-            created_at: Set(now - Duration::minutes(5)),
-            ..Default::default()
-        },
-    )
+    mfa_totp_setup_flow::ActiveModel {
+        flow_token_hash: Set("migrate-totp-setup-token-hash".to_string()),
+        user_id: Set(user_id),
+        secret_ciphertext: Set("migrate-setup-secret-ciphertext".to_string()),
+        secret_version: Set(1),
+        expires_at: Set(now + Duration::minutes(10)),
+        consumed_at: Set(Some(now - Duration::minutes(1))),
+        created_at: Set(now - Duration::minutes(5)),
+        ..Default::default()
+    }
+    .insert(db)
     .await
     .unwrap();
 }

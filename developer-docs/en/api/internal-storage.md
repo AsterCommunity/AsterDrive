@@ -67,7 +67,7 @@ Two access forms are supported:
   - `x-aster-nonce`
   - `x-aster-signature`
 - presigned query:
-  - `aster_access_key`
+  - `drive-access_key`
   - `aster_expires`
   - `aster_signature`
 

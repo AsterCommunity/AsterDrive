@@ -44,7 +44,7 @@ async fn lifecycle(team: bool) {
     let state = common::setup_with_pool_size(4).await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -413,7 +413,7 @@ async fn team_scope_blocks_every_member_but_not_other_workspaces() {
         "password123",
     )
     .await;
-    let member = user_repo::find_by_username(state.writer_db(), "othermember")
+    let member = user_repo::find_by_username(state.writer_db(), state.account_store(), "othermember")
         .await
         .unwrap()
         .unwrap();
@@ -518,7 +518,7 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
     let resp = request!(app, token, delete, "/api/v1/trash").await;
     let body: Value = test::read_body_json(resp).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -569,7 +569,7 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     // Folders are separate purge batches without needing 101 upload sessions.
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -689,7 +689,7 @@ async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
     };
     state.writer_db().execute_unprepared(trigger).await.unwrap();
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -707,7 +707,7 @@ async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
         before
     );
     assert_eq!(
-        user_repo::find_by_username(state.writer_db(), "testuser")
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .unwrap()
@@ -838,7 +838,7 @@ async fn deletion_lifecycle(team: bool) {
     let state = common::setup_with_pool_size(4).await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let owner = user_repo::find_by_username(state.writer_db(), "testuser")
+    let owner = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -1097,7 +1097,7 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
     }
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -1200,7 +1200,7 @@ async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
         .all(state.writer_db())
         .await
         .unwrap();
-    let before_user = user_repo::find_by_username(state.writer_db(), "testuser")
+    let before_user = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
         .await
         .unwrap()
         .unwrap();
@@ -1260,7 +1260,7 @@ async fn permanent_folder_delete_rolls_back_files_versions_blobs_and_quota() {
         before_histories
     );
     assert_eq!(
-        user_repo::find_by_username(state.writer_db(), "testuser")
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
             .await
             .unwrap()
             .unwrap()
@@ -1363,7 +1363,7 @@ async fn deletion_enqueue_race(team: bool, permanent: bool) {
             );
         }
         if !team {
-            let owner = user_repo::find_by_username(state.writer_db(), "testuser")
+            let owner = user_repo::find_by_username(state.writer_db(), state.account_store(), "testuser")
                 .await
                 .unwrap()
                 .unwrap();

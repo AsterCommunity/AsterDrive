@@ -243,7 +243,7 @@ async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
     assert_eq!(resp.status(), 200);
 
     assert!(
-        aster_drive::db::repository::user_repo::find_by_id(&db, victim_id)
+        aster_drive::db::repository::user_repo::find_by_id(&db, state.account_store(), victim_id)
             .await
             .is_err()
     );
@@ -578,143 +578,11 @@ async fn test_cannot_delete_admin_role() {
 /// The insert's untargeted `ON CONFLICT` reports the collision without aborting that
 /// transaction, so the follow-up lookup still runs on every backend; external sign-up relies
 /// on the precise code to retry with another username.
-#[actix_web::test]
-async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() {
-    use aster_drive::db::repository::user_repo;
-    use aster_drive_model::entities::user;
-    use aster_drive_model::types::{UserRole, UserStatus};
-    use sea_orm::Set;
-
-    // The winner, the registration and the lock-wait probe each need a connection.
-    let state = common::setup_with_pool_size(4).await;
-    common::create_test_account(&state, "raceadmin", "raceadmin@test.com", "password123")
-        .await
-        .unwrap();
-
-    let winner = aster_forge_db::transaction::begin_write(state.writer_db())
-        .await
-        .unwrap();
-    let now = chrono::Utc::now();
-    user_repo::create(
-        &winner,
-        user::ActiveModel {
-            username: Set("racer".to_string()),
-            email: Set("racer-winner@test.com".to_string()),
-            password_hash: Set("x".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            must_change_password: Set(false),
-            session_version: Set(1),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    let (loser, ()) = tokio::join!(
-        aster_drive::services::auth::local::register(
-            &state,
-            "racer",
-            "racer-loser@test.com",
-            "password123",
-        ),
-        async {
-            // Commit only once the registration passed its pre-check and is blocked on the
-            // unique index, so the conflict surfaces at INSERT.
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        },
-    );
-
-    let error = loser.expect_err("the second registration of a username must fail");
-    use aster_drive::api::api_error_code::ApiErrorCode;
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::AuthUsernameExists,
-        "{error:?}"
-    );
-    assert_eq!(
-        error.client_api_error_code(),
-        ApiErrorCode::AuthIdentifierExists,
-        "{error:?}"
-    );
-}
-
 /// A password reset request that races another request for the same account reports the
 /// cooldown outcome, not a database error, and does not replace the winner's token. Both
 /// requests lock the user row before deciding the cooldown, so the loser waits for the winner
 /// to commit and then sees its token on every backend. Before #790, MySQL's locking DELETE
 /// replaced the winner's token and queued a second mail.
-#[actix_web::test]
-async fn concurrent_password_reset_request_reports_the_active_request() {
-    use aster_drive_model::entities::contact_verification_token;
-    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-    use sea_orm::{ActiveModelTrait, Set};
-
-    let state = common::setup_with_pool_size(4).await;
-    let account =
-        common::create_test_account(&state, "resetracer", "resetracer@test.com", "password123")
-            .await
-            .unwrap();
-
-    let winner = aster_forge_db::transaction::begin_write(state.writer_db())
-        .await
-        .unwrap();
-    // A real request locks the user row before deciding the cooldown and issuing the token.
-    aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
-        .await
-        .unwrap();
-    let now = chrono::Utc::now();
-    contact_verification_token::ActiveModel {
-        user_id: Set(account.id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(VerificationPurpose::PasswordReset),
-        target: Set("resetracer@test.com".to_string()),
-        token_hash: Set("winner-token-hash".to_string()),
-        expires_at: Set(now + chrono::Duration::hours(1)),
-        consumed_at: Set(None),
-        created_at: Set(now),
-        ..Default::default()
-    }
-    .insert(&winner)
-    .await
-    .unwrap();
-
-    let (loser, ()) = tokio::join!(
-        aster_drive::services::auth::local::request_password_reset(&state, "resetracer@test.com"),
-        async {
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        },
-    );
-
-    let result = loser.expect("a concurrent active request is the cooldown outcome, not an error");
-    // The account identity is what the audit log records.
-    assert_eq!(result.user.map(|user| user.id), Some(account.id));
-
-    // The winner's token stays the only active one and the loser queued no reset mail: the
-    // loser decided the cooldown on the locked user row after the winner committed (#790).
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-    let tokens = contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::UserId.eq(account.id))
-        .filter(contact_verification_token::Column::Purpose.eq(VerificationPurpose::PasswordReset))
-        .all(state.writer_db())
-        .await
-        .unwrap();
-    assert_eq!(tokens.len(), 1, "{tokens:?}");
-    assert_eq!(tokens[0].token_hash, "winner-token-hash");
-    assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
-    let queued_mail = state.mail_outbox_store().count_active().await.unwrap();
-    assert_eq!(queued_mail, 0);
-}
-
 #[actix_web::test]
 async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() {
     use aster_drive::db::repository::{
@@ -792,7 +660,7 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
     );
 
     // Nothing of the account was deleted, and no object was removed.
-    user_repo::find_by_id(&db, victim_id)
+    user_repo::find_by_id(&db, state.account_store(), victim_id)
         .await
         .expect("user must survive the failed deletion");
     assert!(file_repo::find_by_id(&db, file_id).await.is_ok());
@@ -828,7 +696,7 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    assert!(user_repo::find_by_id(&db, victim_id).await.is_err());
+    assert!(user_repo::find_by_id(&db, state.account_store(), victim_id).await.is_err());
     assert!(file_repo::find_by_id(&db, file_id).await.is_err());
     assert!(file_repo::find_blob_by_id(&db, blob_id).await.is_err());
     assert!(

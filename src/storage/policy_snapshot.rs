@@ -597,15 +597,13 @@ mod tests {
     use super::PolicySnapshot;
     use crate::config::DatabaseConfig;
     use crate::db;
-    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, user_repo};
+    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo};
     use crate::services::storage_policy::policy::placement::{
         PlacementMatcher, PlacementPayloadEnvelope, StorageAdmissionConstraints,
         StoragePlacementContext,
     };
     use crate::storage::connectors::builtin_storage_connector_registry;
-    use aster_drive_model::types::{
-        RemoteDownloadStrategy, RemoteUploadStrategy, UserRole, UserStatus,
-    };
+    use aster_drive_model::types::{RemoteDownloadStrategy, RemoteUploadStrategy};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
@@ -800,30 +798,39 @@ mod tests {
         reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
     )]
     async fn create_user(
-        db: &sea_orm::DatabaseConnection,
+        state: &crate::runtime::PrimaryAppState,
         username: &str,
         email: &str,
-    ) -> aster_drive_model::entities::user::Model {
-        let now = Utc::now();
-        user_repo::create(
-            db,
-            aster_drive_model::entities::user::ActiveModel {
-                username: Set(username.to_string()),
-                email: Set(email.to_string()),
-                password_hash: Set("hashed-password".to_string()),
-                role: Set(UserRole::User),
-                status: Set(UserStatus::Active),
-                session_version: Set(1),
-                storage_used: Set(0),
-                storage_quota: Set(0),
-                created_at: Set(now),
-                updated_at: Set(now),
-                config: Set(None),
-                ..Default::default()
-            },
+    ) -> aster_drive_model::entities::account_profile::Model {
+        let info = crate::services::auth::local::create_user_by_admin(
+            state,
+            username,
+            email,
+            "Passw0rd!Strong",
+            false,
         )
         .await
-        .unwrap()
+        .unwrap();
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), info.id)
+            .await
+            .unwrap()
+            .expect("created account should have a profile")
+    }
+
+    async fn set_user_policy_group(
+        db: &sea_orm::DatabaseConnection,
+        user_id: i64,
+        group_id: Option<i64>,
+    ) -> aster_drive_model::entities::account_profile::Model {
+        use sea_orm::IntoActiveModel;
+        let profile = crate::db::repository::account_profile_repo::find_by_id(db, user_id)
+            .await
+            .unwrap()
+            .expect("account should have a profile")
+            .into_active_model();
+        let mut profile = profile;
+        profile.policy_group_id = Set(group_id);
+        profile.update(db).await.unwrap()
     }
 
     #[expect(
@@ -973,15 +980,13 @@ mod tests {
             "user-reassign",
             "user-remove",
         ] {
-            let db = setup_db().await;
+            let state = crate::runtime::test_support::primary_state().await;
+            let db = state.writer_db().clone();
             let policy = create_policy(&db, "Original", "/tmp/generation-original", true).await;
             let group = create_group(&db, "Original", policy.id, true, 0, 0).await;
             let next_group = create_group(&db, "Next", policy.id, false, 0, 0).await;
-            let mut user = create_user(&db, "generation-user", "generation-user@example.test")
-                .await
-                .into_active_model();
-            user.policy_group_id = Set(Some(group.id));
-            let user = user.update(&db).await.unwrap();
+            let user = create_user(&state, "generation-user", "generation-user@example.test").await;
+            set_user_policy_group(&db, user.id, Some(group.id)).await;
             let team_record = |group_id| team::ActiveModel {
                 id: Set(744),
                 name: Set("Generation team".into()),
@@ -1028,13 +1033,16 @@ mod tests {
                     snapshot.set_team_policy_group(744, next_group.id);
                 }
                 "user-reassign" | "user-remove" => {
-                    let mut updated = user.clone().into_active_model();
-                    updated.policy_group_id = Set(if mutation == "user-remove" {
-                        None
-                    } else {
-                        Some(next_group.id)
-                    });
-                    updated.update(&db).await.unwrap();
+                    set_user_policy_group(
+                        &db,
+                        user.id,
+                        if mutation == "user-remove" {
+                            None
+                        } else {
+                            Some(next_group.id)
+                        },
+                    )
+                    .await;
                     if mutation == "user-remove" {
                         snapshot.remove_user_policy_group(user.id);
                     } else {
@@ -1124,7 +1132,8 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_default_policy_uses_assigned_group_and_does_not_fall_back() {
-        let db = setup_db().await;
+        let state = crate::runtime::test_support::primary_state().await;
+        let db = state.writer_db().clone();
         let system_default =
             create_policy(&db, "System Default", "/tmp/policy-snap-fallback", true).await;
         let user_default = create_policy(&db, "User Default", "/tmp/policy-snap-user", false).await;
@@ -1133,14 +1142,12 @@ mod tests {
             create_group(&db, "User Default Group", user_default.id, false, 0, 0).await;
 
         let user = create_user(
-            &db,
+            &state,
             "policy_snapshot_user",
             "policy_snapshot_user@example.com",
         )
         .await;
-        let mut user_active: aster_drive_model::entities::user::ActiveModel = user.clone().into();
-        user_active.policy_group_id = Set(Some(user_default_group.id));
-        user_active.update(&db).await.unwrap();
+        set_user_policy_group(&db, user.id, Some(user_default_group.id)).await;
 
         let snapshot = PolicySnapshot::new();
         let connectors = builtin_storage_connector_registry().unwrap();

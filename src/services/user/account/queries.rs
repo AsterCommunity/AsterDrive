@@ -57,7 +57,7 @@ pub async fn user_summaries_by_ids(
         return Ok(HashMap::new());
     }
 
-    let users = user_repo::find_by_ids(state.reader_db(), &unique_ids).await?;
+    let users = user_repo::find_by_ids(state.reader_db(), state.account_store(), &unique_ids).await?;
     let profile_map = profile::get_profile_info_map(state, &users, audience).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
 
@@ -79,7 +79,7 @@ pub async fn user_summary_by_id(
     user_id: i64,
     audience: profile::AvatarAudience,
 ) -> Result<Option<UserSummary>> {
-    match user_repo::find_by_id(state.reader_db(), user_id).await {
+    match user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await {
         Ok(user) => Ok(Some(to_user_summary(state, &user, audience).await?)),
         Err(crate::errors::AsterError::RecordNotFound(_)) => Ok(None),
         Err(err) => Err(err),
@@ -152,7 +152,7 @@ pub async fn get_me(
     user_id: i64,
     access_token_expires_at: i64,
 ) -> Result<MeResponse> {
-    let user = user_repo::find_by_id(state.reader_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
     let prefs = parse_preferences(&user);
     let core = user_core(&user);
     Ok(MeResponse {
@@ -183,7 +183,7 @@ pub async fn get_me_partial(
     access_token_expires_at: i64,
     fields: MeResponseFields,
 ) -> Result<MePartialResponse> {
-    let user = user_repo::find_by_id(state.reader_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
     let prefs = fields.preferences.then(|| parse_preferences(&user));
     let profile = if fields.profile {
         Some(profile::get_profile_info(state, &user, profile::AvatarAudience::SelfUser).await?)
@@ -214,7 +214,7 @@ pub async fn get_me_partial(
 /// Loads full [`UserInfo`] for the current user with the self-audience
 /// profile.
 pub async fn get_self_info(state: &impl SharedRuntimeState, user_id: i64) -> Result<UserInfo> {
-    let user = user_repo::find_by_id(state.reader_db(), user_id).await?;
+    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), user_id).await?;
     to_user_info(state, &user, profile::AvatarAudience::SelfUser).await
 }
 
@@ -252,6 +252,6 @@ pub async fn list_paginated(
 
 /// Loads one user for the admin console with an admin-audience profile.
 pub async fn get(state: &impl SharedRuntimeState, id: i64) -> Result<UserInfo> {
-    let user = user_repo::find_by_id(state.reader_db(), id).await?;
+    let user = user_repo::find_by_id(state.reader_db(), state.account_store(), id).await?;
     to_user_info(state, &user, profile::AvatarAudience::AdminUser).await
 }

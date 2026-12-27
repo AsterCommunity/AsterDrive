@@ -647,8 +647,6 @@ use utoipa::{Modify, OpenApi};
             crate::services::auth::external::ExternalLinkDescription,
             crate::services::auth::external::ExternalLinkAddress,
             crate::services::auth::external::ExternalLinkStatus,
-            crate::api::routes::auth::external_auth::ExternalMailStepStatus,
-            crate::api::routes::auth::external_auth::ExternalMailStepConfirmResponse,
             crate::services::storage_policy::credential::StorageAuthorizationStartResponse,
             crate::services::storage_policy::credential::StorageAuthorizationCallbackQuery,
             crate::services::storage_policy::credential::StorageAuthorizationCallbackOutcome,
@@ -882,7 +880,7 @@ impl Modify for SecurityAddon {
         );
         components.add_security_scheme(
             "cookie_auth",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("aster_access"))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("drive-access"))),
         );
     }
 }

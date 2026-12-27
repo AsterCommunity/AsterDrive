@@ -254,7 +254,7 @@ export async function mockPasskeyLoginEndpoints(
 		await route.fulfill({
 			contentType: "application/json",
 			headers: {
-				"Set-Cookie": "aster_csrf=passkey-e2e-csrf; Path=/; SameSite=Lax",
+				"Set-Cookie": "drive-csrf=passkey-e2e-csrf; Path=/; SameSite=Lax",
 			},
 			status: 200,
 			body: JSON.stringify(apiResponse({ expires_in: 900 })),

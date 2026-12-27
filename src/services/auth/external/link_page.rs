@@ -14,8 +14,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
-use super::kernel::ExternalAuthKernel;
-use super::map_external_flow_error;
+use crate::services::auth::kernel::map_external_flow_error;
 
 /// What the link page shows about a pending sign-in.
 #[derive(Debug, Serialize)]
@@ -90,9 +89,9 @@ pub async fn describe_link(
     cookies: CookieHeaders<'_>,
 ) -> Result<ExternalLinkDescription> {
     let link = parse_pending(pending)?;
-    let kernel = ExternalAuthKernel::connect(state).await?;
-    let description = kernel
-        .flows()
+    let description = state
+        .account_kernel()
+        .external()
         .describe_link(by, &link, cookies)
         .await
         .map_err(map_external_flow_error)?
@@ -127,9 +126,9 @@ pub async fn complete_link(
             });
         }
     };
-    let kernel = ExternalAuthKernel::connect(state).await?;
-    let completed = kernel
-        .flows()
+    let completed = state
+        .account_kernel()
+        .external()
         .complete_link(by, &link, cookies, audit_info)
         .await
         .map_err(map_external_flow_error)?;
@@ -162,12 +161,12 @@ pub async fn decline_link(
             });
         }
     };
-    let kernel = ExternalAuthKernel::connect(state).await?;
     let Answered {
         answer: (),
         cookies,
-    } = kernel
-        .flows()
+    } = state
+        .account_kernel()
+        .external()
         .decline_link(&link, cookies)
         .await
         .map_err(map_external_flow_error)?;

@@ -8,94 +8,124 @@ use super::{
     AuthTokenResp, ChangePasswordReq, LoginResponse, MeQuery, apply_auth_mail_response_floor,
     storage_event_frame,
 };
-use crate::api::request_auth::{access_cookie_token, bearer_token};
 use crate::api::response::RemovedCountResponse;
-use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::config::site_url;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, StorageChangeRuntimeState};
-use crate::services::auth::local::Claims;
-use crate::services::auth::mfa::PrimaryLoginCompletion;
+use crate::services::auth::local::{
+    self, Claims, PanelRefresh, PanelSession, RequestClient, SessionDelivery, auth_credential,
+    check_source, cookie_headers, wants_bearer_tokens, with_cookies,
+};
 use crate::services::events::storage_change::StorageChangeWorkspace;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
-use crate::services::{auth::local, user::account, workspace::team};
-use actix_web::{HttpRequest, HttpResponse, web};
-use aster_drive_model::types::TokenType;
-use crate::api::middleware::csrf::{self, RequestSourceMode};
-use aster_forge_utils::numbers::{u64_to_i64, usize_to_i64};
+use crate::services::{user::account, workspace::team};
+use actix_web::{HttpRequest, HttpResponse, ResponseError as _, web};
+use aster_forge_auth::browser::RequestSourceMode;
+use aster_forge_auth::sessions::RefreshRefusal;
+use aster_forge_auth::tokens::Restriction;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use super::cookies::{
-    REFRESH_COOKIE, build_access_cookie, build_csrf_cookie, build_refresh_cookie,
-    clear_access_cookie, clear_csrf_cookie, clear_refresh_cookie,
-};
+fn bearer_tokens(session: &PanelSession) -> (Option<String>, Option<String>) {
+    (
+        session.access_token().map(str::to_owned),
+        session.refresh_token().map(str::to_owned),
+    )
+}
 
-fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Option<String> {
-    let refresh_token = req.cookie(REFRESH_COOKIE)?.value().to_string();
-    let claims =
-        local::verify_token(&refresh_token, state.config().auth.jwt_secret.as_str()).ok()?;
-    if claims.token_type != TokenType::Refresh {
-        return None;
+fn login_response_body(session: &PanelSession) -> LoginResponse {
+    let (access_token, refresh_token) = bearer_tokens(session);
+    let restricted = matches!(
+        session.restriction(),
+        Restriction::MustChangePassword | Restriction::ReviewAccess
+    );
+    if restricted {
+        LoginResponse::PasswordChangeRequired {
+            expires_in: session.expires_in(),
+            access_token,
+            refresh_token,
+        }
+    } else {
+        LoginResponse::Authenticated {
+            expires_in: session.expires_in(),
+            access_token,
+            refresh_token,
+        }
     }
-    claims.jti
 }
 
 pub(super) fn authenticated_login_response(
     state: &PrimaryAppState,
-    access_token: &str,
-    refresh_token: &str,
-    password_change_required: bool,
+    req: &HttpRequest,
+    session: &PanelSession,
 ) -> Result<HttpResponse> {
-    let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
-    let secure = auth_policy.cookie_secure;
-    let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
-    Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(access_token, access_ttl, secure))
-        .cookie(build_refresh_cookie(refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
-        .json(crate::api::response::success(if password_change_required {
-            LoginResponse::PasswordChangeRequired {
-                expires_in: auth_policy.access_token_ttl_secs,
-            }
-        } else {
-            LoginResponse::Authenticated {
-                expires_in: auth_policy.access_token_ttl_secs,
-            }
-        })))
+    if session.restriction() == Restriction::ReviewAccess {
+        tracing::info!(
+            user_id = session.account_id(),
+            "password reset session requires access review"
+        );
+    }
+    Ok(
+        with_cookies(state, req, HttpResponse::Ok(), session.cookies())?
+            .json(crate::api::response::success(login_response_body(session))),
+    )
 }
 
 pub(super) fn login_completion_response(
     state: &PrimaryAppState,
-    result: PrimaryLoginCompletion,
+    req: &HttpRequest,
+    completion: local::PasswordLoginOutcome,
 ) -> Result<HttpResponse> {
-    match result {
-        PrimaryLoginCompletion::Authenticated(result) => authenticated_login_response(
-            state,
-            &result.access_token,
-            &result.refresh_token,
-            result.password_change_required,
-        ),
-        PrimaryLoginCompletion::MfaRequired(challenge) => {
-            let mut response = HttpResponse::Ok();
-            if let Some(binding) = challenge.browser_binding {
-                response.cookie(super::cookies::build_mfa_binding_cookie(
-                    &challenge.flow_token,
-                    &binding.secret,
-                    RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
-                ));
-            }
+    match completion {
+        local::PasswordLoginOutcome::SignedIn(session) => {
+            authenticated_login_response(state, req, &session)
+        }
+        local::PasswordLoginOutcome::MfaRequired(pending) => {
             Ok(
-                response.json(crate::api::response::success(LoginResponse::MfaRequired {
-                    flow_token: challenge.flow_token,
-                    expires_in: challenge.expires_in,
-                    methods: challenge.methods,
-                })),
+                with_cookies(state, req, HttpResponse::Ok(), &[pending.cookie])?.json(
+                    crate::api::response::success(LoginResponse::MfaRequired {
+                        flow_token: pending.flow_token,
+                        expires_in: pending.expires_in,
+                        methods: pending.methods,
+                    }),
+                ),
+            )
+        }
+        local::PasswordLoginOutcome::Backoff {
+            retry_after_seconds,
+        } => {
+            let seconds = retry_after_seconds.max(1);
+            Err(
+                AsterError::rate_limited(format!("too many attempts; retry in {seconds} seconds"))
+                    .with_retry_after(seconds),
             )
         }
     }
+}
+
+fn auth_token_body(session: &PanelSession) -> AuthTokenResp {
+    let (access_token, refresh_token) = bearer_tokens(session);
+    AuthTokenResp {
+        expires_in: session.expires_in(),
+        access_token,
+        refresh_token,
+    }
+}
+
+fn attach_cleared_cookies(
+    state: &PrimaryAppState,
+    req: &HttpRequest,
+    cookies: &[aster_forge_auth::cookies::CookieIntent],
+    error: AsterError,
+) -> Result<HttpResponse> {
+    let mut response = error.error_response();
+    for (name, value) in cookie_headers(state, req, cookies)? {
+        let name = actix_web::http::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| AsterError::internal_error("invalid cookie header name"))?;
+        let value = actix_web::http::header::HeaderValue::from_str(&value)
+            .map_err(|_| AsterError::internal_error("invalid cookie header value"))?;
+        response.headers_mut().append(name, value);
+    }
+    Ok(response)
 }
 
 /// Rechecks the writer before a heartbeat or event can leave an established SSE connection.
@@ -147,15 +177,22 @@ pub async fn get_storage_events(
 ) -> Result<HttpResponse> {
     let user_id = claims.user_id;
     let session_version = claims.session_version;
-    let expires_at = std::time::UNIX_EPOCH
-        .checked_add(std::time::Duration::from_secs(
-            u64::try_from(claims.exp)
-                .map_err(|_| AsterError::auth_token_invalid("invalid credential expiry"))?,
-        ))
-        .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
-    let expires_in = expires_at
-        .duration_since(std::time::SystemTime::now())
-        .map_err(|_| AsterError::auth_token_invalid("access token expired"))?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .map_err(|error| AsterError::internal_error(error.to_string()))?
+        .timestamp();
+    let now = usize::try_from(now)
+        .map_err(|_| AsterError::auth_token_invalid("invalid credential expiry"))?;
+    let remaining = claims
+        .exp
+        .checked_sub(now)
+        .filter(|seconds| *seconds > 0)
+        .ok_or_else(|| AsterError::auth_token_invalid("access token expired"))?;
+    let expires_in = std::time::Duration::from_secs(
+        u64::try_from(remaining)
+            .map_err(|_| AsterError::auth_token_invalid("access token expired"))?,
+    );
     let expires_at = tokio::time::Instant::now()
         .checked_add(expires_in)
         .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
@@ -300,6 +337,44 @@ pub async fn get_storage_events(
         .insert_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
 }
+/// Finishes the access review a password reset opened: every other session of the account ends
+/// and this session goes on with fresh credentials.
+#[aster_forge_api_docs_macros::path(
+    post,
+    path = "/api/v1/auth/access-review/finish",
+    tag = "auth",
+    operation_id = "finish_access_review",
+    responses(
+        (status = 200, description = "Access review finished and session renewed", body = inline(ApiResponse<AuthTokenResp>)),
+        (status = 401, description = "Session ended; sign in again"),
+        (status = 403, description = "Restricted session or untrusted request source"),
+        (status = 409, description = "No access review is due"),
+    ),
+    security(("bearer" = [])),
+)]
+pub async fn finish_access_review(
+    state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
+) -> Result<HttpResponse> {
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let session =
+        local::finish_access_review_for_request(state.get_ref(), &req, delivery, &audit_info)
+            .await?;
+    Ok(
+        with_cookies(state.get_ref(), &req, HttpResponse::Ok(), session.cookies())?
+            .json(crate::api::response::success(auth_token_body(&session))),
+    )
+}
 
 /// Logs in with identifier (username or email) and password; on success sets the
 /// session tokens in HttpOnly cookies, or returns an MFA challenge when required.
@@ -313,6 +388,7 @@ pub async fn get_storage_events(
         (status = 200, description = "Login completed or MFA challenge required", body = inline(ApiResponse<LoginResponse>)),
         (status = 401, description = "Invalid credentials"),
         (status = 403, description = "Password login is disabled by administrator policy"),
+        (status = 429, description = "Login backoff or rate limit"),
     ),
 )]
 pub async fn login(
@@ -322,28 +398,54 @@ pub async fn login(
 ) -> Result<HttpResponse> {
     let started_at = tokio::time::Instant::now();
     let response = async {
-        csrf::ensure_request_source_allowed(
+        let checked = check_source(
+            state.get_ref(),
             &req,
-            &site_url::public_site_urls(state.get_ref().runtime_config()),
             RequestSourceMode::OptionalWhenPresent,
         )?;
+        let delivery = if wants_bearer_tokens(&req) {
+            SessionDelivery::Bearer
+        } else {
+            SessionDelivery::Browser(checked)
+        };
+        let client = RequestClient::of(&req)?;
         let audit_info = AuditRequestInfo::from_request(&req);
-        let result = local::login_with_audit(
+        let outcome = local::sign_in_with_password(
             state.get_ref(),
             &body.identifier,
             &body.password,
+            delivery,
+            &client,
             &audit_info,
         )
         .await?;
-        login_completion_response(state.get_ref(), result)
+        let response = login_completion_response(state.get_ref(), &req, outcome)?;
+        if response.status() == actix_web::http::StatusCode::OK {
+            audit::log_with_details(
+                state.get_ref(),
+                &audit_info.to_context(0),
+                audit::AuditAction::UserLogin,
+                audit::AuditEntityType::AuthSession,
+                None,
+                Some(body.identifier.as_str()),
+                || {
+                    audit::details(audit::UserLoginAuditDetails {
+                        mfa_required: false,
+                        password_change_required: None,
+                        available_methods: None,
+                    })
+                },
+            )
+            .await;
+        }
+        Ok(response)
     }
     .await;
     apply_auth_mail_response_floor(started_at).await;
     response
 }
 
-/// Rotates the refresh token and issues new session tokens in HttpOnly cookies,
-/// guarded by CSRF double-submit.
+/// Rotates the refresh token through Forge's browser session transport.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/refresh",
@@ -352,45 +454,31 @@ pub async fn login(
     responses(
         (status = 200, description = "Tokens refreshed, new access/refresh tokens set in HttpOnly cookies", body = inline(ApiResponse<AuthTokenResp>)),
         (status = 401, description = "Invalid refresh token"),
+        (status = 403, description = "CSRF token missing or invalid, or untrusted request source"),
     ),
 )]
 pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Result<HttpResponse> {
-    csrf::ensure_request_source_allowed(
-        &req,
-        &site_url::public_site_urls(state.get_ref().runtime_config()),
-        RequestSourceMode::OptionalWhenPresent,
-    )?;
-    csrf::ensure_double_submit_token(&req)?;
-    let audit_info = AuditRequestInfo::from_request(&req);
-    let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
-    let refresh_tok = req
-        .cookie(REFRESH_COOKIE)
-        .map(|c| c.value().to_string())
-        .ok_or_else(|| AsterError::auth_token_invalid("missing refresh cookie"))?;
-
-    let (access, refresh_token) = local::refresh_tokens(
-        state.get_ref(),
-        &refresh_tok,
-        audit_info.ip_address.as_deref(),
-        audit_info.user_agent.as_deref(),
-    )
-    .await?;
-
-    let secure = auth_policy.cookie_secure;
-    let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
-    Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(&access, access_ttl, secure))
-        .cookie(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
-        .json(crate::api::response::success(AuthTokenResp {
-            expires_in: auth_policy.access_token_ttl_secs,
-        })))
+    match local::refresh_browser(state.get_ref(), &req).await? {
+        PanelRefresh::Rotated(session) => {
+            Ok(
+                with_cookies(state.get_ref(), &req, HttpResponse::Ok(), session.cookies())?
+                    .json(crate::api::response::success(auth_token_body(&session))),
+            )
+        }
+        PanelRefresh::Refused { cleared, reason } => {
+            let error = match reason {
+                RefreshRefusal::Invalid => AsterError::auth_token_invalid("invalid refresh token"),
+                RefreshRefusal::Ended => AsterError::auth_token_invalid("session ended"),
+                RefreshRefusal::Reused => {
+                    AsterError::auth_refresh_token_reuse_detected("refresh token reuse detected")
+                }
+            };
+            attach_cleared_cookies(state.get_ref(), &req, &cleared, error)
+        }
+    }
 }
 
-/// Logs out the current session: durably revokes the refresh token (failing closed
-/// on writer errors) and clears the auth cookies.
+/// Logs out the current session through Forge's browser transport and clears the auth cookies.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/logout",
@@ -398,54 +486,18 @@ pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Res
     operation_id = "logout",
     responses(
         (status = 200, description = "Logged out, cookies cleared"),
+        (status = 403, description = "CSRF token missing or invalid, or untrusted request source"),
     ),
 )]
-pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> HttpResponse {
-    if access_cookie_token(&req).is_some() || req.cookie(REFRESH_COOKIE).is_some() {
-        if let Err(error) = csrf::ensure_request_source_allowed(
-            &req,
-            &site_url::public_site_urls(state.get_ref().runtime_config()),
-            RequestSourceMode::OptionalWhenPresent,
-        ) {
-            return actix_web::ResponseError::error_response(&AsterError::from(error));
-        }
-        if let Err(error) = csrf::ensure_double_submit_token(&req) {
-            return actix_web::ResponseError::error_response(&AsterError::from(error));
-        }
-    }
-
-    let audit_info = AuditRequestInfo::from_request(&req);
-    if let Some(refresh_token) = req
-        .cookie(REFRESH_COOKIE)
-        .map(|cookie| cookie.value().to_string())
-        && let Err(error) = local::revoke_refresh_token(state.get_ref(), &refresh_token).await
-    {
-        tracing::warn!("failed to revoke refresh token on logout: {error}");
-        // A successful logout must have a durable revocation. Clearing only the browser's
-        // cookies on a writer failure would leave a racing refresh response usable.
-        return actix_web::ResponseError::error_response(&error);
-    }
-    for token in [
-        req.cookie(REFRESH_COOKIE)
-            .map(|cookie| cookie.value().to_string()),
-        access_cookie_token(&req),
-        bearer_token(&req),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if local::log_logout_for_token(state.get_ref(), &token, &audit_info).await {
-            break;
-        }
-    }
-
-    let secure =
-        RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config()).cookie_secure;
-    HttpResponse::Ok()
-        .cookie(clear_access_cookie(secure))
-        .cookie(clear_refresh_cookie(secure))
-        .cookie(clear_csrf_cookie(secure))
-        .json(crate::api::response::empty_success())
+pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Result<HttpResponse> {
+    let signed_out = local::sign_out_browser(state.get_ref(), &req).await?;
+    Ok(with_cookies(
+        state.get_ref(),
+        &req,
+        HttpResponse::Ok(),
+        &signed_out.cookies,
+    )?
+    .json(crate::api::response::empty_success()))
 }
 
 /// Returns the current user's profile, settings, quota, and team memberships;
@@ -467,7 +519,7 @@ pub async fn me(
     claims: web::ReqData<Claims>,
     query: web::Query<MeQuery>,
 ) -> Result<HttpResponse> {
-    let access_token_expires_at = usize_to_i64(claims.exp, "jwt exp")?;
+    let access_token_expires_at = i64::try_from(claims.exp).unwrap_or(i64::MAX);
     match query.selected_fields()? {
         Some(fields) => {
             let resp = account::get_me_partial(
@@ -487,8 +539,7 @@ pub async fn me(
     }
 }
 
-/// Lists the current user's active login devices, marking the one matching the
-/// caller's refresh session.
+/// Lists the current user's active login devices, marking the caller's own session.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/auth/sessions",
@@ -502,15 +553,11 @@ pub async fn me(
 )]
 pub async fn list_sessions(
     state: web::Data<PrimaryAppState>,
-    req: HttpRequest,
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
-    let sessions = local::list_auth_sessions(
-        state.get_ref(),
-        claims.user_id,
-        refresh_cookie_jti(state.get_ref(), &req).as_deref(),
-    )
-    .await?;
+    let sessions =
+        local::list_auth_sessions(state.get_ref(), claims.user_id, Some(claims.sid.as_str()))
+            .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(sessions)))
 }
 
@@ -532,11 +579,7 @@ pub async fn delete_other_sessions(
     req: HttpRequest,
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
-    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req)
-        .ok_or_else(|| AsterError::auth_token_invalid("missing current refresh session"))?;
-    let removed =
-        local::revoke_other_auth_sessions(state.get_ref(), claims.user_id, &current_refresh_jti)
-            .await?;
+    let removed = local::revoke_other_sessions_for_request(state.get_ref(), &req).await?;
     let ctx = AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
@@ -582,14 +625,9 @@ pub async fn delete_session(
     claims: web::ReqData<Claims>,
     path: web::Path<String>,
 ) -> Result<HttpResponse> {
-    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req);
-    let revoked_current = local::revoke_auth_session(
-        state.get_ref(),
-        claims.user_id,
-        path.as_str(),
-        current_refresh_jti.as_deref(),
-    )
-    .await?;
+    let session_id = path.into_inner();
+    let revoked_current =
+        local::revoke_session_for_request(state.get_ref(), &req, session_id.as_str()).await?;
     let ctx = AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
@@ -597,10 +635,10 @@ pub async fn delete_session(
         audit::AuditAction::UserRevokeSession,
         crate::services::ops::audit::AuditEntityType::AuthSession,
         None,
-        Some(path.as_str()),
+        Some(session_id.as_str()),
         || {
             audit::details(audit::AuthSessionAuditDetails {
-                session_id: Some(path.as_str()),
+                session_id: Some(session_id.as_str()),
                 removed: None,
                 revoked_current,
             })
@@ -608,16 +646,15 @@ pub async fn delete_session(
     )
     .await;
 
-    let secure =
-        RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config()).cookie_secure;
-    let mut response = HttpResponse::Ok();
-    if revoked_current {
-        response
-            .cookie(clear_access_cookie(secure))
-            .cookie(clear_refresh_cookie(secure))
-            .cookie(clear_csrf_cookie(secure));
-    }
-    Ok(response.json(crate::api::response::empty_success()))
+    let cleared = if revoked_current {
+        local::context::browser(state.get_ref()).cleared()
+    } else {
+        Vec::new()
+    };
+    Ok(
+        with_cookies(state.get_ref(), &req, HttpResponse::Ok(), &cleared)?
+            .json(crate::api::response::empty_success()),
+    )
 }
 
 /// Changes the current user's password after verifying the current one; issues new
@@ -641,34 +678,28 @@ pub async fn put_password(
     claims: web::ReqData<Claims>,
     body: web::Json<ChangePasswordReq>,
 ) -> Result<HttpResponse> {
-    let ctx = AuditContext::from_request(&req, &claims);
-    let user = local::change_password_with_audit(
+    let _ = claims;
+    let checked = check_source(
         state.get_ref(),
-        &claims,
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
+    let delivery = match auth_credential(&req) {
+        local::AuthCredential::Bearer => SessionDelivery::Bearer,
+        local::AuthCredential::Cookie => SessionDelivery::Browser(checked),
+    };
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let session = local::change_password_for_request(
+        state.get_ref(),
+        &req,
         &body.current_password,
         &body.new_password,
-        &ctx,
+        delivery,
+        &audit_info,
     )
     .await?;
-    let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
-    let (access_token, refresh_token) = local::issue_tokens_for_session(
-        state.get_ref(),
-        user.id,
-        user.session_version,
-        ctx.ip_address.as_deref(),
-        ctx.user_agent.as_deref(),
+    Ok(
+        with_cookies(state.get_ref(), &req, HttpResponse::Ok(), session.cookies())?
+            .json(crate::api::response::success(auth_token_body(&session))),
     )
-    .await?;
-
-    let secure = auth_policy.cookie_secure;
-    let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
-    Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(&access_token, access_ttl, secure))
-        .cookie(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
-        .json(crate::api::response::success(AuthTokenResp {
-            expires_in: auth_policy.access_token_ttl_secs,
-        })))
 }

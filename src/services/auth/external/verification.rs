@@ -9,18 +9,18 @@ use aster_forge_auth::external::sign_in::{
 };
 use aster_forge_utils::url::RequestOrigin;
 
-use crate::config::mail::runtime_mail_settings;
-use crate::db::repository::{external_auth_provider_repo, user_repo};
+use crate::db::repository::external_auth_provider_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
-use super::kernel::ExternalAuthKernel;
+use super::login::load_user_model;
 use super::{
     ExternalAuthEmailConfirmOutcome, ExternalAuthEmailVerificationConfirmRequest,
     ExternalAuthEmailVerificationStartRequest, ExternalAuthEmailVerificationStartResponse,
-    ExternalAuthSignedInWithoutProof, map_external_flow_error,
+    ExternalAuthSignedInWithoutProof,
 };
+use crate::services::auth::kernel::map_external_flow_error;
 
 /// Queues the mail-step link confirming `email` for the pending sign-in `pending`, started in the
 /// browser whose `cookies` the request carries.
@@ -31,11 +31,6 @@ pub async fn start_email_verification(
     request_origin: &RequestOrigin,
     audit_info: &AuditRequestInfo,
 ) -> Result<Answered<Result<ExternalAuthEmailVerificationStartResponse>>> {
-    if !runtime_mail_settings(state.runtime_config()).is_configured() {
-        return Err(AsterError::mail_not_configured(
-            "configure mail delivery before confirming an email address by mail",
-        ));
-    }
     let link = match PendingLink::parse(input.pending.trim()) {
         Some(link) => link,
         None => {
@@ -45,9 +40,9 @@ pub async fn start_email_verification(
             });
         }
     };
-    let kernel = ExternalAuthKernel::connect(state).await?;
-    let requested = kernel
-        .flows()
+    let requested = state
+        .account_kernel()
+        .external()
         .request_email_verification(
             &link,
             cookies,
@@ -94,9 +89,10 @@ pub async fn confirm_email_verification(
             });
         }
     };
-    let kernel = ExternalAuthKernel::connect(state).await?;
+    let pending = link.clone();
+    let kernel = state.account_kernel();
     let confirmed = kernel
-        .flows()
+        .external()
         .confirm_email_verification(input.token.trim(), &link, cookies, audit_info)
         .await
         .map_err(map_external_flow_error)?;
@@ -106,7 +102,7 @@ pub async fn confirm_email_verification(
             return_path,
         } => {
             let account_id = first_factor.account().get();
-            let user = match user_repo::find_by_id(state.writer_db(), account_id).await {
+            let user = match load_user_model(state, account_id).await {
                 Ok(user) => user,
                 Err(error) => {
                     return Ok(Answered {
@@ -115,8 +111,9 @@ pub async fn confirm_email_verification(
                     });
                 }
             };
+            sync_created_account_policy_group(state, &user);
             let (provider_key, issuer, subject) =
-                confirmed_identity_details(&kernel, state, account_id).await;
+                confirmed_identity_details(state, account_id).await;
             Ok(ExternalAuthEmailConfirmOutcome::SignedIn(
                 ExternalAuthSignedInWithoutProof {
                     user,
@@ -125,11 +122,15 @@ pub async fn confirm_email_verification(
                     issuer,
                     subject,
                     created: true,
+                    first_factor,
                 },
             ))
         }
         MailStepConfirmation::SignInToLink { return_path } => {
-            Ok(ExternalAuthEmailConfirmOutcome::SignInToLink { return_path })
+            Ok(ExternalAuthEmailConfirmOutcome::SignInToLink {
+                pending,
+                return_path,
+            })
         }
         MailStepConfirmation::PasteInStartingWindow => {
             Ok(ExternalAuthEmailConfirmOutcome::PasteInStartingWindow)
@@ -142,13 +143,25 @@ pub async fn confirm_email_verification(
     })
 }
 
+/// Publishes the new account's default policy group to the snapshot, as local registration does.
+pub(super) fn sync_created_account_policy_group(
+    state: &PrimaryAppState,
+    user: &aster_drive_model::entities::user::Model,
+) {
+    if let Some(group_id) = user.policy_group_id {
+        state
+            .policy_snapshot
+            .set_user_policy_group(user.id, group_id);
+    }
+}
+
 /// The latest identity of a newly confirmed account, for the route's login audit.
 async fn confirmed_identity_details(
-    kernel: &ExternalAuthKernel,
     state: &PrimaryAppState,
     account_id: i64,
 ) -> (String, String, String) {
-    let page = match kernel
+    let page = match state
+        .account_kernel()
         .identities()
         .list_for_account(
             AccountId::new(account_id),

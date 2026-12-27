@@ -394,8 +394,29 @@ pub fn assert_oidc_error_redirect<B>(resp: &ServiceResponse<B>) {
         .and_then(|value| value.to_str().ok())
         .expect("OIDC error redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?external_auth=error"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
+}
+
+pub fn oidc_link_required_pending<B: MessageBody>(resp: &ServiceResponse<B>) -> String {
+    assert_eq!(resp.status(), 302);
+    let location = resp
+        .headers()
+        .get("Location")
+        .and_then(|value| value.to_str().ok())
+        .expect("OIDC link required redirect location should exist");
+    assert!(
+        location.starts_with("http://localhost:8080/login?external_auth=link_required"),
+        "unexpected location: {location}"
+    );
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
+    let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
+    parsed
+        .query_pairs()
+        .find(|(key, _)| key == "pending")
+        .map(|(_, value)| value.into_owned())
+        .expect("link required redirect should include pending sign-in id")
 }
 
 pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
@@ -406,8 +427,8 @@ pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
         .and_then(|value| value.to_str().ok())
         .expect("OIDC email required redirect location should exist");
     assert!(location.starts_with("http://localhost:8080/login?external_auth=email_required"));
-    assert!(common::extract_cookie(resp, "aster_access").is_none());
-    assert!(common::extract_cookie(resp, "aster_refresh").is_none());
+    assert!(common::extract_cookie(resp, "drive-access").is_none());
+    assert!(common::extract_cookie(resp, "drive-refresh").is_none());
     let parsed = reqwest::Url::parse(location).expect("redirect location should parse");
     parsed
         .query_pairs()
@@ -475,6 +496,14 @@ where
     E: std::fmt::Debug,
 {
     let (pending, cookie) = super::recovery_pending_cookie(token);
+    assert!(
+        !pending.is_empty(),
+        "confirmation helper needs the mailed pending sign-in for token {token}"
+    );
+    assert!(
+        !cookie.is_empty(),
+        "confirmation helper needs the binding cookie for pending {pending}"
+    );
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/external-auth/email-verification/confirm")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
@@ -502,9 +531,7 @@ pub async fn latest_oidc_email_verification_token(
         &message.html_body
     };
     let token = common::extract_token_from_mail_message(&message, "#token=")
-        .expect("OIDC verification mail should carry the Forge link token")
-        .trim_end_matches(|c: char| !c.is_ascii_hexdigit())
-        .to_string();
+        .expect("OIDC verification mail should carry the Forge link token");
     let pending = content
         .find("pending=")
         .map(|at| {
@@ -525,15 +552,18 @@ pub async fn latest_oidc_email_verification_token(
 }
 
 pub async fn disable_user(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) {
-    let user = user::Entity::find_by_id(user_id)
-        .one(state.writer_db())
-        .await
-        .expect("user should query")
-        .expect("user should exist");
-    let mut active = user.into_active_model();
-    active.status = Set(aster_drive_model::types::UserStatus::Disabled);
-    active
-        .update(state.writer_db())
-        .await
-        .expect("user should update");
+    aster_drive::services::user::account::update(
+        state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: None,
+            status: Some(aster_drive_model::types::UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .expect("user should disable");
 }

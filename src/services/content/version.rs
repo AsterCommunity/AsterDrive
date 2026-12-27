@@ -109,7 +109,7 @@ async fn restore_version_inner(
                 )
                 .await?;
                 access.file(&file).await?;
-                let actor_username = storage::load_scope_actor_username(txn, scope).await?;
+                let actor_username = storage::load_scope_actor_username(txn, state.account_store(), scope).await?;
                 let current = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &file,
@@ -175,6 +175,7 @@ async fn restore_version_inner(
                     .map_aster_err(AsterError::database_operation)?;
                 let activity = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
+                    state.account_store(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
                 )

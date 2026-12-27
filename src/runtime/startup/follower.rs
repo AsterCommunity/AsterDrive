@@ -2,6 +2,8 @@ use super::common::prepare_common;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::Result;
 use crate::runtime::FollowerAppState;
+use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
+use aster_forge_utils::time::SystemClock;
 use std::sync::{Arc, Mutex};
 
 /// Follower runtime assembled by [`prepare_follower`], ready to be handed to
@@ -9,6 +11,8 @@ use std::sync::{Arc, Mutex};
 pub struct PreparedFollowerRuntime {
     /// Shared follower application state consumed by all follower services.
     pub state: FollowerAppState,
+    /// The account flows' deferred mail worker, run by the runtime assembly.
+    pub flow_worker: FlowWorker,
 }
 
 /// 准备从节点运行时（配置和日志应在此之前初始化）
@@ -24,6 +28,21 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
         )?,
     );
     runtime_config.reload(&common.stores.system_config).await?;
+    let mail_wakeup = aster_forge_tasks::TaskWakeup::default();
+    let (account_kernel, flow_worker) = AccountKernel::connect(AccountKernelInputs {
+        db: &common.database,
+        runtime_config: runtime_config.clone(),
+        config: common.cfg.as_ref(),
+        cache: common.cache.clone(),
+        audit_store: &common.stores.audit_store,
+        mail_wakeup,
+        tasks: common.stores.task_queue.clone(),
+        runtime_id: common.config_sync.runtime_id().clone(),
+        clock: common.stores.clock.clone(),
+        time_source: Arc::new(SystemClock),
+        rate_limiter: None,
+    })
+    .await?;
     let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
 
     tracing::debug!(
@@ -39,6 +58,7 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
             audit_writer: common.stores.audit_writer,
             audit_store: common.stores.audit_store,
             account_store: common.stores.account_store,
+            account_kernel,
             audit_health_checkpoint,
             system_config: common.stores.system_config,
             runtime_lease_store: common.stores.runtime_lease_store,
@@ -51,5 +71,6 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
             config_sync: common.config_sync,
             metrics: common.metrics,
         },
+        flow_worker,
     })
 }
