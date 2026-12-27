@@ -42,6 +42,9 @@ export interface AuthSessionState {
 
 export type MfaMethod = "totp" | "recovery_code" | "email_code";
 
+/** What an email-change confirmation did in the signed-in session. */
+export type EmailChangeConfirmation = "changed" | "proven" | "choose_another";
+
 export type LoginResult =
 	| { status: "authenticated"; expiresIn: number }
 	| { status: "password_change_required"; expiresIn: number }
@@ -339,10 +342,8 @@ function me(fields?: MeField[]) {
 
 export const authService = {
 	check: async () => {
-		const result = await api.post<CheckResp & { csrf_cookie_name?: string }>(
-			"/auth/check",
-		);
-		if (result.csrf_cookie_name) {
+		const result = await api.post<CheckResp>("/auth/check");
+		if (result?.csrf_cookie_name) {
 			setCsrfCookieName(result.csrf_cookie_name);
 		}
 		return result;
@@ -413,6 +414,20 @@ export const authService = {
 		return api.post<UserInfo>("/auth/register", { username, email, password });
 	},
 
+	// The activation link carries its secret in the URL fragment; the page submits
+	// it with the account's password and receives a session (or an MFA challenge).
+	activateAccount: async (
+		token: string,
+		password: string,
+	): Promise<LoginResult> => {
+		invalidateAuthIdentityCaches();
+		const data = await api.post<RawLoginResponse>("/auth/register/activate", {
+			token,
+			password,
+		});
+		return normalizeLoginResult(data);
+	},
+
 	resendRegisterActivation: (identifier: string) =>
 		api.post<ActionMessageResp>("/auth/register/resend", { identifier }),
 
@@ -422,6 +437,9 @@ export const authService = {
 	confirmPasswordReset: (payload: PasswordResetConfirmRequest) =>
 		api.post<ActionMessageResp>("/auth/password/reset/confirm", payload),
 
+	// TODO(#881): invitation acceptance is still path-token based on this branch
+	// while Forge's invitation flow migrates; the page reads the token from the
+	// link fragment and passes it here.
 	verifyInvitation: (token: string) =>
 		api.get<PublicUserInvitationInfo>(
 			`/auth/invitations/${encodeURIComponent(token)}`,
@@ -581,6 +599,11 @@ export const authService = {
 
 	resendEmailChange: () =>
 		api.post<ActionMessageResp>("/auth/email/change/resend"),
+
+	// Confirms a pending email change in the signed-in session; the mailed link's
+	// token comes from the URL fragment.
+	confirmEmailChange: async (token: string) =>
+		api.post<EmailChangeConfirmation>("/auth/email/change/confirm", { token }),
 
 	setAvatarSource: (source: Extract<AvatarSource, "none" | "gravatar">) =>
 		api.put<UserProfileInfo>("/auth/profile/avatar/source", { source }),

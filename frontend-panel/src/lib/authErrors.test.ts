@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	isLinkExpiredAuthError,
+	isLinkInvalidAuthError,
 	isSessionAuthFailure,
 	isStaleRefreshTokenError,
 	isTokenAuthError,
@@ -61,6 +63,42 @@ describe("isTokenAuthError", () => {
 		expect(isStaleRefreshTokenError({ code: ApiErrorCode.TokenInvalid })).toBe(
 			false,
 		);
+	});
+
+	it("recognizes invalid and expired mailed link errors", () => {
+		expect(
+			isLinkInvalidAuthError({
+				code: ApiErrorCode.ContactVerificationInvalid,
+			}),
+		).toBe(true);
+		expect(isLinkInvalidAuthError({ code: "auth.link_not_valid" })).toBe(true);
+		expect(
+			isLinkInvalidAuthError({
+				response: { data: { code: "auth.link_not_valid" } },
+			}),
+		).toBe(true);
+		expect(
+			isLinkInvalidAuthError({
+				code: ApiErrorCode.ContactVerificationExpired,
+			}),
+		).toBe(false);
+		expect(isLinkInvalidAuthError(null)).toBe(false);
+
+		expect(
+			isLinkExpiredAuthError({
+				code: ApiErrorCode.ContactVerificationExpired,
+			}),
+		).toBe(true);
+		expect(
+			isLinkExpiredAuthError({
+				response: { data: { code: ApiErrorCode.ContactVerificationExpired } },
+			}),
+		).toBe(true);
+		expect(
+			isLinkExpiredAuthError({
+				code: ApiErrorCode.ContactVerificationInvalid,
+			}),
+		).toBe(false);
 	});
 
 	it("treats only explicit auth failures as session auth failures", () => {

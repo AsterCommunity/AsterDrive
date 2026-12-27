@@ -6,6 +6,7 @@ import { ProtectedRoute } from "./ProtectedRoute";
 
 const mockState = vi.hoisted(() => ({
 	ensureI18nNamespaces: vi.fn(),
+	hash: "",
 	isAuthenticated: false,
 	isChecking: false,
 	loggerWarn: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("react-router-dom", () => ({
 		</div>
 	),
 	Outlet: () => <div data-testid="outlet">outlet</div>,
+	useLocation: () => ({ hash: mockState.hash }),
 }));
 
 vi.mock("@/components/layout/AdminSiteUrlMismatchPrompt", () => ({
@@ -60,6 +62,7 @@ describe("route guards", () => {
 	beforeEach(() => {
 		mockState.ensureI18nNamespaces.mockReset();
 		mockState.ensureI18nNamespaces.mockResolvedValue(undefined);
+		mockState.hash = "";
 		mockState.isAuthenticated = false;
 		mockState.isChecking = false;
 		mockState.loggerWarn.mockReset();
@@ -117,6 +120,17 @@ describe("route guards", () => {
 		expect(screen.getByTestId("navigate")).toHaveTextContent(
 			"/force-password-change",
 		);
+	});
+
+	it("keeps a signed-in login link for email-change confirmation", () => {
+		mockState.hash = "#token=change-token";
+		mockState.isAuthenticated = true;
+		mockState.user = { must_change_password: false, role: "user" };
+
+		render(<LoginGuard />);
+
+		expect(screen.getByTestId("outlet")).toBeInTheDocument();
+		expect(screen.queryByTestId("navigate")).not.toBeInTheDocument();
 	});
 
 	it("routes authenticated non-admin users away from admin pages", () => {

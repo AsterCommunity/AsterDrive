@@ -63,7 +63,11 @@ export type AvatarSource = components["schemas"]["AvatarSource"];
 export type ActionMessageResp = components["schemas"]["ActionMessageResp"];
 export type AuthSessionInfo = components["schemas"]["AuthSessionInfo"];
 export type AuthTokenResp = components["schemas"]["AuthTokenResp"];
-export type CheckResp = components["schemas"]["CheckResp"];
+// `/auth/check` also reports the CSRF cookie name for the request origin; the
+// generated schema lags until the SDK is regenerated, so keep the field here.
+export type CheckResp = components["schemas"]["CheckResp"] & {
+	csrf_cookie_name?: string;
+};
 export type SystemSetupState = components["schemas"]["SystemSetupState"];
 export type ChangePasswordRequest = components["schemas"]["ChangePasswordReq"];
 export type CreateUserReq = components["schemas"]["CreateUserReq"];

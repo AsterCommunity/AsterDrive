@@ -5,6 +5,11 @@ import {
 	invalidateMfaStatusCache,
 	invalidatePasskeysCache,
 } from "@/services/authService";
+import {
+	CSRF_COOKIE_NAME,
+	getCsrfCookieName,
+	setCsrfCookieName,
+} from "@/services/csrf";
 import type {
 	ExternalAuthLinkInfo,
 	ExternalAuthPublicProvider,
@@ -76,6 +81,71 @@ describe("authService", () => {
 			...overrides,
 		};
 	}
+
+	it("applies the server-reported csrf cookie name from auth check", async () => {
+		mockState.post.mockResolvedValueOnce({
+			allow_user_registration: true,
+			csrf_cookie_name: "__Host-drive-csrf",
+			has_users: true,
+			passkey_login_enabled: true,
+			password_login_enabled: true,
+			setup_state: "ready",
+		});
+
+		try {
+			await expect(authService.check()).resolves.toMatchObject({
+				csrf_cookie_name: "__Host-drive-csrf",
+			});
+			expect(getCsrfCookieName()).toBe("__Host-drive-csrf");
+		} finally {
+			setCsrfCookieName(CSRF_COOKIE_NAME);
+		}
+	});
+
+	it("keeps the default csrf cookie name when auth check omits it", async () => {
+		setCsrfCookieName(CSRF_COOKIE_NAME);
+		mockState.post.mockResolvedValueOnce({
+			allow_user_registration: true,
+			has_users: true,
+			passkey_login_enabled: true,
+			password_login_enabled: true,
+			setup_state: "ready",
+		});
+
+		await authService.check();
+
+		expect(getCsrfCookieName()).toBe(CSRF_COOKIE_NAME);
+	});
+
+	it("activates with a fragment token and confirms email changes", async () => {
+		mockState.post.mockImplementation((url: string) => {
+			if (url === "/auth/register/activate") {
+				return { status: "authenticated", expires_in: 900 };
+			}
+			if (url === "/auth/email/change/confirm") {
+				return "changed";
+			}
+			return undefined;
+		});
+
+		await expect(
+			authService.activateAccount("activation-token", "secret"),
+		).resolves.toEqual({ status: "authenticated", expiresIn: 900 });
+		await expect(authService.confirmEmailChange("change-token")).resolves.toBe(
+			"changed",
+		);
+
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			1,
+			"/auth/register/activate",
+			{ password: "secret", token: "activation-token" },
+		);
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			2,
+			"/auth/email/change/confirm",
+			{ token: "change-token" },
+		);
+	});
 
 	it("marks public-page session probes as optional auth requests", async () => {
 		await authService.probeCurrentSession();

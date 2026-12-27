@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import type { z } from "zod/v4";
+import { AuthPageShell } from "@/components/auth/AuthPageShell";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import {
@@ -16,6 +17,7 @@ import {
 	getContactVerificationRedirectState,
 } from "@/lib/contactVerificationRedirect";
 import { runWhenIdle } from "@/lib/idleTask";
+import { hasLinkTokenParam, readLinkToken } from "@/lib/linkToken";
 import { logger } from "@/lib/logger";
 import {
 	clearPasswordResetRedirectSearch,
@@ -45,6 +47,7 @@ import { useFrontendConfigStore } from "@/stores/frontendConfigStore";
 import { useSystemSetupStore } from "@/stores/systemSetupStore";
 import type { ExternalAuthPublicProvider, SystemSetupState } from "@/types/api";
 import { ApiErrorCode } from "@/types/api-helpers";
+import { ActivateAccountPanel } from "./login/ActivateAccountPanel";
 import {
 	type AuthCommandDispatchOptions,
 	createAuthCommandCoordinator,
@@ -58,6 +61,7 @@ import {
 	clearAuthFlowRedirectSearch,
 	parseRecoverableAuthUrlFlow,
 } from "./login/authUrlAdapter";
+import { EmailChangeConfirmPanel } from "./login/EmailChangeConfirmPanel";
 import { LoginPageView } from "./login/LoginPageView";
 import {
 	type authUiFlowReducer,
@@ -1369,6 +1373,24 @@ function useLoginPageController() {
 	};
 }
 
-export default function LoginPage() {
+function LoginFormPage() {
 	return <LoginPageView {...useLoginPageController()} />;
+}
+
+export default function LoginPage() {
+	const { hash } = useLocation();
+	const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+	if (hasLinkTokenParam(hash)) {
+		const token = readLinkToken(hash);
+		return (
+			<AuthPageShell>
+				{isAuthenticated ? (
+					<EmailChangeConfirmPanel key={token} token={token} />
+				) : (
+					<ActivateAccountPanel key={token} token={token} />
+				)}
+			</AuthPageShell>
+		);
+	}
+	return <LoginFormPage />;
 }

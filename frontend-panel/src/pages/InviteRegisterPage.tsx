@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { AuthPageShell } from "@/components/auth/AuthPageShell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { isLinkInvalidAuthError } from "@/lib/authErrors";
+import { readLinkToken } from "@/lib/linkToken";
 import { passwordSchema, usernameSchema } from "@/lib/validation";
 import { authService } from "@/services/authService";
 import { ApiError } from "@/services/http";
@@ -99,10 +101,6 @@ type SignedInInviteStateProps = {
 	t: Translate;
 };
 
-function normalizeToken(value: string | undefined) {
-	return value?.trim() ?? "";
-}
-
 function createInitialInviteRegisterState(token: string): InviteRegisterState {
 	return {
 		invitation: null,
@@ -130,6 +128,9 @@ function statusFromInvitationError(error: ApiError): InviteStatus | null {
 	}
 	if (error.code === ApiErrorCode.AuthInvitationAccepted) {
 		return "accepted";
+	}
+	if (isLinkInvalidAuthError(error)) {
+		return "invalid";
 	}
 	return null;
 }
@@ -712,11 +713,11 @@ export default function InviteRegisterPage() {
 	const { t } = useTranslation(["auth", "core"]);
 	const translate = t as Translate;
 	const navigate = useNavigate();
-	const params = useParams();
+	const { hash } = useLocation();
 	const currentUser = useAuthStore((state) => state.user);
 	const logout = useAuthStore((state) => state.logout);
 	const initialUserRef = useRef(currentUser);
-	const token = useMemo(() => normalizeToken(params.token), [params.token]);
+	const token = useMemo(() => readLinkToken(hash), [hash]);
 	const timersRef = useRef<InviteTimers | null>(null);
 	if (timersRef.current === null) {
 		timersRef.current = new Map();
@@ -733,6 +734,8 @@ export default function InviteRegisterPage() {
 	useEffect(() => {
 		let canceled = false;
 
+		// TODO(#881): verify/accept still use the path-token endpoints until
+		// Forge's invitation flow replaces them; the link itself is a fragment.
 		if (!token) {
 			dispatch({ type: "missingToken" });
 			return () => {

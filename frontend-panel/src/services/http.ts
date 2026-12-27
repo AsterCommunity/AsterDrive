@@ -38,6 +38,7 @@ const SKIP_REFRESH_PATHS = [
 	"/auth/passkeys/login/start",
 	"/auth/passkeys/login/finish",
 	"/auth/register",
+	"/auth/register/activate",
 	"/auth/register/resend",
 	"/auth/logout",
 	"/auth/check",

@@ -60,7 +60,9 @@ const mockTranslate = vi.hoisted(
 );
 
 const mockState = vi.hoisted(() => ({
+	activateAccount: vi.fn(),
 	check: vi.fn(),
+	confirmEmailChange: vi.fn(),
 	conditionalPasskeyError: null as Error | null,
 	handleApiError: vi.fn(),
 	allowUserRegistration: true,
@@ -72,6 +74,7 @@ const mockState = vi.hoisted(() => ({
 	finishPasskeyLogin: vi.fn(),
 	getPasskeyCredential: vi.fn(),
 	invalidateSystemSetupState: vi.fn(),
+	isAuthenticated: false,
 	locationAssign: vi.fn(),
 	linkExternalAuthWithPassword: vi.fn(),
 	listExternalAuthProviders: vi.fn(),
@@ -352,7 +355,10 @@ vi.mock("@/pages/login/ExternalAuthRecoveryPanel", () => ({
 
 vi.mock("@/services/authService", () => ({
 	authService: {
+		activateAccount: (...args: unknown[]) => mockState.activateAccount(...args),
 		check: (...args: unknown[]) => mockState.check(...args),
+		confirmEmailChange: (...args: unknown[]) =>
+			mockState.confirmEmailChange(...args),
 		finishPasskeyLogin: (...args: unknown[]) =>
 			mockState.finishPasskeyLogin(...args),
 		linkExternalAuthWithPassword: (...args: unknown[]) =>
@@ -382,11 +388,13 @@ vi.mock("@/services/authService", () => ({
 vi.mock("@/stores/authStore", () => ({
 	useAuthStore: (
 		selector: (state: {
+			isAuthenticated: boolean;
 			refreshUser: typeof mockState.refreshUser;
 			syncSession: typeof mockState.syncSession;
 		}) => unknown,
 	) =>
 		selector({
+			isAuthenticated: mockState.isAuthenticated,
 			refreshUser: mockState.refreshUser,
 			syncSession: mockState.syncSession,
 		}),
@@ -462,10 +470,13 @@ describe("LoginPage", () => {
 		mockState.forceEnableDisabledButtons = false;
 		mockState.passkeyLoginEnabled = true;
 		mockState.passwordLoginEnabled = true;
+		mockState.activateAccount.mockReset();
 		mockState.check.mockReset();
+		mockState.confirmEmailChange.mockReset();
 		mockState.finishPasskeyLogin.mockReset();
 		mockState.getPasskeyCredential.mockReset();
 		mockState.handleApiError.mockReset();
+		mockState.isAuthenticated = false;
 		mockState.locationAssign.mockReset();
 		mockState.linkExternalAuthWithPassword.mockReset();
 		mockState.listExternalAuthProviders.mockReset();
@@ -544,6 +555,39 @@ describe("LoginPage", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it("renders the activation form for an unauthenticated login link", () => {
+		mockState.location = {
+			hash: "#token=activation-token",
+			pathname: "/login",
+			search: "",
+		};
+
+		render(<LoginPage />);
+
+		expect(screen.getByText("activate_account_title")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "activate_account_submit" }),
+		).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
+	});
+
+	it("renders the email-change confirmation for a signed-in login link", () => {
+		mockState.isAuthenticated = true;
+		mockState.location = {
+			hash: "#token=change-token",
+			pathname: "/login",
+			search: "",
+		};
+
+		render(<LoginPage />);
+
+		expect(screen.getByText("email_change_confirm_title")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /email_change_confirm_submit/ }),
+		).toBeInTheDocument();
+		expect(mockState.check).not.toHaveBeenCalled();
 	});
 
 	it("warms the likely login success path after the login page becomes idle", async () => {

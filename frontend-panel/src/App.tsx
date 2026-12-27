@@ -8,6 +8,7 @@ import i18n, {
 	ensureAuthenticatedShellI18nNamespaces,
 } from "@/i18n";
 import { runWhenIdle } from "@/lib/idleTask";
+import { hasLinkTokenParam } from "@/lib/linkToken";
 import { logger } from "@/lib/logger";
 import { useMusicPlayerHostMountRequested } from "@/lib/musicPlayerMountSignal";
 import { router } from "@/router";
@@ -49,11 +50,15 @@ const toasterStyle = {
 	"--toast-error": "var(--destructive)",
 } satisfies CSSProperties & Record<`--${string}`, string>;
 
-function shouldSkipInitialAuthCheck(pathname: string) {
+function shouldSkipInitialAuthCheck(pathname: string, hash: string) {
+	if (pathname === "/login") {
+		// A mailed link at `/login#token=...` may be an email-change confirmation
+		// for the signed-in session, so resolve the session before rendering it.
+		return !hasLinkTokenParam(hash);
+	}
 	return (
-		pathname === "/login" ||
 		pathname === "/reset-password" ||
-		pathname.startsWith("/invite/") ||
+		pathname === "/invite" ||
 		pathname.startsWith("/s/")
 	);
 }
@@ -137,7 +142,10 @@ function App() {
 
 	useEffect(() => {
 		const pathname = window.location.pathname;
-		const skipInitialAuthCheck = shouldSkipInitialAuthCheck(pathname);
+		const skipInitialAuthCheck = shouldSkipInitialAuthCheck(
+			pathname,
+			window.location.hash,
+		);
 		loadPublicConfig();
 		if (isPublicSharePath(pathname)) {
 			void probePublicSession();

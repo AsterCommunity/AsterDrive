@@ -190,7 +190,7 @@ export const router = createBrowserRouter([
 		),
 	},
 	{
-		path: "/invite/:token",
+		path: "/invite",
 		errorElement,
 		element: (
 			<Suspense fallback={<Loading />}>
