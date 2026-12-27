@@ -401,8 +401,9 @@ aster_drive = { path = ".", features = ["test-support"] }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
-# `InMemoryConfigNotifier::published` and `PublishedReloads` for reload tests.
-aster_forge_config = { workspace = true, features = ["test-support"] }
+# `InMemoryConfigNotifier::published`, `ScriptedConfigNotifier` and `ConfigSyncRuntime::disabled_for`
+# for reload tests.
+aster_forge_config = { workspace = true, features = ["test-support-notification"] }
 # `cache_backend_forward!` for the `CacheBackend` test doubles.
 aster_forge_cache = { workspace = true, features = ["test-support"] }
 # `TaskRuntimeStatus::unstarted` and the wake observers in runtime and integration tests.

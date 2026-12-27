@@ -384,7 +384,7 @@ async fn authenticate_basic(
         .app_data::<actix_web::web::Data<WebdavAuthProtection>>()
         .ok_or_else(|| AsterError::internal_error("WebDAV auth protection is not configured"))?;
     protection
-        .check_ip(request, state.cache().clone())
+        .check_ip(request, state.cache().clone(), state.clock().time_source())
         .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
 
@@ -668,6 +668,30 @@ mod tests {
             },
             TrustedProxies::default(),
         )
+    }
+
+    #[actix_web::test]
+    async fn default_network_trust_resolves_private_proxy_peer() {
+        let protection = WebdavAuthProtection::new(
+            &RateLimitTier::default(),
+            crate::config::NetworkTrustConfig::default().trusted_proxies,
+        );
+        let private_peer = test::TestRequest::default()
+            .peer_addr("10.0.0.5:12345".parse().unwrap())
+            .insert_header(("X-Forwarded-For", "203.0.113.7"))
+            .to_http_request();
+        assert_eq!(
+            protection.client_address(&private_peer).await.ip(),
+            std::net::IpAddr::from([203, 0, 113, 7])
+        );
+        let public_peer = test::TestRequest::default()
+            .peer_addr("203.0.113.4:12345".parse().unwrap())
+            .insert_header(("X-Forwarded-For", "198.51.100.9"))
+            .to_http_request();
+        assert_eq!(
+            protection.client_address(&public_peer).await.ip(),
+            std::net::IpAddr::from([203, 0, 113, 4])
+        );
     }
 
     pub(super) fn basic_request(username: &str, password: &str) -> HttpRequest {

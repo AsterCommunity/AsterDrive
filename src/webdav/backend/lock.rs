@@ -885,11 +885,12 @@ impl DavLockSystem for DbLockSystem {
         ) {
             return Err(DavLockError::TokenMismatch);
         }
-        let timeout_at = chrono::Duration::from_std(timeout)
-            .ok()
-            .map(|duration| now + duration);
+        let timeout = chrono::Duration::from_std(timeout).map_err(|error| {
+            tracing::warn!(error = %error, "invalid WebDAV lock refresh timeout");
+            backend()
+        })?;
         let mut active = locked.into_active_model();
-        active.timeout_at = Set(timeout_at);
+        active.timeout_at = Set(Some(now + timeout));
         let updated = active.update(&txn).await.map_err(|_| backend())?;
         lock_namespace_repo::increment_generation(&txn, namespace)
             .await
@@ -1125,7 +1126,7 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MutationLockFailure {
     Locked(DavLockRefusal),
-    Backend,
+    Backend(DavBackendError),
 }
 
 /// Revalidates every lock that overlaps one mutation target on the caller's transaction.
@@ -1148,7 +1149,7 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
 ) -> Result<(), MutationLockFailure> {
     let resolved = resolve_path_to_entity(db, scope, root_folder_id, path)
         .await
-        .map_err(|_| MutationLockFailure::Backend)?;
+        .map_err(MutationLockFailure::Backend)?;
     if resolved == LockPathTarget::Missing {
         return Ok(());
     }
@@ -1157,7 +1158,7 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
     let now_system = metadata::to_system_time(now);
     let rows = lock_repo::find_all_by_namespace_for_update(db, namespace_id)
         .await
-        .map_err(|_| MutationLockFailure::Backend)?;
+        .map_err(|error| MutationLockFailure::Backend(super::to_backend_error(error)))?;
     let mut locks = Vec::new();
     for row in &rows {
         if row.timeout_at.is_some_and(|expires| expires <= now) {
@@ -1165,13 +1166,13 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
         }
         if !crate::services::files::lock::lock_overlaps_target_on(db, row, target)
             .await
-            .map_err(|_| MutationLockFailure::Backend)?
+            .map_err(|error| MutationLockFailure::Backend(super::to_backend_error(error)))?
         {
             continue;
         }
         match canonical::project_lock_on(db, scope, root_folder_id, row)
             .await
-            .map_err(|_| MutationLockFailure::Backend)?
+            .map_err(|error| MutationLockFailure::Backend(super::to_backend_error(error)))?
         {
             Some(projected) => locks.push(model_to_dav_lock(&projected)),
             // 看不到祖先 token 不表示该锁不存在。仍拒绝修改，但不泄露挂载外信息。

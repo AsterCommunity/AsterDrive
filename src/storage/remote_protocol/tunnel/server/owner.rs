@@ -507,14 +507,10 @@ impl RemoteTunnelOwnerDirectory {
         else {
             return Ok(None);
         };
-        if holder.owner_id.as_str() != self.runtime_id.as_str() {
+        if holder.owner_id != self.runtime_id {
             return Ok(None);
         }
-        Ok(Some(RuntimeLeaseFence {
-            lease_id,
-            owner_id: self.runtime_id.clone(),
-            generation: holder.generation,
-        }))
+        Ok(Some(holder.fence()))
     }
 
     /// Writes the owner directory row in the same transaction as a lease fence check, reading the

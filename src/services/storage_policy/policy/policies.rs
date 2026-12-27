@@ -861,7 +861,6 @@ pub async fn execute_draft_action<S: RemoteProtocolRuntimeState + Sync>(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
     use sea_orm::ActiveValue::Set;
@@ -1052,55 +1051,12 @@ mod tests {
         assert!(error.message().contains("must be non-negative"));
     }
 
-    struct FlakyNotifier {
-        attempts: AtomicUsize,
-        failures_remaining: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl aster_forge_config::system::ConfigChangeNotifier for FlakyNotifier {
-        async fn publish_reload(
-            &self,
-            _message: aster_forge_config::system::ConfigReloadMessage,
-        ) -> aster_forge_config::Result<()> {
-            self.attempts.fetch_add(1, Ordering::SeqCst);
-            let mut remaining = self.failures_remaining.load(Ordering::SeqCst);
-            let failed = loop {
-                let Some(next) = remaining.checked_sub(1) else {
-                    break false;
-                };
-                match self.failures_remaining.compare_exchange_weak(
-                    remaining,
-                    next,
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                ) {
-                    Ok(_) => break true,
-                    Err(current) => remaining = current,
-                }
-            };
-            if failed {
-                Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
-            } else {
-                Ok(())
-            }
-        }
-
-        async fn subscribe(
-            &self,
-        ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
-            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
-        }
-    }
-
     #[tokio::test]
     async fn committed_create_survives_notification_failure_and_retries() {
-        let notifier = Arc::new(FlakyNotifier {
-            attempts: AtomicUsize::new(0),
-            failures_remaining: AtomicUsize::new(3),
-        });
+        let notifier = aster_forge_config::testing::ScriptedConfigNotifier::default();
+        notifier.fail_next_publishes(3);
         let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
-            notifier.clone();
+            Arc::new(notifier.clone());
         let state = setup_state_with_config_sync(crate::test_support::config_sync_with_notifier(
             shared_notifier,
         ))
@@ -1110,7 +1066,7 @@ mod tests {
             .await
             .expect("notification failure must not undo committed policy");
         assert_eq!(policy.name, "Committed");
-        assert_eq!(notifier.attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(notifier.publish_attempts(), 3);
         assert!(
             policy_repo::find_by_id(state.writer_db(), policy.id)
                 .await

@@ -41,10 +41,9 @@ use aster_forge_webdav::ports::backend::{
     DavWriteError, DavWriteMode, DavWriteOptions, DavWriteSystem,
 };
 use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
-use aster_forge_webdav::wire::headers::IfHeader;
 
 pub(crate) use deltav::AuthorizedDeltavRevision;
-pub use metadata::AsterDavMeta;
+pub use metadata::{AsterDavMeta, AsterDavVersion};
 
 /// The resolved state of one WebDAV request target.
 #[derive(Debug, Clone)]
@@ -1281,7 +1280,7 @@ impl AsterDavFs {
     pub(crate) async fn open_write_for_mode(
         &self,
         target: &DriveDavTarget,
-        mode: DavWriteMode<'_, AsterDavMeta>,
+        mode: DavWriteMode<'_, AsterDavVersion>,
         options: DavWriteOptions,
     ) -> Result<AsterDavWriteHandle, DavWriteError> {
         // Reject read-only WebDAV accounts before any temp file is staged or
@@ -1343,17 +1342,10 @@ impl AsterDavFs {
                 (false, false, None, Some(existing.id))
             }
             DavWriteMode::ReplaceUnchanged(evaluated) => {
-                let Some(metadata_file) = evaluated.file_model() else {
-                    return Err(DavWriteError::PreconditionFailed);
-                };
                 let Some(existing) = existing_file.as_ref() else {
                     return Err(DavWriteError::PreconditionFailed);
                 };
-                if existing.id != metadata_file.id
-                    || existing.blob_id != metadata_file.blob_id
-                    || existing.size != metadata_file.size
-                    || existing.updated_at != metadata_file.updated_at
-                {
+                if !evaluated.matches(existing) {
                     return Err(DavWriteError::PreconditionFailed);
                 }
                 (
@@ -1361,7 +1353,7 @@ impl AsterDavFs {
                     false,
                     Some(
                         crate::services::workspace::storage::FileWritePrecondition::existing(
-                            metadata_file,
+                            existing,
                         ),
                     ),
                     Some(existing.id),
@@ -1393,17 +1385,17 @@ impl AsterDavFs {
 
 impl DavWriteSystem for AsterDavFs {
     type Handle = AsterDavWriteHandle;
-    type Version = AsterDavMeta;
+    type Version = AsterDavVersion;
     type RangeHandle = aster_forge_webdav::ports::backend::DavNoRangeWrite;
 
     fn version<'a>(&'a self, metadata: &'a Self::Metadata) -> Option<&'a Self::Version> {
-        Some(metadata)
+        metadata.version()
     }
 
     async fn open_write(
         &self,
         target: &DriveDavTarget,
-        mode: DavWriteMode<'_, Self::Metadata>,
+        mode: DavWriteMode<'_, Self::Version>,
         options: DavWriteOptions,
     ) -> Result<Self::Handle, DavWriteError> {
         self.open_write_for_mode(target, mode, options).await
@@ -1534,6 +1526,7 @@ pub(crate) fn to_backend_error(error: crate::errors::AsterError) -> DavBackendEr
         }
         _ => DavBackendErrorKind::Internal,
     };
+    tracing::debug!(error = %error, ?kind, "WebDAV backend operation failed");
     DavBackendError::new(kind)
 }
 
@@ -1608,8 +1601,8 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
             Err(lock::MutationLockFailure::Locked(refusal)) => {
                 return Err(AsterDavMutationError::Locked(refusal));
             }
-            Err(lock::MutationLockFailure::Backend) => {
-                return Err(AsterDavMutationError::Backend);
+            Err(lock::MutationLockFailure::Backend(error)) => {
+                return Err(AsterDavMutationError::FileSystem(error));
             }
         }
     }
@@ -1624,11 +1617,20 @@ fn map_atomic_lock_error(error: DavLockError) -> AsterDavMutationError {
                 checked: None,
             })
         }
+        DavLockError::ParentLocked(refusal) => AsterDavMutationError::Locked(refusal),
+        DavLockError::ParentMissing => AsterDavMutationError::Conflict,
         DavLockError::Forbidden => AsterDavMutationError::Locked(DavLockRefusal::NotUsable {
             lock_root: DavPath::root(),
             checked: None,
         }),
-        _ => AsterDavMutationError::Backend,
+        DavLockError::LimitExceeded => AsterDavMutationError::FileSystem(DavBackendError::new(
+            DavBackendErrorKind::StorageLimit,
+        )),
+        DavLockError::Backend(error) => AsterDavMutationError::FileSystem(error),
+        DavLockError::TokenMismatch => {
+            tracing::warn!("WebDAV atomic lock token mismatch");
+            AsterDavMutationError::Backend
+        }
     }
 }
 
@@ -1644,33 +1646,6 @@ pub(crate) fn dav_principal(scope: WorkspaceStorageScope) -> DavPrincipal {
         Some(id) => DavPrincipal::Authenticated(id),
         None => DavPrincipal::Anonymous,
     }
-}
-
-pub(crate) fn submitted_lock_tokens(if_header: Option<&IfHeader>) -> Vec<String> {
-    let mut tokens = if_header
-        .map(|header| {
-            header
-                .groups
-                .iter()
-                .flat_map(|group| &group.lists)
-                .flat_map(|list| &list.conditions)
-                .filter_map(|condition| match condition {
-                    aster_forge_webdav::wire::headers::IfStateCondition::Token {
-                        value, ..
-                    } => Some(value.clone()),
-                    aster_forge_webdav::wire::headers::IfStateCondition::Etag { .. } => None,
-                })
-                .filter(|token| {
-                    !token
-                        .get(..4)
-                        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("DAV:"))
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    tokens.sort();
-    tokens.dedup();
-    tokens
 }
 
 #[cfg(test)]
@@ -1733,5 +1708,25 @@ mod tests {
         revalidate_root_with_if_match("*")
             .await
             .expect("lock revalidation is a no-op without check_locks");
+    }
+
+    #[test]
+    fn atomic_lock_errors_keep_backend_kind_and_lock_limits() {
+        assert!(matches!(
+            map_atomic_lock_error(DavLockError::Backend(DavBackendError::new(
+                DavBackendErrorKind::Forbidden,
+            ))),
+            AsterDavMutationError::FileSystem(error)
+                if error.kind == DavBackendErrorKind::Forbidden
+        ));
+        assert!(matches!(
+            map_atomic_lock_error(DavLockError::LimitExceeded),
+            AsterDavMutationError::FileSystem(error)
+                if error.kind == DavBackendErrorKind::StorageLimit
+        ));
+        assert!(matches!(
+            map_atomic_lock_error(DavLockError::ParentMissing),
+            AsterDavMutationError::Conflict
+        ));
     }
 }

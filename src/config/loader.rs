@@ -16,7 +16,7 @@ use super::paths::{
     DEFAULT_CONFIG_PATH, DEFAULT_CONFIG_SQLITE_DATABASE_URL, resolve_config_relative_path,
     resolve_config_relative_sqlite_url,
 };
-use super::schema::Config;
+use super::schema::{Config, NetworkTrustConfig};
 use crate::errors::{AsterError, MapAsterErr, Result};
 
 /// The environment-variable prefix of the `ASTER__*` configuration overrides.
@@ -323,11 +323,7 @@ fn load_read_only_from_path(
 /// The configuration file written on first start: the default configuration with its comments,
 /// without the generated secrets, which Forge adds.
 fn default_config_template() -> Result<String> {
-    let defaults =
-        toml::to_string_pretty(&Config::default()).map_aster_err(AsterError::config_error)?;
-    let mut document = defaults
-        .parse::<DocumentMut>()
-        .map_aster_err(AsterError::config_error)?;
+    let mut document = config_toml_document(&Config::default())?;
     for secret in GENERATED_SECRETS {
         let mut table: &mut dyn toml_edit::TableLike = document.as_table_mut();
         for name in secret.table {
@@ -350,6 +346,30 @@ fn default_config_template() -> Result<String> {
          # Docs: https://drive.docs.astercosm.com/config/\n\n\
          {document}"
     ))
+}
+
+/// Serializes a configuration, keeping the default private trusted-proxy preset as the `private`
+/// keyword instead of its five expanded networks so operators see the one entry to edit.
+fn config_toml_document(config: &Config) -> Result<DocumentMut> {
+    let rendered = toml::to_string_pretty(config).map_aster_err(AsterError::config_error)?;
+    let mut document = rendered
+        .parse::<DocumentMut>()
+        .map_aster_err(AsterError::config_error)?;
+    if config.network_trust.trusted_proxies == NetworkTrustConfig::default().trusted_proxies {
+        let table = document
+            .get_mut("network_trust")
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| {
+                AsterError::config_error("the configuration has no [network_trust] table")
+            })?;
+        let mut array = toml_edit::Array::new();
+        array.push("private");
+        table.insert(
+            "trusted_proxies",
+            toml_edit::Item::Value(toml_edit::Value::Array(array)),
+        );
+    }
+    Ok(document)
 }
 
 fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -> Result<()> {
@@ -424,14 +444,13 @@ fn ensure_default_config_exists(config_path: &Path, default: &Config) -> Result<
         return Ok(false);
     }
 
-    let toml_str = toml::to_string_pretty(default)
-        .map_err(|_| AsterError::config_error("failed to serialize static configuration"))?;
+    let document = config_toml_document(default)?;
     let content = format!(
         "# AsterDrive configuration file\n\
          # Generated on first startup; edit as needed.\n\
          # Relative paths are resolved against the directory containing this file (default: ./data).\n\
          # Docs: https://drive.docs.astercosm.com/config/\n\n\
-         {toml_str}"
+         {document}"
     );
 
     if let Some(parent) = config_path.parent() {
@@ -579,7 +598,7 @@ impl ConfigLocation {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigLocation, load_from};
+    use super::{ConfigLocation, NetworkTrustConfig, load_from};
     use crate::config::paths::DEFAULT_CONFIG_PATH;
     use aster_forge_utils::net::TrustedProxies;
 
@@ -604,13 +623,68 @@ mod tests {
             cfg.database.url.as_ref().and_then(url_as_url),
             Some("sqlite://data/asterdrive.db?mode=rwc")
         );
-        assert_eq!(cfg.network_trust.trusted_proxies, TrustedProxies::default());
+        assert_eq!(
+            cfg.network_trust.trusted_proxies,
+            TrustedProxies::parse(&["private"]).expect("the private preset should parse")
+        );
         assert!(generated.contains("[server]"));
+        assert!(
+            generated.contains("trusted_proxies = [\"private\"]"),
+            "{generated}"
+        );
+        assert!(!generated.contains("10.0.0.0/8"), "{generated}");
         assert!(generated.contains("jwt_secret"));
         assert!(generated.contains("mfa_secret_key"));
         assert!(generated.contains("storage_credential_secret_key"));
         assert!(generated.contains("[[logging.outputs]]"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn network_trust_absent_key_uses_private_preset_and_explicit_empty_opts_out() {
+        let dir = make_temp_dir("network-trust-defaults");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[network_trust]\n").unwrap();
+        let loaded = load_from(&dir, &path, None, false).unwrap();
+        assert_eq!(
+            loaded.config.network_trust.trusted_proxies,
+            TrustedProxies::parse(&["private"]).expect("the private preset should parse")
+        );
+
+        std::fs::write(&path, "[network_trust]\ntrusted_proxies = []\n").unwrap();
+        let loaded = load_from(&dir, &path, None, false).unwrap();
+        assert!(
+            !loaded
+                .config
+                .network_trust
+                .trusted_proxies
+                .contains("10.0.0.1".parse().unwrap()),
+            "explicit [] must keep trusting nobody even with the new default"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn example_config_uses_the_private_trusted_proxy_preset() {
+        let example =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/config.example.toml"))
+                .expect("config.example.toml should read");
+        assert!(
+            example.contains("trusted_proxies = [\"private\"]"),
+            "the example config must document the keyword default"
+        );
+        let parsed: toml::Value = toml::from_str(&example).expect("example config should be TOML");
+        let network_trust = parsed
+            .get("network_trust")
+            .cloned()
+            .expect("example config should carry [network_trust]")
+            .try_into::<NetworkTrustConfig>()
+            .expect("example [network_trust] should deserialize");
+        assert_eq!(
+            network_trust.trusted_proxies,
+            NetworkTrustConfig::default().trusted_proxies
+        );
     }
 
     #[test]

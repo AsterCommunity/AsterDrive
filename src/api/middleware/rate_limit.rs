@@ -13,10 +13,11 @@ use aster_forge_cache::{
     CacheBackend, GcraFallback, GcraLimitConfig, GcraLimiter, RedisEvictionPolicy,
 };
 use aster_forge_middleware::rate_limit::actix::{
-    ClientAddressKeyExtractor, RateLimit, RateLimiterConfig, build_ip_rate_limit_config,
+    ClientAddressKeyExtractor, RateLimit, RateLimitTierHandle, RateLimits as ForgeRateLimits,
 };
 use aster_forge_middleware::rate_limit::{
-    RateLimitClientMetrics, RateLimitMetrics, RateLimitRejection, RateLimitTier,
+    RateLimitClientMetrics, RateLimitEnforcement, RateLimitMetrics, RateLimitRejection,
+    RateLimitTier,
 };
 use aster_forge_utils::reverse_dns::ReverseDns;
 use aster_forge_utils::time::TimeSource;
@@ -36,18 +37,6 @@ const AUTH_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit
 const PUBLIC_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.public");
 const API_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.api");
 const WRITE_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.write");
-
-/// One tier's enabled switch and Forge limiter configuration.
-struct Tier {
-    enabled: bool,
-    config: RateLimiterConfig<ClientAddressKeyExtractor>,
-}
-
-impl Tier {
-    fn middleware(&self) -> RateLimitMiddleware {
-        Condition::new(self.enabled, RateLimit::new(&self.config))
-    }
-}
 
 /// The process's one GCRA limiter on its cache, past the startup checks.
 ///
@@ -96,18 +85,19 @@ pub fn rate_limit_metrics(
     })
 }
 
-/// Drive's four request tiers built once on the process's [`GcraLimiter`].
+/// Drive's four request tiers built once in Forge's multi-tier set on the process's
+/// [`GcraLimiter`].
 ///
-/// Every HTTP worker clones the same configurations, so on a shared cache the tiers
-/// enforce one limit across the deployment and on a memory cache per process. Each
+/// Every HTTP worker installs middleware from the same handle, so on a shared cache the
+/// tiers enforce one limit across the deployment and on a memory cache per process. Each
 /// tier names its own fallback while the shared cache is unavailable: the `auth` tier
 /// guards credentials and refuses, while `public`, `api` and `write` keep serving on
 /// this instance's local buckets.
 pub struct RateLimits {
-    auth: Tier,
-    public: Tier,
-    api: Tier,
-    write: Tier,
+    auth: RateLimitTierHandle<ClientAddressKeyExtractor>,
+    public: RateLimitTierHandle<ClientAddressKeyExtractor>,
+    api: RateLimitTierHandle<ClientAddressKeyExtractor>,
+    write: RateLimitTierHandle<ClientAddressKeyExtractor>,
 }
 
 impl RateLimits {
@@ -121,14 +111,36 @@ impl RateLimits {
         config: &crate::config::RateLimitConfig,
         metrics: &RateLimitMetrics,
     ) -> Result<Self> {
-        let site = |id, limit, fallback| {
-            build_tier(limiter, id, limit, fallback, metrics, rate_limit_response)
-        };
+        let mut limits = ForgeRateLimits::new(limiter);
         Ok(Self {
-            auth: site(AUTH_TIER_ID, &config.auth, GcraFallback::Refuse)?,
-            public: site(PUBLIC_TIER_ID, &config.public, GcraFallback::Local)?,
-            api: site(API_TIER_ID, &config.api, GcraFallback::Local)?,
-            write: site(WRITE_TIER_ID, &config.write, GcraFallback::Local)?,
+            auth: add_tier(
+                &mut limits,
+                AUTH_TIER_ID,
+                &config.auth,
+                GcraFallback::Refuse,
+                metrics,
+            )?,
+            public: add_tier(
+                &mut limits,
+                PUBLIC_TIER_ID,
+                &config.public,
+                GcraFallback::Local,
+                metrics,
+            )?,
+            api: add_tier(
+                &mut limits,
+                API_TIER_ID,
+                &config.api,
+                GcraFallback::Local,
+                metrics,
+            )?,
+            write: add_tier(
+                &mut limits,
+                WRITE_TIER_ID,
+                &config.write,
+                GcraFallback::Local,
+                metrics,
+            )?,
         })
     }
 
@@ -153,30 +165,32 @@ impl RateLimits {
     }
 }
 
-fn build_tier(
-    limiter: &GcraLimiter,
+fn add_tier(
+    limits: &mut ForgeRateLimits,
     id: ReverseDns,
-    limit: &crate::config::RateLimitTier,
+    tier: &crate::config::RateLimitTier,
     fallback: GcraFallback,
     metrics: &RateLimitMetrics,
-    rejection_response: fn(RateLimitRejection, HttpResponseBuilder) -> actix_web::HttpResponse,
-) -> Result<Tier> {
-    let enabled = limit.enabled;
+) -> Result<RateLimitTierHandle<ClientAddressKeyExtractor>> {
     let limit =
-        GcraLimitConfig::new(limit.seconds_per_request, limit.burst_size).map_err(|error| {
+        GcraLimitConfig::new(tier.seconds_per_request, tier.burst_size).map_err(|error| {
             AsterError::config_error(format!("invalid rate limit tier {id}: {error}"))
         })?;
-    Ok(Tier {
-        enabled,
-        config: build_ip_rate_limit_config(
-            limiter,
+    let enforcement = if tier.enabled {
+        RateLimitEnforcement::Enforced
+    } else {
+        RateLimitEnforcement::Disabled
+    };
+    limits
+        .add(
             RateLimitTier::new(id, limit, fallback, metrics.clone()),
-            rejection_response,
-            missing_address_response,
-        ),
-    })
+            enforcement,
+            ClientAddressKeyExtractor::new(rate_limit_response, missing_address_response),
+        )
+        .map_err(|error| AsterError::config_error(error.to_string()))
 }
 
+/// Drive's standard internal-error envelope, as `AsterError::internal_error` renders it.
 fn missing_address_response(mut response: HttpResponseBuilder) -> actix_web::HttpResponse {
     response.json(crate::api::response::failure(
         ApiErrorCode::InternalServerError,

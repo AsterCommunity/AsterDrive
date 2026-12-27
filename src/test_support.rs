@@ -190,13 +190,9 @@ pub(crate) fn config_sync_namespace() -> aster_forge_utils::reverse_dns::Reverse
 }
 
 /// A disabled config-sync runtime for tests: publishing does nothing and the subscription
-/// waits for shutdown. Forge's `ConfigSyncRuntime::disabled` takes the product namespace and a
-/// runtime id instead of a namespace string.
+/// waits for shutdown, with a generated runtime id.
 pub(crate) fn disabled_config_sync() -> aster_forge_config::system::ConfigSyncRuntime {
-    aster_forge_config::system::ConfigSyncRuntime::disabled(
-        config_sync_namespace(),
-        aster_forge_utils::id::RuntimeId::generate(),
-    )
+    aster_forge_config::system::ConfigSyncRuntime::disabled_for(config_sync_namespace())
 }
 
 /// An enabled config-sync runtime over `notifier` for tests.

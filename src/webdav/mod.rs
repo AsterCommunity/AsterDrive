@@ -20,7 +20,7 @@ use aster_forge_utils::numbers::u64_to_usize;
 use aster_forge_webdav::discovery::capability::plan_capabilities;
 use aster_forge_webdav::ports::backend::DavRequestResource;
 use aster_forge_webdav::ports::backend::DavResolve;
-use aster_forge_webdav::wire::headers::DavPropfindDepthPolicy;
+use aster_forge_webdav::wire::headers::{DavPropfindDepthPolicy, IfHeader};
 use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead, DavRequestOrigin};
 use aster_forge_webdav::wire::response::{
     capability_plan_error_response, method_not_allowed_response, options_response,
@@ -181,7 +181,10 @@ pub async fn webdav_handler(
             return aster_forge_webdav::transport::actix::protocol_error_response(&error);
         }
     };
-    let submitted_tokens = backend::submitted_lock_tokens(request_head.if_header.as_ref());
+    let submitted_tokens = request_head
+        .if_header
+        .as_ref()
+        .map_or_else(Vec::new, IfHeader::submitted_lock_tokens);
     let dav_fs = dav_fs.with_submitted_lock_tokens(submitted_tokens.clone());
     let lock_system = lock_system.with_submitted_lock_tokens(submitted_tokens);
     let body_policy = match capability_snapshot.body_policy(method, webdav.xml_payload_limit) {

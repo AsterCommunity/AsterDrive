@@ -511,11 +511,27 @@ impl ValidatableConfig for WebDavConfig {
 ///
 /// 这组受信代理信息会影响真实客户端 IP 的判定，供限流、认证审计等模块共用。
 /// An invalid entry refuses the configuration at load through [`TrustedProxies`].
-#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct NetworkTrustConfig {
-    /// 受信任的上游代理 IP 列表（CIDR 格式或单 IP）。
-    #[serde(default)]
+    /// 受信任的上游代理 IP 列表（CIDR 格式、单 IP 或 `private` 预设）；缺省信任私网预设。
+    #[serde(default = "default_trusted_proxies")]
     pub trusted_proxies: TrustedProxies,
+}
+
+impl Default for NetworkTrustConfig {
+    fn default() -> Self {
+        Self {
+            trusted_proxies: default_trusted_proxies(),
+        }
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the static `private` preset keyword is always a valid TrustedProxies entry"
+)]
+fn default_trusted_proxies() -> TrustedProxies {
+    TrustedProxies::parse(&["private"]).expect("the private trusted-proxy preset must parse")
 }
 
 impl ValidatableConfig for NetworkTrustConfig {
@@ -545,7 +561,7 @@ impl TrustedClientNetworks {
         &self.proxies
     }
 
-    /// 空列表 = 无反代或未配置：真实客户端就是 TCP peer。
+    /// 未配置时使用私网预设；空列表 = 不信任任何代理：真实客户端就是 TCP peer。
     pub fn real_ip(&self, req: &actix_web::HttpRequest) -> Option<std::net::IpAddr> {
         let peer = req.peer_addr()?.ip();
         Some(
@@ -903,84 +919,8 @@ mod tests {
 mod rate_limit_tests;
 
 #[cfg(test)]
-mod trusted_networks_tests {
-    use actix_web::test as actix_test;
-
-    use super::{NetworkTrustConfig, TrustedClientNetworks};
-    use aster_forge_utils::net::TrustedProxies;
-
-    fn config_for(entries: &[&str]) -> NetworkTrustConfig {
-        NetworkTrustConfig {
-            trusted_proxies: TrustedProxies::parse(entries).expect("trusted proxies should parse"),
-        }
-    }
-
-    #[test]
-    fn from_config_accepts_plain_ips_and_cidrs() {
-        let trusted =
-            TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8", "172.16.5.9"]));
-        let req = actix_test::TestRequest::default()
-            .peer_addr("10.1.2.3:40000".parse().unwrap())
-            .insert_header(("X-Forwarded-For", "203.0.113.7"))
-            .to_http_request();
-        assert_eq!(
-            trusted.real_ip(&req),
-            Some(std::net::IpAddr::from([203, 0, 113, 7])),
-            "plain IP entries and CIDR entries both count as trusted proxies"
-        );
-    }
-
-    #[test]
-    fn spoofed_chain_behind_an_untrusted_proxy_never_wins() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8"]));
-        let req = actix_test::TestRequest::default()
-            .peer_addr("10.0.0.5:40000".parse().unwrap())
-            .insert_header(("X-Forwarded-For", "6.6.6.6, 198.51.100.2"))
-            .to_http_request();
-        assert_eq!(
-            trusted.real_ip(&req),
-            Some(std::net::IpAddr::from([198, 51, 100, 2])),
-            "right-to-left walk must stop at the first untrusted hop, not the forged leftmost"
-        );
-    }
-
-    #[test]
-    fn malformed_forwarded_chain_fails_closed_to_the_tcp_peer() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8"]));
-        let req = actix_test::TestRequest::default()
-            .peer_addr("10.0.0.5:40000".parse().unwrap())
-            .insert_header(("X-Forwarded-For", "203.0.113.7, invalid, 10.0.0.9"))
-            .to_http_request();
-
-        assert_eq!(
-            trusted.real_ip(&req),
-            Some(std::net::IpAddr::from([10, 0, 0, 5]))
-        );
-    }
-
-    #[test]
-    fn empty_config_pins_real_ip_to_the_tcp_peer() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&[]));
-        let req = actix_test::TestRequest::default()
-            .peer_addr("198.51.100.4:40000".parse().unwrap())
-            .insert_header(("X-Forwarded-For", "203.0.113.7"))
-            .to_http_request();
-        assert_eq!(
-            trusted.real_ip(&req),
-            Some(std::net::IpAddr::from([198, 51, 100, 4])),
-            "without trusted proxies the forwarded header must never win"
-        );
-    }
-
-    #[test]
-    fn missing_peer_address_yields_no_ip() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8"]));
-        let req = actix_test::TestRequest::default()
-            .insert_header(("X-Forwarded-For", "203.0.113.7"))
-            .to_http_request();
-        assert_eq!(trusted.real_ip(&req), None);
-    }
-}
+#[path = "schema/trusted_networks_tests.rs"]
+mod trusted_networks_tests;
 
 #[cfg(test)]
 #[path = "schema/auth_validate_tests.rs"]

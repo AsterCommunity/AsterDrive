@@ -14,6 +14,36 @@ pub(crate) fn to_system_time(dt: chrono::DateTime<chrono::Utc>) -> SystemTime {
     }
 }
 
+/// Version identity of one file representation, bound to a preconditioned write.
+///
+/// The committing transaction compares the current file against this snapshot, so a write
+/// evaluated against one representation never overwrites a replacement that appeared meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsterDavVersion {
+    file_id: i64,
+    blob_id: i64,
+    size: i64,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl AsterDavVersion {
+    fn from_file(file: &file::Model) -> Self {
+        Self {
+            file_id: file.id,
+            blob_id: file.blob_id,
+            size: file.size,
+            updated_at: file.updated_at,
+        }
+    }
+
+    pub(crate) fn matches(&self, file: &file::Model) -> bool {
+        self.file_id == file.id
+            && self.blob_id == file.blob_id
+            && self.size == file.size
+            && self.updated_at == file.updated_at
+    }
+}
+
 /// Metadata of one WebDAV resource, derived from Drive's file or folder model.
 #[derive(Debug, Clone)]
 pub struct AsterDavMeta {
@@ -23,7 +53,7 @@ pub struct AsterDavMeta {
     created: SystemTime,
     etag: Option<DavEntityTag>,
     content_type: Option<String>,
-    file: Option<file::Model>,
+    version: Option<AsterDavVersion>,
 }
 
 impl AsterDavMeta {
@@ -36,7 +66,7 @@ impl AsterDavMeta {
             created: SystemTime::UNIX_EPOCH,
             etag: None,
             content_type: None,
-            file: None,
+            version: None,
         }
     }
 
@@ -47,12 +77,11 @@ impl AsterDavMeta {
             len: 0,
             modified: to_system_time(folder.updated_at),
             created: to_system_time(folder.created_at),
-            // A collection's timestamp changes at second precision and cannot be a strong
-            // validator (RFC 9110 §8.8.3). Forge's DavEntityTag models strong tags only, so a
-            // collection advertises no ETag instead of a strong tag that may collide.
-            etag: None,
+            // A collection's timestamp changes at second precision, so the validator stays
+            // the same when the representation data changes (RFC 9110 §8.8.3): mark it weak.
+            etag: DavEntityTag::weak(format!("dir-{}", folder.updated_at.timestamp())).ok(),
             content_type: None,
-            file: None,
+            version: None,
         }
     }
 
@@ -65,7 +94,7 @@ impl AsterDavMeta {
             created: to_system_time(file.created_at),
             etag: DavEntityTag::new(revision_etag).ok(),
             content_type: Some(file.mime_type.clone()),
-            file: Some(file.clone()),
+            version: Some(AsterDavVersion::from_file(file)),
         }
     }
 
@@ -80,12 +109,12 @@ impl AsterDavMeta {
                 .mime_type
                 .clone()
                 .or_else(|| Some(file.mime_type.clone())),
-            file: Some(file.clone()),
+            version: None,
         }
     }
 
-    pub(crate) fn file_model(&self) -> Option<&file::Model> {
-        self.file.as_ref()
+    pub(crate) fn version(&self) -> Option<&AsterDavVersion> {
+        self.version.as_ref()
     }
 }
 
@@ -112,5 +141,83 @@ impl DavMetaData for AsterDavMeta {
 
     fn created(&self) -> Option<SystemTime> {
         Some(self.created)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aster_drive_model::types::FolderIconKind;
+
+    fn at(seconds: i64) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(seconds, 0).expect("test timestamp")
+    }
+
+    fn folder_at(updated_at: chrono::DateTime<chrono::Utc>) -> folder::Model {
+        folder::Model {
+            id: 1,
+            name: "docs".to_string(),
+            parent_id: None,
+            team_id: None,
+            owner_user_id: Some(1),
+            created_by_user_id: Some(1),
+            created_by_username: "tester".to_string(),
+            modified_by_user_id: None,
+            modified_by_username: None,
+            modified_at: None,
+            policy_id: None,
+            icon_kind: FolderIconKind::Default,
+            icon_value: None,
+            created_at: at(1_700_000_000),
+            updated_at,
+            deleted_at: None,
+        }
+    }
+
+    fn file_with_size(size: i64) -> file::Model {
+        file::Model {
+            id: 7,
+            name: "report.txt".to_string(),
+            folder_id: None,
+            team_id: None,
+            blob_id: 11,
+            size,
+            owner_user_id: Some(1),
+            created_by_user_id: Some(1),
+            created_by_username: "tester".to_string(),
+            modified_by_user_id: None,
+            modified_by_username: None,
+            modified_at: None,
+            mime_type: "text/plain".to_string(),
+            extension: "txt".to_string(),
+            compound_extension: None,
+            file_category: aster_forge_file_classification::FileCategory::Document,
+            created_at: at(1_700_000_000),
+            updated_at: at(1_700_000_100),
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn collection_etag_is_weak_and_derived_from_its_update_time() {
+        let updated = at(1_700_000_123);
+        let meta = AsterDavMeta::from_folder(&folder_at(updated));
+        let etag = meta.etag().expect("a collection should advertise an ETag");
+        assert!(etag.is_weak());
+        assert_eq!(etag.quoted(), "W/\"dir-1700000123\"");
+        assert!(meta.version().is_none());
+    }
+
+    #[test]
+    fn file_version_matches_only_the_same_representation() {
+        let mut file = file_with_size(100);
+        let meta = AsterDavMeta::from_file(&file, "rev-7".to_string());
+        assert!(meta.etag().is_some_and(|etag| !etag.is_weak()));
+        let version = meta
+            .version()
+            .expect("file metadata should carry a version");
+        assert!(version.matches(&file));
+        file.size += 1;
+        assert!(!version.matches(&file));
     }
 }

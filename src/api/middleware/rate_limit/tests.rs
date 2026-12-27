@@ -176,6 +176,132 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
     );
 }
 
+#[actix_web::test]
+async fn default_private_trusted_proxies_apply_to_rate_limit_buckets() {
+    let config = crate::config::RateLimitConfig {
+        api: tier(3600, 1),
+        ..Default::default()
+    };
+    let limits = test_limits(&config).await;
+    let trusted = crate::config::NetworkTrustConfig::default().trusted_proxies;
+    let app = test::init_service(
+        App::new()
+            .wrap(ClientAddressMiddleware::new(trusted))
+            .service(
+                web::resource("/probe")
+                    .wrap(limits.api())
+                    .route(web::post().to(HttpResponse::Ok)),
+            ),
+    )
+    .await;
+    for (peer, forwarded, expected) in [
+        ("10.0.0.5:1234", "203.0.113.10", 200),
+        ("10.0.0.5:1234", "203.0.113.10", 429),
+        ("10.0.0.5:1234", "203.0.113.11", 200),
+        ("203.0.113.9:1234", "203.0.113.10", 200),
+        ("203.0.113.9:1234", "203.0.113.11", 429),
+    ] {
+        let response = test::call_service(
+            &app,
+            test::TestRequest::post()
+                .uri("/probe")
+                .insert_header(("Host", "localhost"))
+                .insert_header(("X-Forwarded-For", forwarded))
+                .peer_addr(peer.parse().unwrap())
+                .to_request(),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::from_u16(expected).unwrap(),
+            "peer={peer}, xff={forwarded}"
+        );
+    }
+}
+
+#[actix_web::test]
+async fn missing_client_address_middleware_returns_drive_internal_error_envelope() {
+    let config = crate::config::RateLimitConfig {
+        api: tier(3600, 2),
+        ..Default::default()
+    };
+    let limits = test_limits(&config).await;
+    let app = test::init_service(
+        App::new().service(
+            web::resource("/probe")
+                .wrap(limits.api())
+                .route(web::post().to(HttpResponse::Ok)),
+        ),
+    )
+    .await;
+    let error = test::try_call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/probe")
+            .insert_header(("Host", "localhost"))
+            .peer_addr("192.0.2.10:1234".parse().unwrap())
+            .to_request(),
+    )
+    .await
+    .expect_err("a limited route without ClientAddressMiddleware is refused");
+    let response = error.as_response_error().error_response();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response
+            .headers()
+            .get(actix_web::http::header::CONTENT_TYPE)
+            .unwrap(),
+        "application/json"
+    );
+    assert!(!response.headers().contains_key("Retry-After"));
+    assert!(!response.headers().contains_key("X-RateLimit-After"));
+    let body = actix_web::body::to_bytes(response.into_body())
+        .await
+        .unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "code": crate::api::api_error_code::ApiErrorCode::InternalServerError.as_str(),
+            "msg": "Internal Server Error",
+            "error": {"retryable": false},
+        })
+    );
+}
+
+#[actix_web::test]
+async fn disabled_tier_passes_without_client_address_middleware() {
+    let config = crate::config::RateLimitConfig {
+        auth: crate::config::RateLimitTier {
+            enabled: false,
+            ..tier(3600, 1)
+        },
+        ..Default::default()
+    };
+    let limits = test_limits(&config).await;
+    let app = test::init_service(
+        App::new().service(
+            web::resource("/probe")
+                .wrap(limits.auth())
+                .route(web::post().to(HttpResponse::Ok)),
+        ),
+    )
+    .await;
+    for _ in 0..2 {
+        let response = test::try_call_service(
+            &app,
+            test::TestRequest::post()
+                .uri("/probe")
+                .insert_header(("Host", "localhost"))
+                .peer_addr("192.0.2.10:1234".parse().unwrap())
+                .to_request(),
+        )
+        .await
+        .expect("a disabled tier must not extract a client address");
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
 #[tokio::test]
 async fn out_of_span_tier_is_rejected_at_startup() {
     let limiter = memory_limiter().await;

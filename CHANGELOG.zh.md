@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **配置同步与事件通道** — 移除 `[config_sync].topic`（文件中的旧键自动删除并保留备份；`ASTER__CONFIG_SYNC__TOPIC` 环境变量会拒绝启动）。reload 和 Storage SSE 通道由 `com.astercosm.drive` 命名空间和 `config_sync.endpoint` 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`、`com:astercosm:drive:storage_events:db<N>`）；共用同一个 Redis 的部署改用数据库号隔离，新旧实例互不兼容。不再加载 `.env`：配置只来自 `config.toml` 和 `ASTER__*` 环境变量。（#818、#934）
 
-- **可信代理** — `network_trust.trusted_proxies` 改用 Forge 校验过的 `TrustedProxies`：无效条目（包括首尾空白）现在会拒绝启动并指出第几条，而不是跳过并警告。只读取 `X-Forwarded-For`，从右往左跳过可信地址；对端不可信却携带转发头时，每个进程记录一条只含请求头名称和对端地址类别的 `WARN`。文档补充了 CDN 链路、Docker 网关和这条警告的说明。（#824、#894）
+- **可信代理** — 未写 `network_trust.trusted_proxies`（或缺少该字段）时现在默认使用 Forge 的 `private` 预设（RFC 1918、RFC 6598 共享地址和 RFC 4193 唯一本地地址，不含 loopback），私网反向代理、Docker 网桥和平台转发面默认即可从 `X-Forwarded-For` 解析真实客户端；显式 `[]` 仍然谁都不信，`private` 与它覆盖的网段重复写法会拒绝启动。列表仍使用 Forge 校验过的 `TrustedProxies`：无效条目（包括首尾空白）会拒绝启动并指出第几条，而不是跳过并警告。只读取 `X-Forwarded-For`，从右往左跳过可信地址；对端不可信却携带转发头时，每个进程记录一条只含请求头名称和对端地址类别的 `WARN`。共享内网或容器网络中不可信对端能直连监听端口时，建议写 `[]` 或只列自己的代理地址。文档补充了 loopback 代理、CDN 链路、Docker 网关和这条警告的说明。（#824、#894、#976）
 
 - **访问限流** — 各档位改用 Forge 的 GCRA 限流器。使用 Redis 作为 cache 时在所有实例之间共享计数，启动时检查 Redis 5.0 及以上和驱逐策略（默认要求 `maxmemory 0` 或 `noeviction`；`[rate_limit].redis_eviction = "accept_eviction_risk"` 才接受驱逐风险），检查失败拒绝启动；memory cache 时按进程计数；Redis 故障时回退到本地桶。默认只开启 `auth` 档，`public` / `api` / `write` 默认关闭，每个档位有自己的 `enabled` 开关，旧的全局 `enabled` 键换算一次并记录 WARN。（#839、#912）
 
@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **WebDAV：修正 RFC 偏差、文件夹移动、原地重命名与无条件 PUT** — WebDAV 现在运行在 Forge 协议引擎上（LOCK/UNLOCK、PUT、MKCOL、配额判断与递归 COPY/MOVE/DELETE 由 Forge 执行，Drive 只实现存储端口）。超出配额返回 `507` 并带 `DAV:quota-not-exceeded`，其他存储上限是普通 `507`；对受保护属性的 PROPPATCH 返回 `403` 并带 `DAV:cannot-modify-protected-property`，同批其他属性返回 `424`；集合不再发送强 ETag（不再用秒级 `dir-` 标签）。COPY 到已有文件改为原地更新（RFC 3253 §1.7），不再删除再重建，保留文件 id 与版本历史。文件夹 MOVE 保留文件夹行，因此基于它的文件夹分享、上传会话和 WebDAV 账号 root 继续可用（#854）。只改变大小写或 Unicode 形式的 MOVE 为原地重命名（同 id，`Overwrite: F` 也接受），COPY/MOVE 到同一路径返回 `403` 且不删除源（#856）。锁拒绝在 `DAV:lock-token-submitted` 中给出真实锁根，COPY/MOVE 先做授权再评估前置条件（#853）。LOCK 刷新在事务内复查过期，过期锁返回 `412`（#950）。无条件 PUT 在最终事务内解析目标：上传期间被编辑、删除或新出现的文件按起始时刻处理，父目录消失则返回 `409`（#861）。
+- **WebDAV：修正 RFC 偏差、文件夹移动、原地重命名与无条件 PUT** — WebDAV 现在运行在 Forge 协议引擎上（LOCK/UNLOCK、PUT、MKCOL、配额判断与递归 COPY/MOVE/DELETE 由 Forge 执行，Drive 只实现存储端口）。超出配额返回 `507` 并带 `DAV:quota-not-exceeded`，其他存储上限是普通 `507`；对受保护属性的 PROPPATCH 返回 `403` 并带 `DAV:cannot-modify-protected-property`，同批其他属性返回 `424`；集合改为发送弱 ETag（`W/"dir-…"`），不再用可能碰撞的强秒级标签；条件 PUT 绑定后端版本标识。COPY 到已有文件改为原地更新（RFC 3253 §1.7），不再删除再重建，保留文件 id 与版本历史。文件夹 MOVE 保留文件夹行，因此基于它的文件夹分享、上传会话和 WebDAV 账号 root 继续可用（#854）。只改变大小写或 Unicode 形式的 MOVE 为原地重命名（同 id，`Overwrite: F` 也接受），COPY/MOVE 到同一路径返回 `403` 且不删除源（#856）。锁拒绝在 `DAV:lock-token-submitted` 中给出真实锁根，COPY/MOVE 先做授权再评估前置条件（#853）。LOCK 刷新在事务内复查过期，过期锁返回 `412`（#950）。无条件 PUT 在最终事务内解析目标：上传期间被编辑、删除或新出现的文件按起始时刻处理，父目录消失则返回 `409`（#861）。
 
 - **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）
 

@@ -178,6 +178,22 @@ mod tests {
     }
 
     #[test]
+    fn default_network_trust_resolves_forwarded_client_through_private_peer() {
+        let trusted = web::Data::new(TrustedClientNetworks::from_config(
+            &NetworkTrustConfig::default(),
+        ));
+        let req = actix_test::TestRequest::default()
+            .app_data(trusted)
+            .peer_addr("192.168.1.20:40000".parse().unwrap())
+            .insert_header(("X-Forwarded-For", "203.0.113.7"))
+            .to_http_request();
+
+        let info = AuditRequestInfo::from_request(&req);
+
+        assert_eq!(info.ip_address.as_deref(), Some("203.0.113.7"));
+    }
+
+    #[test]
     fn user_agent_is_truncated_without_splitting_utf8() {
         let long_user_agent = "a".repeat(MAX_AUDIT_USER_AGENT_LEN + 32);
         let req = actix_test::TestRequest::default()
