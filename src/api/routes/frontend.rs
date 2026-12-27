@@ -107,7 +107,6 @@ impl FrontendService {
         };
 
         let processed = html
-            .replace("%ASTERDRIVE_VERSION%", env!("CARGO_PKG_VERSION"))
             .replace(
                 "%ASTERDRIVE_TITLE%",
                 &escape_html(branding::title_or_default(state.runtime_config())),

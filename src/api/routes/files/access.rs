@@ -916,9 +916,15 @@ pub(crate) async fn open_wopi_response(
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
     let request_origin = crate::config::site_url::request_origin(req)?;
-    let session =
-        wopi::create_launch_session_in_scope(state, scope, file_id, app_key, Some(&request_origin))
-            .await?;
+    let session = wopi::create_launch_session_in_scope(
+        state,
+        scope,
+        file_id,
+        app_key,
+        claims.session_version,
+        Some(&request_origin),
+    )
+    .await?;
     let ctx = AuditContext::from_request(req, claims);
     audit::log_with_details(
         state,

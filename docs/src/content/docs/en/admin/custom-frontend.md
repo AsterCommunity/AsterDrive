@@ -35,7 +35,6 @@ When loading `index.html`, AsterDrive replaces these strings before returning it
 
 | Placeholder | Source | Description |
 | --- | --- | --- |
-| `%ASTERDRIVE_VERSION%` | Binary version | Compile-time `CARGO_PKG_VERSION` |
 | `%ASTERDRIVE_TITLE%` | Runtime configuration | `Site title` maintained under backend `Site Configuration` |
 | `%ASTERDRIVE_DESCRIPTION%` | Runtime configuration | `Site description` |
 | `%ASTERDRIVE_FAVICON_URL%` | Runtime configuration | `favicon` URL |
@@ -58,7 +57,6 @@ Typical usage:
   <link rel="icon" href="%ASTERDRIVE_FAVICON_URL%" />
   <link rel="preload" as="image" href="%ASTERDRIVE_WORDMARK_LIGHT_URL%" media="(min-width: 1024px), (prefers-color-scheme: dark)" />
   <link rel="preload" as="image" href="%ASTERDRIVE_WORDMARK_DARK_URL%" media="(max-width: 1023px) and (prefers-color-scheme: light)" />
-  <meta name="generator" content="AsterDrive %ASTERDRIVE_VERSION%" />
 </head>
 <body>
   <div id="app"></div>

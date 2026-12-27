@@ -673,7 +673,7 @@ async fn test_webdav_protocol_ip_rate_limit_returns_compatible_401() {
 }
 
 #[actix_web::test]
-async fn test_webdav_protocol_username_backoff_survives_ip_rotation() {
+async fn test_webdav_protocol_username_backoff_is_keyed_by_source() {
     let (app, state) = setup_with_webdav_rate_limit(
         strict_webdav_auth_rate_limit(100),
         aster_drive::config::NetworkTrustConfig::default(),
@@ -684,7 +684,7 @@ async fn test_webdav_protocol_username_backoff_survives_ip_rotation() {
     for index in 0..3 {
         let req = test::TestRequest::get()
             .uri("/webdav/")
-            .peer_addr(format!("198.51.100.{}:12345", index + 10).parse().unwrap())
+            .peer_addr("198.51.100.10:12345".parse().unwrap())
             .insert_header((
                 "Authorization",
                 basic_auth_header(&username, &format!("wrong-{index}")),
@@ -695,9 +695,22 @@ async fn test_webdav_protocol_username_backoff_survives_ip_rotation() {
         assert!(!resp.headers().contains_key("Retry-After"));
     }
 
+    // Another source has its own bucket and is not delayed by the first source's failures.
     let req = test::TestRequest::get()
         .uri("/webdav/")
-        .peer_addr("198.51.100.99:12345".parse().unwrap())
+        .peer_addr("198.51.100.11:12345".parse().unwrap())
+        .insert_header((
+            "Authorization",
+            basic_auth_header(&username, "wrong-other-source"),
+        ))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 401);
+    assert!(!resp.headers().contains_key("Retry-After"));
+
+    let req = test::TestRequest::get()
+        .uri("/webdav/")
+        .peer_addr("198.51.100.10:23456".parse().unwrap())
         .insert_header((
             "Authorization",
             basic_auth_header(&username, "wrong-after-backoff"),

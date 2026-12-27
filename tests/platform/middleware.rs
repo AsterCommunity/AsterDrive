@@ -108,6 +108,10 @@ async fn test_frontend_index_sets_csp_header_and_meta() {
         !html.contains("frame-ancestors"),
         "meta CSP should not include header-only frame-ancestors directive"
     );
+    assert!(
+        !html.contains("asterdrive-version") && !html.contains(env!("CARGO_PKG_VERSION")),
+        "anonymous index.html must not disclose the running version"
+    );
 }
 
 #[actix_web::test]

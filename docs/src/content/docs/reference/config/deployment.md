@@ -23,7 +23,7 @@ profile = "single"
 [deployment]
 profile = "cluster"
 internal_endpoint = "http://primary-a:3000"
-internal_proxy_secret = "replace-with-at-least-32-random-characters"
+# internal_proxy_secret：所有 Primary 相同的随机值，至少 32 个字符，用 `openssl rand -hex 32` 生成
 
 [database]
 url = "postgres://aster:password@postgres/asterdrive"

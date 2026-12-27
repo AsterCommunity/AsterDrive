@@ -35,7 +35,6 @@ Docker 里最省事的做法是挂卷：`-v /path/to/my-dist:/frontend-override:
 
 | 占位符 | 来源 | 说明 |
 | --- | --- | --- |
-| `%ASTERDRIVE_VERSION%` | 二进制版本 | 编译期的 `CARGO_PKG_VERSION` |
 | `%ASTERDRIVE_TITLE%` | 运行时配置 | `站点标题`（后台 `站点配置` 里维护） |
 | `%ASTERDRIVE_DESCRIPTION%` | 运行时配置 | `站点描述` |
 | `%ASTERDRIVE_FAVICON_URL%` | 运行时配置 | `favicon` 地址 |
@@ -58,7 +57,6 @@ Docker 里最省事的做法是挂卷：`-v /path/to/my-dist:/frontend-override:
   <link rel="icon" href="%ASTERDRIVE_FAVICON_URL%" />
   <link rel="preload" as="image" href="%ASTERDRIVE_WORDMARK_LIGHT_URL%" media="(min-width: 1024px), (prefers-color-scheme: dark)" />
   <link rel="preload" as="image" href="%ASTERDRIVE_WORDMARK_DARK_URL%" media="(max-width: 1023px) and (prefers-color-scheme: light)" />
-  <meta name="generator" content="AsterDrive %ASTERDRIVE_VERSION%" />
 </head>
 <body>
   <div id="app"></div>
