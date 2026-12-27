@@ -13,8 +13,7 @@ use aster_forge_cache::{
     CacheBackend, GcraFallback, GcraLimitConfig, GcraLimiter, RedisEvictionPolicy,
 };
 use aster_forge_middleware::rate_limit::actix::{
-    ClientAddressKeyExtractor, RateLimit, RateLimiterConfig,
-    build_ip_rate_limit_config_with_rejection_response,
+    ClientAddressKeyExtractor, RateLimit, RateLimiterConfig, build_ip_rate_limit_config,
 };
 use aster_forge_middleware::rate_limit::{
     RateLimitClientMetrics, RateLimitMetrics, RateLimitRejection, RateLimitTier,
@@ -169,12 +168,20 @@ fn build_tier(
         })?;
     Ok(Tier {
         enabled,
-        config: build_ip_rate_limit_config_with_rejection_response(
+        config: build_ip_rate_limit_config(
             limiter,
             RateLimitTier::new(id, limit, fallback, metrics.clone()),
             rejection_response,
+            missing_address_response,
         ),
     })
+}
+
+fn missing_address_response(mut response: HttpResponseBuilder) -> actix_web::HttpResponse {
+    response.json(crate::api::response::failure(
+        ApiErrorCode::InternalServerError,
+        "Internal Server Error",
+    ))
 }
 
 fn rate_limit_response(

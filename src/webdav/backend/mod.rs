@@ -1131,7 +1131,7 @@ fn map_create_dir_error(error: crate::errors::AsterError, path: &DavPath) -> Dav
         crate::errors::AsterError::ResourceLocked(_) => {
             DavWriteError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root: path.clone(),
-                checked: path.clone(),
+                checked: Some(path.clone()),
             })
         }
         _ => DavWriteError::Backend(to_backend_error(error)),
@@ -1393,7 +1393,12 @@ impl AsterDavFs {
 
 impl DavWriteSystem for AsterDavFs {
     type Handle = AsterDavWriteHandle;
+    type Version = AsterDavMeta;
     type RangeHandle = aster_forge_webdav::ports::backend::DavNoRangeWrite;
+
+    fn version<'a>(&'a self, metadata: &'a Self::Metadata) -> Option<&'a Self::Version> {
+        Some(metadata)
+    }
 
     async fn open_write(
         &self,
@@ -1545,7 +1550,7 @@ pub(crate) fn map_product_mutation_error(
             crate::errors::AsterError::ResourceLocked(_) => {
                 AsterDavMutationError::Locked(DavLockRefusal::NotUsable {
                     lock_root: DavPath::root(),
-                    checked: DavPath::root(),
+                    checked: None,
                 })
             }
             crate::errors::AsterError::PreconditionFailed(_) => {
@@ -1566,7 +1571,7 @@ pub(crate) fn map_product_mutation_error_at(
         crate::errors::AsterError::ResourceLocked(_) => {
             AsterDavMutationError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root: path.clone(),
-                checked: path.clone(),
+                checked: Some(path.clone()),
             })
         }
         error => map_product_mutation_error(error),
@@ -1616,12 +1621,12 @@ fn map_atomic_lock_error(error: DavLockError) -> AsterDavMutationError {
         DavLockError::Conflict { lock_root } => {
             AsterDavMutationError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root,
-                checked: DavPath::root(),
+                checked: None,
             })
         }
         DavLockError::Forbidden => AsterDavMutationError::Locked(DavLockRefusal::NotUsable {
             lock_root: DavPath::root(),
-            checked: DavPath::root(),
+            checked: None,
         }),
         _ => AsterDavMutationError::Backend,
     }
