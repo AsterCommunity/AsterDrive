@@ -1,9 +1,10 @@
 //! SeaORM entity for Forge's `aster_forge_external_auth_identities` table.
 //!
 //! Forge owns this table's schema and migrations (`aster_forge_auth::external::store`); the
-//! entity exists only so Drive's own tools can name the table until all identity handling moves
-//! onto `ExternalIdentityStore`. Reads and writes go through the Forge store, never this entity.
-//! TODO(#878): remove once no Drive code or test needs the table name for schema checks.
+//! entity exists only so Drive's schema checks and tests can name the table. Reads and writes go
+//! through Forge's `ExternalIdentityStore` and `ExternalFlows` (pin 4a59fad14 has `find`,
+//! `find_for_account`, `list_for_account`, `unlink_in` and `delete_provider_in`, not a bare
+//! read-by-id), never this entity.
 
 use sea_orm::entity::prelude::*;
 
