@@ -69,6 +69,7 @@ export type AvatarSource = components["schemas"]["AvatarSource"];
 export type ActionMessageResp = components["schemas"]["ActionMessageResp"];
 export type AuthSessionInfo = components["schemas"]["AuthSessionInfo"];
 export type AuthTokenResp = components["schemas"]["AuthTokenResp"];
+export type LoginResponse = components["schemas"]["LoginResponse"];
 export type CheckResp = components["schemas"]["CheckResp"];
 export type SystemSetupState = components["schemas"]["SystemSetupState"];
 export type ChangePasswordRequest = components["schemas"]["ChangePasswordReq"];
@@ -121,8 +122,6 @@ export type RequestEmailChangeRequest =
 	components["schemas"]["RequestEmailChangeReq"];
 export type ResendRegisterActivationRequest =
 	components["schemas"]["ResendRegisterActivationReq"];
-export type ContactVerificationConfirmQuery =
-	components["schemas"]["ContactVerificationConfirmQuery"];
 export type MeQuery = OperationQuery<"me">;
 export type UpdateAvatarSourceRequest =
 	components["schemas"]["UpdateAvatarSourceReq"];

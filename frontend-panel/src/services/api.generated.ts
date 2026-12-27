@@ -1578,26 +1578,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/contact-verification/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Email link landing endpoint that consumes a contact (email) verification token
-         *     and redirects the browser to the frontend with the verification status.
-         */
-        get: operations["confirm_contact_verification"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/email/change": {
         parameters: {
             query?: never;
@@ -1612,6 +1592,23 @@ export interface paths {
          *     to the new address.
          */
         post: operations["request_email_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/change/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirms a pending email change with the mailed link token, in the signed-in session. */
+        post: operations["confirm_email_change"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2315,6 +2312,23 @@ export interface paths {
         put?: never;
         /** Registers a new local account and queues the activation email. */
         post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/register/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activates a self-registered account with its mailed link token and password, then signs it in. */
+        post: operations["activate_account"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5470,6 +5484,13 @@ export interface components {
             /** @description Human-readable confirmation message. */
             message: string;
         };
+        /** @description Activate a self-registered account with its emailed link token and password. */
+        ActivateAccountReq: {
+            /** @description Account password chosen at registration, proving the owner. */
+            password: string;
+            /** @description One-time activation token from the emailed link. */
+            token: string;
+        };
         /** @description Display identity of an activity actor, snapshotted at mutation time. */
         ActivityIdentity: {
             /** @description Display name shown to readers; resolved from the snapshot or the public name directory. */
@@ -7592,6 +7613,11 @@ export interface components {
          * @enum {string}
          */
         ConfigVisibility: "private" | "public" | "authenticated";
+        /** @description Confirm a pending email change with the token from the confirmation email. */
+        ConfirmEmailChangeReq: {
+            /** @description One-time token from the confirmation email. */
+            token: string;
+        };
         /**
          * @description Persisted configuration for exactly one connector.
          *
@@ -7627,14 +7653,6 @@ export interface components {
          *     cannot exist.
          */
         ConnectorId: string;
-        /** @description Query parameters for email contact verification confirmation. */
-        ContactVerificationConfirmQuery: {
-            /**
-             * @description One-time verification token from the emailed link; empty or absent
-             *     redirects to the frontend fallback page instead of confirming.
-             */
-            token?: string | null;
-        };
         /** @description Copy a file to a target folder. */
         CopyFileReq: {
             /**
@@ -9420,6 +9438,11 @@ export interface components {
              */
             target_policy_id: number;
         };
+        /**
+         * @description What confirming an email change did.
+         * @enum {string}
+         */
+        EmailChangeConfirmed: "changed" | "proven" | "choose_another";
         /** @description 实体（文件/文件夹）上的单个自定义属性，面向用户 API 的只读投影。 */
         EntityProperty: {
             /**
@@ -23680,30 +23703,6 @@ export interface operations {
             };
         };
     };
-    confirm_contact_verification: {
-        parameters: {
-            query?: {
-                /**
-                 * @description One-time verification token from the emailed link; empty or absent
-                 *     redirects to the frontend fallback page instead of confirming.
-                 */
-                token?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Verification consumed and browser redirected to the frontend */
-            302: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     request_email_change: {
         parameters: {
             query?: never;
@@ -23782,6 +23781,53 @@ export interface operations {
             };
             /** @description Account pending activation */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm_email_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmEmailChangeReq"];
+            };
+        };
+        responses: {
+            /** @description The address changed, the account's own address was proven, or the new address is taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: components["schemas"]["ApiErrorCode"];
+                        /**
+                         * @description What confirming an email change did.
+                         * @enum {string}
+                         */
+                        data?: "changed" | "proven" | "choose_another";
+                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
+                        msg: string;
+                    };
+                };
+            };
+            /** @description The link is not valid any more */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid access token */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25718,6 +25764,100 @@ export interface operations {
             };
             /** @description Validation error */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    activate_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateAccountReq"];
+            };
+        };
+        responses: {
+            /** @description Account activated and session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: components["schemas"]["ApiErrorCode"];
+                        /** @description Login outcome for the password login endpoint, tagged by `status`. */
+                        data?: {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
+                            /**
+                             * Format: int64
+                             * @description Access token lifetime in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
+                            /** @enum {string} */
+                            status: "authenticated";
+                        } | {
+                            /** @description Access token for a Bearer client (never set for browser cookie sessions). */
+                            access_token?: string | null;
+                            /**
+                             * Format: int64
+                             * @description Access token lifetime in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Refresh token for a Bearer client (never set for browser cookie sessions). */
+                            refresh_token?: string | null;
+                            /** @enum {string} */
+                            status: "password_change_required";
+                        } | {
+                            /**
+                             * Format: int64
+                             * @description Lifetime of the MFA flow in seconds.
+                             */
+                            expires_in: number;
+                            /** @description Opaque token identifying the pending MFA flow. */
+                            flow_token: string;
+                            /** @description Second-factor methods available for this account. */
+                            methods: components["schemas"]["MfaChallengeMethodType"][];
+                            /** @enum {string} */
+                            status: "mfa_required";
+                        };
+                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
+                        msg: string;
+                    };
+                };
+            };
+            /** @description The activation link is not valid any more */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong password */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Password sign-in is disabled or the request source is untrusted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign-in backoff or rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
