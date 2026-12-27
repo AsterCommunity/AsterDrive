@@ -3,10 +3,10 @@
 pub use crate::api::dto::auth::{
     AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, AuthTokenResp,
     ChangePasswordReq, CheckResp, ConfirmEmailChangeReq, EmailChangeConfirmed, LoginReq,
-    LoginResponse, MeQuery, PasskeyLoginFinishReq, PasskeyLoginStartReq,
-    PasskeyRegisterFinishReq, PasskeyRegisterStartReq, PasswordResetConfirmReq,
-    PasswordResetRequestReq, PatchPasskeyReq, RegisterReq, RequestEmailChangeReq,
-    ResendRegisterActivationReq, SetupReq, UpdateAvatarSourceReq, UpdateProfileReq,
+    LoginResponse, MeQuery, PasskeyLoginFinishReq, PasskeyLoginStartReq, PasskeyRegisterFinishReq,
+    PasskeyRegisterStartReq, PasswordResetConfirmReq, PasswordResetRequestReq, PatchPasskeyReq,
+    RegisterReq, RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq,
+    UpdateAvatarSourceReq, UpdateProfileReq,
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;

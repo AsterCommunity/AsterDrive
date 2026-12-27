@@ -2265,8 +2265,7 @@ async fn test_register_requires_activation_until_confirmed() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    let access =
-        common::extract_cookie(&resp, "drive-access").expect("activation should sign in");
+    let access = common::extract_cookie(&resp, "drive-access").expect("activation should sign in");
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "authenticated");
 
@@ -2295,7 +2294,6 @@ async fn test_register_requires_activation_until_confirmed() {
 
     let (_access, _refresh) = login_user!(app, "pendinguser", "password123");
 }
-
 
 #[actix_web::test]
 async fn test_register_skips_activation_when_register_activation_is_disabled() {
@@ -2997,8 +2995,12 @@ async fn test_password_reset_confirm_rejects_expired_token() {
             .expect("password reset email should be sent"),
     );
 
-    expire_forge_link_row(&state, "account:1", aster_forge_auth::flows::PASSWORD_RESET.as_str())
-        .await;
+    expire_forge_link_row(
+        &state,
+        "account:1",
+        aster_forge_auth::flows::PASSWORD_RESET.as_str(),
+    )
+    .await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/password/reset/confirm")

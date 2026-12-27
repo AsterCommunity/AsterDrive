@@ -12,7 +12,7 @@ All paths below are relative to `/api/v1`.
 | `POST` | `/auth/register/resend` | Resend registration activation email |
 | `GET` | `/auth/invitations/{token}` | Validate invitation and read email / expiry |
 | `POST` | `/auth/invitations/{token}/accept` | Accept invitation and create an ordinary user |
-| `GET` | `/auth/contact-verification/confirm` | Consume email verification token and redirect frontend |
+| `POST` | `/auth/register/activate` | Activate a self-registered account with its mailed link token and password |
 | `POST` | `/auth/password/reset/request` | Request password reset email |
 | `POST` | `/auth/password/reset/confirm` | Complete password reset with token |
 | `POST` | `/auth/login` | Log in and write auth cookies |
@@ -48,6 +48,7 @@ All paths below are relative to `/api/v1`.
 | `DELETE` | `/auth/external-auth/links/{id}` | Unlink external identity |
 | `POST` | `/auth/email/change` | Request email change |
 | `POST` | `/auth/email/change/resend` | Resend email-change confirmation |
+| `POST` | `/auth/email/change/confirm` | Confirm a pending email change with its mailed link token |
 | `PATCH` | `/auth/preferences` | Update current user's preferences |
 | `PATCH` | `/auth/profile` | Update current user's profile |
 | `POST` | `/auth/profile/avatar/upload` | Upload avatar image |
@@ -64,6 +65,7 @@ All paths below are relative to `/api/v1`.
 - `POST /auth/setup` is the only endpoint that can create the first admin and is available only before any user exists
 - `POST /auth/register` requires `setup_state = "ready"` and never grants the admin role; it also requires `auth_allow_user_registration = true`, and the default quota comes from `default_storage_quota`
 - `POST /auth/register/resend` resends activation mail for accounts that have not completed activation
+- mailed account links carry their one-time token in the URL fragment (`#token=...`); `POST /auth/register/activate` takes `{ "token": "...", "password": "..." }` and signs the activated account in
 
 Resend request:
 

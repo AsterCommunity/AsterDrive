@@ -128,18 +128,27 @@ async fn password_reset_request_path_does_no_database_work() {
             .set_json(json!({ "email": email }))
             .to_request()
     };
-    let known = tokio::time::timeout(Duration::from_secs(2), test::call_service(&app, request("alice@example.com")))
-        .await
-        .expect("known-address reset request must not wait on the writer");
+    let known = tokio::time::timeout(
+        Duration::from_secs(2),
+        test::call_service(&app, request("alice@example.com")),
+    )
+    .await
+    .expect("known-address reset request must not wait on the writer");
     assert_eq!(known.status(), 200);
     let known_body: Value = test::read_body_json(known).await;
-    let unknown = tokio::time::timeout(Duration::from_secs(2), test::call_service(&app, request("missing@example.com")))
-        .await
-        .expect("unknown-address reset request must not wait on the writer");
+    let unknown = tokio::time::timeout(
+        Duration::from_secs(2),
+        test::call_service(&app, request("missing@example.com")),
+    )
+    .await
+    .expect("unknown-address reset request must not wait on the writer");
     assert_eq!(unknown.status(), 200);
     let unknown_body: Value = test::read_body_json(unknown).await;
     assert_eq!(known_body, unknown_body);
-    assert!(mailbox.messages().is_empty(), "worker is still blocked on the writer");
+    assert!(
+        mailbox.messages().is_empty(),
+        "worker is still blocked on the writer"
+    );
 
     commit(blocker).await.unwrap();
     flush_flow_mail_until(&state, &mailbox, 1).await;
@@ -147,8 +156,7 @@ async fn password_reset_request_path_does_no_database_work() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].to.address, "alice@example.com");
     assert!(
-        common::extract_token_from_mail_message(&messages[0], "/reset-password#token=")
-            .is_some(),
+        common::extract_token_from_mail_message(&messages[0], "/reset-password#token=").is_some(),
         "the reset link carries its secret in the fragment"
     );
 }
@@ -170,12 +178,8 @@ async fn password_reset_duplicate_requests_mail_once_within_cooldown() {
     }
     flush_flow_mail_until(&state, &mailbox, 1).await;
     tokio::task::yield_now().await;
-    common::flush_mail_outbox_with(
-        state.writer_db(),
-        &state.runtime_config,
-        &state.mail_sender,
-    )
-    .await;
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
     assert_eq!(mailbox.messages().len(), 1);
 }
 
@@ -213,7 +217,10 @@ async fn concurrent_password_reset_confirms_keep_one_password() {
     );
     let first_ok = first.status().is_success();
     let second_ok = second.status().is_success();
-    assert_ne!(first_ok, second_ok, "one confirmation must consume the link");
+    assert_ne!(
+        first_ok, second_ok,
+        "one confirmation must consume the link"
+    );
     let loser = if first_ok { second } else { first };
     assert_eq!(loser.status(), 400);
     let loser_body: Value = test::read_body_json(loser).await;
@@ -300,7 +307,9 @@ async fn password_reset_link_is_invalid_after_the_account_email_moves() {
         test::TestRequest::post()
             .uri("/api/v1/auth/login")
             .peer_addr("127.0.0.1:12345".parse().unwrap())
-            .set_json(json!({ "identifier": "alice-moved@example.com", "password": "new-password-123" }))
+            .set_json(
+                json!({ "identifier": "alice-moved@example.com", "password": "new-password-123" }),
+            )
             .to_request(),
     )
     .await;
@@ -383,12 +392,8 @@ async fn email_change_link_is_invalid_after_the_account_email_moves() {
 
     move_account_email(&state, alice, "alice-moved@example.com").await;
     // The administrator's move sends its own notice to the former address; drain it first.
-    common::flush_mail_outbox_with(
-        state.writer_db(),
-        &state.runtime_config,
-        &state.mail_sender,
-    )
-    .await;
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
     let messages_before_resend = mailbox.messages().len();
     let (access, _refresh) = login_user!(app, "alice-moved@example.com", "password123");
     let resp = test::call_service(
@@ -416,12 +421,8 @@ async fn email_change_link_is_invalid_after_the_account_email_moves() {
     )
     .await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(
-        state.writer_db(),
-        &state.runtime_config,
-        &state.mail_sender,
-    )
-    .await;
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
     assert_eq!(mailbox.messages().len(), messages_before_resend);
     let resp = test::call_service(
         &app,

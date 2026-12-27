@@ -327,11 +327,11 @@ impl AccountHooks for DriveAccountHooks {
             // Registration pre-checks the full local policy; delivery (including an activation
             // resend) re-checks only the blocklist, so an allowlist edit never suppresses a
             // pending account's mail.
-            aster_forge_auth::flows::MailFlow::Activation => LocalEmailPolicy::from_runtime_config(
-                &self.runtime_config,
-            )
-            .check_not_blocked(account.email())
-            .is_ok(),
+            aster_forge_auth::flows::MailFlow::Activation => {
+                LocalEmailPolicy::from_runtime_config(&self.runtime_config)
+                    .check_not_blocked(account.email())
+                    .is_ok()
+            }
             aster_forge_auth::flows::MailFlow::PasswordReset
             | aster_forge_auth::flows::MailFlow::EmailChange => true,
             // TODO(#880): Drive has no taken-address notice template yet; it keeps the old

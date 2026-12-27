@@ -168,13 +168,9 @@ pub async fn confirm_email_change(
 ) -> Result<HttpResponse> {
     let _ = &claims;
     let audit_info = AuditRequestInfo::from_request(&req);
-    let answer = local::confirm_email_change_for_request(
-        state.get_ref(),
-        &req,
-        &body.token,
-        &audit_info,
-    )
-    .await?;
+    let answer =
+        local::confirm_email_change_for_request(state.get_ref(), &req, &body.token, &audit_info)
+            .await?;
     let confirmed = match answer {
         EmailChangeConfirmation::Changed => EmailChangeConfirmed::Changed,
         EmailChangeConfirmation::Proven => EmailChangeConfirmed::Proven,

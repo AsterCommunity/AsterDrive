@@ -5,13 +5,13 @@ use super::{
     PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, ResendRegisterActivationReq,
     SetupReq, apply_auth_mail_response_floor,
 };
+use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::{
     auth_runtime::{self, RuntimeAuthPolicy},
     cors, site_url,
 };
-use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::auth::local::{
@@ -306,9 +306,14 @@ pub async fn activate_account(
     .await?
     {
         Ok(factor) => {
-            let outcome =
-                local::sign_in_factor_for_request(state.get_ref(), &req, &factor, delivery, &audit_info)
-                    .await?;
+            let outcome = local::sign_in_factor_for_request(
+                state.get_ref(),
+                &req,
+                &factor,
+                delivery,
+                &audit_info,
+            )
+            .await?;
             super::session::login_completion_response(state.get_ref(), &req, outcome)
         }
         Err(ActivationFailure::LinkNotValid) => Err(link_not_valid()),
