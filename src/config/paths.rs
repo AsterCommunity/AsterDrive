@@ -68,6 +68,6 @@ mod tests {
         .expect_err("path outside the Drive data root should fail");
 
         assert_eq!(error.code(), "E003");
-        assert!(error.message().contains("outside data base_dir"));
+        assert!(error.message().contains("outside the data base directory"));
     }
 }

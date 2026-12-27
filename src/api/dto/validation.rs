@@ -175,7 +175,7 @@ mod tests {
             name: "bad/name".to_string(),
         })
         .unwrap_err();
-        assert_eq!(err.message(), "name contains forbidden character '/'");
+        assert_eq!(err.message(), "name contains a forbidden character");
     }
 
     #[test]
@@ -205,7 +205,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err.message(),
-            "items must be unique, name contains forbidden character '/'"
+            "items must be unique, name contains a forbidden character"
         );
     }
 }

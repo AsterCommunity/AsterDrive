@@ -379,11 +379,17 @@ mod tests {
         let cache = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("single profile should fall back when Redis is unavailable");
-        assert_eq!(cache.backend_name(), "memory");
-        cache
-            .health_check()
-            .await
-            .expect("single profile memory fallback should be healthy");
+        assert_eq!(cache.backend_name(), "redis");
+        assert_eq!(cache.scope(), aster_forge_cache::CacheScope::Shared);
+        cache.set_bytes("fallback", b"value".to_vec(), None).await;
+        assert_eq!(
+            cache.get_bytes("fallback").await.as_deref(),
+            Some(&b"value"[..])
+        );
+        assert!(matches!(
+            cache.health_check().await,
+            Err(aster_forge_cache::CacheError::RedisFallbackMode { .. })
+        ));
 
         config.deployment.profile = crate::config::DeploymentProfile::Cluster;
         let error = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
@@ -392,7 +398,7 @@ mod tests {
             .expect_err("cluster profile should require the configured Redis backend");
         let message = error.to_string();
         assert!(message.contains("configured cache backend could not be created"));
-        assert!(message.contains("redis cache connection"));
+        assert!(message.contains("redis cache endpoint could not be opened"));
     }
 
     async fn system_config_store(db: &sea_orm::DatabaseConnection) -> SystemConfigStore {
