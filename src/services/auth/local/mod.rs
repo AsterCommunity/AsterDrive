@@ -38,6 +38,7 @@ pub use flows::{
 };
 pub(crate) use password::ensure_password_login_enabled;
 pub use password::{change_password, login, set_password};
+pub(crate) use session::session_proof_error;
 pub use session::{
     PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
     authenticate_access_token, authenticate_live, current_live, finish_access_review_for_request,

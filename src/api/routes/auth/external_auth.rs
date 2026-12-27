@@ -609,8 +609,8 @@ pub async fn describe_link(
     query: web::Query<ExternalAuthPendingSignInQuery>,
 ) -> Result<HttpResponse> {
     let live = local::current_live(state.get_ref(), &req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        AsterError::auth_forbidden("a restricted session cannot link external accounts")
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        local::session_proof_error(error, "a restricted session cannot link external accounts")
     })?;
     let transport = flow_transport(state.get_ref(), &req)?;
     let cookie_values = cookie_header_values(&req);
@@ -632,8 +632,8 @@ pub async fn complete_link(
         aster_forge_auth::browser::RequestSourceMode::OptionalWhenPresent,
     )?;
     let live = local::current_live(state.get_ref(), &req).await?;
-    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|_| {
-        AsterError::auth_forbidden("a restricted session cannot link external accounts")
+    let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
+        local::session_proof_error(error, "a restricted session cannot link external accounts")
     })?;
     let transport = flow_transport(state.get_ref(), &req)?;
     let cookie_values = cookie_header_values(&req);

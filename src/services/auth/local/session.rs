@@ -11,7 +11,7 @@ use aster_forge_auth::cookies::CookieIntent;
 use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::sessions::{
     Actor, AdminLock, IssuedSession, LiveRequest, Recency, RefreshRefusal, Revocation,
-    SessionCredential, SessionLock, SessionProof,
+    SessionCredential, SessionLock, SessionProof, SessionProofError,
 };
 use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
 use aster_forge_auth::{AccountId, SessionId};
@@ -206,6 +206,23 @@ pub struct PanelSignOut {
 
 fn map_account_store_error(error: aster_forge_auth::accounts::AccountStoreError) -> AsterError {
     AsterError::from(error)
+}
+
+/// Maps a refused session proof to Drive's error code for the restriction in force, so a
+/// restricted session learns which step it must finish before the operation is allowed.
+pub(crate) fn session_proof_error(error: SessionProofError, message: &str) -> AsterError {
+    let SessionProofError::Restricted(restriction) = error;
+    match restriction {
+        Restriction::MustChangePassword => {
+            auth_forbidden_with_code(ApiErrorCode::AuthPasswordChangeRequired, message)
+        }
+        Restriction::ReviewAccess => {
+            auth_forbidden_with_code(ApiErrorCode::AuthAccessReviewPending, message)
+        }
+        Restriction::None => {
+            AsterError::internal_error("a session proof refused an unrestricted session")
+        }
+    }
 }
 
 /// Loads the account and product profile for `account` into Drive's full info projection.
@@ -429,11 +446,8 @@ pub async fn revoke_other_sessions_for_request<S: SharedRuntimeState>(
     req: &HttpRequest,
 ) -> Result<u64> {
     let live = current_live(state, req).await?;
-    let proof = SessionProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot revoke other sessions",
-        )
+    let proof = SessionProof::new(&live).map_err(|error| {
+        session_proof_error(error, "a restricted session cannot revoke other sessions")
     })?;
     let kernel = state.account_kernel();
     with_transaction(
@@ -464,11 +478,8 @@ pub async fn revoke_session_for_request<S: SharedRuntimeState>(
     session_id: &str,
 ) -> Result<bool> {
     let live = current_live(state, req).await?;
-    let proof = SessionProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot revoke sessions",
-        )
+    let proof = SessionProof::new(&live).map_err(|error| {
+        session_proof_error(error, "a restricted session cannot revoke sessions")
     })?;
     let target = SessionId::new(session_id).map_err(|_| not_found_session(session_id))?;
     let kernel = state.account_kernel();
@@ -720,11 +731,8 @@ pub async fn finish_access_review_for_request<S: SharedRuntimeState>(
     use aster_forge_auth::sessions::AccessReviewProof;
 
     let live = current_live(state, req).await?;
-    let proof = AccessReviewProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "this session is not restricted to an access review",
-        )
+    let proof = AccessReviewProof::new(&live).map_err(|error| {
+        session_proof_error(error, "this session is not restricted to an access review")
     })?;
     let lifetimes = token_lifetimes(state.runtime_config())?;
     let kernel = state.account_kernel();

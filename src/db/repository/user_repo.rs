@@ -503,6 +503,24 @@ pub async fn find_all<C: ConnectionTrait>(
     Ok(items)
 }
 
+/// Finds a live Forge account and its Drive user projection by id.
+///
+/// Errors with `RecordNotFound` when the account does not exist.
+pub(crate) async fn find_with_account<C: ConnectionTrait>(
+    db: &C,
+    accounts: &AccountStore,
+    id: i64,
+) -> Result<(Account, user::Model)> {
+    let account = accounts
+        .find_in(db, AccountId::new(id))
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))?;
+    let profile = account_profile_repo::find_by_id(db, id).await?;
+    let user = user_from_account(&account, profile.as_ref());
+    Ok((account, user))
+}
+
 /// Finds a user by id through Forge's account table and its product profile.
 ///
 /// Errors with `RecordNotFound` when the account does not exist.
@@ -511,13 +529,7 @@ pub async fn find_by_id<C: ConnectionTrait>(
     accounts: &AccountStore,
     id: i64,
 ) -> Result<user::Model> {
-    let account = accounts
-        .find_in(db, AccountId::new(id))
-        .await
-        .map_err(AsterError::from)?
-        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))?;
-    let profile = account_profile_repo::find_by_id(db, id).await?;
-    Ok(user_from_account(&account, profile.as_ref()))
+    Ok(find_with_account(db, accounts, id).await?.1)
 }
 
 /// Lists the users with the given ids through Forge's account table; unknown ids are simply

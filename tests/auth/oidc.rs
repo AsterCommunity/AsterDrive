@@ -1994,7 +1994,7 @@ async fn oidc_email_verification_respects_global_registration_setting() {
     assert_eq!(resp.status(), 403);
     assert!(common::extract_cookie(&resp, "drive-access").is_none());
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "forbidden");
+    assert_eq!(body["code"], "auth.registration_disabled");
     assert_eq!(body["msg"], "new user registration is disabled");
     common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
         .await;

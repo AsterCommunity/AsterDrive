@@ -181,6 +181,41 @@ pub struct UserCore {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// How the account can confirm it is you in place when an action asks for a recent sign-in.
+///
+/// This is a hint read without a lock: the action itself checks its conditions under the lock.
+/// `provider_only` means no in-place factor exists and the user signs in again through a linked
+/// external provider; `unavailable` means no factor and no linked provider can confirm the
+/// account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+pub enum ReverifyMethod {
+    /// Confirm with the account's local password (password sign-in is enabled).
+    Password,
+    /// Confirm with a passkey registered on the account.
+    Passkey,
+    /// Confirm with a code from the account's active TOTP factor.
+    Totp,
+    /// No in-place factor; sign in again through a linked external provider.
+    ProviderOnly,
+    /// No in-place factor and no linked external provider.
+    Unavailable,
+}
+
+impl From<aster_forge_auth::flows::ReverifyMethods> for ReverifyMethod {
+    fn from(method: aster_forge_auth::flows::ReverifyMethods) -> Self {
+        use aster_forge_auth::flows::ReverifyMethods;
+        match method {
+            ReverifyMethods::Password => Self::Password,
+            ReverifyMethods::Passkey => Self::Passkey,
+            ReverifyMethods::Totp => Self::Totp,
+            ReverifyMethods::ProviderOnly => Self::ProviderOnly,
+            ReverifyMethods::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 /// /auth/me 响应：用户信息 + 偏好设置
 #[derive(Debug, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
@@ -201,6 +236,12 @@ pub struct MeResponse {
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether an access review is due for the account after a password reset; the session
+    /// stays restricted to finishing it until then.
+    pub access_review_required: bool,
+    /// How the account can confirm it is you in place for an action that asks for a recent
+    /// sign-in, or `provider_only` to sign in again through a linked external provider.
+    pub reverify_method: ReverifyMethod,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -306,6 +347,12 @@ pub struct MePartialResponse {
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether an access review is due for the account after a password reset; the session
+    /// stays restricted to finishing it until then.
+    pub access_review_required: bool,
+    /// How the account can confirm it is you in place for an action that asks for a recent
+    /// sign-in, or `provider_only` to sign in again through a linked external provider.
+    pub reverify_method: ReverifyMethod,
     /// Storage policy group assigned by an admin, if any.
     pub policy_group_id: Option<i64>,
     /// When the account was created (UTC).

@@ -322,11 +322,8 @@ async fn current_proof<S: SharedRuntimeState>(
     req: &HttpRequest,
 ) -> Result<SessionProof> {
     let live = local::current_live(state, req).await?;
-    SessionProof::new(&live).map_err(|_| {
-        auth_forbidden_with_code(
-            ApiErrorCode::AuthPasswordChangeRequired,
-            "a restricted session cannot manage MFA",
-        )
+    SessionProof::new(&live).map_err(|error| {
+        local::session_proof_error(error, "a restricted session cannot manage MFA")
     })
 }
 
