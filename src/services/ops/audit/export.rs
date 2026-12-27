@@ -93,7 +93,7 @@ pub enum AuditCsvColumn {
 
 /// One entry's product-owned values, loaded once per export page.
 #[derive(Debug, Default)]
-struct AuditCsvRowInfo {
+pub struct AuditCsvRowInfo {
     actor_username: Option<String>,
     entity_name: Option<String>,
     detail: Option<String>,
@@ -128,6 +128,7 @@ impl AuditCsvColumns {
 impl AuditCsvProductColumns for AuditCsvColumns {
     type Column = AuditCsvColumn;
     type Batch = AuditCsvBatch;
+    type Row = AuditCsvRowInfo;
     type Error = AsterError;
 
     async fn load_batch(&self, entries: &[ForgeAuditLogEntry]) -> Result<Self::Batch> {
@@ -174,13 +175,20 @@ impl AuditCsvProductColumns for AuditCsvColumns {
         Ok(AuditCsvBatch { rows })
     }
 
+    fn lookup<'a>(
+        &self,
+        batch: &'a Self::Batch,
+        entry: &ForgeAuditLogEntry,
+    ) -> Option<&'a Self::Row> {
+        batch.rows.get(&entry.id)
+    }
+
     fn cell<'a>(
         &'a self,
         column: Self::Column,
-        entry: &'a ForgeAuditLogEntry,
-        batch: &'a Self::Batch,
+        _entry: &'a ForgeAuditLogEntry,
+        row: Option<&'a Self::Row>,
     ) -> CsvCell<'a> {
-        let row = batch.rows.get(&entry.id);
         match column {
             AuditCsvColumn::ActorUsername => {
                 CsvCell::from(row.and_then(|row| row.actor_username.as_deref()))

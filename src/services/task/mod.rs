@@ -36,9 +36,8 @@ use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_api::{CursorPage, IdCursor, PageLimit};
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
-    TaskContext, TaskFilter, TaskKindName, TaskLaneName, TaskStatus, TaskView,
+    TaskContext, TaskFilter, TaskKindFilter, TaskLaneName, TaskStatus, TaskView,
 };
-use chrono::Utc;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::operations;
@@ -119,7 +118,7 @@ pub(crate) async fn list_tasks_paginated_in_scope(
         WorkspaceStorageScope::Team { team_id, .. } => format!("team:{team_id}"),
     };
     let filter = TaskFilter {
-        kind: None,
+        kind: TaskKindFilter::Any,
         statuses: &[],
         subject: Some(&subject),
     };
@@ -133,16 +132,13 @@ pub(crate) async fn list_tasks_paginated_for_admin(
     cursor: Option<IdCursor>,
 ) -> Result<CursorPage<TaskEntry, IdCursor>> {
     let limit = limit.at_most(operations::task_list_max_limit(state.runtime_config()));
-    let Some(kind) = filter_kind(filters.kind)? else {
-        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
-    };
     let statuses: Vec<TaskStatus> = filters
         .status
         .into_iter()
         .map(types::status_to_forge)
         .collect();
     let filter = TaskFilter {
-        kind,
+        kind: filter_kind(filters.kind),
         statuses: &statuses,
         subject: None,
     };
@@ -168,19 +164,15 @@ async fn list_page(
     ))
 }
 
-/// Maps an optional `BackgroundTaskKind` filter to Forge's kind name. `None` means
-/// the filter names a kind Drive does not run, so the caller returns an empty page.
-fn filter_kind(kind: Option<BackgroundTaskKind>) -> Result<Option<Option<TaskKindName>>> {
+/// Maps an optional `BackgroundTaskKind` filter to Forge's kind filter. `None`
+/// means every kind; a kind Drive does not run matches nothing.
+fn filter_kind(kind: Option<BackgroundTaskKind>) -> TaskKindFilter {
     match kind {
-        None => Ok(Some(None)),
-        Some(kind) => Ok(kinds::kind_name(kind).map(Some)),
+        None => TaskKindFilter::Any,
+        Some(kind) => kinds::kind_name(kind).map_or(TaskKindFilter::Nothing, TaskKindFilter::Only),
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn cleanup_tasks_for_admin(
     state: &impl TaskRuntimeState,
     filters: AdminTaskCleanupFilters,
@@ -192,24 +184,19 @@ pub(crate) async fn cleanup_tasks_for_admin(
             "only completed task statuses can be cleaned up",
         ));
     }
-    let Some(kind) = filter_kind(filters.kind)? else {
-        return Ok(0);
-    };
     let statuses: Vec<TaskStatus> = filters
         .status
         .into_iter()
         .map(types::status_to_forge)
         .collect();
     let filter = TaskFilter {
-        kind,
+        kind: filter_kind(filters.kind),
         statuses: &statuses,
         subject: None,
     };
-    let now = Utc::now();
-    let retention = (now - filters.finished_before).to_std().unwrap_or_default();
     Ok(state
         .task_queue()
-        .purge_finished(&filter, retention, u64::MAX)
+        .purge_finished_before(&filter, filters.finished_before, u64::MAX)
         .await?)
 }
 

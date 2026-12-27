@@ -17,7 +17,7 @@ use aster_drive_model::entities::{
 };
 use aster_drive_model::types::EntityType;
 use aster_drive_model::types::file_blob::FileBlobBacking;
-use aster_forge_tasks::{NewTask, TaskFilter, TaskKind, TaskKindName};
+use aster_forge_tasks::{NewTask, TaskFilter, TaskKind, TaskKindFilter, TaskKindName};
 
 const OLD_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 255;
 const EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 512;
@@ -782,7 +782,7 @@ async fn assert_background_task_display_name_accepts_expanded_len(
         type Output = serde_json::Value;
     }
     let filter = TaskFilter {
-        kind: Some(<SystemRuntimeSmokeTask as TaskKind>::KIND),
+        kind: TaskKindFilter::Only(<SystemRuntimeSmokeTask as TaskKind>::KIND),
         statuses: &[],
         subject: None,
     };

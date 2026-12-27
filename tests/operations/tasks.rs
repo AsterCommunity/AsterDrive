@@ -38,7 +38,8 @@ use aster_drive_model::types::BackgroundTaskStatus;
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_api::PageLimit;
 use aster_forge_tasks::{
-    NewTask, TaskEntry, TaskFilter, TaskKind, TaskKindName, TaskStatus as ForgeTaskStatus, TaskView,
+    NewTask, TaskEntry, TaskFilter, TaskKind, TaskKindFilter, TaskKindName,
+    TaskStatus as ForgeTaskStatus, TaskView,
 };
 
 macro_rules! test_task_kind {
@@ -210,7 +211,7 @@ async fn count_tasks_of_kind(state: &PrimaryAppState, kind: &'static str) -> u64
     state
         .task_queue()
         .count(&TaskFilter {
-            kind: Some(TaskKindName::new(kind)),
+            kind: TaskKindFilter::Only(TaskKindName::new(kind)),
             statuses: &[],
             subject: None,
         })
@@ -223,7 +224,7 @@ async fn latest_task_of_kind(state: &PrimaryAppState, kind: &'static str) -> Tas
         .task_queue()
         .list(
             &TaskFilter {
-                kind: Some(TaskKindName::new(kind)),
+                kind: TaskKindFilter::Only(TaskKindName::new(kind)),
                 statuses: &[],
                 subject: None,
             },

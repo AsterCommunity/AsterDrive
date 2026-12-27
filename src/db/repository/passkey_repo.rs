@@ -68,6 +68,19 @@ pub async fn find_by_user_handle_and_credential_id(
         .map_err(AsterError::from)
 }
 
+/// Whether the user has at least one registered passkey (lock-free hint read).
+pub async fn exists_for_user(db: &DatabaseConnection, user_id: i64) -> Result<bool> {
+    let found = Passkey::find()
+        .select_only()
+        .column(passkey::Column::Id)
+        .filter(passkey::Column::UserId.eq(user_id))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(found.is_some())
+}
+
 /// Returns `true` when at least one passkey already uses the WebAuthn user
 /// handle; handles must be globally unique across accounts.
 pub async fn user_handle_exists(db: &DatabaseConnection, user_handle: &str) -> Result<bool> {
