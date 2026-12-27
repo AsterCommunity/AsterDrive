@@ -13,7 +13,7 @@ use crate::config::{
 };
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::auth::local::{
     self, ActivationFailure, RequestClient, SessionDelivery, check_source, wants_bearer_tokens,
 };
@@ -351,7 +351,7 @@ pub async fn verify_user_invitation(
 }
 
 /// Accepts an invitation by creating the user account with the chosen username and
-/// password, and records the registration in the audit log.
+/// password; Forge records the acceptance in the audit log.
 #[aster_forge_api_docs_macros::path(
     post,
     path = "/api/v1/auth/invitations/{token}/accept",
@@ -371,21 +371,21 @@ pub async fn accept_user_invitation(
     body: web::Json<AcceptUserInvitationReq>,
 ) -> Result<HttpResponse> {
     let audit_info = AuditRequestInfo::from_request(&req);
-    let user =
-        invitation::accept_invitation(state.get_ref(), &path, &body.username, &body.password)
-            .await?;
-    let audit_ctx = audit_info.to_context(user.id);
-    crate::services::ops::audit::log(
+    let user_id = invitation::accept_invitation(
         state.get_ref(),
-        &audit_ctx,
-        crate::services::ops::audit::AuditAction::UserRegister,
-        crate::services::ops::audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
+        &path,
+        &body.username,
+        &body.password,
+        &audit_info,
     )
-    .await;
-    let user_info = account::get_self_info(state.get_ref(), user.id).await?;
+    .await?;
+    let user_info = account::get_self_info(state.get_ref(), user_id).await?;
+    if let Some(group_id) = user_info.policy_group_id {
+        state
+            .get_ref()
+            .policy_snapshot()
+            .set_user_policy_group(user_info.id, group_id);
+    }
     Ok(HttpResponse::Created().json(crate::api::response::success(user_info)))
 }
 

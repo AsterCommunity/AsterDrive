@@ -6456,7 +6456,10 @@ export interface components {
          * @enum {string}
          */
         AdminTeamSortBy: "id" | "name" | "storage_used" | "storage_quota" | "created_at" | "updated_at" | "archived_at";
-        /** @description Admin-facing view of one user invitation. */
+        /**
+         * @description Admin-facing view of one user invitation. Its link is never shown: only the
+         *     invitee's mail carries it.
+         */
         AdminUserInvitationInfo: {
             /** @description When the invitation was accepted (UTC), if accepted. */
             accepted_at?: string | null;
@@ -6465,10 +6468,10 @@ export interface components {
              * @description ID of the account created by accepting the invitation.
              */
             accepted_user_id?: number | null;
-            /** @description When the invitation was created (UTC). */
+            /** @description When the invitation was issued (UTC). */
             created_at: string;
-            /** @description Email address the invitation was sent to. */
-            email: string;
+            /** @description Invited address; `None` once accepted (the account has the address then). */
+            email: string | null;
             /** @description Time after which a pending invitation expires (UTC). */
             expires_at: string;
             /**
@@ -6476,20 +6479,18 @@ export interface components {
              * @description Database ID of the invitation.
              */
             id: number;
-            /** @description Accept URL containing the one-time token; only included right after creation. */
-            invitation_url?: string | null;
             /**
              * Format: int64
-             * @description ID of the admin who created the invitation.
+             * @description ID of the admin who issued the invitation; `None` for the server's command line.
              */
-            invited_by: number;
-            /** @description Whether the invitation mail was enqueued during creation. */
+            invited_by: number | null;
+            /** @description Whether the invitation mail was queued during creation. */
             mail_queued: boolean;
             /** @description When the invitation was revoked (UTC), if revoked. */
             revoked_at?: string | null;
             /** @description Lifecycle state: pending, accepted, expired, or revoked. */
             status: components["schemas"]["UserInvitationStatus"];
-            /** @description When the invitation row was last updated (UTC). */
+            /** @description When the invitation row last changed (UTC). */
             updated_at: string;
         };
         /**
@@ -8079,12 +8080,19 @@ export interface components {
             /** @description Opaque `state` value used to look up the login flow and its binding cookie. */
             state?: string | null;
         };
+        /** @description Body that confirms the emailed verification link in the browser that started the sign-in. */
+        ExternalAuthEmailVerificationConfirmRequest: {
+            /** @description Pending sign-in id the mailed link named. */
+            pending: string;
+            /** @description One-time link secret from the mail's URL fragment. */
+            token: string;
+        };
         /** @description Body of the request that sends the verification email for a pending external login. */
         ExternalAuthEmailVerificationStartRequest: {
             /** @description Email address the verification link should be sent to. */
             email: string;
-            /** @description Flow token issued when the callback deferred the login to email verification. */
-            flow_token: string;
+            /** @description Pending sign-in id issued when the callback deferred the login to email verification. */
+            pending: string;
         };
         /** @description Response acknowledging that the verification email was queued. */
         ExternalAuthEmailVerificationStartResponse: {
@@ -8125,6 +8133,16 @@ export interface components {
             subject: string;
             /** @description When the identity row was last updated. */
             updated_at: string;
+        };
+        /** @description Query naming a pending sign-in on the link page. */
+        ExternalAuthPendingSignInQuery: {
+            /** @description The pending sign-in's public id. */
+            pending: string;
+        };
+        /** @description Body naming a pending sign-in on the link page. */
+        ExternalAuthPendingSignInRequest: {
+            /** @description The pending sign-in's public id. */
+            pending: string;
         };
         /** @description Body of the request that links an external identity using password proof as the first factor. */
         ExternalAuthPasswordLinkRequest: {
@@ -8236,6 +8254,39 @@ export interface components {
             /** @description Provider authorization URL the browser must be redirected to. */
             authorization_url: string;
         };
+        /** @description The address a pending sign-in's provider reported verified, as the link page shows it. */
+        ExternalLinkAddress: {
+            /** @enum {string} */
+            kind: "none";
+        } | {
+            /** @description The address. */
+            email: string;
+            /** @enum {string} */
+            kind: "no_other_account";
+        } | {
+            /** @description The address. */
+            email: string;
+            /** @enum {string} */
+            kind: "another_account";
+        };
+        /** @description What the link page shows about a pending sign-in. */
+        ExternalLinkDescription: {
+            /** @description The address the provider reported verified, and whether another account here has it. */
+            address: components["schemas"]["ExternalLinkAddress"];
+            /** @description The external account: its login, else its id at the provider. */
+            external_account: string;
+            /** @description The provider's name. */
+            provider_display_name: string;
+            /** @description The provider's icon. */
+            provider_icon_url?: string | null;
+            /** @description The provider's kind. */
+            provider_kind: components["schemas"]["ExternalAuthProviderKind"];
+        };
+        /**
+         * @description What linking did.
+         * @enum {string}
+         */
+        ExternalLinkStatus: "linked" | "already_linked";
         /** @description Extract an archive file. */
         ExtractArchiveRequest: {
             /**

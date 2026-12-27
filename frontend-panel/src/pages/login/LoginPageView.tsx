@@ -63,10 +63,7 @@ interface LoginPageViewProps {
 	onActivationResendEmailChange: (value: string, error: string) => void;
 	onActivationResendSubmit: () => void;
 	onExternalAuthEmailChange: (value: string, error: string) => void;
-	onExternalAuthIdentifierChange: (value: string) => void;
 	onExternalAuthLogin: (provider: ExternalAuthPublicProvider) => void;
-	onExternalAuthModeChange: (mode: "password" | "email") => void;
-	onExternalAuthPasswordChange: (value: string) => void;
 	onExternalAuthRecoveryBack: () => void;
 	onExtraFieldChange: (value: string) => void;
 	onForgotPassword: () => void;
@@ -115,10 +112,7 @@ export function LoginPageView({
 	onActivationResendEmailChange,
 	onActivationResendSubmit,
 	onExternalAuthEmailChange,
-	onExternalAuthIdentifierChange,
 	onExternalAuthLogin,
-	onExternalAuthModeChange,
-	onExternalAuthPasswordChange,
 	onExternalAuthRecoveryBack,
 	onExtraFieldChange,
 	onForgotPassword,
@@ -204,21 +198,11 @@ export function LoginPageView({
 							email={externalAuthRecovery.email}
 							emailError={externalAuthRecovery.emailError}
 							emailSchema={emailSchema}
-							identifier={externalAuthRecovery.passwordIdentifier}
-							identifierError={externalAuthRecovery.passwordIdentifierError}
-							mode={passwordLoginEnabled ? externalAuthRecovery.mode : "email"}
-							passwordLoginEnabled={passwordLoginEnabled}
-							password={externalAuthRecovery.password}
-							passwordError={externalAuthRecovery.passwordError}
 							sent={externalAuthRecovery.sent}
 							submittingEmail={externalAuthRecovery.emailSubmitting}
-							submittingPassword={externalAuthRecovery.passwordSubmitting}
 							t={t}
 							onBack={onExternalAuthRecoveryBack}
 							onEmailChange={onExternalAuthEmailChange}
-							onIdentifierChange={onExternalAuthIdentifierChange}
-							onModeChange={onExternalAuthModeChange}
-							onPasswordChange={onExternalAuthPasswordChange}
 						/>
 					) : mfaPanel ? (
 						<MfaChallengePanel

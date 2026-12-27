@@ -474,17 +474,9 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 `storage_policy_migration` 是管理员发起的跨策略 blob 迁移任务。它单独放进 StorageMigration lane，是因为它会长时间读取源驱动、写入目标驱动、更新 blob 引用，并且需要自己的恢复 checkpoint；如果混进 fallback lane，很容易和清理类任务互相拖慢。
 
-### 为什么系统周期任务也记进同一张表
+### 为什么计划任务有独立的 catalog
 
-`runtime.rs` 会把值得留痕的系统周期任务结果记录到 `background_tasks` 表，但它们的 `kind` 是 `SystemRuntime`，不会再被 dispatcher 执行。空轮询会返回 `Quiet`，不会写表；连续健康的 `system-health-check` 成功结果会刷新最近一条成功记录，而不是每次新增一行。
-
-这样做是为了保留统一观测面：
-
-- 用户后台任务和系统任务都能在一个界面里看到
-- 运维排障时不需要同时翻日志和另一套任务历史表
-- 保留期清理逻辑可以复用
-
-这不是把系统任务“伪装成普通任务”，而是借用同一套展示和留痕基础设施。
+周期性维护和每个 Forge 领域的 upkeep 都在租约调度组里运行，运行状态保存在 Forge 的 `aster_forge_scheduled_tasks` catalog。`statuses` 为每个任务展示一行，包含最近一次摘要、错误码和下次到期时间；`events` 保存状态变化和真正做了事的运行。旧的 `system_runtime` 任务 kind 已退役，导入的历史记录仍可读取。
 
 ### 步骤和结果为什么存 JSON
 

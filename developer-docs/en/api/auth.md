@@ -101,6 +101,8 @@ Invitation endpoints are public auth routes and do not require an existing login
 - `GET /auth/invitations/{token}` validates the token and returns its `email` and `expires_at`
 - `POST /auth/invitations/{token}/accept` accepts account credentials and creates an ordinary user with `201`
 
+The invitation is mailed to the invited address only; the mail link carries the secret in the URL fragment (`/invite#token=…`), and the page submits that token to the two endpoints above.
+
 ```json
 {
   "username": "new-user",
@@ -108,9 +110,9 @@ Invitation endpoints are public auth routes and do not require an existing login
 }
 ```
 
-Email comes from the invitation record and is neither supplied nor replaceable by the client. Invitations form a one-time state machine: `pending` may be accepted or revoked, expiry produces `expired`, and successful use produces `accepted`. A token cannot create another account after acceptance.
+Email comes from the invitation record and is neither supplied nor replaceable by the client. Invitations form a one-time state machine: `pending` may be accepted or revoked, expiry produces `expired`, and successful use produces `accepted`. Accepting creates the account with its address proven and records the acceptance in the audit log. A token cannot create another account after acceptance.
 
-Stable error codes are `auth.invitation_invalid`, `auth.invitation_expired`, `auth.invitation_revoked`, and `auth.invitation_accepted`. Frontend invitation pages should treat the flow as anonymous and should not start ordinary refresh-token handling after a `401`.
+Public invitation endpoints answer every dead link (unknown, expired, revoked or accepted) with `auth.invitation_invalid`; administrator revocation of a non-pending invitation answers `auth.invitation_expired`, `auth.invitation_revoked` or `auth.invitation_accepted`. Frontend invitation pages should treat the flow as anonymous and should not start ordinary refresh-token handling after a `401`.
 
 ## Login state
 

@@ -10,10 +10,11 @@ import type {
 	ExternalAuthEmailVerificationStartRequest,
 	ExternalAuthEmailVerificationStartResponse,
 	ExternalAuthLinkInfo,
-	ExternalAuthPasswordLinkRequest,
 	ExternalAuthPublicProvider,
 	ExternalAuthStartLoginRequest,
 	ExternalAuthStartLoginResponse,
+	ExternalLinkDescription,
+	ExternalLinkStatus,
 	MeField,
 	MePartialResponse,
 	MeQuery,
@@ -34,13 +35,16 @@ import type {
 	UserProfileInfo,
 } from "@/types/api";
 import { setCsrfCookieName } from "./csrf";
-import { api } from "./http";
+import { api, postForRedirect } from "./http";
 
 export interface AuthSessionState {
 	expiresIn: number;
 }
 
 export type MfaMethod = "totp" | "recovery_code" | "email_code";
+
+/** What an email-change confirmation did in the signed-in session. */
+export type EmailChangeConfirmation = "changed" | "proven" | "choose_another";
 
 export type LoginResult =
 	| { status: "authenticated"; expiresIn: number }
@@ -378,16 +382,23 @@ export const authService = {
 			payload,
 		),
 
-	linkExternalAuthWithPassword: async (
-		payload: ExternalAuthPasswordLinkRequest,
-	): Promise<LoginResult> => {
-		invalidateAuthIdentityCaches();
-		const data = await api.post<RawLoginResponse>(
-			"/auth/external-auth/password-link",
-			payload,
-		);
-		return normalizeLoginResult(data);
-	},
+	confirmExternalAuthEmailVerification: (pending: string, token: string) =>
+		postForRedirect("/auth/external-auth/email-verification/confirm", {
+			pending,
+			token,
+		}),
+
+	describeExternalAuthLink: (pending: string, signal?: AbortSignal) =>
+		api.get<ExternalLinkDescription>("/auth/external-auth/link", {
+			params: { pending },
+			signal,
+		}),
+
+	completeExternalAuthLink: async (pending: string) =>
+		api.post<ExternalLinkStatus>("/auth/external-auth/link", { pending }),
+
+	declineExternalAuthLink: (pending: string) =>
+		api.post<void>("/auth/external-auth/link/decline", { pending }),
 
 	finishPasskeyLogin: async (
 		flowId: string,
@@ -409,6 +420,22 @@ export const authService = {
 		return api.post<UserInfo>("/auth/register", { username, email, password });
 	},
 
+	// The activation link carries its secret in the URL fragment; the page submits
+	// it with the account's password and receives a session (or an MFA challenge).
+	// TODO(#880): confirm the route path and response shape when the Drive kernel
+	// branch wires the Forge activation flow onto its routes.
+	activateAccount: async (
+		token: string,
+		password: string,
+	): Promise<LoginResult> => {
+		invalidateAuthIdentityCaches();
+		const data = await api.post<RawLoginResponse>("/auth/register/activate", {
+			token,
+			password,
+		});
+		return normalizeLoginResult(data);
+	},
+
 	resendRegisterActivation: (identifier: string) =>
 		api.post<ActionMessageResp>("/auth/register/resend", { identifier }),
 
@@ -418,6 +445,8 @@ export const authService = {
 	confirmPasswordReset: (payload: PasswordResetConfirmRequest) =>
 		api.post<ActionMessageResp>("/auth/password/reset/confirm", payload),
 
+	// Forge's invitation flow keeps the one-time token in the path; the page
+	// reads it from the mailed link's fragment and passes it here.
 	verifyInvitation: (token: string) =>
 		api.get<PublicUserInvitationInfo>(
 			`/auth/invitations/${encodeURIComponent(token)}`,
@@ -577,6 +606,13 @@ export const authService = {
 
 	resendEmailChange: () =>
 		api.post<ActionMessageResp>("/auth/email/change/resend"),
+
+	// Confirms a pending email change in the signed-in session; the mailed link's
+	// token comes from the URL fragment.
+	// TODO(#880): confirm the route path and response shape when the Drive kernel
+	// branch wires the Forge email-change flow onto its routes.
+	confirmEmailChange: async (token: string) =>
+		api.post<EmailChangeConfirmation>("/auth/email/change/confirm", { token }),
 
 	setAvatarSource: (source: Extract<AvatarSource, "none" | "gravatar">) =>
 		api.put<UserProfileInfo>("/auth/profile/avatar/source", { source }),

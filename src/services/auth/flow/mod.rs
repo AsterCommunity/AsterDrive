@@ -13,7 +13,7 @@ mod snapshots;
 pub use coordinator::new_primary_flow;
 pub use snapshots::{
     AuthSessionLifecycleState, AuthSessionSnapshot, auth_session_snapshot,
-    contact_verification_snapshot, invitation_snapshot,
+    contact_verification_snapshot,
 };
 
 /// Typed category of an authentication flow; selects the legal state machine in

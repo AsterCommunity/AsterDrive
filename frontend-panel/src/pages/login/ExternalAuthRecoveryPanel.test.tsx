@@ -22,64 +22,31 @@ function renderPanel(
 			email="verify@example.com"
 			emailError=""
 			emailSchema={validEmailSchema as never}
-			identifier="user@example.com"
-			identifierError=""
-			mode="password"
-			passwordLoginEnabled={true}
-			password="secret123"
-			passwordError=""
 			sent={false}
 			submittingEmail={false}
-			submittingPassword={false}
 			t={(key) => key.replace(/^core:/, "")}
 			onBack={vi.fn()}
 			onEmailChange={vi.fn()}
-			onIdentifierChange={vi.fn()}
-			onModeChange={vi.fn()}
-			onPasswordChange={vi.fn()}
 			{...overrides}
 		/>,
 	);
 }
 
 describe("ExternalAuthRecoveryPanel", () => {
-	it("associates password-link field errors with their inputs", () => {
-		renderPanel({
-			identifierError: "bad identifier",
-			passwordError: "bad password",
-		});
-		expect(
-			screen.getByLabelText("email_or_username"),
-		).toHaveAccessibleDescription("bad identifier");
-		expect(screen.getByLabelText("password")).toHaveAccessibleDescription(
-			"bad password",
-		);
-	});
-
 	it("associates the email error only when present", () => {
-		const view = renderPanel({ mode: "email", emailError: "invalid email" });
+		const view = renderPanel({ emailError: "invalid email" });
 		expect(screen.getByLabelText("email")).toHaveAccessibleDescription(
 			"invalid email",
 		);
 		view.unmount();
-		renderPanel({ mode: "email" });
+		renderPanel();
 		expect(screen.getByLabelText("email")).not.toHaveAttribute(
 			"aria-describedby",
 		);
 	});
 
-	it("uses a submit button for password linking so Enter submits the parent form", () => {
-		renderPanel({ mode: "password" });
-
-		expect(
-			screen.getByRole("button", {
-				name: /external_auth_password_link_submit/,
-			}),
-		).toHaveAttribute("type", "submit");
-	});
-
-	it("uses a submit button for email verification so Enter submits the parent form", () => {
-		renderPanel({ mode: "email" });
+	it("uses a submit button so Enter submits the parent form", () => {
+		renderPanel();
 
 		expect(
 			screen.getByRole("button", {
@@ -88,53 +55,10 @@ describe("ExternalAuthRecoveryPanel", () => {
 		).toHaveAttribute("type", "submit");
 	});
 
-	it("switches recovery modes through tabs", () => {
-		const onModeChange = vi.fn();
-		const view = renderPanel({ onModeChange });
-
-		fireEvent.click(
-			screen.getByRole("tab", {
-				name: /external_auth_email_verification_tab/,
-			}),
-		);
-		expect(onModeChange).toHaveBeenCalledWith("email");
-
-		view.rerender(
-			<ExternalAuthRecoveryPanel
-				email="verify@example.com"
-				emailError=""
-				emailSchema={validEmailSchema as never}
-				identifier="user@example.com"
-				identifierError=""
-				mode="email"
-				passwordLoginEnabled={true}
-				password="secret123"
-				passwordError=""
-				sent={false}
-				submittingEmail={false}
-				submittingPassword={false}
-				t={(key) => key.replace(/^core:/, "")}
-				onBack={vi.fn()}
-				onEmailChange={vi.fn()}
-				onIdentifierChange={vi.fn()}
-				onModeChange={onModeChange}
-				onPasswordChange={vi.fn()}
-			/>,
-		);
-
-		fireEvent.click(
-			screen.getByRole("tab", {
-				name: /external_auth_password_link_tab/,
-			}),
-		);
-		expect(onModeChange).toHaveBeenLastCalledWith("password");
-	});
-
 	it("validates email edits and forwards field updates", () => {
 		const onEmailChange = vi.fn();
 		renderPanel({
 			emailSchema: invalidEmailSchema as never,
-			mode: "email",
 			onEmailChange,
 		});
 
@@ -145,64 +69,35 @@ describe("ExternalAuthRecoveryPanel", () => {
 		expect(onEmailChange).toHaveBeenCalledWith("not-email", "invalid-email");
 	});
 
-	it("forwards password-link field edits and the back action", () => {
+	it("forwards the back action", () => {
 		const onBack = vi.fn();
-		const onIdentifierChange = vi.fn();
-		const onPasswordChange = vi.fn();
-		renderPanel({
-			onBack,
-			onIdentifierChange,
-			onPasswordChange,
-		});
+		renderPanel({ onBack });
 
-		fireEvent.change(screen.getByLabelText("email_or_username"), {
-			target: { value: "updated@example.com" },
-		});
-		fireEvent.change(screen.getByLabelText("password"), {
-			target: { value: "new-secret" },
-		});
 		fireEvent.click(screen.getByRole("button", { name: /back_to_sign_in/ }));
 
-		expect(onIdentifierChange).toHaveBeenCalledWith("updated@example.com");
-		expect(onPasswordChange).toHaveBeenCalledWith("new-secret");
 		expect(onBack).toHaveBeenCalledTimes(1);
 	});
 
-	it("disables recovery submit actions while inputs are incomplete or busy", () => {
-		const { rerender } = renderPanel({
-			identifier: "",
-			mode: "password",
-		});
-
+	it("disables the submit action while the input is incomplete, invalid, or busy", () => {
+		const { rerender } = renderPanel({ email: "" });
 		expect(
 			screen.getByRole("button", {
-				name: /external_auth_password_link_submit/,
+				name: /external_auth_email_verification_send/,
 			}),
 		).toBeDisabled();
 
 		rerender(
 			<ExternalAuthRecoveryPanel
-				email=""
+				email="verify@example.com"
 				emailError=""
 				emailSchema={validEmailSchema as never}
-				identifier="user@example.com"
-				identifierError=""
-				mode="email"
-				passwordLoginEnabled={true}
-				password="secret123"
-				passwordError=""
 				sent={false}
 				submittingEmail={true}
-				submittingPassword={false}
 				t={(key) => key.replace(/^core:/, "")}
 				onBack={vi.fn()}
 				onEmailChange={vi.fn()}
-				onIdentifierChange={vi.fn()}
-				onModeChange={vi.fn()}
-				onPasswordChange={vi.fn()}
 			/>,
 		);
-
 		expect(
 			screen.getByRole("button", {
 				name: /external_auth_email_verification_sending/,
@@ -214,24 +109,13 @@ describe("ExternalAuthRecoveryPanel", () => {
 				email="not-email"
 				emailError="invalid-email"
 				emailSchema={validEmailSchema as never}
-				identifier="user@example.com"
-				identifierError=""
-				mode="email"
-				passwordLoginEnabled={true}
-				password="secret123"
-				passwordError=""
 				sent={false}
 				submittingEmail={false}
-				submittingPassword={false}
 				t={(key) => key.replace(/^core:/, "")}
 				onBack={vi.fn()}
 				onEmailChange={vi.fn()}
-				onIdentifierChange={vi.fn()}
-				onModeChange={vi.fn()}
-				onPasswordChange={vi.fn()}
 			/>,
 		);
-
 		expect(
 			screen.getByRole("button", {
 				name: /external_auth_email_verification_send/,
@@ -239,10 +123,9 @@ describe("ExternalAuthRecoveryPanel", () => {
 		).toBeDisabled();
 	});
 
-	it("shows sent email verification state and hides recovery fields", () => {
+	it("shows the sent state and hides the email form", () => {
 		renderPanel({
 			email: "sent@example.com",
-			mode: "email",
 			sent: true,
 		});
 
@@ -254,27 +137,6 @@ describe("ExternalAuthRecoveryPanel", () => {
 			screen.queryByRole("button", {
 				name: /external_auth_email_verification_send/,
 			}),
-		).not.toBeInTheDocument();
-	});
-
-	it("hides password linking when password login is disabled", () => {
-		renderPanel({
-			mode: "email",
-			passwordLoginEnabled: false,
-		});
-
-		expect(
-			screen.queryByRole("tab", {
-				name: /external_auth_password_link_tab/,
-			}),
-		).not.toBeInTheDocument();
-		expect(
-			screen.getByRole("tab", {
-				name: /external_auth_email_verification_tab/,
-			}),
-		).toBeInTheDocument();
-		expect(
-			screen.queryByLabelText("email_or_username"),
 		).not.toBeInTheDocument();
 	});
 });

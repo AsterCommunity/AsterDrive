@@ -5,6 +5,11 @@ import {
 	invalidateMfaStatusCache,
 	invalidatePasskeysCache,
 } from "@/services/authService";
+import {
+	CSRF_COOKIE_NAME,
+	getCsrfCookieName,
+	setCsrfCookieName,
+} from "@/services/csrf";
 import type {
 	ExternalAuthLinkInfo,
 	ExternalAuthPublicProvider,
@@ -16,6 +21,7 @@ const mockState = vi.hoisted(() => ({
 	get: vi.fn(),
 	patch: vi.fn(),
 	post: vi.fn(),
+	postForRedirect: vi.fn(),
 	put: vi.fn(),
 }));
 
@@ -27,6 +33,7 @@ vi.mock("@/services/http", () => ({
 		post: mockState.post,
 		put: mockState.put,
 	},
+	postForRedirect: (...args: unknown[]) => mockState.postForRedirect(...args),
 }));
 
 describe("authService", () => {
@@ -38,6 +45,7 @@ describe("authService", () => {
 		mockState.get.mockReset();
 		mockState.patch.mockReset();
 		mockState.post.mockReset();
+		mockState.postForRedirect.mockReset();
 		mockState.put.mockReset();
 	});
 
@@ -77,6 +85,56 @@ describe("authService", () => {
 		};
 	}
 
+	it("applies the server-reported csrf cookie name from auth check", async () => {
+		mockState.post.mockResolvedValueOnce({
+			allow_user_registration: true,
+			csrf_cookie_name: "__Host-drive-csrf",
+			has_users: true,
+			passkey_login_enabled: true,
+			password_login_enabled: true,
+			setup_state: "ready",
+		});
+
+		try {
+			await expect(authService.check()).resolves.toMatchObject({
+				csrf_cookie_name: "__Host-drive-csrf",
+			});
+			expect(getCsrfCookieName()).toBe("__Host-drive-csrf");
+		} finally {
+			setCsrfCookieName(CSRF_COOKIE_NAME);
+		}
+	});
+
+	it("activates with a fragment token and confirms email changes", async () => {
+		mockState.post.mockImplementation((url: string) => {
+			if (url === "/auth/register/activate") {
+				return { status: "authenticated", expires_in: 900 };
+			}
+			if (url === "/auth/email/change/confirm") {
+				return "changed";
+			}
+			return undefined;
+		});
+
+		await expect(
+			authService.activateAccount("activation-token", "secret"),
+		).resolves.toEqual({ status: "authenticated", expiresIn: 900 });
+		await expect(authService.confirmEmailChange("change-token")).resolves.toBe(
+			"changed",
+		);
+
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			1,
+			"/auth/register/activate",
+			{ password: "secret", token: "activation-token" },
+		);
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			2,
+			"/auth/email/change/confirm",
+			{ token: "change-token" },
+		);
+	});
+
 	it("marks public-page session probes as optional auth requests", async () => {
 		await authService.probeCurrentSession();
 
@@ -91,6 +149,16 @@ describe("authService", () => {
 			sort_by: "updated_at",
 		};
 		mockState.post.mockImplementation((url: string) => {
+			if (url === "/auth/check") {
+				return {
+					allow_user_registration: true,
+					csrf_cookie_name: "drive-csrf",
+					has_users: true,
+					passkey_login_enabled: true,
+					password_login_enabled: true,
+					setup_state: "ready",
+				};
+			}
 			if (
 				url === "/auth/login" ||
 				url === "/auth/refresh" ||
@@ -617,7 +685,20 @@ describe("authService", () => {
 			key: "team/idp",
 			kind: "oidc",
 		};
-		mockState.get.mockResolvedValueOnce([provider]);
+		const description = {
+			address: { kind: "none" as const },
+			external_account: "external-login",
+			provider_display_name: "Example IDP",
+			provider_icon_url: null,
+			provider_kind: "oidc" as const,
+		};
+		mockState.get.mockImplementation((url: string) => {
+			if (url === "/auth/external-auth/providers")
+				return Promise.resolve([provider]);
+			if (url === "/auth/external-auth/link")
+				return Promise.resolve(description);
+			return undefined;
+		});
 		mockState.post.mockImplementation((url: string) => {
 			if (url === "/auth/external-auth/email-verification/start") {
 				return { message: "sent" };
@@ -625,11 +706,15 @@ describe("authService", () => {
 			if (url.endsWith("/start")) {
 				return { authorization_url: "https://idp.example.com/authorize" };
 			}
-			if (url === "/auth/external-auth/password-link") {
-				return { expires_in: 1200 };
+			if (url === "/auth/external-auth/link") {
+				return "linked";
+			}
+			if (url === "/auth/external-auth/link/decline") {
+				return undefined;
 			}
 			return undefined;
 		});
+		mockState.postForRedirect.mockResolvedValue("http://localhost/");
 
 		await expect(authService.listExternalAuthProviders()).resolves.toEqual([
 			provider,
@@ -644,18 +729,32 @@ describe("authService", () => {
 		expect(
 			authService.startExternalAuthEmailVerification({
 				email: "alice@example.com",
-				flow_token: "flow-token",
+				pending: "pending-token",
 			}),
 		).toEqual({ message: "sent" });
 		await expect(
-			authService.linkExternalAuthWithPassword({
-				flow_token: "flow-token",
-				identifier: "alice@example.com",
-				password: "secret",
-			}),
-		).resolves.toEqual({ status: "authenticated", expiresIn: 1200 });
+			authService.confirmExternalAuthEmailVerification(
+				"pending-token",
+				"mail-token",
+			),
+		).resolves.toBe("http://localhost/");
+		await expect(
+			authService.describeExternalAuthLink("pending-token"),
+		).resolves.toEqual(description);
+		await expect(
+			authService.completeExternalAuthLink("pending-token"),
+		).resolves.toBe("linked");
+		await authService.declineExternalAuthLink("pending-token");
 
-		expect(mockState.get).toHaveBeenCalledWith("/auth/external-auth/providers");
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			1,
+			"/auth/external-auth/providers",
+		);
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			2,
+			"/auth/external-auth/link",
+			{ params: { pending: "pending-token" }, signal: undefined },
+		);
 		expect(mockState.post).toHaveBeenNthCalledWith(
 			1,
 			"/auth/external-auth/oidc/team%2Fidp/start",
@@ -666,17 +765,22 @@ describe("authService", () => {
 			"/auth/external-auth/email-verification/start",
 			{
 				email: "alice@example.com",
-				flow_token: "flow-token",
+				pending: "pending-token",
 			},
+		);
+		expect(mockState.postForRedirect).toHaveBeenCalledWith(
+			"/auth/external-auth/email-verification/confirm",
+			{ pending: "pending-token", token: "mail-token" },
 		);
 		expect(mockState.post).toHaveBeenNthCalledWith(
 			3,
-			"/auth/external-auth/password-link",
-			{
-				flow_token: "flow-token",
-				identifier: "alice@example.com",
-				password: "secret",
-			},
+			"/auth/external-auth/link",
+			{ pending: "pending-token" },
+		);
+		expect(mockState.post).toHaveBeenNthCalledWith(
+			4,
+			"/auth/external-auth/link/decline",
+			{ pending: "pending-token" },
 		);
 	});
 

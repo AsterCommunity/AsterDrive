@@ -632,7 +632,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `password` 可省略或留空。此时服务端会生成 24 字符临时密码，自动设置 `must_change_password = true`，并且只在创建响应里返回一次 `generated_password`。如果请求里提供了密码，`must_change_password` 默认是 `false`，除非显式传 `true`。
 
-邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox。创建响应可以包含只出现一次的 `invitation_url`，列表响应不会重复暴露 token URL。列表使用 `limit` / `offset`，状态包括 `pending`、`accepted`、`expired`、`revoked`；撤销接口只接受仍为 pending 的邀请。
+邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox；链接只通过邮件发给被邀请人，任何 API 响应都不返回链接。创建邀请要求已配置邮件投递和 public site URL，且关闭密码登录时拒绝邀请。列表按 `(issued_at, id)` 倒序使用游标分页（`after_created_at` / `after_id`）。状态包括 `pending`、`accepted`、`expired`、`revoked`；接受后 `email` 为 `null`（地址归接受该邀请的账号），撤销接口只接受仍为 pending 的邀请。
 
 ### 更新用户示例
 
@@ -737,16 +737,14 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `status` 只能清理终态值：`succeeded`、`failed`、`canceled`
 - 清理接口只删除终态任务，响应返回 `{ "removed": 3 }`
 
-`GET /admin/tasks` 现在能看到两类记录：
+`GET /admin/tasks` 返回产品任务队列里的用户后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空；旧版本导入的 `system_runtime` 历史记录仍可读取，但该 kind 已退役。
 
-- 用户后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空
-- 系统运行时留痕任务，例如 `mail-outbox-dispatch`、`background-task-dispatch`、`upload-cleanup`、`completed-upload-cleanup`、`blob-reconcile`、`system-health-check`、`trash-cleanup`、`team-archive-cleanup`、`lock-cleanup`、`auth-session-cleanup`、`external-auth-flow-cleanup`、`mfa-flow-cleanup`、`audit-cleanup`、`task-cleanup`、`wopi-session-cleanup`
+计划维护任务和 Forge 领域 upkeep 不在这个列表里，它们在计划任务 catalog 中记录状态（`statuses` / `events`）：
 
-系统运行时任务有几个特殊点：
+- Drive 维护：`task-cleanup`、`upload-cleanup`、`completed-upload-cleanup`、`blob-reconcile`、`system-health-check`、`trash-cleanup`、`team-archive-cleanup`、`lock-cleanup`、`workspace-activity-cleanup`、`wopi-session-cleanup`、`admin-content-access-cleanup`
+- Forge 领域 upkeep：`com.astercosm.forge.audit.upkeep`、`com.astercosm.forge.mail.upkeep`、`com.astercosm.forge.auth.upkeep`、`com.astercosm.forge.auth.external.upkeep`、`com.astercosm.forge.tasks.upkeep`
 
-- `kind = system_runtime`
-- 空轮询不会写表
-- `system-health-check` 健康成功时会刷新最近一条成功记录，而不是每次新增一行
+每次运行记录 `Worked`、`Idle` 或 `Failed`；失败保留稳定的错误码，健康且空闲的运行不写事件。
 
 ## 系统运行时配置
 
@@ -794,6 +792,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `cors_max_age_secs`
 - `gravatar_base_url`
 - `mail_outbox_dispatch_interval_secs`
+- `mail_outbox_retention_days`
 - `background_task_dispatch_interval_secs`
 - `background_task_dispatch_idle_max_interval_secs`
 - `background_task_max_concurrency`
@@ -842,6 +841,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `archive_preview_max_entries`
 - `archive_preview_max_manifest_bytes`
 - `archive_preview_max_duration_secs`
+- `task_retention_days`
 - `task_retention_hours`
 - `archive_extract_max_staging_bytes`
 - `avatar_max_upload_size_bytes`

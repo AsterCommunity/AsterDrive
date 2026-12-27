@@ -153,7 +153,7 @@ describe("ResetPasswordPage", () => {
 	});
 
 	it("associates the password error and clears the description when corrected", () => {
-		mockState.location.search = "?token=reset-token";
+		mockState.location.hash = "#token=reset-token";
 		render(<ResetPasswordPage />);
 		const input = screen.getByLabelText("password");
 		expect(input).not.toHaveAttribute("aria-describedby");
@@ -166,11 +166,28 @@ describe("ResetPasswordPage", () => {
 		expect(input).not.toHaveAttribute("aria-describedby");
 	});
 
-	it("submits a new password and redirects back to login", async () => {
+	it("ignores a token in the query string", () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/reset-password",
-			search: "?token=reset-token",
+			search: "?token=query-token",
+		};
+
+		render(<ResetPasswordPage />);
+
+		expect(
+			screen.getByText("reset_password_missing_token_title"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "reset_password_submit" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("submits a new password and redirects back to login", async () => {
+		mockState.location = {
+			hash: "#token=reset-token",
+			pathname: "/reset-password",
+			search: "",
 		};
 
 		render(<ResetPasswordPage />);
@@ -196,9 +213,9 @@ describe("ResetPasswordPage", () => {
 
 	it("switches to an invalid state for used or bad tokens", async () => {
 		mockState.location = {
-			hash: "",
+			hash: "#token=reset-token",
 			pathname: "/reset-password",
-			search: "?token=reset-token",
+			search: "",
 		};
 		mockState.confirmPasswordReset.mockRejectedValueOnce(
 			new MockApiError("auth.contact_verification_invalid", "invalid"),
@@ -220,9 +237,9 @@ describe("ResetPasswordPage", () => {
 
 	it("switches to an expired state for expired tokens", async () => {
 		mockState.location = {
-			hash: "",
+			hash: "#token=reset-token",
 			pathname: "/reset-password",
-			search: "?token=reset-token",
+			search: "",
 		};
 		mockState.confirmPasswordReset.mockRejectedValueOnce(
 			new MockApiError("auth.contact_verification_expired", "expired"),
@@ -239,6 +256,30 @@ describe("ResetPasswordPage", () => {
 
 		expect(
 			await screen.findByText("reset_password_expired_title"),
+		).toBeInTheDocument();
+	});
+
+	it("maps Forge's generic link refusal to the invalid state", async () => {
+		mockState.location = {
+			hash: "#token=reset-token",
+			pathname: "/reset-password",
+			search: "",
+		};
+		mockState.confirmPasswordReset.mockRejectedValueOnce(
+			new MockApiError("auth.link_not_valid", "invalid"),
+		);
+
+		render(<ResetPasswordPage />);
+
+		fireEvent.change(screen.getByLabelText("password"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "reset_password_submit" }),
+		);
+
+		expect(
+			await screen.findByText("reset_password_invalid_title"),
 		).toBeInTheDocument();
 	});
 });

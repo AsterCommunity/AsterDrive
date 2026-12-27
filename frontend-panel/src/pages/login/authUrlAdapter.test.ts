@@ -29,12 +29,16 @@ describe("auth URL adapter", () => {
 		).toMatchObject({ expiresAt: 600_000, returnPath: "/" });
 		expect(
 			parseRecoverableAuthUrlFlow(
-				"?external_auth=email_required&flow=abc&return_path=%2F%2Fevil.example",
+				"?external_auth=email_required&pending=abc&return_path=%2F%2Fevil.example",
 			),
-		).toMatchObject({ kind: "external-auth-recovery", returnPath: "/" });
+		).toMatchObject({
+			kind: "external-auth-recovery",
+			pending: "abc",
+			returnPath: "/",
+		});
 		expect(
 			parseRecoverableAuthUrlFlow(
-				"?external_auth=email_required&flow=abc&return_path=%2F%5Cevil.example",
+				"?external_auth=email_required&pending=abc&return_path=%2F%5Cevil.example",
 			),
 		).toMatchObject({ kind: "external-auth-recovery", returnPath: "/" });
 		expect(
@@ -54,6 +58,12 @@ describe("auth URL adapter", () => {
 	it("rejects missing references and unsupported statuses", () => {
 		expect(parseRecoverableAuthUrlFlow("?mfa=required")).toBeNull();
 		expect(parseRecoverableAuthUrlFlow("?mfa=success&flow=abc")).toBeNull();
+		expect(
+			parseRecoverableAuthUrlFlow("?external_auth=email_required"),
+		).toBeNull();
+		expect(
+			parseRecoverableAuthUrlFlow("?external_auth=email_required&flow=abc"),
+		).toBeNull();
 	});
 
 	it("removes flow transport fields while preserving unrelated query state", () => {

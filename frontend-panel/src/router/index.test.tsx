@@ -398,7 +398,7 @@ describe("router", () => {
 				namespaces: ["auth", "core"],
 			},
 			{
-				path: "/invite/:token",
+				path: "/invite",
 				namespaces: ["auth", "core"],
 			},
 			{

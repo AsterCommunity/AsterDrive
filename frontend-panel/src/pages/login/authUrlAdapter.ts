@@ -6,8 +6,8 @@ const MAX_MFA_TTL_SECONDS = 600;
 
 export type RecoverableAuthUrlFlow =
 	| {
-			flowToken: string;
 			kind: "external-auth-recovery";
+			pending: string;
 			returnPath: string;
 	  }
 	| {
@@ -23,11 +23,11 @@ export function parseRecoverableAuthUrlFlow(
 	now = Date.now(),
 ): RecoverableAuthUrlFlow | null {
 	const params = new URLSearchParams(search);
-	const flowToken = params.get("flow")?.trim();
-	if (!flowToken) return null;
 	const returnPath = normalizeReturnPath(params.get("return_path"));
 
 	if (params.get("mfa") === "required") {
+		const flowToken = params.get("flow")?.trim();
+		if (!flowToken) return null;
 		return {
 			expiresAt: now + parseMfaTtlSeconds(params.get("expires_in")) * 1000,
 			flowToken,
@@ -37,9 +37,11 @@ export function parseRecoverableAuthUrlFlow(
 		};
 	}
 	if (params.get("external_auth") === "email_required") {
+		const pending = params.get("pending")?.trim();
+		if (!pending) return null;
 		return {
-			flowToken,
 			kind: "external-auth-recovery",
+			pending,
 			returnPath,
 		};
 	}
@@ -55,6 +57,7 @@ export function clearAuthFlowRedirectSearch(search: string) {
 		"message",
 		"invitation",
 		"flow",
+		"pending",
 		"expires_in",
 		"methods",
 		"return_path",
@@ -63,6 +66,19 @@ export function clearAuthFlowRedirectSearch(search: string) {
 	}
 	const cleaned = params.toString();
 	return cleaned ? `?${cleaned}` : "";
+}
+
+export function isExternalAuthLinkFlow(search: string): boolean {
+	return new URLSearchParams(search).get("external_auth") === "link_required";
+}
+
+export function externalAuthLinkPending(search: string): string {
+	return new URLSearchParams(search).get("pending")?.trim() ?? "";
+}
+
+export function readLoginReturnPath(search: string): string {
+	const params = new URLSearchParams(search);
+	return normalizeReturnPath(params.get("next") ?? params.get("return_path"));
 }
 
 function normalizeReturnPath(value: string | null) {

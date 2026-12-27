@@ -21,7 +21,7 @@ const mockState = vi.hoisted(() => ({
 	handleApiError: vi.fn(),
 	logout: vi.fn(),
 	navigate: vi.fn(),
-	params: {} as { token?: string },
+	hash: "",
 	verifyInvitation: vi.fn(),
 }));
 
@@ -33,8 +33,12 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+	useLocation: () => ({
+		hash: mockState.hash,
+		pathname: "/invite",
+		search: "",
+	}),
 	useNavigate: () => mockState.navigate,
-	useParams: () => mockState.params,
 }));
 
 vi.mock("@/services/http", () => ({
@@ -165,7 +169,7 @@ describe("InviteRegisterPage", () => {
 		mockState.logout.mockReset();
 		mockState.logout.mockResolvedValue(undefined);
 		mockState.navigate.mockReset();
-		mockState.params = {};
+		mockState.hash = "";
 		mockState.verifyInvitation.mockReset();
 		mockState.verifyInvitation.mockResolvedValue({
 			email: "invitee@example.com",
@@ -184,7 +188,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("verifies an invitation, accepts credentials, and redirects to login", async () => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 
 		render(<InviteRegisterPage />);
 
@@ -222,7 +226,7 @@ describe("InviteRegisterPage", () => {
 		let resolveVerify:
 			| ((value: { email: string; expires_at: string }) => void)
 			| undefined;
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 		mockState.verifyInvitation.mockImplementationOnce(
 			() =>
 				new Promise((resolve) => {
@@ -250,7 +254,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("validates username and password before accepting", async () => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 
 		render(<InviteRegisterPage />);
 
@@ -271,7 +275,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("resets form values and validation errors when the invitation token changes", async () => {
-		mockState.params = { token: "first-token" };
+		mockState.hash = "#token=first-token";
 		mockState.verifyInvitation
 			.mockResolvedValueOnce({
 				email: "first@example.com",
@@ -297,7 +301,7 @@ describe("InviteRegisterPage", () => {
 		expect(await screen.findByText("invalid-username")).toBeInTheDocument();
 		expect(screen.getByText("invalid-password")).toBeInTheDocument();
 
-		mockState.params = { token: "second-token" };
+		mockState.hash = "#token=second-token";
 		rerender(<InviteRegisterPage />);
 
 		expect(await screen.findByText("second@example.com")).toBeInTheDocument();
@@ -309,7 +313,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("keeps the password visibility toggle keyboard focusable", async () => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 
 		render(<InviteRegisterPage />);
 
@@ -324,8 +328,9 @@ describe("InviteRegisterPage", () => {
 		["auth.invitation_expired", "invitation_expired_title"],
 		["auth.invitation_revoked", "invitation_revoked_title"],
 		["auth.invitation_accepted", "invitation_accepted_title"],
+		["auth.link_not_valid", "invitation_invalid_title"],
 	])("maps verify error %s to %s", async (code, title) => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 		mockState.verifyInvitation.mockRejectedValueOnce(
 			new MockApiError(code, "invitation error"),
 		);
@@ -336,7 +341,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("maps accept invitation status errors after submit", async () => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 		mockState.acceptInvitation.mockRejectedValueOnce(
 			new MockApiError("auth.invitation_revoked", "revoked"),
 		);
@@ -361,7 +366,7 @@ describe("InviteRegisterPage", () => {
 	});
 
 	it("shows an already-signed-in state when the current account matches the invitation", async () => {
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 		mockState.authUser = createMeResponse({
 			email: "INVITEE@example.com",
 		});
@@ -392,7 +397,7 @@ describe("InviteRegisterPage", () => {
 	])(
 		"routes a forced-password account %s to the password-change page",
 		async (email, statusTitle) => {
-			mockState.params = { token: "invite-token" };
+			mockState.hash = "#token=invite-token";
 			mockState.authUser = createMeResponse({
 				email,
 				must_change_password: true,
@@ -414,7 +419,7 @@ describe("InviteRegisterPage", () => {
 
 	it("starts the invite transition immediately before logout finishes", async () => {
 		let resolveLogout: (() => void) | undefined;
-		mockState.params = { token: "invite-token" };
+		mockState.hash = "#token=invite-token";
 		mockState.authUser = createMeResponse({
 			email: "current@example.com",
 		});

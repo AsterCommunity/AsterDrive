@@ -20,7 +20,6 @@ const mockState = vi.hoisted(() => ({
 	listInvitations: vi.fn(),
 	revokeInvitation: vi.fn(),
 	toastSuccess: vi.fn(),
-	writeTextToClipboard: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -92,7 +91,6 @@ vi.mock("@/components/admin/admin-users-page/InviteUserDialog", () => ({
 		createdInvitation,
 		errors,
 		form,
-		onCopyLink,
 		onFieldChange,
 		onFieldValidate,
 		onOpenChange,
@@ -102,7 +100,6 @@ vi.mock("@/components/admin/admin-users-page/InviteUserDialog", () => ({
 		createdInvitation: AdminUserInvitationInfo | null;
 		errors: Partial<CreateUserInvitationRequest>;
 		form: CreateUserInvitationRequest;
-		onCopyLink: (value: string) => void;
 		onFieldChange: (
 			key: keyof CreateUserInvitationRequest,
 			value: string,
@@ -127,13 +124,8 @@ vi.mock("@/components/admin/admin-users-page/InviteUserDialog", () => ({
 					}}
 				/>
 				{errors.email ? <div>{errors.email}</div> : null}
-				{createdInvitation?.invitation_url ? (
-					<button
-						type="button"
-						onClick={() => onCopyLink(createdInvitation.invitation_url ?? "")}
-					>
-						copy-created
-					</button>
+				{createdInvitation ? (
+					<div>created:{createdInvitation.email}</div>
 				) : null}
 				<button type="button" onClick={() => onOpenChange(false)}>
 					close-invite
@@ -302,10 +294,7 @@ vi.mock("@/hooks/usePageTitle", () => ({
 	usePageTitle: vi.fn(),
 }));
 
-vi.mock("@/lib/clipboard", () => ({
-	writeTextToClipboard: (...args: unknown[]) =>
-		mockState.writeTextToClipboard(...args),
-}));
+vi.mock("@/lib/clipboard", () => ({}));
 
 vi.mock("@/services/adminService", () => ({
 	adminUserService: {
@@ -327,7 +316,6 @@ function createInvitation(
 		email: "invitee@example.com",
 		expires_at: "2026-06-10T10:00:00Z",
 		id: 101,
-		invitation_url: "https://drive.example.test/invite/token",
 		invited_by: 1,
 		mail_queued: false,
 		revoked_at: null,
@@ -373,7 +361,6 @@ describe("AdminUserInvitationsPage", () => {
 		mockState.listInvitations.mockReset();
 		mockState.revokeInvitation.mockReset();
 		mockState.toastSuccess.mockReset();
-		mockState.writeTextToClipboard.mockReset();
 
 		mockState.createInvitation.mockResolvedValue(createInvitation());
 		mockState.listInvitations.mockResolvedValue({
@@ -387,7 +374,6 @@ describe("AdminUserInvitationsPage", () => {
 				status: "revoked",
 			}),
 		);
-		mockState.writeTextToClipboard.mockResolvedValue(undefined);
 	});
 
 	it("loads invitations from query params and navigates back to users", async () => {
@@ -577,7 +563,6 @@ describe("AdminUserInvitationsPage", () => {
 		mockState.createInvitation.mockResolvedValueOnce(
 			createInvitation({
 				email: "page-reset@example.com",
-				invitation_url: "https://drive.example.test/invite/page-reset",
 			}),
 		);
 
@@ -615,13 +600,9 @@ describe("AdminUserInvitationsPage", () => {
 			});
 		});
 
-		fireEvent.click(screen.getByRole("button", { name: "copy-created" }));
-
-		await waitFor(() => {
-			expect(mockState.writeTextToClipboard).toHaveBeenCalledWith(
-				"https://drive.example.test/invite/page-reset",
-			);
-		});
+		expect(
+			screen.getByText("created:page-reset@example.com"),
+		).toBeInTheDocument();
 	});
 
 	it("validates invite email and resets the dialog when closed", async () => {

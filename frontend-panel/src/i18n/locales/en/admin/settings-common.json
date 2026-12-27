@@ -36,7 +36,7 @@
 	"settings_subcategory_runtime_background_task": "Background tasks",
 	"settings_subcategory_runtime_background_task_desc": "Background task dispatch cadence, idle backoff, retry attempts, temporary artifact retention, and per-lane concurrency caps.",
 	"settings_subcategory_runtime_maintenance": "Maintenance tasks",
-	"settings_subcategory_runtime_maintenance_desc": "Periodic cleanup cadence for upload sessions, trash, locks, archived teams, audit logs, and task artifacts.",
+	"settings_subcategory_runtime_maintenance_desc": "Periodic cleanup and Forge domain upkeep cadence for upload sessions, trash, locks, archived teams, audit logs, mail outbox rows, account flows, external sign-in flows, and finished tasks.",
 	"settings_subcategory_runtime_limits": "Runtime limits",
 	"settings_subcategory_runtime_limits_desc": "Runtime query caps for admin list endpoints and background task lists.",
 	"settings_subcategory_runtime_share_stream": "Shared stream sessions",
