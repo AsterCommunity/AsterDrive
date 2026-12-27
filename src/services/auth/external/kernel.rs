@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use aster_drive_model::entities::external_auth_provider;
 use aster_forge_audit::AuditLogCreate;
+use aster_forge_audit::AuditLogStore;
 use aster_forge_auth::accounts::lifecycle::{
     AccountEvent, ExpiredRegistration, Permission, ResetCredentials,
 };
-use aster_forge_auth::accounts::{Account, AdminActor, DeletedAccount};
+use aster_forge_auth::accounts::{Account, AccountStore, AdminActor, DeletedAccount};
 use aster_forge_auth::credentials::{CredentialVerifier, LoginBackoff, PasswordHashRuntime};
 use aster_forge_auth::external::sign_in::{
     AccountCreation, ExternalFlows, ExternalHooks, ExternalStores, ProviderPolicy,
@@ -27,13 +28,13 @@ use aster_forge_auth::flows::{
 };
 use aster_forge_auth::mfa::{MfaSecretKeys, MfaStore};
 use aster_forge_auth::verification::{
-    Allowance, CodeAttempts, CodeDigits, CodePolicy, CooldownKey, CooldownPeriod, Lifetime,
-    TokenKeys, TokenTtl,
+    Allowance, CodeAttempts, CodeDigits, CodePolicy, CooldownKey, CooldownPeriod, CooldownStore,
+    Lifetime, TokenKeys, TokenTtl,
 };
-use aster_forge_db::schema::ForgeStore as _;
+use aster_forge_db::schema::{ForgeReady, ForgeStore as _, TableSpec, verify};
 use aster_forge_db::transaction::TransactionRef;
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
-use aster_forge_mail::MailOutboxCreate;
+use aster_forge_mail::{MailOutboxCreate, MailOutboxStore};
 use aster_forge_validation::email::NormalizedEmail;
 use aster_forge_validation::identity::username::UsernamePolicy;
 
@@ -136,7 +137,7 @@ impl AccountHooks for DriveExternalHooks {
                 );
                 payload
                     .outbox_create(
-                        mail.idempotency_key().clone(),
+                        mail.idempotency_key().to_string(),
                         step.to(),
                         None,
                         mail.supersede(),
@@ -407,15 +408,33 @@ fn flow_policy(runtime_config: &RuntimeConfig) -> Result<FlowPolicy> {
     ))
 }
 
+/// Verifies the Forge tables the external kernel connects from without running the migration
+/// entry on every request. TODO(#878): share one [`ForgeReady`] from the process's account kernel.
+async fn verify_external_schema(state: &PrimaryAppState) -> Result<ForgeReady> {
+    let mut tables: Vec<TableSpec> = Vec::new();
+    tables.extend(AccountStore::tables());
+    tables.extend(MfaStore::tables());
+    tables.push(TableSpec::of::<
+        super::flow_tables::verification_token::Entity,
+    >());
+    tables.extend(CooldownStore::tables());
+    tables.extend(MailOutboxStore::tables());
+    tables.extend(AuditLogStore::tables());
+    tables.extend(ExternalIdentityStore::tables());
+    tables.push(TableSpec::of::<super::flow_tables::login_flow::Entity>());
+    tables.push(TableSpec::of::<super::flow_tables::pending_flow::Entity>());
+    verify(state.writer_db(), tables, state.clock().clone())
+        .await
+        .map_err(hook_error)
+}
+
 impl ExternalAuthKernel {
     /// Connects the external sign-in flows over `state`'s migrated database.
     ///
     /// The account hooks are Drive's external hooks; local flows stay on Drive's existing
     /// services until the account kernel adoption (#878) shares one `AccountFlows`.
     pub async fn connect(state: &PrimaryAppState) -> Result<Self> {
-        let ready = aster_drive_migration::Migrator::run(state.writer_db(), state.clock().clone())
-            .await
-            .map_err(|error| AsterError::internal_error(error.to_string()))?;
+        let ready = verify_external_schema(state).await?;
         let master_key = state
             .config()
             .auth

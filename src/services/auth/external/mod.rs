@@ -3,6 +3,7 @@
 //! 这组模块负责外部认证 provider 管理、登录回调、邮箱补验、账号绑定和清理任务。
 //! 对外仍通过 `crate::services::auth::external::*` 暴露，避免 route 层感知拆分。
 
+mod flow_tables;
 mod kernel;
 mod link_page;
 mod links;

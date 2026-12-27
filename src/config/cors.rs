@@ -150,18 +150,15 @@ pub fn build_cors_policy(
     values: &SyncConfigSnapshot<Product>,
 ) -> std::result::Result<RuntimeCorsPolicy, ConfigReadError> {
     let max_age_secs = CORS_MAX_AGE_SECS.read(values)?.get::<u64>();
-    let public_origins = PUBLIC_SITE_URL
-        .read(values)?
-        .to_string()
-        .parse::<aster_forge_utils::url::PublicSiteOrigins>()
-        .map_err(|error| ConfigReadError::refused(PUBLIC_SITE_URL.key(), error))?;
+    let public_origins = aster_forge_utils::url::PublicSiteOrigins::try_from(
+        PUBLIC_SITE_URL.read(values)?.as_slice().to_vec(),
+    )
+    .map_err(|error| ConfigReadError::refused(PUBLIC_SITE_URL.key(), error))?;
     if !CORS_ENABLED.read(values)?.get() {
         return Ok(RuntimeCorsPolicy {
-            enabled: false,
-            allowed_origins: CorsAllowedOrigins::None,
-            allow_credentials: false,
             max_age_secs,
             public_origins,
+            ..RuntimeCorsPolicy::default()
         });
     }
     let CorsOrigins(allowed_origins) = CORS_ALLOWED_ORIGINS.read(values)?;
@@ -336,8 +333,7 @@ fn refuse_wildcard_with_credentials(
         enabled: true,
         allowed_origins: allowed_origins.clone(),
         allow_credentials,
-        max_age_secs: 0,
-        public_origins: aster_forge_utils::url::PublicSiteOrigins::default(),
+        ..RuntimeCorsPolicy::default()
     }
     .validate()
     .map_err(|error| ConfigCoreError::rejected_value(key, error))

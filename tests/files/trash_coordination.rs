@@ -1,6 +1,6 @@
 //! Trash admission uses writer-database state and the same scope lock as purge enqueue.
 use crate::common;
-use crate::task_support;
+use crate::common::task_support;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, folder_repo, user_repo};
 use aster_drive_model::{

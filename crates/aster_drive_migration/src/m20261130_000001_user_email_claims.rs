@@ -8,6 +8,12 @@
 //! Backfill: every account claims its email. A pending change claims its address unless another
 //! account already owns it as its email — a lost race of the old scheme — in which case the
 //! pending change is cleared, as confirming it could only fail.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 const EMAIL_UNIQUE_INDEX: &str = "idx_user_email_claims_email";

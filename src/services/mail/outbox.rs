@@ -45,11 +45,8 @@ pub const MAIL_OUTBOX_DISPATCH_CONFIG: MailOutboxDispatchConfig = {
             panic!("DEFAULT_ERROR_MAX_LEN must retain delivery errors")
         }
     };
-    match MailOutboxDispatchConfig::new(
-        MAIL_OUTBOX_BATCH_SIZE,
-        MAIL_OUTBOX_DRAIN_MAX_ROUNDS,
-        retry,
-    ) {
+    match MailOutboxDispatchConfig::new(MAIL_OUTBOX_BATCH_SIZE, MAIL_OUTBOX_DRAIN_MAX_ROUNDS, retry)
+    {
         Ok(config) => config,
         Err(MailOutboxDispatchConfigError::ZeroBatchSize) => {
             panic!("MAIL_OUTBOX_BATCH_SIZE must be positive")
@@ -92,6 +89,9 @@ fn map_outbox_store_error(error: MailOutboxStoreError) -> AsterError {
     match error {
         MailOutboxStoreError::InvalidEntry { field, problem } => {
             AsterError::validation_error(format!("{field} {problem}"))
+        }
+        MailOutboxStoreError::InvalidIdempotencyKey(_) => {
+            AsterError::internal_error("mail outbox idempotency key is invalid")
         }
         MailOutboxStoreError::IdempotencyConflict => {
             AsterError::internal_error("mail outbox idempotency key belongs to another request")
@@ -169,8 +169,11 @@ impl MailOutboxHandler for OutboxMailHandler {
         delivery: MailOutboxDelivery<MailOutboxEntry>,
     ) -> std::result::Result<(), AsterError> {
         let row = delivery.row();
-        let rendered =
-            template::render(&self.runtime_config, row.template_code.clone(), &row.payload_json)?;
+        let rendered = template::render(
+            &self.runtime_config,
+            row.template_code.clone(),
+            &row.payload_json,
+        )?;
         tracing::debug!(
             mail_outbox_id = row.id,
             template_code = %row.template_code,
@@ -196,9 +199,9 @@ impl MailOutboxHandler for OutboxMailHandler {
     /// The operator's `mail_outbox_dispatch_interval_secs`: how long the dispatcher waits
     /// before looking for due mail when nothing woke it.
     fn poll_interval(&self) -> Duration {
-        Duration::from_secs(crate::config::operations::mail_outbox_dispatch_interval_secs(
-            &self.runtime_config,
-        ))
+        Duration::from_secs(
+            crate::config::operations::mail_outbox_dispatch_interval_secs(&self.runtime_config),
+        )
     }
 
     /// No idle backoff beyond the operator's interval: mail queued by another process waits at
@@ -235,5 +238,22 @@ impl MailOutboxHandler for OutboxMailHandler {
             Self::audit_input(&context, attempt_count, None, Some(&error_message)),
         )
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::map_outbox_store_error;
+    use crate::errors::AsterError;
+    use aster_forge_mail::MailOutboxStoreError;
+    use aster_forge_utils::idempotency_key::IdempotencyKeyError;
+
+    #[test]
+    fn invalid_idempotency_key_is_an_internal_error() {
+        let error = map_outbox_store_error(MailOutboxStoreError::InvalidIdempotencyKey(
+            IdempotencyKeyError::Empty,
+        ));
+        assert!(matches!(error, AsterError::InternalError(_)));
+        assert_eq!(error.code(), "E004");
     }
 }

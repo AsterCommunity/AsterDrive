@@ -2819,7 +2819,7 @@ async fn forced_purge_preview_ignores_completed_sessions_and_does_not_block_acti
 
 #[actix_web::test]
 async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
-    use crate::task_support;
+    use crate::common::task_support;
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use aster_drive::services::task;
     use aster_drive_model::types::BackgroundTaskStatus;
@@ -2933,7 +2933,9 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
         "delayed cleanup should delete late temp object using policy snapshot"
     );
 
-    let stored_task = task_support::find(&state, cleanup_task.id()).await;
+    let stored_task = task_support::find(&state, cleanup_task.id())
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&stored_task),
         BackgroundTaskStatus::Succeeded

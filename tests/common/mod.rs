@@ -18,6 +18,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub mod request_defaults;
+pub mod task_support;
+
 thread_local! {
     static CSRF_LOOKUP_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
@@ -1380,14 +1383,9 @@ where
     B::Error: std::fmt::Debug,
     E: std::fmt::Debug,
 {
-    let mut request = actix_web::test::TestRequest::post()
+    let request = actix_web::test::TestRequest::post()
         .uri(endpoint)
-        .peer_addr("127.0.0.1:12345".parse().unwrap());
-    if endpoint == "/api/v1/auth/setup" {
-        // Generic fixtures must not derive public_site_url from a synthetic request host.
-        request = request.insert_header(("Host", "@"));
-    }
-    let request = request
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
         .set_json(serde_json::json!({
             "username": username,
             "email": email,
@@ -2154,12 +2152,19 @@ macro_rules! create_test_app {
         use actix_web::{App, test, web};
         let state = $state;
         let db = state.writer_db().clone();
+        let trusted = state.config().network_trust.trusted_proxies.clone();
         let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = App::new();
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
             app
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+                .wrap(
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
+                )
+                .wrap(actix_web::middleware::from_fn(
+                    common::request_defaults::test_request_defaults,
+                ))
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -2488,11 +2493,18 @@ macro_rules! setup_with_webdav {
         let state = common::setup().await;
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
+        let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+                .wrap(
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
+                )
+                .wrap(actix_web::middleware::from_fn(
+                    common::request_defaults::test_request_defaults,
+                ))
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -2519,11 +2531,18 @@ macro_rules! setup_with_webdav_and_mail {
         let mail_sender = state.mail_sender.clone();
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
+        let trusted = state.config().network_trust.trusted_proxies.clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+                .wrap(
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
+                )
+                .wrap(actix_web::middleware::from_fn(
+                    common::request_defaults::test_request_defaults,
+                ))
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))

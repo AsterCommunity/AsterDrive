@@ -97,7 +97,7 @@ pub async fn request_email_change(
         policy.contact_change_ttl_secs,
     )
     .await?;
-    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
+    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()));
     let payload =
         MailTemplatePayload::contact_change_confirmation(&updated.username, &token, &site_name);
     let request = payload.outbox_create(
@@ -179,7 +179,7 @@ pub async fn resend_email_change(
         Err(err) if is_active_verification_request_error(&err) => return Ok(None),
         Err(err) => return Err(err),
     };
-    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
+    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()));
     let payload =
         MailTemplatePayload::contact_change_confirmation(&user.username, &token, &site_name);
     let request = payload.outbox_create(
@@ -260,7 +260,7 @@ pub async fn request_password_reset(
         }
         Err(err) => return Err(err),
     };
-    let key = mail_idempotency_key("password-reset", &hash::sha256_hex(token.as_bytes()))?;
+    let key = mail_idempotency_key("password-reset", &hash::sha256_hex(token.as_bytes()));
     let payload = MailTemplatePayload::password_reset(&user.username, &token, &site_name);
     let request = payload.outbox_create(
         key,
@@ -338,7 +338,7 @@ pub async fn confirm_password_reset(
 
     let updated = update_password_in_connection(&txn, existing_user, new_password_hash).await?;
     let site_name = branding::title_or_default(state.runtime_config());
-    let key = mail_idempotency_key("password-reset-notice", &record.id.to_string())?;
+    let key = mail_idempotency_key("password-reset-notice", &record.id.to_string());
     let payload = MailTemplatePayload::password_reset_notice(&updated.username, &site_name);
     let request = payload.outbox_create(
         key,
@@ -461,8 +461,7 @@ pub async fn confirm_contact_verification(
                 active.updated_at = Set(now);
                 active.update(&txn).await.map_err(map_user_email_db_err)?;
                 if let Some(previous_email) = previous_email.as_deref() {
-                    let key =
-                        mail_idempotency_key("contact-change-notice", &record.id.to_string())?;
+                    let key = mail_idempotency_key("contact-change-notice", &record.id.to_string());
                     let payload = MailTemplatePayload::contact_change_notice(
                         &username,
                         previous_email,

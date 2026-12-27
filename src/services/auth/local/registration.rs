@@ -182,7 +182,7 @@ pub async fn register(
                 let key = mail_idempotency_key(
                     "register-activation",
                     &hash::sha256_hex(token.as_bytes()),
-                )?;
+                );
                 let payload =
                     MailTemplatePayload::register_activation(&user.username, &token, &site_name);
                 let request = payload.outbox_create(
@@ -289,7 +289,7 @@ pub async fn resend_register_activation(
         }
         Err(err) => return Err(err),
     };
-    let key = mail_idempotency_key("register-activation", &hash::sha256_hex(token.as_bytes()))?;
+    let key = mail_idempotency_key("register-activation", &hash::sha256_hex(token.as_bytes()));
     let payload = MailTemplatePayload::register_activation(&user.username, &token, &site_name);
     let request = payload.outbox_create(
         key,

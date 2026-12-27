@@ -13,7 +13,6 @@ use aster_forge_mail::{
     render_template,
 };
 use aster_forge_utils::html::escape_html;
-use aster_forge_utils::idempotency_key::IdempotencyKey;
 
 /// One of the mails AsterDrive sends: its outbox code and its editable subject/body settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -332,11 +331,13 @@ impl MailTemplatePayload {
 
     /// The outbox request queueing this mail to `to_address`, once per `idempotency_key`.
     ///
+    /// The outbox store validates `idempotency_key` as text when the request is enqueued.
+    ///
     /// # Errors
     /// Returns an error when the payload does not serialize.
     pub fn outbox_create(
         &self,
-        idempotency_key: IdempotencyKey,
+        idempotency_key: String,
         to_address: &str,
         to_name: Option<&str>,
         supersede: MailSupersede,
@@ -579,7 +580,9 @@ fn mail_template_catalog() -> Result<&'static MailTemplateCatalog> {
 /// Invoked at startup so a bad built-in template definition fails fast
 /// instead of producing broken admin settings or renders.
 pub fn validate_template_registry() -> Result<()> {
-    mail_template_catalog().map(|_| ())
+    MailTemplateCatalog::validate_registrars(&[register_mail_templates]).map_err(|error| {
+        AsterError::internal_error(format!("invalid mail template registry: {error}"))
+    })
 }
 
 /// Lists the mail template variable groups exposed in admin settings.

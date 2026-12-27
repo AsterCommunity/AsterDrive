@@ -276,14 +276,14 @@ async fn finish_login_for_route(
             .await;
             let return_path = signed_in.return_path.clone();
             let user = signed_in.user.clone();
-            // Forge proves this browser started the sign-in and brought back its state once;
-            // TODO(#878): hand `signed_in.checked` to `BrowserSessions::issue` once Drive's
-            // session transport is Forge's. A second factor drops the proof (its own step checks
-            // its source).
-            drop(signed_in.checked);
             let completion =
                 complete_external_primary_login(state.get_ref(), &audit_info, &user, &return_path)
                     .await?;
+            // Forge proves this browser started the sign-in and brought back its state once;
+            // TODO(#878): pass `signed_in.checked` to `BrowserSessions::issue` for an
+            // authenticated completion once Drive's session transport is Forge's. A second
+            // factor drops it because that step checks its own source.
+            drop(signed_in.checked);
             external_auth_redirect_completion_response(state.get_ref(), completion, &return_path)?
         }
         Ok(ExternalAuthCallbackOutcome::SignInToLink {

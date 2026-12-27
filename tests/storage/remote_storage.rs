@@ -7916,7 +7916,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
 
 #[actix_web::test]
 async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
-    use crate::task_support;
+    use crate::common::task_support;
     use aster_drive::services::task;
     use aster_drive_model::types::BackgroundTaskStatus;
 
@@ -8094,7 +8094,9 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
             .expect("provider temp path existence should be readable after cleanup"),
         "delayed cleanup should delete the late remote temp object"
     );
-    let stored_task = task_support::find(&consumer_state, cleanup_task.id()).await;
+    let stored_task = task_support::find(&consumer_state, cleanup_task.id())
+        .await
+        .expect("task should exist");
     assert_eq!(
         task_support::drive_status(&stored_task),
         BackgroundTaskStatus::Succeeded

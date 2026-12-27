@@ -20,6 +20,11 @@
 //! name on MySQL/PostgreSQL). The adoption is one-way: the legacy table is dropped and the
 //! rows are now Forge's.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "rebuilds the shipped tables' columns and indexes byte for byte (raw column builders)"
+)]
+
 use aster_forge_tasks::legacy::{LegacyTaskTable, SubjectColumn, import_tasks};
 use aster_forge_utils::reverse_dns::ReverseDns;
 use sea_orm_migration::prelude::*;
