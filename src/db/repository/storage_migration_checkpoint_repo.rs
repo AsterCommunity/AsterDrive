@@ -1,5 +1,7 @@
 //! `storage_migration_checkpoint` 仓储模块。
 
+use aster_forge_db::transaction::InTransaction;
+use aster_forge_tasks::{TaskFilter, TaskKindFilter, TaskKindName, TaskQueue, TaskStatus};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -10,6 +12,17 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_migration_checkpoint::{
     self, Entity as StorageMigrationCheckpoint,
 };
+use aster_drive_model::types::BackgroundTaskKind;
+
+const ACTIVE_MIGRATION_KIND: TaskKindName =
+    TaskKindName::new(BackgroundTaskKind::StoragePolicyMigration.as_str());
+
+/// The statuses under which a storage migration task still owns its policies.
+const ACTIVE_MIGRATION_STATUSES: [TaskStatus; 3] = [
+    TaskStatus::Pending,
+    TaskStatus::Processing,
+    TaskStatus::Retry,
+];
 
 /// Values for creating a new storage migration checkpoint row.
 #[derive(Debug, Clone)]
@@ -229,8 +242,9 @@ pub async fn set_stage(
 /// A policy that is the source of a new migration must not participate in any active
 /// migration in any role; a target policy may accept multiple inbound migrations but
 /// must not already be migrating out.
-pub async fn has_active_conflict<C: ConnectionTrait>(
-    db: &C,
+pub async fn has_active_conflict(
+    txn: &impl InTransaction,
+    queue: &TaskQueue,
     source_policy_id: i64,
     target_policy_id: i64,
 ) -> Result<bool> {
@@ -244,48 +258,28 @@ pub async fn has_active_conflict<C: ConnectionTrait>(
         .select_only()
         .column(storage_migration_checkpoint::Column::TaskId)
         .into_tuple::<i64>()
-        .all(db)
+        .all(txn)
         .await
         .map_err(AsterError::from)?;
-    active_migration_task_exists(db, &candidate_ids).await
+    active_migration_task_exists(txn, queue, &candidate_ids).await
 }
 
 /// Whether any of `task_ids` is an active storage-policy migration task.
 ///
-/// Forge's queue read APIs use the store's own pool and have no in-transaction
-/// form; querying the Forge table on `db` keeps the check inside the caller's
-/// transaction (and on the single SQLite writer connection).
-async fn active_migration_task_exists<C: ConnectionTrait>(
-    db: &C,
+/// An empty candidate list cannot conflict; Forge's `matches_in` reads an empty
+/// id list as no id filter and would match any active migration of the kind.
+async fn active_migration_task_exists(
+    txn: &impl InTransaction,
+    queue: &TaskQueue,
     task_ids: &[i64],
 ) -> Result<bool> {
-    const ACTIVE_STATUSES: [&str; 3] = ["pending", "processing", "retry"];
-    for chunk in task_ids.chunks(400) {
-        let query = sea_orm::sea_query::Query::select()
-            .column(sea_orm::sea_query::Alias::new("id"))
-            .from(sea_orm::sea_query::Alias::new("aster_forge_tasks"))
-            .and_where(
-                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("namespace"))
-                    .eq(aster_drive_migration::PRODUCT_NAMESPACE.as_str()),
-            )
-            .and_where(
-                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("kind")).eq(
-                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration.as_str(),
-                ),
-            )
-            .and_where(
-                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("status"))
-                    .is_in(ACTIVE_STATUSES),
-            )
-            .and_where(
-                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("id"))
-                    .is_in(chunk.iter().copied()),
-            )
-            .limit(1)
-            .to_owned();
-        if db.query_one(&query).await?.is_some() {
-            return Ok(true);
-        }
+    if task_ids.is_empty() {
+        return Ok(false);
     }
-    Ok(false)
+    let filter = TaskFilter {
+        kind: TaskKindFilter::Only(ACTIVE_MIGRATION_KIND),
+        statuses: &ACTIVE_MIGRATION_STATUSES,
+        subject: None,
+    };
+    Ok(queue.matches_in(txn, &filter, task_ids).await?)
 }

@@ -40,7 +40,7 @@ impl TaskKind for StoragePolicyMigrationResult {
 
 /// Maps a Forge task status onto Drive's task wire status.
 pub(crate) fn drive_status(view: &TaskView) -> BackgroundTaskStatus {
-    match view.lifecycle().phase.status() {
+    match view.status() {
         TaskStatus::Pending => BackgroundTaskStatus::Pending,
         TaskStatus::Processing => BackgroundTaskStatus::Processing,
         TaskStatus::Canceling => BackgroundTaskStatus::Canceling,

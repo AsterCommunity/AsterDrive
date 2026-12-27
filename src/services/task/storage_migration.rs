@@ -625,6 +625,7 @@ pub(crate) async fn create_storage_policy_migration_task(
         policy_repo::lock_by_id(txn, second_policy_id).await?;
         if storage_migration_checkpoint_repo::has_active_conflict(
             txn,
+            state.task_queue(),
             input.source_policy_id,
             input.target_policy_id,
         )
@@ -694,7 +695,7 @@ async fn build_storage_policy_migration_preflight(
     input: CreateStoragePolicyMigrationInput,
 ) -> Result<StoragePolicyMigrationPreflight> {
     validate_storage_policy_migration_input(&input)?;
-    ensure_no_active_storage_policy_migration(state.writer_db(), &input).await?;
+    ensure_no_active_storage_policy_migration(state, &input).await?;
     let source_policy = policy_repo::find_by_id(state.writer_db(), input.source_policy_id).await?;
     let target_policy = policy_repo::find_by_id(state.writer_db(), input.target_policy_id).await?;
     let source_recovery_probe = match input.mode {
@@ -862,17 +863,21 @@ fn validate_storage_policy_migration_input(
     Ok(())
 }
 
-async fn ensure_no_active_storage_policy_migration<C: sea_orm::ConnectionTrait>(
-    db: &C,
+async fn ensure_no_active_storage_policy_migration(
+    state: &PrimaryAppState,
     input: &CreateStoragePolicyMigrationInput,
 ) -> Result<()> {
-    if storage_migration_checkpoint_repo::has_active_conflict(
-        db,
-        input.source_policy_id,
-        input.target_policy_id,
-    )
-    .await?
-    {
+    let conflict = transaction::with_transaction(state.writer_db(), async |txn| {
+        storage_migration_checkpoint_repo::has_active_conflict(
+            txn,
+            state.task_queue(),
+            input.source_policy_id,
+            input.target_policy_id,
+        )
+        .await
+    })
+    .await?;
+    if conflict {
         return Err(AsterError::validation_error(
             "a conflicting active storage policy migration already exists",
         ));

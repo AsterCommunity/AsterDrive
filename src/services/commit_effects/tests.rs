@@ -168,6 +168,7 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
                     None,
                     ActivitySource::Rest,
                     &WorkspaceAccessConstraints::default(),
+                    state.task_queue(),
                 )
                 .await?;
                 ending.apply(txn).await

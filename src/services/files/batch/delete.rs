@@ -136,7 +136,12 @@ pub(crate) async fn batch_delete_in_scope(
                 };
                 crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
                     .await?;
-                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
+                crate::services::files::trash::coordination::admit_mutation_on(
+                    txn,
+                    scope,
+                    state.task_queue(),
+                )
+                .await?;
 
                 let mut folder_ids_to_delete = HashSet::new();
                 for folder_id in &root_folder_ids_to_delete {
@@ -147,6 +152,7 @@ pub(crate) async fn batch_delete_in_scope(
                         None,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
                         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                        state.task_queue(),
                     )
                     .await?;
                     file_ids_to_delete.extend(locked.file_ids);

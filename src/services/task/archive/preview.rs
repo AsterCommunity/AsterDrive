@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 
+use aster_forge_db::transaction;
 use aster_forge_tasks::{
     EnsuredTask, NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName,
     TaskLaneName, TaskProgress, TaskRun, TaskStepSpec, set_task_step_active,
@@ -277,13 +278,17 @@ pub(crate) async fn ensure_archive_preview_task(
         Some(subject) => task.subject(subject),
         None => task,
     };
-    let ensured = state.task_queue().ensure(task).await?;
-    let view = ensured.task();
-    if owner::find(state.writer_db(), view.id()).await?.is_none() {
-        owner::ensure_on(state.writer_db(), view.id(), owner).await?;
+    let ensured = transaction::with_transaction(state.writer_db(), async |txn| {
+        let ensured = state.task_queue().ensure_in(txn, task).await?;
+        owner::ensure_on(txn, ensured.task().id(), owner).await?;
+        Ok::<_, AsterError>(ensured)
+    })
+    .await?;
+    if matches!(ensured, EnsuredTask::Enqueued(_)) {
+        state.task_queue().wake();
     }
     tracing::debug!(
-        task_id = view.id(),
+        task_id = ensured.task().id(),
         outcome = ensured.as_str(),
         "archive preview task ensured"
     );

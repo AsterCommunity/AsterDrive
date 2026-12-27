@@ -589,7 +589,10 @@ impl AccountHooks for DriveAccountHooks {
         let scope = WorkspaceResourceScope::Personal {
             user_id: account_id,
         };
-        PurgeGuard::Mutation.enforce_on(&txn, scope).await?;
+        let runtime = self.runtime();
+        PurgeGuard::Mutation
+            .enforce_on(&txn, scope, &runtime.task_queue)
+            .await?;
         user_repo::lock_profile_by_id(&txn, account_id).await?;
         let removed_shares = share_repo::delete_all_by_user(&txn, account_id).await?;
         tracing::debug!(
@@ -612,7 +615,8 @@ impl AccountHooks for DriveAccountHooks {
         account: &DeletedAccount,
         effects: &mut Self::PurgeEffects,
     ) -> Result<PurgeStep> {
-        account_purge::purge_deleted_in(txn, account, effects).await
+        let runtime = self.runtime();
+        account_purge::purge_deleted_in(txn, &runtime.task_queue, account, effects).await
     }
 
     async fn admits_new_address_in(

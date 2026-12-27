@@ -26,6 +26,7 @@ pub(crate) async fn delete_in_scope(
                 id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
                 source,
+                state.task_queue(),
             )
             .await?;
             effects.publish_storage_change(storage_change::StorageChangeEvent::new(
@@ -63,8 +64,9 @@ pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransac
     id: i64,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     source: crate::services::workspace::activity::ActivitySource,
+    task_queue: &aster_forge_tasks::TaskQueue,
 ) -> Result<file::Model> {
-    crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
+    crate::services::files::trash::coordination::admit_mutation_on(db, scope, task_queue).await?;
     let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         db,
         scope,

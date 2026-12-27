@@ -6,7 +6,7 @@ use sea_orm::{ActiveModelTrait, Set};
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
-use crate::runtime::StorageChangeRuntimeState;
+use crate::runtime::{StorageChangeRuntimeState, TaskRuntimeState};
 use crate::services::files::folder::FolderTreeMutationDispatch;
 use crate::services::task::types::FolderTreeMutationOperation;
 use crate::services::{
@@ -20,7 +20,7 @@ use aster_drive_model::entities::{file, folder};
 use super::common::parent_restore_target_unavailable;
 
 async fn restore_file_in_scope(
-    state: &impl StorageChangeRuntimeState,
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
     scope: WorkspaceStorageScope,
     id: i64,
 ) -> Result<()> {
@@ -37,7 +37,7 @@ async fn restore_file_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<Option<i64>>> = async {
-                super::coordination::admit_mutation_on(txn, scope).await?;
+                super::coordination::admit_mutation_on(txn, scope, state.task_queue()).await?;
                 let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
@@ -129,7 +129,7 @@ async fn restore_file_in_scope(
 }
 
 async fn restore_folder_in_scope(
-    state: &impl StorageChangeRuntimeState,
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
     scope: WorkspaceStorageScope,
     id: i64,
     traversal_limits: Option<folder_ops::FolderTreeTraversalLimits>,
@@ -147,7 +147,7 @@ async fn restore_folder_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<i64>> = async {
-                super::coordination::admit_mutation_on(txn, scope).await?;
+                super::coordination::admit_mutation_on(txn, scope, state.task_queue()).await?;
                 let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
@@ -299,7 +299,7 @@ async fn restore_folder_in_scope(
 
 /// 恢复文件
 pub async fn restore_file(
-    state: &impl StorageChangeRuntimeState,
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
     id: i64,
     user_id: i64,
 ) -> Result<()> {
@@ -308,7 +308,7 @@ pub async fn restore_file(
 
 /// 恢复团队回收站中的文件到原位置；原父目录已删除或移出团队时落到根目录。
 pub async fn restore_team_file(
-    state: &impl StorageChangeRuntimeState,
+    state: &(impl StorageChangeRuntimeState + TaskRuntimeState),
     team_id: i64,
     id: i64,
     user_id: i64,

@@ -37,8 +37,9 @@ use aster_drive_model::entities::{background_task_owner, file_blob};
 use aster_drive_model::types::BackgroundTaskStatus;
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_api::PageLimit;
+use aster_forge_tasks::testing::task_token_temp_dir;
 use aster_forge_tasks::{
-    NewTask, TaskEntry, TaskFilter, TaskKind, TaskKindFilter, TaskKindName,
+    NewTask, ProcessingToken, TaskEntry, TaskFilter, TaskKind, TaskKindFilter, TaskKindName,
     TaskStatus as ForgeTaskStatus, TaskView,
 };
 
@@ -1255,20 +1256,21 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         let created: Value = test::read_body_json(response).await;
         let id = created["data"]["id"].as_i64().unwrap();
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id).join("1");
+            let attempt = task_token_temp_dir(Path::new(scratch_root), id, ProcessingToken::new(1));
             tokio::fs::create_dir_all(&attempt).await.unwrap();
             tokio::fs::write(Path::new(&attempt).join("metadata"), b"current")
                 .await
                 .unwrap();
             if preserve_newer {
-                let newer = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id).join("2");
+                let newer =
+                    task_token_temp_dir(Path::new(scratch_root), id, ProcessingToken::new(2));
                 tokio::fs::create_dir_all(&newer).await.unwrap();
                 tokio::fs::write(Path::new(&newer).join("metadata"), b"newer")
                     .await
                     .unwrap();
             }
         }
-        let unrelated = aster_forge_tasks::task_temp_dir(&changed_root, id).join("1");
+        let unrelated = task_token_temp_dir(&changed_root, id, ProcessingToken::new(1));
         if change_config {
             tokio::fs::create_dir_all(&unrelated).await.unwrap();
             tokio::fs::write(Path::new(&unrelated).join("metadata"), b"unrelated")
@@ -1315,7 +1317,7 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         }
         assert_eq!(completed.lifecycle().token.get(), 1);
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id).join("1");
+            let attempt = task_token_temp_dir(Path::new(scratch_root), id, ProcessingToken::new(1));
             assert!(
                 !Path::new(&attempt).exists(),
                 "own attempt must be removed from {scratch_root}"
@@ -1336,7 +1338,8 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
                 "only empty task parents may be removed"
             );
             if preserve_newer {
-                let newer = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id).join("2");
+                let newer =
+                    task_token_temp_dir(Path::new(scratch_root), id, ProcessingToken::new(2));
                 assert_eq!(
                     tokio::fs::read(Path::new(&newer).join("metadata"))
                         .await
@@ -3216,6 +3219,7 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     );
     assert_eq!(status, 201);
 
+    let mut wakeup = state.task_queue().wakeup().observe();
     let req = test::TestRequest::post()
         .uri("/api/v1/batch/archive-compress")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
@@ -3228,6 +3232,10 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    assert!(
+        wakeup.take(),
+        "archive task creation should wake the queue consumers"
+    );
     let body: Value = test::read_body_json(resp).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
     assert_eq!(
@@ -3861,6 +3869,7 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
     })
     .await;
 
+    let mut wakeup = state.task_queue().wakeup().observe();
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/tasks/{}/retry", task_id))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
@@ -3868,6 +3877,10 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    assert!(
+        wakeup.take(),
+        "manual task retry should wake the queue consumers"
+    );
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "pending");
     assert_eq!(body["data"]["attempt_count"], 0);

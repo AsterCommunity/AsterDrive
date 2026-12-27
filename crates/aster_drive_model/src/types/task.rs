@@ -161,16 +161,11 @@ impl BackgroundTaskStatus {
             Self::Canceled => "canceled",
         }
     }
-
-    /// Returns `true` for final states: `succeeded`, `failed`, or `canceled`.
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Canceled)
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BackgroundTaskKind, BackgroundTaskStatus, StoredLockOwnerInfo};
+    use super::{BackgroundTaskKind, StoredLockOwnerInfo};
 
     #[test]
     fn stored_lock_owner_info_preserves_raw_json() {
@@ -178,16 +173,6 @@ mod tests {
         assert_eq!(owner.as_ref(), "{\"user\":\"alice\"}");
         let raw: String = owner.into();
         assert_eq!(raw, "{\"user\":\"alice\"}");
-    }
-
-    #[test]
-    fn background_task_status_terminal_states_are_explicit() {
-        assert!(!BackgroundTaskStatus::Pending.is_terminal());
-        assert!(!BackgroundTaskStatus::Processing.is_terminal());
-        assert!(!BackgroundTaskStatus::Retry.is_terminal());
-        assert!(BackgroundTaskStatus::Succeeded.is_terminal());
-        assert!(BackgroundTaskStatus::Failed.is_terminal());
-        assert!(BackgroundTaskStatus::Canceled.is_terminal());
     }
 
     #[test]

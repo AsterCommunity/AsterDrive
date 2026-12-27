@@ -156,6 +156,7 @@ impl AsterDavFs {
                                 file.id,
                                 &lock_credentials.submitted(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
+                                self.state.task_queue(),
                             )
                             .await
                             .map_err(|error| {
