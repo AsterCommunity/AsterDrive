@@ -23,7 +23,7 @@ on:
 
 concurrency:
   group: ci-diagnostics-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   actions: read
@@ -35,6 +35,16 @@ permissions:
 jobs:
   summarize:
     name: Update PR gate and diagnostics
+    # `workflow_run` fires for every `completed` source run, a conclusion set
+    # that includes `cancelled`: a concurrency takeover or a manual cancel of
+    # one upstream run would otherwise re-trigger this workflow and, with the
+    # group queued instead of collapsing, pile one diagnostics run per event
+    # on the same commit. A cancelled run carries no state change to
+    # reconcile; the next success or failure event converges the gate (the
+    # reconcile itself is idempotent across reordered events).
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     steps:
       # workflow_run always executes the trusted default-branch implementation.
