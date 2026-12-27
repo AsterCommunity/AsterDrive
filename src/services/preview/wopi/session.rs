@@ -102,12 +102,13 @@ pub(crate) async fn create_launch_session_in_scope(
     scope: WorkspaceStorageScope,
     file_id: i64,
     app_key: &str,
+    session_version: i64,
     request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> Result<WopiLaunchSession> {
     // launch 阶段做的是“把内部 file 访问权翻译成外部 WOPI app 可用的 action_url +
     // access_token”，并不是立刻打开文档。
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    let auth_snapshot = local::get_current_auth_snapshot(state, scope.actor_user_id()).await?;
+    aster_forge_db::pause_point!("wopi.launch.before_token");
     let app = apps::get_public_preview_apps(state)
         .apps
         .into_iter()
@@ -125,7 +126,7 @@ pub(crate) async fn create_launch_session_in_scope(
         state,
         &WopiAccessTokenPayload {
             actor_user_id: scope.actor_user_id(),
-            session_version: auth_snapshot.session_version,
+            session_version,
             team_id: scope.team_id(),
             file_id: file.id,
             app_key: app.key.clone(),

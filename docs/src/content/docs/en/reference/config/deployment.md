@@ -23,7 +23,7 @@ Supported values:
 [deployment]
 profile = "cluster"
 internal_endpoint = "http://primary-a:3000"
-internal_proxy_secret = "replace-with-at-least-32-random-characters"
+# internal_proxy_secret: the same random value on every Primary, at least 32 characters, from `openssl rand -hex 32`
 
 [database]
 url = "postgres://aster:password@postgres/asterdrive"

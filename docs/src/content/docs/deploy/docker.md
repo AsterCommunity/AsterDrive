@@ -90,13 +90,12 @@ docker run -d \
 按上述命令将 `./data` bind mount 到 `/data` 后，第一次启动时 AsterDrive 会自动生成 `./data/config.toml`，之后可直接在宿主机上编辑该文件以覆盖默认配置，例如：
 
 ```toml
-[auth]
-jwt_secret = "replace-with-your-own-random-secret"
-
 [server]
 temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
+
+首次启动会自动生成 `[auth]` 下的随机密钥并写回同一份 `config.toml`；无需手填。需要显式指定时，用 `openssl rand -hex 32` 为每个键生成独立随机值；示例值和占位符会被启动拒绝。
 
 修改完成后，重启容器即可生效。Cookie 的 `Secure` 属性由请求来源和 `公开站点地址` 自动决定，没有需要首次初始化或在后台切换的 Cookie 开关。
 

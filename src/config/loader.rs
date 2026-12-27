@@ -254,10 +254,10 @@ fn load_from(
             .map_err(map_static_config_error)?;
     }
 
+    let raw = builder.build().map_err(map_static_config_error)?;
+    crate::config::published_samples::refuse_published_samples(&raw)?;
     let cfg = aster_forge_config::load_config(|| {
-        let mut cfg = builder
-            .build()
-            .map_err(map_static_config_error)?
+        let mut cfg = raw
             .try_deserialize::<Config>()
             .map_err(map_static_config_error)?;
         resolve_loaded_paths(base_dir, config_path, &mut cfg)?;
@@ -306,10 +306,10 @@ fn load_read_only_from_path(
     if include_env {
         builder = builder.add_source(process_environment());
     }
+    let raw = builder.build().map_err(map_static_config_error)?;
+    crate::config::published_samples::refuse_published_samples(&raw)?;
     let cfg = aster_forge_config::load_config(|| {
-        let mut cfg = builder
-            .build()
-            .map_err(map_static_config_error)?
+        let mut cfg = raw
             .try_deserialize::<Config>()
             .map_err(map_static_config_error)?;
         resolve_loaded_paths(base_dir, config_path, &mut cfg)?;
@@ -638,6 +638,38 @@ mod tests {
         assert!(message.contains("at least 32"), "{message}");
         assert!(!message.contains(invalid), "{message}");
         assert!(!message.contains(valid.expose_secret()), "{message}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn published_sample_secret_refuses_startup_and_names_the_setting_without_echoing_it() {
+        let dir = make_temp_dir("published-sample");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let sample = "replace-with-your-own-random-secret";
+        std::fs::write(&path, format!("[auth]\njwt_secret = \"{sample}\"\n")).unwrap();
+
+        let error = load_from(&dir, &path, None, false)
+            .expect_err("a published sample secret must refuse startup");
+        let message = format!("{error}");
+        assert!(
+            message.contains("auth.jwt_secret (ASTER__AUTH__JWT_SECRET)"),
+            "{message}"
+        );
+        assert!(
+            message.contains("replace them with random values"),
+            "{message}"
+        );
+        assert!(!message.contains(sample), "{message}");
+
+        let read_only = super::load_read_only_from_path(&dir, &path, false, true)
+            .expect_err("a read-only configuration check must refuse a sample secret too");
+        let read_only_message = format!("{read_only}");
+        assert!(
+            read_only_message.contains("auth.jwt_secret (ASTER__AUTH__JWT_SECRET)"),
+            "{read_only_message}"
+        );
+        assert!(!read_only_message.contains(sample), "{read_only_message}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

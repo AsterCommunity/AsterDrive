@@ -132,9 +132,7 @@ Environment=ASTER__SERVER__HOST=0.0.0.0
 
 ### 固定登录签名密钥
 
-```ini
-Environment=ASTER__AUTH__JWT_SECRET=replace-with-your-own-secret
-```
+首次启动会自动生成 `auth.jwt_secret` 并写回 `data/config.toml`，通常无需在 unit 里设置。需要显式指定时，先用 `openssl rand -hex 32` 生成一个随机值，再通过 `[auth].jwt_secret` 或 `ASTER__AUTH__JWT_SECRET` 配置；示例值和文档占位符会被启动拒绝。
 
 ### 把这台服务跑成从节点
 

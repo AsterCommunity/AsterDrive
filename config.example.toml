@@ -24,16 +24,14 @@ pool_size = 10
 retry_count = 3
 
 [auth]
-# jwt_secret 至少 32 字节。其余密钥首次启动时若缺失会生成随机值并写回本文件（0600）。
-jwt_secret = "change-me-in-production"
-share_cookie_secret = "change-me-in-production-share-cookie"
-direct_link_secret = "change-me-in-production-direct-link"
+# jwt_secret、share_cookie_secret、direct_link_secret、mfa_secret_key、
+# storage_credential_secret_key 和 webdav_auth_cache_secret 都在首次启动时随机生成并写回
+# config.toml（0600）；共享同一数据库的所有实例需要相同的值。需要自行指定时，用
+# `openssl rand -hex 32` 为每个键生成独立的值；示例值和文档里的占位符会被启动拒绝。
+# jwt_secret 至少 32 字节。
 # mfa_secret_key 与 storage_credential_secret_key 按 Forge 主密钥规则校验：
 # 32–1024 个可打印 ASCII 字符，首尾不能有空白，至少 8 个不同字符。
 # 已有 MFA 用户或存储凭据时，备份和迁移必须保留这两个密钥。
-mfa_secret_key = "change-me-in-production-mfa"
-storage_credential_secret_key = "change-me-in-production-storage-credential"
-webdav_auth_cache_secret = "change-me-in-production-webdav-auth-cache"
 password_hash_max_concurrency = 2  # 每个进程同时执行的 Argon2 任务上限；默认最多约占用 128 MiB 工作内存
 
 [cache]

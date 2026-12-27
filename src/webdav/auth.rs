@@ -387,13 +387,11 @@ async fn authenticate_basic(
         .check_ip(request, state.cache().clone())
         .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
-    rate_limit::check_username_backoff(state, protection.enabled(), username)
-        .await
-        .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
 
-    // Forge's verifier checks the password with its runtime dummy hash and exact identifier
-    // rules; admission holds every product check (disabled account/owner, workspace grant) before
-    // any hash and replaces an outdated hash only after admission (fenced on the old hash).
+    // Forge's verifier checks the password with its runtime dummy hash, exact identifier rules and
+    // the shared login backoff (keyed by identifier and client source, rechecked after hashing);
+    // admission holds every product check (disabled account/owner, workspace grant) before any
+    // hash and replaces an outdated hash only after admission (fenced on the old hash).
     let source = protection.client_address(request).await;
     let verifier = state.account_kernel().webdav_credentials();
     let outcome = verifier
@@ -428,7 +426,6 @@ async fn authenticate_basic(
                 reason = rejection.reason().as_str(),
                 "webdav login rejected by credential verification"
             );
-            rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
         CredentialOutcome::Backoff {
@@ -451,7 +448,6 @@ async fn authenticate_basic(
         Admission::Admitted(admitted) => admitted.into_account(),
         Admission::Refused(refusal) => {
             tracing::debug!(?refusal, "webdav login refused by admission");
-            rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
     };
@@ -469,7 +465,6 @@ async fn authenticate_basic(
     )
     .await
     .map_err(AsterError::from)?;
-    rate_limit::clear_username_failures(state, protection.enabled(), username).await;
     tracing::debug!(username_hash = %cache::username_cache_component(username), "webdav auth cache miss");
     Ok(result)
 }
@@ -1070,19 +1065,16 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn username_backoff_applies_across_rotating_ips_before_password_verify() {
+    async fn username_backoff_applies_before_password_verify_for_same_source() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
         let protection = wide_protection();
+        let peer = "198.51.100.10:12345";
 
-        for (index, password) in ["wrong-one", "wrong-two", "wrong-three"]
-            .into_iter()
-            .enumerate()
-        {
-            let peer = format!("198.51.100.{}:12345", index + 10);
+        for password in ["wrong-one", "wrong-two", "wrong-three"] {
             assert!(matches!(
                 authenticate_webdav(
-                    &basic_request_with(&username, password, protection.clone(), &peer),
+                    &basic_request_with(&username, password, protection.clone(), peer),
                     &state,
                 )
                 .await,
@@ -1107,7 +1099,7 @@ mod tests {
                     &username,
                     "would-trigger-hash-error",
                     protection,
-                    "198.51.100.99:12345",
+                    "198.51.100.10:23456",
                 ),
                 &state,
             )
@@ -1116,17 +1108,17 @@ mod tests {
         ));
     }
 
-    /// Four Basic Auth attempts from rotating addresses: whether each was rate limited.
+    /// Four Basic Auth attempts from one source: whether each was rate limited.
     async fn backoff_transcript(
         state: &PrimaryAppState,
         username: &str,
         password: &str,
     ) -> Vec<bool> {
         let mut outcomes = Vec::new();
-        for index in 0..4 {
-            let peer = format!("198.51.100.{}:12345", index + 30);
+        for _ in 0..4 {
+            let peer = "198.51.100.30:12345";
             let outcome = authenticate_webdav(
-                &basic_request_with(username, password, wide_protection(), &peer),
+                &basic_request_with(username, password, wide_protection(), peer),
                 state,
             )
             .await;
@@ -1153,10 +1145,11 @@ mod tests {
         active.update(state.writer_db()).await.unwrap();
     }
 
-    /// Unknown usernames, wrong passwords and disabled accounts (even with the right password)
-    /// are rejected alike and count toward the same per-username backoff.
+    /// Unknown usernames and wrong passwords are rejected alike and count toward the same
+    /// per-source backoff; a disabled account with the right password fails admission without
+    /// counting as a credential guess.
     #[actix_web::test]
-    async fn every_rejection_counts_toward_the_username_backoff_alike() {
+    async fn unknown_and_wrong_credentials_count_toward_the_source_backoff_alike() {
         let expected = [false, false, false, true];
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
@@ -1174,7 +1167,7 @@ mod tests {
         disable_account(&state, account_id, None).await;
         assert_eq!(
             backoff_transcript(&state, &username, &password).await,
-            expected
+            [false, false, false, false]
         );
     }
 
@@ -1197,16 +1190,12 @@ mod tests {
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
         let protection = wide_protection();
+        let peer = "198.51.100.20:12345";
 
         for wrong_password in ["wrong-one", "wrong-two"] {
             assert!(matches!(
                 authenticate_webdav(
-                    &basic_request_with(
-                        &username,
-                        wrong_password,
-                        protection.clone(),
-                        "198.51.100.20:12345",
-                    ),
+                    &basic_request_with(&username, wrong_password, protection.clone(), peer),
                     &state,
                 )
                 .await,
@@ -1214,12 +1203,7 @@ mod tests {
             ));
         }
         authenticate_webdav(
-            &basic_request_with(
-                &username,
-                &password,
-                protection.clone(),
-                "198.51.100.21:12345",
-            ),
+            &basic_request_with(&username, &password, protection.clone(), peer),
             &state,
         )
         .await
@@ -1228,12 +1212,7 @@ mod tests {
 
         assert!(matches!(
             authenticate_webdav(
-                &basic_request_with(
-                    &username,
-                    "wrong-after-success",
-                    protection,
-                    "198.51.100.22:12345",
-                ),
+                &basic_request_with(&username, "wrong-after-success", protection, peer),
                 &state,
             )
             .await,
@@ -1242,7 +1221,7 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn disabled_rate_limit_does_not_accumulate_ip_or_username_state() {
+    async fn disabled_ip_protection_still_uses_the_kernel_login_backoff() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
         let protection = WebdavAuthProtection::new(
@@ -1254,9 +1233,10 @@ mod tests {
             TrustedProxies::default(),
         );
 
-        for index in 0..10 {
-            assert!(matches!(
-                authenticate_webdav(
+        let outcomes: Vec<bool> = {
+            let mut outcomes = Vec::new();
+            for index in 0..4 {
+                let outcome = authenticate_webdav(
                     &basic_request_with(
                         &username,
                         &format!("wrong-{index}"),
@@ -1265,10 +1245,13 @@ mod tests {
                     ),
                     &state,
                 )
-                .await,
-                Err(WebdavAuthError::Rejected)
-            ));
-        }
+                .await;
+                assert!(outcome.is_err());
+                outcomes.push(matches!(outcome, Err(WebdavAuthError::RateLimited { .. })));
+            }
+            outcomes
+        };
+        assert_eq!(outcomes, [false, false, false, true]);
     }
 
     /// A read-only account authenticates normally; the denial lives in the

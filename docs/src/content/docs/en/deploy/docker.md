@@ -90,13 +90,12 @@ After startup, use `docker ps` to check container status. Normally it becomes `h
 After binding `./data` to `/data` with the command above, AsterDrive automatically generates `./data/config.toml` on first startup. You can then edit that file directly on the host to override defaults, for example:
 
 ```toml
-[auth]
-jwt_secret = "replace-with-your-own-random-secret"
-
 [server]
 temp_dir = "/data/.tmp"
 upload_temp_dir = "/data/.uploads"
 ```
+
+The first start generates the random secrets under `[auth]` and writes them back to the same `config.toml`; no values need to be filled in. To set them explicitly, generate an independent random value per key with `openssl rand -hex 32`; sample values and placeholders are refused at startup.
 
 Restart the container after editing for changes to take effect. Cookie `Secure` attributes follow the request origin and `Public Site URL`; there is no cookie switch for first initialization or the admin console.
 
