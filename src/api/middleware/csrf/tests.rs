@@ -1,6 +1,8 @@
 //! CSRF 中间件测试。
 
+use actix_web::HttpMessage as _;
 use actix_web::cookie::Cookie;
+use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
 
 use crate::api::api_error_code::ApiErrorCode;
 
@@ -240,6 +242,28 @@ fn accepts_ipv6_request_host_origin_match() {
         .to_http_request();
 
     assert!(ensure_request_source_allowed(&req, &[], RequestSourceMode::Required).is_ok());
+}
+
+#[test]
+fn request_origin_scheme_comes_from_the_client_address_middleware() {
+    let request_origin = TrustedProxies::default().request_origin(
+        "127.0.0.1".parse().unwrap(),
+        OriginFields {
+            scheme: Scheme::Http,
+            host: Some("localhost:8080"),
+            forwarded_proto: None,
+            forwarded_host: None,
+        },
+    );
+    let mut req = actix_web::test::TestRequest::post()
+        .insert_header(("Host", "localhost:8080"))
+        .insert_header(("Origin", "http://localhost:8080"))
+        .to_http_request();
+    req.extensions_mut().insert(request_origin);
+
+    assert!(
+        ensure_request_source_allowed(&req, &[], RequestSourceMode::OptionalWhenPresent).is_ok()
+    );
 }
 
 #[test]
