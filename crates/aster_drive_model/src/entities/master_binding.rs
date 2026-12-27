@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_master_binding_credentials() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             name: "master".to_string(),

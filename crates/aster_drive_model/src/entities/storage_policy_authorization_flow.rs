@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_authorization_flow_secrets() {
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         let model = Model {
             id: 1,
             provider: StorageCredentialProvider::MicrosoftGraph,

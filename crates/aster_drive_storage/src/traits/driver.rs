@@ -100,6 +100,10 @@ impl DirectDownloadRequest {
     /// If the duration cannot be represented as a `chrono::Duration` or the
     /// resulting timestamp overflows, `expires_at` stays `None` rather than
     /// failing the constructor.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "presigned URL expiry starts at the process wall clock; the driver extension traits carry no Clock handle yet"
+    )]
     pub fn temporary_url(url: impl Into<String>, expires_in: std::time::Duration) -> Self {
         let expires_at = chrono::Duration::from_std(expires_in)
             .ok()
