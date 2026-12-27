@@ -5,7 +5,7 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_policy_group::{self, Entity as StoragePolicyGroup};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{after_id, after_value, order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Expr,
@@ -103,37 +103,37 @@ fn policy_group_cursor_condition(
     Ok(match sort_by {
         AdminPolicyGroupSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "policy group")?;
-            cursor::after_id(storage_policy_group::Column::Id, id, sort_order)
+            after_id(storage_policy_group::Column::Id, id, sort_order)
         }
-        AdminPolicyGroupSortBy::Name => cursor::after_value(
+        AdminPolicyGroupSortBy::Name => after_value(
             storage_policy_group::Column::Name,
             storage_policy_group::Column::Id,
             cursor::decode_cursor_value::<String>(value, "policy group")?,
             id,
             sort_order,
         ),
-        AdminPolicyGroupSortBy::IsEnabled => cursor::after_value(
+        AdminPolicyGroupSortBy::IsEnabled => after_value(
             storage_policy_group::Column::IsEnabled,
             storage_policy_group::Column::Id,
             cursor::decode_cursor_value::<bool>(value, "policy group")?,
             id,
             sort_order,
         ),
-        AdminPolicyGroupSortBy::IsDefault => cursor::after_value(
+        AdminPolicyGroupSortBy::IsDefault => after_value(
             storage_policy_group::Column::IsDefault,
             storage_policy_group::Column::Id,
             cursor::decode_cursor_value::<bool>(value, "policy group")?,
             id,
             sort_order,
         ),
-        AdminPolicyGroupSortBy::CreatedAt => cursor::after_value(
+        AdminPolicyGroupSortBy::CreatedAt => after_value(
             storage_policy_group::Column::CreatedAt,
             storage_policy_group::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy group")?,
             id,
             sort_order,
         ),
-        AdminPolicyGroupSortBy::UpdatedAt => cursor::after_value(
+        AdminPolicyGroupSortBy::UpdatedAt => after_value(
             storage_policy_group::Column::UpdatedAt,
             storage_policy_group::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy group")?,

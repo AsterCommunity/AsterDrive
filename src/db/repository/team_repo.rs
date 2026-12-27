@@ -9,7 +9,10 @@ use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
-use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::sort::{
+    NullPlacement, after_id, after_optional_value, after_value, order_by_column,
+    order_by_column_with_id, order_by_column_with_nulls,
+};
 use aster_forge_db::transaction::InTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
@@ -255,49 +258,50 @@ fn team_cursor_condition(
     Ok(match sort_by {
         AdminTeamSortBy::Id => {
             let _: i64 = cursor::decode_cursor_value(value, "team")?;
-            cursor::after_id(team::Column::Id, id, sort_order)
+            after_id(team::Column::Id, id, sort_order)
         }
-        AdminTeamSortBy::Name => cursor::after_value(
+        AdminTeamSortBy::Name => after_value(
             team::Column::Name,
             team::Column::Id,
             cursor::decode_cursor_value::<String>(value, "team")?,
             id,
             sort_order,
         ),
-        AdminTeamSortBy::StorageUsed => cursor::after_value(
+        AdminTeamSortBy::StorageUsed => after_value(
             team::Column::StorageUsed,
             team::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "team")?,
             id,
             sort_order,
         ),
-        AdminTeamSortBy::StorageQuota => cursor::after_value(
+        AdminTeamSortBy::StorageQuota => after_value(
             team::Column::StorageQuota,
             team::Column::Id,
             cursor::decode_cursor_value::<i64>(value, "team")?,
             id,
             sort_order,
         ),
-        AdminTeamSortBy::CreatedAt => cursor::after_value(
+        AdminTeamSortBy::CreatedAt => after_value(
             team::Column::CreatedAt,
             team::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
             id,
             sort_order,
         ),
-        AdminTeamSortBy::UpdatedAt => cursor::after_value(
+        AdminTeamSortBy::UpdatedAt => after_value(
             team::Column::UpdatedAt,
             team::Column::Id,
             cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "team")?,
             id,
             sort_order,
         ),
-        AdminTeamSortBy::ArchivedAt => cursor::after_optional_value(
+        AdminTeamSortBy::ArchivedAt => after_optional_value(
             team::Column::ArchivedAt,
             team::Column::Id,
             cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "team")?,
             id,
             sort_order,
+            NullPlacement::Last,
         ),
     })
 }
@@ -330,10 +334,11 @@ fn apply_admin_team_sort(
         AdminTeamSortBy::UpdatedAt => {
             order_by_column_with_id(query, team::Column::UpdatedAt, sort_order, team::Column::Id)
         }
-        AdminTeamSortBy::ArchivedAt => cursor::order_by_optional_value(
+        AdminTeamSortBy::ArchivedAt => order_by_column_with_nulls(
             query,
             team::Column::ArchivedAt,
             sort_order,
+            NullPlacement::Last,
             team::Column::Id,
         ),
     }

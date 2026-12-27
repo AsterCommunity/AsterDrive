@@ -5,7 +5,6 @@ use crate::api::dto::admin::{
     RemoteStorageTargetConnectorCatalogQuery, TestRemoteNodeParamsReq,
 };
 use crate::api::dto::validate_request;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -19,6 +18,7 @@ use crate::storage::remote_protocol::{
 };
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -88,7 +88,7 @@ impl From<TestRemoteNodeParamsReq> for remote_node::TestRemoteNodeInput {
     path = "/api/v1/admin/remote-nodes",
     tag = "admin",
     operation_id = "list_remote_nodes",
-    params(LimitQuery, StringIdCursorQuery, AdminRemoteNodeListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminRemoteNodeListQuery),
     responses(
         (status = 200, description = "List remote nodes", body = inline(ApiResponse<CursorPage<remote_node::RemoteNodeInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -99,7 +99,7 @@ impl From<TestRemoteNodeParamsReq> for remote_node::TestRemoteNodeInput {
 pub async fn list_remote_nodes(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminRemoteNodeListQuery>,
 ) -> Result<HttpResponse> {
     let nodes = remote_node::list_paginated(

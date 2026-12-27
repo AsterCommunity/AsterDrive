@@ -124,11 +124,7 @@ pub(crate) async fn update_in_scope(
                 .await?;
 
                 access.file(&f).await?;
-                let target_folder = match folder_id {
-                    NullablePatch::Absent => f.folder_id,
-                    NullablePatch::Null => None,
-                    NullablePatch::Value(fid) => Some(fid),
-                };
+                let target_folder = folder_id.into_option().unwrap_or(f.folder_id);
                 match target_folder != f.folder_id
                     || name.as_ref().is_some_and(|name| name != &f.name)
                 {
@@ -199,10 +195,8 @@ pub(crate) async fn update_in_scope(
                     active.compound_extension = Set(classification.compound_extension);
                     active.file_category = Set(classification.category);
                 }
-                match folder_id {
-                    NullablePatch::Absent => {}
-                    NullablePatch::Null => active.folder_id = Set(None),
-                    NullablePatch::Value(fid) => active.folder_id = Set(Some(fid)),
+                if let Some(folder_id) = folder_id.into_option() {
+                    active.folder_id = Set(folder_id);
                 }
                 active.updated_at = Set(Utc::now());
                 let mut updated = active
@@ -297,10 +291,7 @@ pub async fn move_file(
         Default::default(),
         id,
         None,
-        match target_folder_id {
-            Some(folder_id) => NullablePatch::Value(folder_id),
-            None => NullablePatch::Null,
-        },
+        target_folder_id.into(),
         crate::services::workspace::activity::ActivitySource::Rest,
     )
     .await

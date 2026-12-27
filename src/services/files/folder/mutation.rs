@@ -605,7 +605,7 @@ pub(crate) async fn update_in_scope(
         policy_patch = ?policy_id,
         "updating folder metadata"
     );
-    if let NullablePatch::Value(pid) = parent_id
+    if let Some(Some(pid)) = parent_id.into_option()
         && pid == id
     {
         return Err(AsterError::validation_error(
@@ -722,11 +722,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     .await?;
     let preview = folder_repo::find_by_id(txn, id).await?;
     ensure_folder_model_in_scope(&preview, scope)?;
-    let preview_target_parent = match parent_id {
-        NullablePatch::Absent => preview.parent_id,
-        NullablePatch::Null => None,
-        NullablePatch::Value(pid) => Some(pid),
-    };
+    let preview_target_parent = parent_id.into_option().unwrap_or(preview.parent_id);
     access.folder(&preview).await?;
     let initial_target_chain = load_active_chain_on(txn, scope, preview_target_parent).await?;
     // 固定按 id 顺序加锁，降低多个移动操作互相等待时形成死锁的概率。
@@ -744,11 +740,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     .await?;
     ensure_folder_model_in_scope(&current, scope)?;
 
-    let target_parent = match parent_id {
-        NullablePatch::Absent => current.parent_id,
-        NullablePatch::Null => None,
-        NullablePatch::Value(pid) => Some(pid),
-    };
+    let target_parent = parent_id.into_option().unwrap_or(current.parent_id);
     let target_chain = load_active_chain_on(txn, scope, target_parent).await?;
     match target_parent != current.parent_id
         || name.as_ref().is_some_and(|name| name != &current.name)
@@ -800,15 +792,11 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     if let Some(n) = name.clone() {
         active.name = Set(n);
     }
-    match parent_id {
-        NullablePatch::Absent => {}
-        NullablePatch::Null => active.parent_id = Set(None),
-        NullablePatch::Value(pid) => active.parent_id = Set(Some(pid)),
+    if let Some(parent_id) = parent_id.into_option() {
+        active.parent_id = Set(parent_id);
     }
-    match policy_id {
-        NullablePatch::Absent => {}
-        NullablePatch::Null => active.policy_id = Set(None),
-        NullablePatch::Value(pid) => active.policy_id = Set(Some(pid)),
+    if let Some(policy_id) = policy_id.into_option() {
+        active.policy_id = Set(policy_id);
     }
     active.updated_at = Set(Utc::now());
     let mut updated = active
@@ -1085,10 +1073,7 @@ pub async fn move_folder(
         WorkspaceStorageScope::Personal { user_id },
         id,
         None,
-        match target_parent_id {
-            Some(parent_id) => NullablePatch::Value(parent_id),
-            None => NullablePatch::Null,
-        },
+        target_parent_id.into(),
         NullablePatch::Absent,
         crate::services::workspace::activity::ActivitySource::Rest,
     )

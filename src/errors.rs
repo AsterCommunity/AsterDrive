@@ -784,12 +784,12 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
         match value {
             E::UnknownKey { key } => Self::record_not_found(format!("config key '{key}'")),
             // Drive's own normalizers and validators reject with an `AsterError`: keep its kind.
-            E::RejectedValue { source, .. } => match source.downcast::<AsterError>() {
+            E::RejectedValue { key, source } => match source.downcast::<AsterError>() {
                 Ok(error) => *error,
-                Err(source) => Self::validation_error(source.to_string()),
+                Err(source) => Self::validation_error(format!("{key}: {source}")),
             },
-            E::InvalidTypedValue { source, .. } => {
-                Self::validation_error(format!("invalid config value: {source}"))
+            E::InvalidTypedValue { key, source } => {
+                Self::validation_error(format!("invalid config value for {key}: {source}"))
             }
             E::InvalidValue { .. }
             | E::InvalidStorageValue { .. }
@@ -1796,6 +1796,39 @@ mod tests {
 
         assert_eq!(err.code(), "E006");
         assert_eq!(err.http_status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn config_core_errors_keep_the_key_and_parse_rule() {
+        let invalid = AsterError::from(aster_forge_config::ConfigCoreError::invalid_value_of(
+            "limits.burst",
+            aster_forge_config::ConfigValueProblem::NotFiniteNumber,
+        ));
+        assert_eq!(invalid.code(), "E005");
+        assert!(
+            invalid.message().contains("limits.burst"),
+            "{}",
+            invalid.message()
+        );
+
+        let typed = aster_forge_config::ConfigCoreError::from(
+            aster_forge_config::system::ConfigReadError::refused(
+                "mail_smtp_port",
+                std::io::Error::other("must be a whole number"),
+            ),
+        );
+        let typed = AsterError::from(typed);
+        assert_eq!(typed.code(), "E005");
+        assert!(
+            typed.message().contains("mail_smtp_port"),
+            "{}",
+            typed.message()
+        );
+        assert!(
+            typed.message().contains("must be a whole number"),
+            "{}",
+            typed.message()
+        );
     }
 
     #[test]

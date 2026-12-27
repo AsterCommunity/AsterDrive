@@ -4,7 +4,6 @@ use crate::api::dto::admin::{
     AdminFileBlobListQuery, AdminFileListQuery, CreateBlobMaintenanceTaskReq,
 };
 use crate::api::dto::validate_request;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -12,6 +11,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, files::admin, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -21,7 +21,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     path = "/api/v1/admin/files",
     tag = "admin",
     operation_id = "admin_list_files",
-    params(LimitQuery, StringIdCursorQuery, AdminFileListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminFileListQuery),
     responses(
         (status = 200, description = "List files with current blob summary", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -32,7 +32,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 pub async fn list_files(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminFileListQuery>,
 ) -> Result<HttpResponse> {
     let page = admin::list_files(
@@ -74,7 +74,7 @@ pub async fn get_file(
     path = "/api/v1/admin/file-blobs",
     tag = "admin",
     operation_id = "admin_list_file_blobs",
-    params(LimitQuery, StringIdCursorQuery, AdminFileBlobListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminFileBlobListQuery),
     responses(
         (status = 200, description = "List file blobs", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileBlobInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -85,7 +85,7 @@ pub async fn get_file(
 pub async fn list_file_blobs(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminFileBlobListQuery>,
 ) -> Result<HttpResponse> {
     let page = admin::list_blobs(

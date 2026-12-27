@@ -8,7 +8,6 @@ use aster_drive_model::entities::external_auth_provider;
 use aster_drive_model::types::external_auth_provider::{
     ExternalAuthCallbackMode, StoredExternalAuthProviderOptions,
 };
-use aster_forge_api::NullablePatch;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::{self, with_transaction};
@@ -110,14 +109,6 @@ pub(super) fn provider_to_public(
         kind: model.provider_kind,
         display_name: model.display_name,
         icon_url: model.icon_url,
-    }
-}
-
-fn nullable_patch_to_update<T>(value: NullablePatch<T>) -> Option<Option<T>> {
-    match value {
-        NullablePatch::Absent => None,
-        NullablePatch::Null => Some(None),
-        NullablePatch::Value(value) => Some(Some(value)),
     }
 }
 
@@ -723,13 +714,13 @@ pub async fn update_provider(
             128,
         )?);
     }
-    if let Some(icon_url) = nullable_patch_to_update(input.icon_url) {
+    if let Some(icon_url) = input.icon_url.into_option() {
         active.icon_url = Set(external_auth_normalize::normalize_icon_url_input(
             icon_url,
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(issuer_url) = nullable_patch_to_update(input.issuer_url) {
+    if let Some(issuer_url) = input.issuer_url.into_option() {
         active.issuer_url = Set(normalize_provider_issuer_url_input(
             existing.provider_kind,
             issuer_url,
@@ -744,7 +735,7 @@ pub async fn update_provider(
             active.issuer_url = Set(None);
         }
     }
-    if let Some(authorization_url) = nullable_patch_to_update(input.authorization_url) {
+    if let Some(authorization_url) = input.authorization_url.into_option() {
         active.authorization_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             authorization_url,
             "authorization_url",
@@ -752,7 +743,7 @@ pub async fn update_provider(
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(token_url) = nullable_patch_to_update(input.token_url) {
+    if let Some(token_url) = input.token_url.into_option() {
         active.token_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             token_url,
             "token_url",
@@ -760,7 +751,7 @@ pub async fn update_provider(
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(userinfo_url) = nullable_patch_to_update(input.userinfo_url) {
+    if let Some(userinfo_url) = input.userinfo_url.into_option() {
         active.userinfo_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             userinfo_url,
             "userinfo_url",
@@ -799,49 +790,49 @@ pub async fn update_provider(
     if let Some(value) = input.require_email_verified {
         active.require_email_verified = Set(value);
     }
-    if let Some(value) = nullable_patch_to_update(input.subject_claim) {
+    if let Some(value) = input.subject_claim.into_option() {
         active.subject_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "subject_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.username_claim) {
+    if let Some(value) = input.username_claim.into_option() {
         active.username_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "username_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.display_name_claim) {
+    if let Some(value) = input.display_name_claim.into_option() {
         active.display_name_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "display_name_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.email_claim) {
+    if let Some(value) = input.email_claim.into_option() {
         active.email_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "email_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.email_verified_claim) {
+    if let Some(value) = input.email_verified_claim.into_option() {
         active.email_verified_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "email_verified_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.groups_claim) {
+    if let Some(value) = input.groups_claim.into_option() {
         active.groups_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "groups_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.avatar_url_claim) {
+    if let Some(value) = input.avatar_url_claim.into_option() {
         active.avatar_url_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "avatar_url_claim",
         )?);
     }
-    if let Some(value) = nullable_patch_to_update(input.allowed_domains) {
+    if let Some(value) = input.allowed_domains.into_option() {
         active.allowed_domains = Set(external_auth_normalize::normalize_allowed_domains(value)?);
     }
     active.updated_at = Set(state_clock_now(state)?);

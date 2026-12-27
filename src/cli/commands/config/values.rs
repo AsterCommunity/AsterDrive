@@ -82,11 +82,10 @@ pub(super) fn normalize_entries(
             .get(&entry.key)
             .map(|def| def.value_type())
             .unwrap_or(ConfigValueType::String);
-        let value = entry.value.to_storage_for_type(value_type).map_err(|_| {
-            AsterError::validation_error(
-                "configuration value has an invalid type (values redacted)",
-            )
-        })?;
+        let value = entry
+            .value
+            .to_storage_for_type(value_type)
+            .map_err(|error| error.for_key(&entry.key))?;
         current_lookup.insert(entry.key.clone(), value.clone());
         storage_entries.push(NormalizedImportItem {
             key: entry.key.clone(),
@@ -297,4 +296,32 @@ fn read_value_input(input: &ValueInput) -> Result<secrecy::SecretString> {
         input.value_stdin,
         input.value_file.as_deref(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_entries;
+    use crate::cli::commands::config::transfer::ImportItem;
+    use aster_forge_config::system::{ConfigSource, ConfigValue, ConfigVisibility};
+
+    #[test]
+    fn storage_conversion_keeps_key_and_hides_value() {
+        let entries = vec![ImportItem {
+            key: "auth_cookie_secure".to_string(),
+            value: ConfigValue::StringArray(vec!["secret-value-marker".to_string()]),
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
+            is_sensitive: false,
+        }];
+        let error = normalize_entries(&[], &entries)
+            .err()
+            .expect("invalid storage type should be refused");
+        assert!(
+            error.message().contains("auth_cookie_secure"),
+            "{}",
+            error.message()
+        );
+        assert!(!error.message().contains("secret-value-marker"));
+        assert!(!format!("{error:?}").contains("secret-value-marker"));
+    }
 }

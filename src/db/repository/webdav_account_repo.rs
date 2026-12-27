@@ -5,11 +5,11 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
-use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::webdav_account::{self, Entity as WebdavAccount};
 use aster_forge_api::{CursorPage, IdCursor, PageLimit, SortOrder};
 use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::sort::after_id;
 use aster_forge_db::transaction::InTransaction;
 
 /// Loads a WebDAV account by id, returning `record_not_found` when absent.
@@ -165,11 +165,7 @@ async fn webdav_account_id_page(
     }
     let mut query = base.order_by_asc(webdav_account::Column::Id);
     if let Some(id) = after {
-        query = query.filter(cursor::after_id(
-            webdav_account::Column::Id,
-            id,
-            SortOrder::Asc,
-        ));
+        query = query.filter(after_id(webdav_account::Column::Id, id, SortOrder::Asc));
     }
     let items = query
         .limit(limit.overfetch())

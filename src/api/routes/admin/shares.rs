@@ -1,7 +1,6 @@
 //! 管理员 API 路由：`shares`。
 
 use crate::api::dto::admin::AdminShareListQuery;
-use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
@@ -9,6 +8,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, share};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
+use aster_forge_api::SortValueIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 
@@ -18,7 +18,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     path = "/api/v1/admin/shares",
     tag = "admin",
     operation_id = "list_all_shares",
-    params(LimitQuery, StringIdCursorQuery, AdminShareListQuery),
+    params(LimitQuery, SortValueIdCursorQuery, AdminShareListQuery),
     responses(
         (status = 200, description = "All shares", body = inline(ApiResponse<CursorPage<share::ShareInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -29,7 +29,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 pub async fn list_all_shares(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<SortValueIdCursorQuery>,
     query: web::Query<AdminShareListQuery>,
 ) -> Result<HttpResponse> {
     let shares = share::list_paginated(
