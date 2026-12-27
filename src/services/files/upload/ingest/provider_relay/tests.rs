@@ -16,8 +16,8 @@ use crate::db::repository::{upload_session_part_repo, upload_session_repo};
 use crate::services::files::upload::session::provider::{
     ProviderSessionSecret, encrypt_provider_session,
 };
-use aster_drive_model::entities::{upload_session, upload_session_part, user};
-use aster_drive_model::types::{UploadSessionKind, UserRole, UserStatus};
+use aster_drive_model::entities::{upload_session, upload_session_part};
+use aster_drive_model::types::UploadSessionKind;
 use aster_drive_storage::error::storage_driver_error;
 use aster_drive_storage::{
     BlobMetadata, ProviderResumableUploadCapabilities, ProviderResumableUploadSession,
@@ -370,27 +370,13 @@ impl Fixture {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let state = Arc::new(state.get_ref().clone());
         let now = Utc::now();
-        let user = user::ActiveModel {
-            username: Set(format!("relay-test-{}", uuid::Uuid::new_v4())),
-            email: Set(format!("relay-{}@test.invalid", uuid::Uuid::new_v4())),
-            password_hash: Set("test".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            must_change_password: Set(false),
-            session_version: Set(0),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
+        let user = crate::runtime::test_support::create_test_account(
+            state.as_ref(),
+            "relayuser",
+            "relay-user@test.invalid",
+        )
         .await
-        .expect("test user should insert");
+        .expect("test user should be created");
         let mut policy = crate::storage::connectors::test_support::onedrive_policy(
             crate::storage::connectors::OneDriveAccountMode::Personal,
             None,

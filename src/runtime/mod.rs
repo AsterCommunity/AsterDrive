@@ -592,7 +592,7 @@ pub mod test_support {
     use aster_forge_mail::MailOutboxStore;
     use aster_forge_mail::testing::MemoryMailSender;
     use aster_forge_utils::id::RuntimeId;
-    use sea_orm::DatabaseConnection;
+    use sea_orm::{DatabaseConnection, IntoActiveModel as _};
     use std::sync::{Arc, Mutex};
 
     use super::runtime_test_clock;
@@ -889,6 +889,49 @@ pub mod test_support {
                 }),
             )
         }
+    }
+
+    /// Seeds one active product account with its profile through Forge's account flows.
+    ///
+    /// Unit fixtures that start from a migrated database use this instead of writing the
+    /// retired `users` table; Forge owns the account row and `account_profiles` holds the
+    /// product fields.
+    pub async fn create_test_account<S: super::SharedRuntimeState>(
+        state: &S,
+        username: &str,
+        email: &str,
+    ) -> crate::errors::Result<aster_drive_model::entities::user::Model> {
+        let info = crate::services::auth::local::create_user_by_admin(
+            state,
+            username,
+            email,
+            "Test-passw0rd!",
+            false,
+        )
+        .await?;
+        crate::db::repository::user_repo::find_by_id(
+            state.writer_db(),
+            state.account_store(),
+            info.id,
+        )
+        .await
+    }
+
+    /// Applies `update` to one live account's product profile row for tests.
+    pub async fn update_test_account_profile<S: super::SharedRuntimeState>(
+        state: &S,
+        account_id: i64,
+        update: impl FnOnce(&mut aster_drive_model::entities::account_profile::ActiveModel),
+    ) -> crate::errors::Result<aster_drive_model::entities::account_profile::Model> {
+        let profile =
+            crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), account_id)
+                .await?
+                .ok_or_else(|| {
+                    crate::errors::AsterError::record_not_found(format!("user #{account_id}"))
+                })?;
+        let mut active = profile.into_active_model();
+        update(&mut active);
+        crate::db::repository::account_profile_repo::update(state.writer_db(), active).await
     }
 
     /// The minimal runtime state for tests that only need the cache and config paths.

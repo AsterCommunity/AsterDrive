@@ -11,9 +11,7 @@ use crate::services::mail::sender;
 use crate::storage::{DriverRegistry, PolicySnapshot};
 use crate::test_support::snapshot_dir_tree;
 use aster_drive_model::entities::{storage_policy, user};
-use aster_drive_model::types::{
-    ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy, UserRole, UserStatus,
-};
+use aster_drive_model::types::{ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy};
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
@@ -162,10 +160,6 @@ impl StreamUploadDriver for MockDirectS3Driver {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_s3_direct_test_state() -> (
     PrimaryAppState,
     user::Model,
@@ -190,7 +184,6 @@ async fn build_s3_direct_test_state() -> (
     .expect("test database connection should succeed");
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::s3_policy(
         "https://mock-s3.example",
         "mock-bucket",
@@ -205,27 +198,6 @@ async fn build_s3_direct_test_state() -> (
         .insert(&db)
         .await
         .expect("test S3 policy should be inserted");
-
-    let user = user::ActiveModel {
-        username: Set("webdavs3writer".to_string()),
-        email: Set("webdavs3writer@example.com".to_string()),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("test user should be inserted");
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
@@ -304,6 +276,13 @@ async fn build_s3_direct_test_state() -> (
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
     };
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "webdavs3writer",
+        "webdavs3writer@example.com",
+    )
+    .await
+    .expect("test user should be created");
 
     (state, user, policy, mock_driver)
 }
@@ -485,10 +464,12 @@ async fn unknown_size_write_rejects_policy_overflow_before_writing_chunk() {
 async fn unknown_size_write_rejects_quota_overflow_during_write() {
     let (state, user, _, _) = build_s3_direct_test_state().await;
     let user_id = user.id;
-    let mut user = user.into_active_model();
-    user.storage_used = Set(2);
-    user.storage_quota = Set(10);
-    user.update(state.writer_db()).await.unwrap();
+    crate::runtime::test_support::update_test_account_profile(&state, user_id, |profile| {
+        profile.storage_used = Set(2);
+        profile.storage_quota = Set(10);
+    })
+    .await
+    .unwrap();
 
     let mut handle =
         AsterDavWriteHandle::for_write(state, user_id, None, "quota.txt".to_string(), None, None)

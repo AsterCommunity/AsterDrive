@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use aster_drive_model::entities::{file, file_blob, folder, user};
-use aster_drive_model::types::{BackgroundTaskStatus, EntityType, UserRole, UserStatus};
+use aster_drive_model::entities::{file, file_blob, folder};
+use aster_drive_model::types::{BackgroundTaskStatus, EntityType};
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
     Enqueued, NewTask, TaskFailureRetry, TaskHandler, TaskKind, TaskKindName, TaskRetryClass,
@@ -456,24 +456,13 @@ struct TreeFixture {
 )]
 async fn seed_folder_tree_fixture(state: &PrimaryAppState, child_count: usize) -> TreeFixture {
     let now = Utc::now();
-    let user = user::ActiveModel {
-        id: Set(1),
-        username: Set("folder-tree-dispatch-user".to_string()),
-        email: Set("folder-tree-dispatch@example.com".to_string()),
-        password_hash: Set("not-used".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let user = crate::runtime::test_support::create_test_account(
+        state,
+        "foldertree",
+        "folder-tree-dispatch@example.com",
+    )
     .await
-    .expect("folder-tree dispatch user should insert");
+    .expect("folder-tree dispatch user should be created");
     let root = folder::ActiveModel {
         name: Set("folder-tree-root".to_string()),
         parent_id: Set(None),

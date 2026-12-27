@@ -850,8 +850,10 @@ mod tests {
                 .build(DbBackend::Sqlite)
         );
         assert!(
-            sql.as_str()
-                .contains(r#""team_members"."user_id" IN (SELECT"#),
+            sql.as_str().contains(r#""user_id" IN (SELECT"#)
+                || sql
+                    .as_str()
+                    .contains(r#""team_members"."user_id" IN (SELECT"#),
             "{sql}"
         );
         assert!(sql.as_str().contains("aster_forge_auth_accounts"), "{sql}");

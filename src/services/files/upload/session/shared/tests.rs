@@ -1,7 +1,5 @@
 use super::*;
-use aster_drive_migration::Migrator;
 use aster_drive_model::types::UploadSessionStatus;
-use sea_orm::Set;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -38,10 +36,11 @@ async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
 
 #[tokio::test]
 async fn missing_session_during_assembly_transition_returns_status_conflict() {
-    let db = completion_error_database().await;
+    let state = completion_error_state().await;
+    let db = state.writer_db();
 
     let error = transition_upload_session_to_assembling(
-        &db,
+        db,
         "concurrently-deleted-session",
         UploadSessionStatus::Uploading,
         UploadSessionStatus::Uploading,
@@ -54,60 +53,26 @@ async fn missing_session_during_assembly_transition_returns_status_conflict() {
     assert!(error.message().contains("expected 'uploading'"));
 }
 
-/// An in-memory database with the product schema, as the completion stage sees it.
-async fn completion_error_database() -> sea_orm::DatabaseConnection {
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
-            url: "sqlite::memory:".into(),
-            pool_size: 1,
-            retry_count: 0,
-        },
-        &aster_drive_metrics::NoopMetrics::arc(),
-    )
-    .await
-    .expect("completion error test database should connect");
-    Migrator::up(&db, None)
-        .await
-        .expect("completion error test migrations should run");
-    db
+/// A state over an in-memory database with the product schema, as the completion stage sees it.
+async fn completion_error_state() -> crate::runtime::PrimaryAppState {
+    crate::runtime::test_support::primary_state().await
 }
 
 /// A session with every chunk received, owned by a real user and bound to a real policy:
 /// `uploading`, the state `run_upload_completion_stage` claims.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn insert_uploading_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
-    use aster_drive_model::entities::user;
-    use aster_drive_model::types::{UserRole, UserStatus};
+async fn insert_uploading_session(
+    state: &crate::runtime::PrimaryAppState,
+) -> upload_session::Model {
     use sea_orm::ActiveModelTrait;
 
-    let now = chrono::Utc::now();
-    let user = user::ActiveModel {
-        username: Set(format!("completion-error-{}", uuid::Uuid::new_v4())),
-        email: Set(format!(
-            "completion-error-{}@test.invalid",
-            uuid::Uuid::new_v4()
-        )),
-        password_hash: Set("test".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        must_change_password: Set(false),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(db)
+    let db = state.writer_db();
+    let user = crate::runtime::test_support::create_test_account(
+        state,
+        "completionuser",
+        "completion-error@test.invalid",
+    )
     .await
-    .expect("completion error test user should insert");
+    .expect("completion error test user should be created");
 
     let mut policy = crate::storage::connectors::test_support::onedrive_policy(
         crate::storage::connectors::OneDriveAccountMode::Personal,
@@ -135,8 +100,11 @@ async fn insert_uploading_session(db: &sea_orm::DatabaseConnection) -> upload_se
 
 /// A session that the completion stage has claimed: `assembling`, as `run_upload_completion_stage`
 /// leaves it while the publishing transaction runs.
-async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
-    let session = insert_uploading_session(db).await;
+async fn insert_assembling_session(
+    state: &crate::runtime::PrimaryAppState,
+) -> upload_session::Model {
+    let db = state.writer_db();
+    let session = insert_uploading_session(state).await;
     transition_upload_session_to_assembling(
         db,
         &session.id,
@@ -168,26 +136,45 @@ async fn session_status(db: &sea_orm::DatabaseConnection, id: &str) -> UploadSes
         .status
 }
 
-#[tokio::test]
+#[test]
+fn a_second_completion_after_a_lost_commit_answer_returns_the_published_file() {
+    // The replay calls the in-crate completion path directly. Its debug future exceeds the
+    // 2 MiB test thread stack (actix boxes the same future in production), so run it on a
+    // dedicated larger stack.
+    std::thread::Builder::new()
+        .name("upload-replay-test".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("upload replay test runtime should build")
+                .block_on(replay_completion_after_lost_commit_answer())
+        })
+        .expect("upload replay test thread should spawn")
+        .join()
+        .expect("upload replay test should not panic");
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
-async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_file() {
+async fn replay_completion_after_lost_commit_answer() {
     use sea_orm::{EntityTrait, PaginatorTrait};
 
-    let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+    let state = Box::pin(crate::runtime::tasks::test_support::setup_primary_state()).await;
     let db = state.writer_db();
-    let session = insert_uploading_session(db).await;
+    let session = Box::pin(insert_uploading_session(state.get_ref())).await;
 
     // The publishing transaction commits the file, its quota charge and the `completed` session,
     // and only the answer to its `COMMIT` is lost: the stage sees the unknown outcome.
-    let error = run_upload_completion_stage(
+    let error = Box::pin(run_upload_completion_stage(
         db,
         &session,
         UploadSessionStatus::Uploading,
         "test completion committed",
-        async {
+        Box::pin(async {
             crate::services::workspace::storage::finalize_upload_session_file(
                 &state,
                 crate::services::workspace::storage::FinalizeUploadSessionFileParams {
@@ -203,8 +190,8 @@ async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_fi
             .await
             .expect("the publishing transaction commits");
             Err::<file::Model, _>(lost_commit_answer())
-        },
-    )
+        }),
+    ))
     .await
     .expect_err("the stage reports the unknown outcome");
     assert!(error.database_commit_outcome_uncertain(), "{error}");
@@ -214,19 +201,24 @@ async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_fi
         .file_id
         .expect("the committed completion recorded its file");
     let files_before = file::Entity::find().count(db).await.expect("files count");
-    let used_before = crate::db::repository::user_repo::find_by_id(db, state.account_store(), session.user_id)
-        .await
-        .expect("the user reloads")
-        .storage_used;
+    let used_before =
+        crate::db::repository::user_repo::find_by_id(db, state.account_store(), session.user_id)
+            .await
+            .expect("the user reloads")
+            .storage_used;
     assert_eq!(used_before, session.total_size);
 
     // The client did not see the answer and asks to complete the same upload again. A `failed`
     // session would be refused here with `UploadPreviousFailure`, and the client would upload the
     // same content a second time.
-    let replayed =
-        crate::services::files::upload::complete_upload(&state, &session.id, session.user_id, None)
-            .await
-            .expect("the second request replays the published file");
+    let replayed = Box::pin(crate::services::files::upload::complete_upload(
+        &state,
+        &session.id,
+        session.user_id,
+        None,
+    ))
+    .await
+    .expect("the second request replays the published file");
 
     assert_eq!(replayed.id, file_id);
     assert_eq!(
@@ -248,11 +240,12 @@ async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_fi
 
 #[tokio::test]
 async fn a_lost_commit_answer_after_the_completion_rolled_back_fails_the_session() {
-    let db = completion_error_database().await;
-    let session = insert_uploading_session(&db).await;
+    let state = completion_error_state().await;
+    let db = state.writer_db();
+    let session = insert_uploading_session(&state).await;
 
     let result = run_upload_completion_stage(
-        &db,
+        db,
         &session,
         UploadSessionStatus::Uploading,
         "test completion rolled back",
@@ -266,18 +259,19 @@ async fn a_lost_commit_answer_after_the_completion_rolled_back_fails_the_session
             .database_commit_outcome_uncertain()
     );
     assert_eq!(
-        session_status(&db, &session.id).await,
+        session_status(db, &session.id).await,
         UploadSessionStatus::Failed
     );
 }
 
 #[tokio::test]
 async fn a_completion_error_keeps_a_session_that_left_assembling() {
-    let db = completion_error_database().await;
-    let session = insert_assembling_session(&db).await;
+    let state = completion_error_state().await;
+    let db = state.writer_db();
+    let session = insert_assembling_session(&state).await;
     assert!(
         upload_session_repo::try_transition_status(
-            &db,
+            db,
             &session.id,
             UploadSessionStatus::Assembling,
             UploadSessionStatus::Completed,
@@ -287,7 +281,7 @@ async fn a_completion_error_keeps_a_session_that_left_assembling() {
     );
 
     handle_completion_error(
-        &db,
+        db,
         &session.id,
         UploadSessionStatus::Uploading,
         &AsterError::internal_error("storage failed after the session completed"),
@@ -295,18 +289,19 @@ async fn a_completion_error_keeps_a_session_that_left_assembling() {
     .await;
 
     assert_eq!(
-        session_status(&db, &session.id).await,
+        session_status(db, &session.id).await,
         UploadSessionStatus::Completed
     );
 }
 
 #[tokio::test]
 async fn a_terminal_completion_error_fails_an_assembling_session() {
-    let db = completion_error_database().await;
-    let session = insert_assembling_session(&db).await;
+    let state = completion_error_state().await;
+    let db = state.writer_db();
+    let session = insert_assembling_session(&state).await;
 
     handle_completion_error(
-        &db,
+        db,
         &session.id,
         UploadSessionStatus::Uploading,
         &AsterError::internal_error("storage failed"),
@@ -314,7 +309,7 @@ async fn a_terminal_completion_error_fails_an_assembling_session() {
     .await;
 
     assert_eq!(
-        session_status(&db, &session.id).await,
+        session_status(db, &session.id).await,
         UploadSessionStatus::Failed
     );
 }

@@ -1181,7 +1181,7 @@ mod tests {
     use actix_web::http::{StatusCode, header};
     use actix_web::{App, HttpResponse, test, web};
     use aster_drive_model::entities::{file, file_blob, folder, user};
-    use aster_drive_model::types::{BackgroundTaskStatus, UserRole, UserStatus};
+    use aster_drive_model::types::BackgroundTaskStatus;
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
@@ -1281,27 +1281,6 @@ mod tests {
             .await
             .expect("share image preview route policy should insert");
 
-        let user = user::ActiveModel {
-            username: Set("share-preview-route-user".to_string()),
-            email: Set("share-preview-route@example.com".to_string()),
-            password_hash: Set("unused".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            session_version: Set(1),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(&db)
-        .await
-        .expect("share image preview route user should insert");
-
         let source_bytes = tiny_png();
         let source_hash = aster_forge_crypto::sha256_hex(&source_bytes);
         let driver = Arc::new(
@@ -1335,43 +1314,6 @@ mod tests {
         )
         .await
         .expect("share image preview route blob should insert");
-
-        let folder = folder_repo::create(
-            &db,
-            folder::ActiveModel {
-                name: Set("shared-folder".to_string()),
-                parent_id: Set(None),
-                team_id: Set(None),
-                owner_user_id: Set(Some(user.id)),
-                created_by_user_id: Set(Some(user.id)),
-                created_by_username: Set(user.username.clone()),
-                policy_id: Set(None),
-                created_at: Set(now),
-                updated_at: Set(now),
-                deleted_at: Set(None),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect("share image preview route folder should insert");
-
-        let file = file_repo::create_with_blob(
-            &db,
-            file_repo::CreateFileWithBlobInput {
-                name: "source.png",
-                folder_id: Some(folder.id),
-                team_id: None,
-                blob_id: blob.id,
-                size: blob.size,
-                owner_user_id: Some(user.id),
-                created_by_user_id: Some(user.id),
-                created_by_username: &user.username,
-                mime_type: "image/png",
-                now,
-            },
-        )
-        .await
-        .expect("share image preview route file should insert");
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -1439,6 +1381,48 @@ mod tests {
             mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),
         };
+        let user = crate::runtime::test_support::create_test_account(
+            &state,
+            "shareuser",
+            "share-preview-route@example.com",
+        )
+        .await
+        .expect("share image preview route user should be created");
+        let folder = folder_repo::create(
+            state.writer_db(),
+            folder::ActiveModel {
+                name: Set("shared-folder".to_string()),
+                parent_id: Set(None),
+                team_id: Set(None),
+                owner_user_id: Set(Some(user.id)),
+                created_by_user_id: Set(Some(user.id)),
+                created_by_username: Set(user.username.clone()),
+                policy_id: Set(None),
+                created_at: Set(now),
+                updated_at: Set(now),
+                deleted_at: Set(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("share image preview route folder should insert");
+        let file = file_repo::create_with_blob(
+            state.writer_db(),
+            file_repo::CreateFileWithBlobInput {
+                name: "source.png",
+                folder_id: Some(folder.id),
+                team_id: None,
+                blob_id: blob.id,
+                size: blob.size,
+                owner_user_id: Some(user.id),
+                created_by_user_id: Some(user.id),
+                created_by_username: &user.username,
+                mime_type: "image/png",
+                now,
+            },
+        )
+        .await
+        .expect("share image preview route file should insert");
 
         (state, user, file, folder)
     }

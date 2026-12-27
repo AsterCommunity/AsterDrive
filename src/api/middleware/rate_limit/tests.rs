@@ -46,11 +46,19 @@ async fn trusted_proxy_buckets_and_rejection_envelope_are_preserved() {
     ] {
         let mut request = test::TestRequest::post()
             .uri("/probe")
+            .insert_header(("Host", "localhost"))
             .insert_header(("X-Forwarded-For", forwarded));
         if let Some(peer) = peer {
             request = request.peer_addr(peer.parse().unwrap());
         }
-        let response = test::call_service(&app, request.to_request()).await;
+        let response = match test::try_call_service(&app, request.to_request()).await {
+            Ok(response) => response,
+            Err(error) => {
+                assert_eq!(expected, 500, "peer={peer:?}, xff={forwarded}: {error}");
+                assert!(error.to_string().contains("no connection peer"));
+                continue;
+            }
+        };
         assert_eq!(
             response.status(),
             StatusCode::from_u16(expected).unwrap(),
@@ -113,6 +121,7 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
             &app_one,
             test::TestRequest::post()
                 .uri("/probe")
+                .insert_header(("Host", "localhost"))
                 .peer_addr(peer)
                 .to_request()
         )
@@ -125,6 +134,7 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
             &app_two,
             test::TestRequest::post()
                 .uri("/probe")
+                .insert_header(("Host", "localhost"))
                 .peer_addr(peer)
                 .to_request()
         )
@@ -156,6 +166,7 @@ async fn independent_worker_apps_consume_the_same_auth_allowance_and_disabled_pa
             &app_disabled,
             test::TestRequest::post()
                 .uri("/probe")
+                .insert_header(("Host", "localhost"))
                 .peer_addr(peer)
                 .to_request()
         )

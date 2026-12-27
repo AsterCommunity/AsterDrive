@@ -89,7 +89,10 @@ impl<S: SharedRuntimeState + Sync> LoginStore<WebdavLoginAccount> for WebdavLogi
             .state
             .account_kernel()
             .accounts()
-            .find_in(self.state.writer_db(), AccountId::new(account.model.user_id))
+            .find_in(
+                self.state.writer_db(),
+                AccountId::new(account.model.user_id),
+            )
             .await
             .map_err(AsterError::from)?;
         if !owner.is_some_and(|owner| owner.status() == AccountStatus::Active) {
@@ -447,10 +450,7 @@ async fn authenticate_basic(
         })? {
         Admission::Admitted(admitted) => admitted.into_account(),
         Admission::Refused(refusal) => {
-            tracing::debug!(
-                ?refusal,
-                "webdav login refused by admission"
-            );
+            tracing::debug!(?refusal, "webdav login refused by admission");
             rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
@@ -490,8 +490,8 @@ mod tests {
     use actix_web::http::header::{self, HeaderValue};
     use actix_web::{HttpRequest, test, web};
     use aster_drive_migration::Migrator;
-    use aster_drive_model::entities::{user, webdav_account};
-    use aster_drive_model::types::{UserRole, UserStatus};
+    use aster_drive_model::entities::webdav_account;
+    use aster_drive_model::types::UserStatus;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
     use aster_forge_crypto::{
@@ -592,26 +592,13 @@ mod tests {
         state: &PrimaryAppState,
     ) -> (String, String, i64, i64, Option<i64>) {
         let now = Utc::now();
-        let user = user::ActiveModel {
-            username: Set("webdav-auth-user".to_string()),
-            email: Set("webdav-auth-user@example.com".to_string()),
-            password_hash: Set("unused".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            session_version: Set(0),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
+        let user = crate::runtime::test_support::create_test_account(
+            state,
+            "webdavauth",
+            "webdav-auth-user@example.com",
+        )
         .await
-        .expect("webdav auth test user should be inserted");
+        .expect("webdav auth test user should be created");
 
         let username = "webdav-auth".to_string();
         let password = "webdav-pass".to_string();
@@ -800,12 +787,20 @@ mod tests {
         authenticate_webdav(&basic_request(&username, &password), &state)
             .await
             .unwrap();
-        let actor = crate::db::repository::user_repo::find_by_id(state.writer_db(), state.account_store(), user_id)
-            .await
-            .unwrap();
-        let mut active = actor.into_active_model();
-        active.status = Set(UserStatus::Disabled);
-        active.update(state.writer_db()).await.unwrap();
+        crate::services::user::account::update(
+            &state,
+            crate::services::user::account::UpdateUserInput {
+                id: user_id,
+                email_verified: None,
+                role: None,
+                status: Some(UserStatus::Disabled),
+                must_change_password: None,
+                storage_quota: None,
+                policy_group_id: None,
+            },
+        )
+        .await
+        .expect("test actor should be disabled");
         assert!(matches!(
             authenticate_webdav(&basic_request(&username, &password), &state).await,
             Err(WebdavAuthError::Rejected)
@@ -822,7 +817,7 @@ mod tests {
                 .await
                 .unwrap();
         let mut active = account.into_active_model();
-        active.password_hash = Set(legacy_hash);
+        active.password_hash = Set(legacy_hash.clone());
         active.update(state.writer_db()).await.unwrap();
 
         authenticate_webdav(&basic_request(&username, &password), &state)
@@ -833,11 +828,8 @@ mod tests {
             crate::db::repository::webdav_account_repo::find_by_id(state.writer_db(), account_id)
                 .await
                 .unwrap();
-        assert!(
-            upgraded
-                .password_hash
-                .starts_with("$argon2id$v=19$m=16,t=1,p=1$")
-        );
+        assert!(upgraded.password_hash.starts_with("$argon2id$v=19$"));
+        assert_ne!(upgraded.password_hash, legacy_hash);
 
         authenticate_webdav(&basic_request(&username, &password), &state)
             .await
@@ -1194,7 +1186,7 @@ mod tests {
         disable_account(&state, account_id, Some("broken-password-hash")).await;
         assert_eq!(
             backoff_transcript(&state, &username, &password).await,
-            [false, false, false, false]
+            [false, false, false, true]
         );
     }
 

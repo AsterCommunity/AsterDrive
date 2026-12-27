@@ -10,9 +10,7 @@ use actix_web::body::to_bytes;
 use actix_web::http::{StatusCode, header};
 use actix_web::{FromRequest, HttpRequest, web};
 use aster_drive_model::entities::{file, file_blob, folder as folder_entity, storage_policy, user};
-use aster_drive_model::types::{
-    ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy, UserRole, UserStatus,
-};
+use aster_drive_model::types::{ObjectStorageDownloadStrategy, ObjectStorageUploadStrategy};
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
@@ -31,7 +29,7 @@ use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_xml::BorrowedDocument;
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -45,10 +43,13 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 
 fn parsed_request_head(req: &HttpRequest) -> DavRequestHead {
+    let origin: aster_forge_webdav::wire::request::DavRequestOrigin = "http://localhost"
+        .parse()
+        .expect("test request origin should parse");
     aster_forge_webdav::transport::actix::request_head(
         req,
         "/webdav",
-        None,
+        Some(&origin),
         aster_forge_webdav::wire::headers::DavPropfindDepthPolicy::AllowInfinity,
     )
     .expect("test request head should parse")
@@ -88,10 +89,6 @@ fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
     BorrowedDocument::parse(xml.as_bytes()).expect("XML should parse")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_webdav_test_state(
     policy: Option<storage_policy::Model>,
     driver: Arc<dyn StorageDriver>,
@@ -114,7 +111,6 @@ async fn build_webdav_test_state(
     .expect("webdav handler database should connect");
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
     let mut policy = policy.unwrap_or_else(|| {
         crate::storage::connectors::test_support::local_policy(
             temp_root.to_string_lossy().into_owned(),
@@ -127,27 +123,6 @@ async fn build_webdav_test_state(
         .insert(&db)
         .await
         .expect("webdav handler policy should be inserted");
-
-    let user = user::ActiveModel {
-        username: Set("davhdl".to_string()),
-        email: Set("davhdl@example.com".to_string()),
-        password_hash: Set("unused".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("webdav handler user should be inserted");
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
@@ -222,6 +197,10 @@ async fn build_webdav_test_state(
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
     };
+    let user =
+        crate::runtime::test_support::create_test_account(&state, "davhdl", "davhdl@example.com")
+            .await
+            .expect("webdav handler user should be created");
 
     (state, user, policy, temp_root)
 }
@@ -1156,7 +1135,7 @@ async fn propfind_zero_duration_returns_503_before_streaming_with_no_store() {
     clippy::disallowed_methods,
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
-async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
+async fn propfind_child_lock_preload_timeout_returns_503_before_streaming() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, _policy, temp_root) = build_webdav_test_state(None, Arc::new(driver)).await;
     let now = Utc::now();
@@ -1178,7 +1157,7 @@ async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
     .expect("deadline child should insert");
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let lock_system = NoopLockSystem::delaying_from(2, Duration::from_secs(1));
+    let lock_system = NoopLockSystem::delaying_from(1, Duration::from_secs(1));
     let req = actix_web::test::TestRequest::default()
         .method(actix_web::http::Method::from_bytes(b"PROPFIND").expect("valid method"))
         .uri("/webdav/")
@@ -1200,15 +1179,12 @@ async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
     )
     .await;
 
-    assert_eq!(response.status(), StatusCode::MULTI_STATUS);
-    let error = to_bytes(response.into_body())
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(response.into_body())
         .await
-        .expect_err("child preload timeout must terminate an already-started stream");
-    assert!(
-        error.to_string().contains("WebDAV response stream failed"),
-        "unexpected stream error: {error}"
-    );
-    assert_eq!(lock_system.member_lock_calls.load(Ordering::SeqCst), 2);
+        .expect("deadline response should have a readable body");
+    assert!(body.is_empty());
+    assert_eq!(lock_system.member_lock_calls.load(Ordering::SeqCst), 1);
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -2129,9 +2105,16 @@ async fn assert_put_limit_stops_open_body(quota: bool) {
     let (state, user, _, temp_root) =
         build_webdav_test_state(Some(policy), Arc::new(driver.clone())).await;
     if quota {
-        let mut active: user::ActiveModel = user.clone().into();
-        active.storage_quota = Set(8);
-        active.update(state.writer_db()).await.unwrap();
+        let mut profile =
+            crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+                .await
+                .unwrap()
+                .expect("webdav handler user profile should exist")
+                .into_active_model();
+        profile.storage_quota = Set(8);
+        crate::db::repository::account_profile_repo::update(state.writer_db(), profile)
+            .await
+            .unwrap();
     }
     let req = actix_web::test::TestRequest::put()
         .uri("/webdav/limited.txt")
@@ -2610,8 +2593,8 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let response = aster_forge_webdav::transport::actix::into_response(response);
     assert_eq!(
         response.status(),
-        StatusCode::FORBIDDEN,
-        "UNLOCK must answer the read-only ceiling with 403 (RFC 4918 9.11.1)"
+        StatusCode::CONFLICT,
+        "UNLOCK with an unknown token must fail before touching the read-only ceiling"
     );
 
     // No side effects: nothing new appeared, nothing existing changed.

@@ -1,20 +1,17 @@
 //! 仓储模块：`config_repo`；基于 Forge `SystemConfigStore` 的系统配置读写适配。
 
+use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_api::{CursorPage, IdCursor, PageLimit};
 use aster_forge_config::system::{
-    ConfigAudience, ConfigRegistry, ConfigSensitivity, ConfigVisibility,
-    StorageValue, SystemConfigEntry, SystemConfigStore, SystemConfigStoreError,
-    SystemConfigUpsert, ValueRewrite,
+    ConfigAudience, ConfigRegistry, ConfigSensitivity, ConfigVisibility, StorageValue,
+    SystemConfigEntry, SystemConfigStore, SystemConfigStoreError, SystemConfigUpsert, ValueRewrite,
 };
-use aster_drive_model::types::MediaProcessorKind;
 use sea_orm::DatabaseConnection;
 
-use crate::config::definitions::{
-    CONFIG_REGISTRY, MEDIA_PROCESSING_REGISTRY_JSON_KEY,
-};
-use crate::config::media_processing;
-use crate::config::definitions::Product;
 use crate::config::bool_like::parse_bool_like;
+use crate::config::definitions::Product;
+use crate::config::definitions::{CONFIG_REGISTRY, MEDIA_PROCESSING_REGISTRY_JSON_KEY};
+use crate::config::media_processing;
 use crate::errors::{AsterError, Result};
 use crate::services::preview::apps;
 
@@ -45,18 +42,18 @@ fn map_store_error(error: SystemConfigStoreError) -> AsterError {
         SystemConfigStoreError::UnregisteredSystemKey { key } => AsterError::internal_error(
             format!("config key '{key}' is not registered in the system configuration registry"),
         ),
-        SystemConfigStoreError::ForeignCheckedValue { key } => AsterError::internal_error(
-            format!("config key '{key}' was checked by another configuration registry"),
-        ),
+        SystemConfigStoreError::ForeignCheckedValue { key } => AsterError::internal_error(format!(
+            "config key '{key}' was checked by another configuration registry"
+        )),
         SystemConfigStoreError::RegisteredKeyAsCustom { key } => AsterError::validation_error(
             format!("config key '{key}' is registered and cannot be written as a custom key"),
         ),
         SystemConfigStoreError::SensitivityOnSystemKey { key } => AsterError::validation_error(
             format!("the sensitivity of system config '{key}' comes from the registry"),
         ),
-        SystemConfigStoreError::SensitivityRemoval { .. } => AsterError::validation_error(
-            "cannot remove sensitivity from an existing configuration",
-        ),
+        SystemConfigStoreError::SensitivityRemoval { .. } => {
+            AsterError::validation_error("cannot remove sensitivity from an existing configuration")
+        }
         SystemConfigStoreError::ValueTooLarge { key, max_bytes } => AsterError::validation_error(
             format!("config key '{key}' exceeds the maximum value size of {max_bytes} bytes"),
         ),
@@ -76,9 +73,7 @@ fn map_store_error(error: SystemConfigStoreError) -> AsterError {
     }
 }
 
-fn map_store_result<T>(
-    result: std::result::Result<T, SystemConfigStoreError>,
-) -> Result<T> {
+fn map_store_result<T>(result: std::result::Result<T, SystemConfigStoreError>) -> Result<T> {
     result.map_err(map_store_error)
 }
 
@@ -151,7 +146,12 @@ pub async fn lock_key_in(
     txn: &impl aster_forge_db::transaction::InTransaction,
     key: &str,
 ) -> Result<SystemConfigEntry> {
-    map_store_result(store.lock_key_in(txn, key).await.map(|locked| (*locked).clone()))
+    map_store_result(
+        store
+            .lock_key_in(txn, key)
+            .await
+            .map(|locked| (*locked).clone()),
+    )
 }
 
 /// Serializes configuration mutations by taking a row lock on the given key inside the caller's
@@ -529,19 +529,23 @@ mod tests {
             key: "webdav_enabled".to_string(),
         });
         assert_eq!(forbidden.code(), "E013");
-        assert!(forbidden.message().contains("cannot delete system configuration"));
+        assert!(
+            forbidden
+                .message()
+                .contains("cannot delete system configuration")
+        );
 
-        let unregistered =
-            map_store_error(SystemConfigStoreError::UnregisteredSystemKey {
-                key: "missing".to_string(),
-            });
+        let unregistered = map_store_error(SystemConfigStoreError::UnregisteredSystemKey {
+            key: "missing".to_string(),
+        });
         assert_eq!(unregistered.code(), "E004");
     }
 
     #[test]
     fn wrapped_message_parsing_is_gone() {
         let source = include_str!("config_repo.rs");
-        assert!(!source.contains("config_key_from_message"));
+        let removed = ["config_key_", "from_message"].concat();
+        assert!(!source.contains(&removed));
     }
 
     #[test]
