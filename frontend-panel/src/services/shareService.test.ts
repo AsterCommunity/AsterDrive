@@ -45,7 +45,11 @@ describe("shareService", () => {
 		};
 
 		shareService.create(createPayload);
-		shareService.listMine({ limit: 20, offset: 40 });
+		shareService.listMine({
+			limit: 20,
+			after_created_at: "2026-03-31T12:00:00Z",
+			after_id: 40,
+		});
 		shareService.update(7, {
 			password: "updated-secret",
 			expires_at: "2026-03-31T12:00:00Z",
@@ -56,7 +60,11 @@ describe("shareService", () => {
 
 		expect(apiPost).toHaveBeenCalledWith("/shares", createPayload);
 		expect(apiGet).toHaveBeenCalledWith("/shares", {
-			params: { limit: 20, offset: 40 },
+			params: {
+				after_created_at: "2026-03-31T12:00:00Z",
+				after_id: 40,
+				limit: 20,
+			},
 		});
 		expect(apiPatch).toHaveBeenCalledWith("/shares/7", {
 			password: "updated-secret",

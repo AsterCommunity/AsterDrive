@@ -409,7 +409,7 @@ pub(super) fn static_credential_from_cleanup_snapshot<T: DeserializeOwned>(
             context
                 .config()
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             policy.id,
             connector_id,
             credential_schema_version,

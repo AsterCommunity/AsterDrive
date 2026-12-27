@@ -42,11 +42,13 @@ Fresh installations allow the administrator to be created and logged in directly
 bootstrap_insecure_cookies = true
 ```
 
+Login, session, and password-flow cookies derive their `Secure` attribute from the request origin (HTTPS/HTTP, or a configured public site URL), so no switch is needed for first login.
+
 - **Administrator created from an HTTP origin** — keep `auth_cookie_secure = false` when `bootstrap_insecure_cookies` retains its default `true`; an explicit `false` or existing database value of `true` is never downgraded
 - **Administrator created from an HTTPS origin** — automatically promote `auth_cookie_secure` to `true` before the following login
-- **Require Secure cookies from process startup** — explicitly set `bootstrap_insecure_cookies = false` before the database is initialized
+- **Require the first initialization to store `auth_cookie_secure = true`** — explicitly set `bootstrap_insecure_cookies = false` before the database is initialized
 
-This static option **only affects the first database write** of `auth_cookie_secure`. Once the runtime setting exists, changing `config.toml` does not rewrite it. If the instance was bootstrapped over HTTP and later moves to HTTPS, enable `Authentication Cookie Sent Only Over HTTPS` under `Admin -> System Settings -> Authentication and Cookies`.
+`auth_cookie_secure` now controls only the `Secure` attribute of public-share password verification cookies; this static option **only affects the first database write** of `auth_cookie_secure`, and changing `config.toml` later does not rewrite an existing runtime setting. If the instance was bootstrapped over HTTP and later moves to HTTPS, enable `HTTPS-only share verification cookies` under `Admin -> System Settings -> Authentication and Cookies`.
 
 ## Related Pages
 

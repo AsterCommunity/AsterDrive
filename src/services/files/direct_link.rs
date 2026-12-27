@@ -193,14 +193,15 @@ fn direct_link_message(file: &file::Model) -> Result<String> {
     ))
 }
 
+fn direct_link_key(secret: &str) -> Result<aster_forge_crypto::HmacSha256Key> {
+    aster_forge_crypto::HmacSha256Key::new(secret.as_bytes())
+        .ok_or_else(|| AsterError::config_error("auth.direct_link_secret must not be empty"))
+}
+
 fn sign_v2_file(file: &file::Model, secret: &str) -> Result<String> {
     let message = direct_link_message(file)?;
-    let tag = aster_forge_crypto::hmac_sign(
-        aster_forge_crypto::HmacAlgorithm::Sha256,
-        secret.as_bytes(),
-        message.as_bytes(),
-    )?;
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
+    let tag = direct_link_key(secret)?.mac(&[message.as_bytes()]);
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&tag[..]))
 }
 
 fn verify_token_signature(
@@ -214,13 +215,9 @@ fn verify_token_signature(
                 .decode(signature)
                 .map_aster_err_with(|| AsterError::share_not_found("invalid direct link token"))?;
             let message = direct_link_message(file)?;
-            Ok(aster_forge_crypto::hmac_verify(
-                aster_forge_crypto::HmacAlgorithm::Sha256,
-                secret.as_bytes(),
-                message.as_bytes(),
-                &decoded,
-            )
-            .is_ok())
+            Ok(direct_link_key(secret)?
+                .verify(&[message.as_bytes()], &decoded)
+                .is_ok())
         }
         ParsedDirectLinkToken::Legacy { signature, .. } => {
             // TODO(1.0.0): remove verification of the truncated 32-bit legacy
@@ -447,6 +444,16 @@ mod tests {
             legacy_signature_for_file(&file, "secret").unwrap(),
             "dhVtom"
         );
+        let long_secret =
+            "long-secret-key-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        assert_eq!(
+            build_token(&file, long_secret).unwrap(),
+            "v2.b.NDugQOa8wx0NrwlNYAxZ3gVBhJMArcfHtS9xi4fFLq4"
+        );
+        let long_token = build_token(&file, long_secret).unwrap();
+        let parsed_long = parse_token(&long_token).unwrap();
+        assert!(verify_token_signature(&file, &parsed_long, long_secret).unwrap());
+        assert!(build_token(&file, "").is_err());
     }
 
     #[test]

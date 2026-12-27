@@ -482,7 +482,7 @@ impl OneDriveConnector {
 
     async fn upsert_application_config<C: ConnectionTrait>(
         db: &C,
-        encryption_key: &str,
+        sealer: &aster_forge_crypto::SecretSealer,
         policy_id: i64,
         connector_config: &OneDriveConnectorConfigV1,
         input: OneDriveAuthorizationApplicationV1,
@@ -493,7 +493,7 @@ impl OneDriveConnector {
             .as_ref()
             .map(|credential| {
                 super::decode_typed_connector_credential::<OneDriveCredentialV1>(
-                    encryption_key,
+                    sealer,
                     credential,
                     &aster_drive_storage::ConnectorId::new(Self::ID),
                     1,
@@ -550,7 +550,7 @@ impl OneDriveConnector {
         };
         super::persist_connector_credential_payload(
             db,
-            encryption_key,
+            sealer,
             policy_id,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1070,7 +1070,7 @@ impl StorageConnector for OneDriveConnector {
     async fn persist_credential(
         &self,
         db: &sea_orm::DatabaseTransaction,
-        encryption_key: &str,
+        sealer: &aster_forge_crypto::SecretSealer,
         policy_id: i64,
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: StorageConnectorCredentialInput,
@@ -1079,15 +1079,14 @@ impl StorageConnector for OneDriveConnector {
             super::common::decode_authorization_application(&credential, Self::ID)?;
         let config: OneDriveConnectorConfigV1 =
             super::common::decode_normalized_connector_config(connector_config)?;
-        Self::upsert_application_config(db, encryption_key, policy_id, &config, application)
-            .await?;
+        Self::upsert_application_config(db, sealer, policy_id, &config, application).await?;
         Ok(())
     }
 
     async fn reconcile_saved_credential(
         &self,
         db: &sea_orm::DatabaseTransaction,
-        encryption_key: &str,
+        sealer: &aster_forge_crypto::SecretSealer,
         policy: &storage_policy::Model,
     ) -> Result<bool> {
         let saved =
@@ -1096,7 +1095,7 @@ impl StorageConnector for OneDriveConnector {
                 None => return Ok(false),
             };
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
-            encryption_key,
+            sealer,
             &saved,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1108,7 +1107,7 @@ impl StorageConnector for OneDriveConnector {
         }
         Self::upsert_application_config(
             db,
-            encryption_key,
+            sealer,
             policy.id,
             &config,
             OneDriveAuthorizationApplicationV1 {
@@ -1141,7 +1140,7 @@ impl StorageConnector for OneDriveConnector {
             context
                 .config()
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             &credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1187,7 +1186,7 @@ impl StorageConnector for OneDriveConnector {
                 context
                     .config()
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 oauth::flow_client_secret_aad(policy.id, &state_hash).as_bytes(),
                 &client_secret,
             )?;
@@ -1301,7 +1300,7 @@ impl StorageConnector for OneDriveConnector {
             _context
                 .config()
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             oauth::flow_client_secret_aad(policy.id, &flow.state_hash).as_bytes(),
             client_secret_ciphertext,
         )
@@ -1473,7 +1472,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1525,7 +1524,7 @@ impl StorageConnector for OneDriveConnector {
         let mut payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1552,7 +1551,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1577,8 +1576,8 @@ impl StorageConnector for OneDriveConnector {
             persistence.clone(),
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
-                .to_owned(),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential)
+                .clone(),
             policy,
             credential,
             payload.clone(),
@@ -1679,7 +1678,7 @@ impl StorageConnector for OneDriveConnector {
         let mut payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1688,8 +1687,8 @@ impl StorageConnector for OneDriveConnector {
             persistence.clone(),
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
-                .to_owned(),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential)
+                .clone(),
             policy,
             credential,
             payload.clone(),
@@ -1714,7 +1713,7 @@ impl StorageConnector for OneDriveConnector {
         payload = super::decode_typed_connector_credential(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             &current_credential,
             &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
@@ -1782,8 +1781,8 @@ impl StorageConnector for OneDriveConnector {
             context
                 .config()
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
-                .to_owned(),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential)
+                .clone(),
             policy,
             provider::MicrosoftGraphCleanupTokenSnapshot {
                 cloud: credential.cloud,
@@ -1827,7 +1826,7 @@ async fn onedrive_credential_snapshot_for_policy(
     let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
         config
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         &credential,
         &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
         1,
@@ -1886,7 +1885,7 @@ async fn onedrive_credential_snapshot_for_policy(
         crate::services::storage_policy::credential::crypto::encrypt_token(
             config
                 .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
             crate::services::storage_policy::credential::crypto::token_aad(
                 policy.id,
                 StorageCredentialProvider::MicrosoftGraph.as_str(),
@@ -1902,7 +1901,7 @@ async fn onedrive_credential_snapshot_for_policy(
             crate::services::storage_policy::credential::crypto::encrypt_token(
                 config
                     .auth
-                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+                    .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
                 crate::services::storage_policy::credential::crypto::token_aad(
                     policy.id,
                     StorageCredentialProvider::MicrosoftGraph.as_str(),
@@ -1916,7 +1915,7 @@ async fn onedrive_credential_snapshot_for_policy(
     let client_secret_ciphertext = oauth::encrypt_application_client_secret(
         config
             .auth
-            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            .envelope_sealer(crate::config::MasterKeySetting::StorageCredential),
         policy.id,
         &client_secret,
     )?;
@@ -1964,6 +1963,10 @@ mod tests {
     mod authorization;
 
     const KEY: &str = "onedrive-connector-test-key-32bytes";
+
+    fn test_sealer() -> aster_forge_crypto::SecretSealer {
+        crate::storage::connectors::test_support::credential_sealer(KEY)
+    }
 
     fn connector_config(
         account_mode: OneDriveAccountMode,
@@ -2556,7 +2559,7 @@ mod tests {
 
         let first = OneDriveConnector::upsert_application_config(
             &db,
-            KEY,
+            &test_sealer(),
             stored_policy.id,
             &config,
             OneDriveAuthorizationApplicationV1 {
@@ -2568,7 +2571,7 @@ mod tests {
         .await
         .unwrap();
         let mut payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
-            KEY,
+            &test_sealer(),
             &first,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
@@ -2597,7 +2600,7 @@ mod tests {
         });
         super::super::persist_connector_credential_payload(
             &db,
-            KEY,
+            &test_sealer(),
             stored_policy.id,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
@@ -2608,7 +2611,7 @@ mod tests {
 
         let updated = OneDriveConnector::upsert_application_config(
             &db,
-            KEY,
+            &test_sealer(),
             stored_policy.id,
             &config,
             OneDriveAuthorizationApplicationV1 {
@@ -2621,7 +2624,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated.revision, 3);
         let payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
-            KEY,
+            &test_sealer(),
             &updated,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
@@ -2638,7 +2641,7 @@ mod tests {
         let mut app_config = crate::config::Config::default();
         app_config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            KEY.to_string(),
+            crate::storage::connectors::test_support::master_key(KEY),
         );
         let info = OneDriveConnector
             .credential_info(&app_config, &updated)
@@ -2695,7 +2698,7 @@ mod tests {
 
         let changed = OneDriveConnector::upsert_application_config(
             &db,
-            KEY,
+            &test_sealer(),
             stored_policy.id,
             &config,
             OneDriveAuthorizationApplicationV1 {
@@ -2708,7 +2711,7 @@ mod tests {
         .unwrap();
         assert_eq!(changed.revision, 4);
         let payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
-            KEY,
+            &test_sealer(),
             &changed,
             &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,

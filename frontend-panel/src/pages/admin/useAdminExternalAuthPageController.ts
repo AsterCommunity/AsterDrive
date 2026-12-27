@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -21,10 +28,8 @@ import {
 } from "@/components/admin/admin-external-auth-page/shared";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import { useManagedOffset } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	useManagedListQueryState,
 } from "@/hooks/useManagedListQueryState";
@@ -37,6 +42,7 @@ import type {
 	AdminExternalAuthProviderKindInfo,
 	ExternalAuthProviderKind,
 	ExternalAuthProviderTestResult,
+	StringIdCursor,
 } from "@/types/api";
 
 type AdminExternalAuthUiState = {
@@ -56,17 +62,14 @@ type AdminExternalAuthUiState = {
 };
 
 type ManagedExternalAuthQuery = {
-	offset: number;
 	pageSize: (typeof EXTERNAL_AUTH_PAGE_SIZE_OPTIONS)[number];
 };
 
 const MANAGED_EXTERNAL_AUTH_QUERY_DEFAULTS = {
-	offset: 0,
 	pageSize: DEFAULT_EXTERNAL_AUTH_PAGE_SIZE,
 } satisfies ManagedExternalAuthQuery;
 
 const MANAGED_EXTERNAL_AUTH_QUERY_SCHEMA = {
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		EXTERNAL_AUTH_PAGE_SIZE_OPTIONS,
 		DEFAULT_EXTERNAL_AUTH_PAGE_SIZE,
@@ -266,7 +269,7 @@ export function useAdminExternalAuthPageController({
 		searchParams,
 		setSearchParams,
 	});
-	const { offset, pageSize } = query;
+	const { pageSize } = query;
 	const [uiState, dispatchUi] = useReducer(
 		adminExternalAuthUiReducer,
 		undefined,
@@ -295,7 +298,24 @@ export function useAdminExternalAuthPageController({
 				? (editingProvider?.display_name ?? t("external_auth_provider_edit"))
 				: t("external_auth"),
 	);
-	const setOffset = useManagedOffset(setQuery);
+	const pageKey = String(pageSize);
+	const [storedPageState, setStoredPageState] = useState<{
+		cursor: StringIdCursor | null;
+		history: Array<StringIdCursor | null>;
+		key: string;
+		nextCursor: StringIdCursor | null;
+	}>({ cursor: null, history: [], key: pageKey, nextCursor: null });
+	const pageState =
+		storedPageState.key === pageKey
+			? storedPageState
+			: { cursor: null, history: [], key: pageKey, nextCursor: null };
+	useEffect(() => {
+		setStoredPageState((previous) =>
+			previous.key === pageKey
+				? previous
+				: { cursor: null, history: [], key: pageKey, nextCursor: null },
+		);
+	}, [pageKey]);
 	const selectedKind = useMemo(
 		() =>
 			providerKinds.find((kind) => kind.kind === form.providerKind) ??
@@ -304,9 +324,9 @@ export function useAdminExternalAuthPageController({
 		[form.providerKind, providerKinds],
 	);
 	const totalPages = Math.max(1, Math.ceil(total / pageSize));
-	const currentPage = Math.floor(offset / pageSize) + 1;
-	const prevPageDisabled = offset === 0;
-	const nextPageDisabled = offset + pageSize >= total;
+	const currentPage = pageState.history.length + 1;
+	const prevPageDisabled = pageState.history.length === 0;
+	const nextPageDisabled = pageState.nextCursor == null;
 	const pageSizeOptions = EXTERNAL_AUTH_PAGE_SIZE_OPTIONS.map((size) => ({
 		label: t("page_size_option", { count: size }),
 		value: String(size),
@@ -342,23 +362,38 @@ export function useAdminExternalAuthPageController({
 	}
 	const createStepDirection = stepAnimationRef.current.direction;
 	const loadProviders = useCallback(async () => {
+		const requestCursor = pageState.cursor;
 		try {
 			dispatchUi({ loading: true, type: "set_loading" });
 			const [kinds, providerList] = await Promise.all([
 				adminExternalAuthService.listKinds(),
 				adminExternalAuthService.list({
 					limit: pageSize,
-					offset,
+					after_value: requestCursor?.value,
+					after_id: requestCursor?.id,
 				}),
 			]);
 			if (providerList.items.length === 0 && providerList.total > 0) {
-				const maxOffset =
-					Math.floor((providerList.total - 1) / pageSize) * pageSize;
-				if (offset > maxOffset) {
-					setOffset(maxOffset);
+				if (pageState.history.length > 0) {
+					const previousCursor =
+						pageState.history[pageState.history.length - 1] ?? null;
+					setStoredPageState({
+						cursor: previousCursor,
+						history: pageState.history.slice(0, -1),
+						key: pageKey,
+						nextCursor: null,
+					});
 					return;
 				}
 			}
+			setStoredPageState((previous) =>
+				previous.key === pageKey && previous.cursor === requestCursor
+					? {
+							...previous,
+							nextCursor: providerList.next_cursor ?? null,
+						}
+					: previous,
+			);
 			dispatchUi({
 				providerKinds: kinds,
 				providers: providerList.items,
@@ -370,7 +405,29 @@ export function useAdminExternalAuthPageController({
 		} finally {
 			dispatchUi({ loading: false, type: "set_loading" });
 		}
-	}, [offset, pageSize, setOffset]);
+	}, [pageKey, pageSize, pageState.cursor, pageState.history]);
+
+	const goNextPage = () => {
+		if (loading || pageState.nextCursor == null) return;
+		setStoredPageState({
+			cursor: pageState.nextCursor,
+			history: [...pageState.history, pageState.cursor],
+			key: pageKey,
+			nextCursor: null,
+		});
+	};
+
+	const goPreviousPage = () => {
+		if (loading || pageState.history.length === 0) return;
+		const previousCursor =
+			pageState.history[pageState.history.length - 1] ?? null;
+		setStoredPageState({
+			cursor: previousCursor,
+			history: pageState.history.slice(0, -1),
+			key: pageKey,
+			nextCursor: null,
+		});
+	};
 
 	useEffect(() => {
 		if (variant === "list") {
@@ -441,7 +498,7 @@ export function useAdminExternalAuthPageController({
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, EXTERNAL_AUTH_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const setField = <K extends keyof ExternalAuthProviderFormData>(
@@ -621,12 +678,8 @@ export function useAdminExternalAuthPageController({
 			dispatchUi({ id, type: "set_deleting_id" });
 			await adminExternalAuthService.delete(id);
 			const isLastItemOnPage = providers.length === 1;
-			const nextOffset =
-				isLastItemOnPage && offset > 0
-					? Math.max(0, offset - pageSize)
-					: offset;
-			if (nextOffset !== offset) {
-				setOffset(nextOffset);
+			if (isLastItemOnPage && !prevPageDisabled) {
+				goPreviousPage();
 			} else {
 				await loadProviders();
 			}
@@ -661,6 +714,8 @@ export function useAdminExternalAuthPageController({
 		createSteps,
 		formTouched,
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		deleteProviderName,
 		deletingId,
 		dialogProps,
@@ -681,7 +736,6 @@ export function useAdminExternalAuthPageController({
 		providers,
 		requestConfirm,
 		setField,
-		setOffset,
 		setProviderKind,
 		submitCreateProvider,
 		submitEditedProvider,

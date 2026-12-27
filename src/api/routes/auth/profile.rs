@@ -1,8 +1,8 @@
 //! 认证 API 路由：`profile`。
 
 use super::{
-    ActionMessageResp, RequestEmailChangeReq, UpdateAvatarSourceReq, UpdatePreferencesReq,
-    UpdateProfileReq, apply_auth_mail_response_floor,
+    ActionMessageResp, ConfirmEmailChangeReq, EmailChangeConfirmed, RequestEmailChangeReq,
+    UpdateAvatarSourceReq, UpdatePreferencesReq, UpdateProfileReq, apply_auth_mail_response_floor,
 };
 use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -13,7 +13,7 @@ use crate::services::auth::local::Claims;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use crate::services::{auth::local, user::account, user::profile};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_auth::flows::EmailChangeRequest;
+use aster_forge_auth::flows::{EmailChangeConfirmation, EmailChangeRequest};
 
 /// Requests an email change for the current account by queuing a confirmation email
 /// to the new address.
@@ -144,6 +144,49 @@ pub async fn resend_email_change(
             message: "If an email change is pending, a confirmation email will be sent".to_string(),
         })),
     )
+}
+
+/// Confirms a pending email change with the mailed link token, in the signed-in session.
+#[aster_forge_api_docs_macros::path(
+    post,
+    path = "/api/v1/auth/email/change/confirm",
+    tag = "auth",
+    operation_id = "confirm_email_change",
+    request_body = ConfirmEmailChangeReq,
+    responses(
+        (status = 200, description = "The address changed, the account's own address was proven, or the new address is taken", body = inline(ApiResponse<EmailChangeConfirmed>)),
+        (status = 400, description = "The link is not valid any more"),
+        (status = 401, description = "Missing or invalid access token"),
+    ),
+    security(("bearer" = [])),
+)]
+pub async fn confirm_email_change(
+    state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
+    claims: web::ReqData<Claims>,
+    body: web::Json<ConfirmEmailChangeReq>,
+) -> Result<HttpResponse> {
+    let _ = &claims;
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let answer =
+        local::confirm_email_change_for_request(state.get_ref(), &req, &body.token, &audit_info)
+            .await?;
+    let confirmed = match answer {
+        EmailChangeConfirmation::Changed => EmailChangeConfirmed::Changed,
+        EmailChangeConfirmation::Proven => EmailChangeConfirmed::Proven,
+        EmailChangeConfirmation::ChooseAnother => EmailChangeConfirmed::ChooseAnother,
+        EmailChangeConfirmation::LinkNotValid => {
+            return Err(AsterError::contact_verification_invalid(
+                "the link is not valid any more",
+            ));
+        }
+        EmailChangeConfirmation::SignInAgain => {
+            return Err(AsterError::auth_token_invalid(
+                "sign in again to confirm the email change",
+            ));
+        }
+    };
+    Ok(HttpResponse::Ok().json(crate::api::response::success(confirmed)))
 }
 
 /// Update the current user's preferences.

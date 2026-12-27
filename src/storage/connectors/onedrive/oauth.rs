@@ -55,24 +55,24 @@ fn application_client_secret_aad(policy_id: i64) -> String {
 }
 
 pub(crate) fn encrypt_application_client_secret(
-    encryption_key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     policy_id: i64,
     client_secret: &str,
 ) -> Result<String> {
     crypto::encrypt_token(
-        encryption_key,
+        sealer,
         application_client_secret_aad(policy_id).as_bytes(),
         client_secret,
     )
 }
 
 pub(crate) fn decrypt_application_client_secret(
-    encryption_key: &str,
+    sealer: &aster_forge_crypto::SecretSealer,
     policy_id: i64,
     ciphertext: &str,
 ) -> Result<SecretString> {
     crypto::decrypt_token(
-        encryption_key,
+        sealer,
         application_client_secret_aad(policy_id).as_bytes(),
         ciphertext,
     )

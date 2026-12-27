@@ -197,8 +197,8 @@ vi.mock("@/components/common/ConfirmDialog", () => ({
 		) : null,
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: () => null,
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: () => null,
 }));
 
 vi.mock(

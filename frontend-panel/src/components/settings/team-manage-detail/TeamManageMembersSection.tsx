@@ -43,8 +43,6 @@ interface MembersSectionProps {
 	memberCurrentPage: number;
 	memberIdentifier: string;
 	memberLoading: boolean;
-	memberOffset: number;
-	memberPageSize: number;
 	memberQuery: string;
 	memberRole: TeamMemberRole;
 	memberRoleFilter: "__all__" | TeamMemberRole;
@@ -55,6 +53,8 @@ interface MembersSectionProps {
 	mutating: boolean;
 	nextMemberPageDisabled: boolean;
 	onAddMember: (event: FormEvent<HTMLFormElement>) => void;
+	onNextMemberPage: () => void;
+	onPreviousMemberPage: () => void;
 	onRemoveMember: (memberUserId: number) => Promise<void>;
 	onUpdateMemberRole: (
 		memberUserId: number,
@@ -69,7 +69,6 @@ interface MembersSectionProps {
 	roleLabel: (role: TeamMemberRole) => string;
 	roleOptions: TeamMemberRole[];
 	setMemberIdentifier: (value: string) => void;
-	setMemberOffset: (offset: number) => void;
 	setMemberQuery: (value: string) => void;
 	setMemberRole: (value: TeamMemberRole) => void;
 	setMemberRoleFilter: (value: "__all__" | TeamMemberRole) => void;
@@ -91,8 +90,6 @@ export function TeamManageMembersSection({
 	memberCurrentPage,
 	memberIdentifier,
 	memberLoading,
-	memberOffset,
-	memberPageSize,
 	memberQuery,
 	memberRole,
 	memberRoleFilter,
@@ -103,6 +100,8 @@ export function TeamManageMembersSection({
 	mutating,
 	nextMemberPageDisabled,
 	onAddMember,
+	onNextMemberPage,
+	onPreviousMemberPage,
 	onRemoveMember,
 	onUpdateMemberRole,
 	ownerCount,
@@ -111,7 +110,6 @@ export function TeamManageMembersSection({
 	roleLabel,
 	roleOptions,
 	setMemberIdentifier,
-	setMemberOffset,
 	setMemberQuery,
 	setMemberRole,
 	setMemberRoleFilter,
@@ -121,8 +119,6 @@ export function TeamManageMembersSection({
 	viewerRole,
 }: MembersSectionProps) {
 	const { t } = useTranslation(["core", "settings"]);
-	const prevMemberOffset = Math.max(0, memberOffset - memberPageSize);
-	const nextMemberOffset = memberOffset + memberPageSize;
 	const [pendingRemoveUserId, setPendingRemoveUserId] = useState<number | null>(
 		null,
 	);
@@ -458,7 +454,7 @@ export function TeamManageMembersSection({
 							</TableBody>
 						</Table>
 					</div>
-					{memberTotal > memberPageSize ? (
+					{memberTotalPages > 1 ? (
 						<div className="mt-4 flex items-center justify-between gap-3 text-sm text-muted-foreground">
 							<span>
 								{t("settings:settings_team_entries_page", {
@@ -473,7 +469,7 @@ export function TeamManageMembersSection({
 									variant="outline"
 									size="sm"
 									disabled={prevMemberPageDisabled || memberLoading}
-									onClick={() => setMemberOffset(prevMemberOffset)}
+									onClick={onPreviousMemberPage}
 								>
 									<Icon name="CaretLeft" className="size-4" />
 								</Button>
@@ -482,7 +478,7 @@ export function TeamManageMembersSection({
 									variant="outline"
 									size="sm"
 									disabled={nextMemberPageDisabled || memberLoading}
-									onClick={() => setMemberOffset(nextMemberOffset)}
+									onClick={onNextMemberPage}
 								>
 									<Icon name="CaretRight" className="size-4" />
 								</Button>

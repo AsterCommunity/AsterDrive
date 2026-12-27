@@ -196,8 +196,6 @@ function createProps(
 		memberCurrentPage: 1,
 		memberIdentifier: "new@example.com",
 		memberLoading: false,
-		memberOffset: 0,
-		memberPageSize: 10,
 		memberQuery: "ada",
 		memberRole: "member",
 		memberRoleFilter: "__all__",
@@ -211,6 +209,8 @@ function createProps(
 		mutating: false,
 		nextMemberPageDisabled: false,
 		onAddMember: vi.fn((event) => event.preventDefault()),
+		onNextMemberPage: vi.fn(),
+		onPreviousMemberPage: vi.fn(),
 		onRemoveMember: vi.fn(),
 		onUpdateMemberRole: vi.fn(),
 		ownerCount: 1,
@@ -222,7 +222,6 @@ function createProps(
 		roleLabel: (role) => `role:${role}`,
 		roleOptions: ["owner", "admin", "member"],
 		setMemberIdentifier: vi.fn(),
-		setMemberOffset: vi.fn(),
 		setMemberQuery: vi.fn(),
 		setMemberRole: vi.fn(),
 		setMemberRoleFilter: vi.fn(),
@@ -290,7 +289,7 @@ describe("TeamManageMembersSection", () => {
 		const nextPageButton = screen.getByText("CaretRight").closest("button");
 		if (!nextPageButton) throw new Error("Expected next page button");
 		fireEvent.click(nextPageButton);
-		expect(props.setMemberOffset).toHaveBeenCalledWith(10);
+		expect(props.onNextMemberPage).toHaveBeenCalled();
 	});
 
 	it("can cancel inline member removal confirmation", () => {

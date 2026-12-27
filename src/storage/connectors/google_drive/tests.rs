@@ -34,12 +34,12 @@ impl TestContext {
         let mut config = crate::config::Config::default();
         config.auth.set_envelope_key(
             crate::config::MasterKeySetting::StorageCredential,
-            KEY.to_string(),
+            test_support::master_key(KEY),
         );
         if let Some(payload) = credential {
             super::super::persist_connector_credential_payload(
                 &db,
-                KEY,
+                &test_support::credential_sealer(KEY),
                 policy.id,
                 &ConnectorId::new(GoogleDriveConnector::ID),
                 1,
@@ -206,13 +206,13 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     let mut config = crate::config::Config::default();
     config.auth.set_envelope_key(
         crate::config::MasterKeySetting::StorageCredential,
-        KEY.to_string(),
+        test_support::master_key(KEY),
     );
     let mut p = payload();
     p.authorization = None;
     super::super::persist_connector_credential_payload(
         &db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         policy.id,
         &ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -236,7 +236,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     );
     super::super::persist_connector_credential_payload(
         &db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         policy.id,
         &ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -299,7 +299,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     );
     let provider = GoogleTokenProvider::new(
         Some(persistence.clone()),
-        KEY.to_string(),
+        test_support::credential_sealer(KEY),
         policy.id,
         payload(),
         CredentialUse::Runtime,
@@ -322,7 +322,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         test_support::connection_config(GoogleDriveConnector::ID, 1, serde_json::json!({}));
     super::super::persist_connector_credential_payload(
         &db,
-        KEY,
+        &test_support::credential_sealer(KEY),
         policy.id,
         &ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -333,13 +333,22 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     for (secret, authorized) in [("private-secret", true), ("replacement", false)] {
         let txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
         GoogleDriveConnector
-            .persist_credential(&txn, KEY, policy.id, &config_envelope, input(secret))
+            .persist_credential(
+                &txn,
+                &test_support::credential_sealer(KEY),
+                policy.id,
+                &config_envelope,
+                input(secret),
+            )
             .await
             .unwrap();
         aster_forge_db::transaction::commit(txn).await.unwrap();
         let row = repo::find_by_policy(&db, policy.id).await.unwrap().unwrap();
         assert_eq!(
-            decode(KEY, &row).unwrap().authorization.is_some(),
+            decode(&test_support::credential_sealer(KEY), &row)
+                .unwrap()
+                .authorization
+                .is_some(),
             authorized
         );
     }
@@ -348,9 +357,14 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
 #[test]
 fn cleanup_snapshot_contains_only_bound_ciphertext() {
     let plaintext = serde_json::to_string(&payload()).unwrap();
-    let ciphertext =
-        crypto::encrypt_connector_credential(KEY, 7, GoogleDriveConnector::ID, 1, &plaintext)
-            .unwrap();
+    let ciphertext = crypto::encrypt_connector_credential(
+        &test_support::credential_sealer(KEY),
+        7,
+        GoogleDriveConnector::ID,
+        1,
+        &plaintext,
+    )
+    .unwrap();
     let snapshot = super::super::StoragePolicyCleanupDriverSnapshot::encode(
         ConnectorId::new(GoogleDriveConnector::ID),
         1,
@@ -365,7 +379,7 @@ fn cleanup_snapshot_contains_only_bound_ciphertext() {
         snapshot.decode(GoogleDriveConnector::ID, 1).unwrap();
     assert!(
         crypto::decrypt_connector_credential(
-            KEY,
+            &test_support::credential_sealer(KEY),
             8,
             GoogleDriveConnector::ID,
             1,

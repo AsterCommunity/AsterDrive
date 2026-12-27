@@ -86,9 +86,29 @@ vi.mock("@/components/common/ConfirmDialog", () => ({
 		) : null,
 }));
 
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: ({ total }: { total: number }) => (
-		<div>{`pagination:${total}`}</div>
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: ({
+		nextDisabled,
+		onNext,
+		onPrevious,
+		prevDisabled,
+		total,
+	}: {
+		nextDisabled: boolean;
+		onNext: () => void;
+		onPrevious: () => void;
+		prevDisabled: boolean;
+		total: number;
+	}) => (
+		<div>
+			<div>{`pagination:${total}`}</div>
+			<button type="button" onClick={onPrevious} disabled={prevDisabled}>
+				pagination-prev
+			</button>
+			<button type="button" onClick={onNext} disabled={nextDisabled}>
+				pagination-next
+			</button>
+		</div>
 	),
 }));
 
@@ -1777,8 +1797,9 @@ describe("AdminExternalAuthPage", () => {
 			"external_auth_provider_deleted",
 		);
 		expect(mockState.list).toHaveBeenLastCalledWith({
+			after_id: undefined,
+			after_value: undefined,
 			limit: 20,
-			offset: 0,
 		});
 	});
 
@@ -1818,63 +1839,97 @@ describe("AdminExternalAuthPage", () => {
 		});
 	});
 
-	it("moves back a page after deleting the last provider on an offset page", async () => {
-		mockState.list.mockResolvedValue({
-			items: [savedProvider()],
-			limit: 20,
-			offset: 20,
-			total: 21,
-		});
+	it("moves back a page after deleting the last provider on a later cursor page", async () => {
+		const cursor = { id: 1, value: "1" };
+		mockState.list
+			.mockResolvedValueOnce({
+				items: [savedProvider()],
+				limit: 20,
+				next_cursor: cursor,
+				total: 21,
+			})
+			.mockResolvedValueOnce({
+				items: [savedProvider({ id: 21, display_name: "Second IDP" })],
+				limit: 20,
+				next_cursor: null,
+				total: 21,
+			})
+			.mockResolvedValueOnce({
+				items: [savedProvider()],
+				limit: 20,
+				next_cursor: cursor,
+				total: 20,
+			});
 		mockState.deleteProvider.mockResolvedValue(undefined);
 
 		render(
-			<MemoryRouter initialEntries={["/admin/external-auth?offset=20"]}>
+			<MemoryRouter initialEntries={["/admin/external-auth"]}>
 				<AdminExternalAuthPage />
 			</MemoryRouter>,
 		);
 
 		await screen.findByText("Example IDP");
+		fireEvent.click(screen.getByRole("button", { name: "pagination-next" }));
+		await screen.findByText("Second IDP");
+		expect(mockState.list).toHaveBeenLastCalledWith({
+			after_id: 1,
+			after_value: "1",
+			limit: 20,
+		});
+
 		fireEvent.click(
 			screen.getByRole("button", { name: "external_auth_provider_delete" }),
 		);
 		fireEvent.click(screen.getByRole("button", { name: "core:delete" }));
 
 		await waitFor(() => {
-			expect(mockState.deleteProvider).toHaveBeenCalledWith(1);
+			expect(mockState.deleteProvider).toHaveBeenCalledWith(21);
 		});
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				limit: 20,
-				offset: 0,
 			});
 		});
 	});
 
-	it("moves an out-of-range URL offset back to the last populated page", async () => {
+	it("moves back when a later cursor page comes back empty", async () => {
+		const cursor = { id: 1, value: "1" };
 		mockState.list
+			.mockResolvedValueOnce({
+				items: [savedProvider()],
+				limit: 20,
+				next_cursor: cursor,
+				total: 21,
+			})
 			.mockResolvedValueOnce({
 				items: [],
 				limit: 20,
-				offset: 40,
+				next_cursor: null,
 				total: 21,
 			})
 			.mockResolvedValueOnce({
 				items: [savedProvider()],
 				limit: 20,
-				offset: 20,
+				next_cursor: cursor,
 				total: 21,
 			});
 
 		render(
-			<MemoryRouter initialEntries={["/admin/external-auth?offset=40"]}>
+			<MemoryRouter initialEntries={["/admin/external-auth"]}>
 				<AdminExternalAuthPage />
 			</MemoryRouter>,
 		);
 
+		await screen.findByText("Example IDP");
+		fireEvent.click(screen.getByRole("button", { name: "pagination-next" }));
+
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenLastCalledWith({
+				after_id: undefined,
+				after_value: undefined,
 				limit: 20,
-				offset: 20,
 			});
 		});
 		expect(await screen.findByText("Example IDP")).toBeInTheDocument();

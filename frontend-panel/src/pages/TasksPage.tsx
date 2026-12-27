@@ -18,7 +18,7 @@ import {
 } from "@/lib/workspace";
 import { createTaskService } from "@/services/taskService";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
-import type { TaskInfo } from "@/types/api";
+import type { IdCursor, TaskEntry, TaskInfo } from "@/types/api";
 import { TaskCard } from "./tasks/TaskCard";
 import { taskHasExpandableDetails } from "./tasks/taskDetails";
 import { ACTIVE_TASK_STATUSES } from "./tasks/taskPresentation";
@@ -28,28 +28,38 @@ const TASK_POLL_INTERVAL_MS = 3000;
 
 type TasksPageState = {
 	cancelingTaskIds: Set<number>;
+	cursor: IdCursor | null;
+	cursorHistory: Array<IdCursor | null>;
 	expandedTaskIds: Set<number>;
 	loading: boolean;
-	page: number;
+	nextCursor: IdCursor | null;
 	retryingTaskId: number | null;
-	tasks: TaskInfo[];
+	tasks: TaskEntry[];
 	total: number;
 };
 
 type TasksPageAction =
 	| { type: "cancel_start" | "cancel_finish"; taskId: number }
 	| { type: "task_update"; task: TaskInfo }
-	| { type: "load_finish"; tasks: TaskInfo[]; total: number }
+	| {
+			type: "load_finish";
+			tasks: TaskEntry[];
+			total: number;
+			nextCursor: IdCursor | null;
+	  }
 	| { type: "loading"; loading: boolean }
-	| { type: "page"; page: number }
+	| { type: "page_next" }
+	| { type: "page_prev" }
 	| { type: "retrying"; taskId: number | null }
 	| { type: "toggle_details"; taskId: number };
 
 const initialTasksPageState: TasksPageState = {
 	cancelingTaskIds: new Set(),
+	cursor: null,
+	cursorHistory: [],
 	expandedTaskIds: new Set(),
 	loading: true,
-	page: 0,
+	nextCursor: null,
 	retryingTaskId: null,
 	tasks: [],
 	total: 0,
@@ -74,20 +84,39 @@ function tasksPageReducer(
 			return {
 				...state,
 				tasks: state.tasks.map((task) =>
-					task.id === action.task.id ? action.task : task,
+					task.entry === "task" && task.id === action.task.id
+						? { ...action.task, entry: "task" as const }
+						: task,
 				),
 			};
 
 		case "load_finish":
 			return {
 				...state,
+				nextCursor: action.nextCursor,
 				tasks: action.tasks,
 				total: action.total,
 			};
 		case "loading":
 			return { ...state, loading: action.loading };
-		case "page":
-			return { ...state, page: action.page };
+		case "page_next":
+			return state.nextCursor == null
+				? state
+				: {
+						...state,
+						cursor: state.nextCursor,
+						cursorHistory: [...state.cursorHistory, state.cursor],
+						nextCursor: null,
+					};
+		case "page_prev": {
+			if (state.cursorHistory.length === 0) return state;
+			return {
+				...state,
+				cursor: state.cursorHistory[state.cursorHistory.length - 1] ?? null,
+				cursorHistory: state.cursorHistory.slice(0, -1),
+				nextCursor: null,
+			};
+		}
 		case "retrying":
 			return { ...state, retryingTaskId: action.taskId };
 		case "toggle_details": {
@@ -118,11 +147,20 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 	const taskService = useMemo(() => createTaskService(workspace), [workspace]);
 	usePageTitle(t("tasks:title"));
 	const [state, dispatch] = useReducer(tasksPageReducer, initialTasksPageState);
-	const { expandedTaskIds, loading, page, retryingTaskId, tasks, total } =
-		state;
+	const {
+		cursor,
+		cursorHistory,
+		expandedTaskIds,
+		loading,
+		nextCursor,
+		retryingTaskId,
+		tasks,
+		total,
+	} = state;
+	const currentPage = cursorHistory.length + 1;
 
 	const loadPage = useCallback(
-		async (targetPage: number, options?: { silent?: boolean }) => {
+		async (targetCursor: IdCursor | null, options?: { silent?: boolean }) => {
 			const silent = options?.silent ?? false;
 			try {
 				if (!silent) {
@@ -130,9 +168,10 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 				}
 				const data = await taskService.listInWorkspace({
 					limit: PAGE_SIZE,
-					offset: targetPage * PAGE_SIZE,
+					after_id: targetCursor?.id,
 				});
 				dispatch({
+					nextCursor: data.next_cursor ?? null,
 					tasks: data.items,
 					total: data.total,
 					type: "load_finish",
@@ -153,11 +192,15 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 	);
 
 	useEffect(() => {
-		void loadPage(page);
-	}, [loadPage, page]);
+		void loadPage(cursor);
+	}, [cursor, loadPage]);
 
 	const hasActiveTasks = useMemo(
-		() => tasks.some((task) => ACTIVE_TASK_STATUSES.has(task.status)),
+		() =>
+			tasks.some(
+				(task) =>
+					task.entry === "task" && ACTIVE_TASK_STATUSES.has(task.status),
+			),
 		[tasks],
 	);
 
@@ -167,11 +210,11 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 		}
 
 		const timer = window.setInterval(() => {
-			void loadPage(page, { silent: true });
+			void loadPage(cursor, { silent: true });
 		}, TASK_POLL_INTERVAL_MS);
 
 		return () => window.clearInterval(timer);
-	}, [hasActiveTasks, loadPage, page]);
+	}, [cursor, hasActiveTasks, loadPage]);
 
 	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -181,14 +224,14 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 				dispatch({ taskId, type: "retrying" });
 				await taskService.retryTask(taskId);
 				toast.success(t("tasks:retry_success"));
-				await loadPage(page, { silent: true });
+				await loadPage(cursor, { silent: true });
 			} catch (error) {
 				handleApiError(error);
 			} finally {
 				dispatch({ taskId: null, type: "retrying" });
 			}
 		},
-		[loadPage, page, t, taskService],
+		[cursor, loadPage, t, taskService],
 	);
 
 	const handleCancel = useCallback(
@@ -261,7 +304,7 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 						<Button
 							variant="ghost"
 							size="icon-sm"
-							onClick={() => void loadPage(page)}
+							onClick={() => void loadPage(cursor)}
 							disabled={loading}
 							aria-label={t("core:refresh")}
 							title={t("core:refresh")}
@@ -297,24 +340,38 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 						</div>
 					) : (
 						<div className="space-y-2.5">
-							{tasks.map((task) => (
-								<TaskCard
-									key={task.id}
-									task={task}
-									detailsExpanded={
-										expandedTaskIds.has(task.id) &&
-										taskHasExpandableDetails(task)
-									}
-									retrying={retryingTaskId === task.id}
-									onOpenTargetFolder={openTaskTargetFolder}
-									onRetry={(taskId) => void handleRetry(taskId)}
-									onCancel={(taskId) =>
-										cancelDialog.requestConfirm({ taskId, workspace })
-									}
-									canceling={state.cancelingTaskIds.has(task.id)}
-									onToggleDetails={toggleTaskDetails}
-								/>
-							))}
+							{tasks.map((task) =>
+								task.entry === "task" ? (
+									<TaskCard
+										key={task.id}
+										task={task}
+										detailsExpanded={
+											expandedTaskIds.has(task.id) &&
+											taskHasExpandableDetails(task)
+										}
+										retrying={retryingTaskId === task.id}
+										onOpenTargetFolder={openTaskTargetFolder}
+										onRetry={(taskId) => void handleRetry(taskId)}
+										onCancel={(taskId) =>
+											cancelDialog.requestConfirm({ taskId, workspace })
+										}
+										canceling={state.cancelingTaskIds.has(task.id)}
+										onToggleDetails={toggleTaskDetails}
+									/>
+								) : (
+									<div
+										key={task.id}
+										className="rounded-xl border border-dashed border-muted-foreground/30 p-4"
+									>
+										<p className="text-sm font-medium text-muted-foreground">
+											{t("tasks:undecodable_title", { id: task.id })}
+										</p>
+										<p className="mt-1 text-xs text-muted-foreground">
+											{t("tasks:undecodable_desc")}
+										</p>
+									</div>
+								),
+							)}
 						</div>
 					)}
 
@@ -322,7 +379,7 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 						<div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
 							<span>
 								{t("tasks:pagination_desc", {
-									current: page + 1,
+									current: currentPage,
 									total: totalPages,
 									count: total,
 								})}
@@ -331,26 +388,16 @@ function WorkspaceTasksPage({ workspace }: { workspace: Workspace }) {
 								<Button
 									variant="outline"
 									size="sm"
-									onClick={() =>
-										dispatch({
-											page: Math.max(0, page - 1),
-											type: "page",
-										})
-									}
-									disabled={page === 0}
+									onClick={() => dispatch({ type: "page_prev" })}
+									disabled={cursorHistory.length === 0}
 								>
 									{t("tasks:prev_page")}
 								</Button>
 								<Button
 									variant="outline"
 									size="sm"
-									onClick={() =>
-										dispatch({
-											page: Math.min(totalPages - 1, page + 1),
-											type: "page",
-										})
-									}
-									disabled={page >= totalPages - 1}
+									onClick={() => dispatch({ type: "page_next" })}
+									disabled={nextCursor == null}
 								>
 									{t("tasks:next_page")}
 								</Button>

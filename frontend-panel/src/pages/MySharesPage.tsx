@@ -18,7 +18,7 @@ import {
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { shareService } from "@/services/shareService";
-import type { BatchResult, MyShareInfo } from "@/types/api";
+import type { BatchResult, DateTimeIdCursor, MyShareInfo } from "@/types/api";
 import { MySharesContent } from "./my-shares/MySharesContent";
 import { MySharesSelectionBar } from "./my-shares/MySharesSelectionBar";
 import { useMySharesPageState } from "./my-shares/useMySharesPageState";
@@ -38,14 +38,19 @@ export default function MySharesPage() {
 	usePageTitle(t("share:my_shares_title"));
 	const {
 		clearSelection,
+		cursor,
+		cursorHistory,
+		currentPage,
 		editTarget,
 		finishLoading,
+		goNextPage,
+		goPreviousPage,
 		loading,
-		page,
+		nextPageDisabled,
+		prevPageDisabled,
 		selectAll: selectShareIds,
 		selectedShareIds,
 		setEditTarget,
-		setPage,
 		setPageData,
 		shares,
 		startLoading,
@@ -54,14 +59,15 @@ export default function MySharesPage() {
 	} = useMySharesPageState();
 
 	const loadPage = useCallback(
-		async (targetPage: number) => {
+		async (targetCursor: DateTimeIdCursor | null) => {
 			try {
 				startLoading();
 				const data = await shareService.listMine({
 					limit: PAGE_SIZE,
-					offset: targetPage * PAGE_SIZE,
+					after_created_at: targetCursor?.value,
+					after_id: targetCursor?.id,
 				});
-				setPageData(data.items, data.total);
+				setPageData(data.items, data.total, data.next_cursor ?? null);
 				return data;
 			} catch (error) {
 				handleApiError(error);
@@ -74,15 +80,20 @@ export default function MySharesPage() {
 	);
 
 	useEffect(() => {
-		void loadPage(page);
-	}, [loadPage, page]);
+		void loadPage(cursor);
+	}, [cursor, loadPage]);
 
 	const reloadCurrentPage = useCallback(async () => {
-		const data = await loadPage(page);
-		if (data && data.items.length === 0 && page > 0 && data.total > 0) {
-			setPage((current) => Math.max(0, current - 1));
+		const data = await loadPage(cursor);
+		if (
+			data &&
+			data.items.length === 0 &&
+			data.total > 0 &&
+			cursorHistory.length > 0
+		) {
+			goPreviousPage();
 		}
-	}, [loadPage, page, setPage]);
+	}, [cursor, cursorHistory.length, goPreviousPage, loadPage]);
 	const handleDelete = async (targets: MyShareInfo[]) => {
 		if (targets.length === 0) return;
 		try {
@@ -191,7 +202,7 @@ export default function MySharesPage() {
 						<Button
 							variant="ghost"
 							size="icon-sm"
-							onClick={() => void loadPage(page)}
+							onClick={() => void loadPage(cursor)}
 							disabled={loading}
 							aria-label={t("refresh")}
 							title={t("refresh")}
@@ -219,19 +230,15 @@ export default function MySharesPage() {
 						loading={loading}
 						shares={shares}
 						selectedShareIds={selectedShareIds}
-						page={page}
-						totalPages={totalPages}
+						nextDisabled={nextPageDisabled}
+						prevDisabled={prevPageDisabled}
 						onToggleSelect={toggleSelectShare}
 						onOpen={openShareLink}
 						onEdit={setEditTarget}
 						onCopy={(share) => void copyShareLink(share)}
 						onDelete={(share) => requestDeleteConfirm([share])}
-						onPrevPage={() => setPage((current) => Math.max(0, current - 1))}
-						onNextPage={() =>
-							setPage((current) =>
-								current + 1 >= totalPages ? current : current + 1,
-							)
-						}
+						onPrevPage={goPreviousPage}
+						onNextPage={goNextPage}
 						labels={{
 							active: t("active"),
 							copy: t("share:my_shares_card_copy"),
@@ -248,7 +255,7 @@ export default function MySharesPage() {
 							next: t("share:my_shares_next"),
 							open: t("share:my_shares_card_open"),
 							pageDescription: t("share:my_shares_pagination_desc", {
-								current: page + 1,
+								current: currentPage,
 								total: totalPages,
 								count: total,
 							}),

@@ -57,10 +57,9 @@ impl std::fmt::Display for UnreadableLegacyEnvelope {
 /// the affected rows; an internal error when resealing fails.
 pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
     db: &C,
-    current_key: &str,
+    current: &aster_forge_crypto::SecretSealer,
     legacy_key: Option<&str>,
 ) -> Result<LegacyMfaMigrationReport> {
-    let current = crypto::sealer(current_key)?;
     let mut migrated = 0usize;
     let mut needed = 0usize;
     let mut unreadable = Vec::new();
@@ -166,6 +165,13 @@ mod tests {
 
     const PADDED_LEGACY_KEY: &str = " padded-legacy-mfa-master-key-0123456789abcdef ";
     const CURRENT_KEY: &str = "current-mfa-master-key-0123456789abcdef012345";
+
+    fn current_sealer() -> SecretSealer {
+        SecretSealer::new(
+            crypto::MFA_SECRET_CONTEXT,
+            aster_forge_crypto::MasterKey::new(CURRENT_KEY).unwrap(),
+        )
+    }
 
     fn legacy_envelope(aad: &str, plaintext: &[u8]) -> String {
         encrypt_secret(
@@ -283,16 +289,13 @@ mod tests {
         .await
         .unwrap();
 
-        let report = migrate_legacy_mfa_envelopes(&db, CURRENT_KEY, Some(PADDED_LEGACY_KEY))
+        let sealer = current_sealer();
+        let report = migrate_legacy_mfa_envelopes(&db, &sealer, Some(PADDED_LEGACY_KEY))
             .await
             .unwrap();
         assert_eq!(report.migrated, 2);
 
         let factor = mfa_factor::Entity::find().one(&db).await.unwrap().unwrap();
-        let sealer = SecretSealer::new(
-            crypto::MFA_SECRET_CONTEXT,
-            aster_forge_crypto::MasterKey::new(CURRENT_KEY).unwrap(),
-        );
         let opened = sealer
             .open(aad.as_bytes(), &factor.secret_ciphertext)
             .unwrap();
@@ -314,7 +317,7 @@ mod tests {
         assert_eq!(opened.plaintext(), b"QWERTYUIOPASDFGH");
 
         // A rerun finds nothing to do, even without the legacy key.
-        let rerun = migrate_legacy_mfa_envelopes(&db, CURRENT_KEY, None)
+        let rerun = migrate_legacy_mfa_envelopes(&db, &sealer, None)
             .await
             .unwrap();
         assert_eq!(rerun.migrated, 0);
@@ -341,7 +344,7 @@ mod tests {
         .await
         .unwrap();
 
-        let error = migrate_legacy_mfa_envelopes(&db, CURRENT_KEY, None)
+        let error = migrate_legacy_mfa_envelopes(&db, &current_sealer(), None)
             .await
             .expect_err("a legacy envelope needs the legacy key");
         let message = error.to_string();
@@ -350,7 +353,7 @@ mod tests {
         assert!(!message.contains(PADDED_LEGACY_KEY));
 
         // An unusable legacy key names the row by id.
-        let error = migrate_legacy_mfa_envelopes(&db, CURRENT_KEY, Some("wrong-legacy-key"))
+        let error = migrate_legacy_mfa_envelopes(&db, &current_sealer(), Some("wrong-legacy-key"))
             .await
             .expect_err("a wrong legacy key leaves the envelope unreadable");
         let message = error.to_string();

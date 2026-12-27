@@ -83,7 +83,8 @@ function WorkspaceContents({
 	const [failed, setFailed] = useState(false);
 	const folderId = positiveId(search.get("folderId"));
 	const inTrash = search.get("view") === "trash";
-	const offset = Math.max(0, Number(search.get("folderOffset")) || 0);
+	const folderCursorValue = search.get("folderAfterValue") ?? undefined;
+	const folderCursorId = positiveId(search.get("folderAfterId"));
 	const cursorValue = search.get("fileAfterValue") ?? undefined;
 	const cursorId = positiveId(search.get("fileAfterId"));
 	const sortBy =
@@ -113,7 +114,8 @@ function WorkspaceContents({
 					.trash({
 						access_id: accessId,
 						folder_limit: PAGE_SIZE,
-						folder_offset: offset,
+						folder_after_expires_at: folderCursorValue,
+						folder_after_id: folderCursorId,
 						file_limit: PAGE_SIZE,
 						file_after_expires_at: cursorValue,
 						file_after_id: cursorId,
@@ -127,6 +129,12 @@ function WorkspaceContents({
 								files: toBrowserFiles(result.files),
 								folders_total: result.folders_total,
 								files_total: result.files_total,
+								next_folder_cursor: result.next_folder_cursor
+									? {
+											id: result.next_folder_cursor.id,
+											value: result.next_folder_cursor.expires_at,
+										}
+									: null,
 								next_file_cursor: result.next_file_cursor
 									? {
 											id: result.next_file_cursor.id,
@@ -144,7 +152,8 @@ function WorkspaceContents({
 						folder_id: folderId,
 						deleted: false,
 						folder_limit: PAGE_SIZE,
-						folder_offset: offset,
+						folder_after_value: folderCursorValue,
+						folder_after_id: folderCursorId,
 						file_limit: PAGE_SIZE,
 						file_after_value: cursorValue,
 						file_after_id: cursorId,
@@ -171,7 +180,8 @@ function WorkspaceContents({
 		accessId,
 		folderId,
 		inTrash,
-		offset,
+		folderCursorValue,
+		folderCursorId,
 		cursorValue,
 		cursorId,
 		sortBy,
@@ -187,7 +197,8 @@ function WorkspaceContents({
 			view: undefined,
 			deleted: undefined,
 			folderId: id?.toString(),
-			folderOffset: undefined,
+			folderAfterValue: undefined,
+			folderAfterId: undefined,
 			fileAfterValue: undefined,
 			fileAfterId: undefined,
 		});
@@ -274,7 +285,8 @@ function WorkspaceContents({
 			infoFolderId: undefined,
 			panel: undefined,
 			revisionId: undefined,
-			folderOffset: undefined,
+			folderAfterValue: undefined,
+			folderAfterId: undefined,
 			fileAfterValue: undefined,
 			fileAfterId: undefined,
 		});
@@ -302,7 +314,8 @@ function WorkspaceContents({
 						update({
 							sortBy: column,
 							sortOrder: order,
-							folderOffset: undefined,
+							folderAfterValue: undefined,
+							folderAfterId: undefined,
 							fileAfterValue: undefined,
 							fileAfterId: undefined,
 						}),
@@ -359,14 +372,16 @@ function WorkspaceContents({
 								onSortBy: (value) =>
 									update({
 										sortBy: value,
-										folderOffset: undefined,
+										folderAfterValue: undefined,
+										folderAfterId: undefined,
 										fileAfterId: undefined,
 										fileAfterValue: undefined,
 									}),
 								onSortOrder: (value) =>
 									update({
 										sortOrder: value,
-										folderOffset: undefined,
+										folderAfterValue: undefined,
+										folderAfterId: undefined,
 										fileAfterId: undefined,
 										fileAfterValue: undefined,
 									}),
@@ -413,36 +428,33 @@ function WorkspaceContents({
 								</FileBrowserProvider>
 							)}
 							<div className="flex flex-wrap gap-2 p-4 md:px-5">
-								{data.contents.folders_total > PAGE_SIZE ? (
-									<>
-										<Button
-											variant="ghost"
-											disabled={offset === 0}
-											onClick={() =>
-												update({
-													folderOffset: Math.max(
-														0,
-														offset - PAGE_SIZE,
-													).toString(),
-												})
-											}
-										>
-											{t("content_previous_folders")}
-										</Button>
-										<Button
-											variant="ghost"
-											disabled={
-												offset + PAGE_SIZE >= data.contents.folders_total
-											}
-											onClick={() =>
-												update({
-													folderOffset: (offset + PAGE_SIZE).toString(),
-												})
-											}
-										>
-											{t("content_next_folders")}
-										</Button>
-									</>
+								{folderCursorId != null ? (
+									<Button
+										variant="ghost"
+										onClick={() =>
+											update({
+												folderAfterValue: undefined,
+												folderAfterId: undefined,
+											})
+										}
+									>
+										{t("content_first_folders")}
+									</Button>
+								) : null}
+								{data.contents.next_folder_cursor ? (
+									<Button
+										variant="ghost"
+										onClick={() =>
+											update({
+												folderAfterValue:
+													data.contents.next_folder_cursor?.value,
+												folderAfterId:
+													data.contents.next_folder_cursor?.id.toString(),
+											})
+										}
+									>
+										{t("content_next_folders")}
+									</Button>
 								) : null}
 								{cursorId != null ? (
 									<Button

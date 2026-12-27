@@ -15,7 +15,7 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-interface AdminOffsetPaginationProps {
+interface AdminPaginationProps {
 	currentPage: number;
 	nextDisabled: boolean;
 	onNext: () => void;
@@ -28,7 +28,7 @@ interface AdminOffsetPaginationProps {
 	totalPages: number;
 }
 
-export function AdminOffsetPagination({
+export function AdminPagination({
 	currentPage,
 	nextDisabled,
 	onNext,
@@ -39,7 +39,7 @@ export function AdminOffsetPagination({
 	prevDisabled,
 	total,
 	totalPages,
-}: AdminOffsetPaginationProps) {
+}: AdminPaginationProps) {
 	const { t } = useTranslation("admin");
 
 	if (total <= 0) {

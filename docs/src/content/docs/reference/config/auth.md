@@ -92,10 +92,10 @@ bootstrap_insecure_cookies = true
 
 ### `bootstrap_insecure_cookies`
 
-- **默认 `true`** —— 新数据库先写入 `auth_cookie_secure = false`，允许 HTTP 首次登录；如果管理员从 HTTPS 来源创建，setup 会在自动登录前将其提升为 `true`
+- **默认 `true`** —— 新数据库先写入 `auth_cookie_secure = false`；如果管理员从 HTTPS 来源创建，setup 会在自动登录前将其提升为 `true`
 - **显式 `false`** —— 要求数据库第一次初始化时就写入 `auth_cookie_secure = true`
 
-它**只影响第一次初始化** `auth_cookie_secure` 时写入的默认值，不是长期覆盖项。如果数据库里已经有这个运行时设置，再改这里不会回写旧值；setup 也只会在 HTTPS 首次初始化时从 `false` 提升为 `true`，不会因为 HTTP 请求把显式安全策略降级。整体流程见 [首次启动与第一个管理员](/start/first-admin/)。
+`auth_cookie_secure` 现在只控制公开分享密码验证 Cookie 的 `Secure` 属性；登录、会话、密码重置和外部登录 Cookie 的 `Secure` 与 `__Host-` 前缀由 Forge 按请求来源（或已配置的公开站点 URL）自动决定。这个静态项**只影响第一次初始化** `auth_cookie_secure` 时写入的默认值，不是长期覆盖项；数据库里已经有运行时设置后，再改这里不会回写旧值。整体流程见 [首次启动与第一个管理员](/start/first-admin/)。
 
 ## 常见写法
 
@@ -132,7 +132,7 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 
 下面这些不在 `config.toml` 里，全在后台维护：
 
-- `auth_cookie_secure` —— Cookie 是否仅 HTTPS 发送
+- `auth_cookie_secure` —— 分享密码验证 Cookie 是否仅 HTTPS 发送（登录/会话 Cookie 按请求来源自动标记 Secure）
 - `auth_access_token_ttl_secs` —— 访问令牌有效期
 - `auth_refresh_token_ttl_secs` —— 刷新令牌有效期
 - `auth_register_activation_ttl_secs` —— 注册激活链接有效期

@@ -9,8 +9,6 @@ import {
 } from "@/components/admin/admin-team-detail/AdminTeamDetailSections";
 import { AdminTeamDetailShell } from "@/components/admin/admin-team-detail/AdminTeamDetailShell";
 import {
-	ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE,
-	ADMIN_TEAM_DETAIL_MEMBER_PAGE_SIZE,
 	adminTeamDetailContentScrollPositions,
 	adminTeamDetailSidebarScrollPositions,
 	buildPolicyGroupOptions,
@@ -94,10 +92,8 @@ export function AdminTeamDetailEditor({
 		useAdminTeamDetailTabs({ onPageTabChange, pageTab });
 	const [archiveConfirmValue, setArchiveConfirmValue] = useState("");
 	const [archiving, setArchiving] = useState(false);
-	const [auditOffset, setAuditOffset] = useState(0);
 	const [memberIdentifier, setMemberIdentifier] = useState("");
 	const [memberMutating, setMemberMutating] = useState(false);
-	const [memberOffset, setMemberOffset] = useState(0);
 	const [memberQuery, setMemberQuery] = useState("");
 	const [memberRole, setMemberRole] = useState<TeamMemberRole>("member");
 	const [memberRoleFilter, setMemberRoleFilter] = useState<
@@ -155,23 +151,34 @@ export function AdminTeamDetailEditor({
 		[memberKeyword, memberRoleValue, memberStatusValue],
 	);
 	const {
+		auditCurrentPage,
 		auditEntries,
 		auditLoading,
 		auditTotal,
+		auditTotalPages,
 		detailLoading,
+		goNextAuditPage,
+		goNextMemberPage,
+		goPreviousAuditPage,
+		goPreviousMemberPage,
 		loadAuditEntries,
 		loadMembers,
 		loadTeamDetail,
 		managerCount,
+		memberCurrentPage,
 		memberLoading,
 		memberTotal,
+		memberTotalPages,
 		members,
+		nextAuditPageDisabled,
+		nextMemberPageDisabled,
 		ownerCount,
+		prevAuditPageDisabled,
+		prevMemberPageDisabled,
+		resetMembers,
 		team,
 	} = useAdminTeamDetailData({
-		auditOffset,
 		memberFilters,
-		memberOffset,
 		memberSortBy,
 		memberSortOrder,
 		teamId,
@@ -272,35 +279,6 @@ export function AdminTeamDetailEditor({
 		memberKeyword.length > 0 ||
 		memberRoleFilter !== "__all__" ||
 		memberStatusFilter !== "__all__";
-	const memberTotalPages = Math.max(
-		1,
-		Math.ceil(memberTotal / ADMIN_TEAM_DETAIL_MEMBER_PAGE_SIZE),
-	);
-	const memberCurrentPage =
-		Math.floor(memberOffset / ADMIN_TEAM_DETAIL_MEMBER_PAGE_SIZE) + 1;
-	const prevMemberPageDisabled = memberOffset === 0;
-	const nextMemberPageDisabled =
-		memberOffset + ADMIN_TEAM_DETAIL_MEMBER_PAGE_SIZE >= memberTotal;
-	const auditTotalPages = Math.max(
-		1,
-		Math.ceil(auditTotal / ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE),
-	);
-	const auditCurrentPage =
-		Math.floor(auditOffset / ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE) + 1;
-	const prevAuditPageDisabled = auditOffset === 0;
-	const nextAuditPageDisabled =
-		auditOffset + ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE >= auditTotal;
-
-	useEffect(() => {
-		if (memberOffset < memberTotal || memberTotal === 0) {
-			return;
-		}
-
-		setMemberOffset(
-			Math.max(0, (memberTotalPages - 1) * ADMIN_TEAM_DETAIL_MEMBER_PAGE_SIZE),
-		);
-	}, [memberOffset, memberTotal, memberTotalPages]);
-
 	const handleSave = async () => {
 		if (!team || !canMutateTeam) {
 			return;
@@ -331,7 +309,7 @@ export function AdminTeamDetailEditor({
 				storage_quota: nextQuota,
 				policy_group_id: nextPolicyGroupId,
 			});
-			await Promise.all([loadTeamDetail(team.id), loadAuditEntries(team.id)]);
+			await Promise.all([loadTeamDetail(team.id), loadAuditEntries()]);
 			setQuotaDraftOverride(null);
 			toast.success(t("team_updated"));
 		} catch (error) {
@@ -350,7 +328,7 @@ export function AdminTeamDetailEditor({
 			setArchiving(true);
 			overviewSyncAllowedRef.current = true;
 			await adminTeamService.delete(team.id);
-			await Promise.all([loadTeamDetail(team.id), loadAuditEntries(team.id)]);
+			await Promise.all([loadTeamDetail(team.id), loadAuditEntries()]);
 			setQuotaDraftOverride(null);
 			toast.success(t("team_deleted"));
 		} catch (error) {
@@ -369,7 +347,7 @@ export function AdminTeamDetailEditor({
 			setRestoring(true);
 			overviewSyncAllowedRef.current = true;
 			await adminTeamService.restore(team.id);
-			await Promise.all([loadTeamDetail(team.id), loadAuditEntries(team.id)]);
+			await Promise.all([loadTeamDetail(team.id), loadAuditEntries()]);
 			setQuotaDraftOverride(null);
 			toast.success(t("team_restored"));
 		} catch (error) {
@@ -398,11 +376,10 @@ export function AdminTeamDetailEditor({
 			});
 			setMemberIdentifier("");
 			setMemberRole("member");
-			setMemberOffset(0);
 			await Promise.all([
 				loadTeamDetail(teamId),
-				loadMembers(teamId, 0, memberFilters, memberSortBy, memberSortOrder),
-				loadAuditEntries(teamId),
+				resetMembers(),
+				loadAuditEntries(),
 			]);
 			toast.success(t("settings:settings_team_member_added"));
 		} catch (error) {
@@ -425,14 +402,8 @@ export function AdminTeamDetailEditor({
 			await adminTeamService.updateMember(teamId, memberUserId, { role });
 			await Promise.all([
 				loadTeamDetail(teamId),
-				loadMembers(
-					teamId,
-					memberOffset,
-					memberFilters,
-					memberSortBy,
-					memberSortOrder,
-				),
-				loadAuditEntries(teamId),
+				loadMembers(),
+				loadAuditEntries(),
 			]);
 			toast.success(t("settings:settings_team_member_role_updated"));
 		} catch (error) {
@@ -452,14 +423,8 @@ export function AdminTeamDetailEditor({
 			await adminTeamService.removeMember(teamId, memberUserId);
 			await Promise.all([
 				loadTeamDetail(teamId),
-				loadMembers(
-					teamId,
-					memberOffset,
-					memberFilters,
-					memberSortBy,
-					memberSortOrder,
-				),
-				loadAuditEntries(teamId),
+				loadMembers(),
+				loadAuditEntries(),
 			]);
 			toast.success(t("settings:settings_team_member_removed"));
 		} catch (error) {
@@ -474,10 +439,8 @@ export function AdminTeamDetailEditor({
 		overviewSyncAllowedRef.current = true;
 		setArchiveConfirmValue("");
 		setArchiving(false);
-		setAuditOffset(0);
 		setMemberIdentifier("");
 		setMemberMutating(false);
-		setMemberOffset(0);
 		setMemberQuery("");
 		setMemberRole("member");
 		setMemberRoleFilter("__all__");
@@ -517,7 +480,6 @@ export function AdminTeamDetailEditor({
 	) => {
 		setMemberSortBy(nextSortBy);
 		setMemberSortOrder(nextOrder);
-		setMemberOffset(0);
 	};
 
 	const overviewSection = (
@@ -558,7 +520,6 @@ export function AdminTeamDetailEditor({
 			memberIdentifier={memberIdentifier}
 			memberLoading={memberLoading}
 			memberMutating={memberMutating}
-			memberOffset={memberOffset}
 			memberQuery={memberQuery}
 			memberRole={memberRole}
 			memberRoleFilter={memberRoleFilter}
@@ -574,8 +535,9 @@ export function AdminTeamDetailEditor({
 			roleFilterOptions={roleFilterOptions}
 			roleLabel={roleLabel}
 			roleOptions={roleOptions}
+			onNextMemberPage={goNextMemberPage}
+			onPreviousMemberPage={goPreviousMemberPage}
 			setMemberIdentifier={setMemberIdentifier}
-			setMemberOffset={setMemberOffset}
 			setMemberQuery={setMemberQuery}
 			setMemberRole={setMemberRole}
 			setMemberRoleFilter={setMemberRoleFilter}
@@ -595,13 +557,13 @@ export function AdminTeamDetailEditor({
 			auditCurrentPage={auditCurrentPage}
 			auditEntries={auditEntries}
 			auditLoading={auditLoading}
-			auditOffset={auditOffset}
 			auditTotal={auditTotal}
 			auditTotalPages={auditTotalPages}
 			nextAuditPageDisabled={nextAuditPageDisabled}
+			onNextAuditPage={goNextAuditPage}
+			onPreviousAuditPage={goPreviousAuditPage}
 			prevAuditPageDisabled={prevAuditPageDisabled}
 			roleLabel={roleLabel}
-			setAuditOffset={setAuditOffset}
 		/>
 	);
 

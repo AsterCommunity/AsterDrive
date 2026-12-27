@@ -50,11 +50,24 @@ describe("adminPolicyLookup", () => {
 			createPolicy(index + 1),
 		);
 		mockState.listPolicies.mockImplementation(
-			async (params?: { limit?: number; offset?: number }) => {
+			async (params?: {
+				limit?: number;
+				after_id?: number;
+				after_value?: string;
+			}) => {
 				const limit = params?.limit ?? 2;
-				const offset = params?.offset ?? 0;
+				const start =
+					params?.after_id == null
+						? 0
+						: policies.findIndex((item) => item.id === params.after_id) + 1;
+				const pageItems = policies.slice(start, start + limit);
+				const last = pageItems.at(-1);
 				return {
-					items: policies.slice(offset, offset + limit),
+					items: pageItems,
+					next_cursor:
+						last && start + limit < policies.length
+							? { id: last.id, value: JSON.stringify(last.id) }
+							: null,
 					total: policies.length,
 				};
 			},
@@ -70,14 +83,23 @@ describe("adminPolicyLookup", () => {
 		);
 
 		expect(mockState.listPolicies).toHaveBeenCalledTimes(2);
-		expect(mockState.listPolicies).toHaveBeenNthCalledWith(1, {
-			limit: 2,
-			offset: 0,
-		});
-		expect(mockState.listPolicies).toHaveBeenNthCalledWith(2, {
-			limit: 2,
-			offset: 2,
-		});
+		expect(mockState.listPolicies).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				limit: 2,
+				sort_by: "id",
+				sort_order: "asc",
+			}),
+		);
+		expect(mockState.listPolicies).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({
+				after_id: 2,
+				limit: 2,
+				sort_by: "id",
+				sort_order: "asc",
+			}),
+		);
 	});
 
 	it("deduplicates concurrent non-forced loads", async () => {

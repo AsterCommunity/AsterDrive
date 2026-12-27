@@ -77,16 +77,35 @@ pub struct LoginReq {
     pub password: String,
 }
 
-/// Query parameters for email contact verification confirmation.
+/// Activate a self-registered account with its emailed link token and password.
 #[derive(Deserialize)]
-#[cfg_attr(
-    all(debug_assertions, feature = "openapi"),
-    derive(IntoParams, ToSchema)
-)]
-pub struct ContactVerificationConfirmQuery {
-    /// One-time verification token from the emailed link; empty or absent
-    /// redirects to the frontend fallback page instead of confirming.
-    pub token: Option<String>,
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+pub struct ActivateAccountReq {
+    /// One-time activation token from the emailed link.
+    pub token: String,
+    /// Account password chosen at registration, proving the owner.
+    pub password: String,
+}
+
+/// Confirm a pending email change with the token from the confirmation email.
+#[derive(Deserialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+pub struct ConfirmEmailChangeReq {
+    /// One-time token from the confirmation email.
+    pub token: String,
+}
+
+/// What confirming an email change did.
+#[derive(serde::Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailChangeConfirmed {
+    /// The account has the new address, proven.
+    Changed,
+    /// The link proved the account's own address, unchanged.
+    Proven,
+    /// The new address was taken by another account meanwhile.
+    ChooseAnother,
 }
 
 /// Response body for token issuance (login / refresh / password change).

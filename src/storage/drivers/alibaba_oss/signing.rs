@@ -12,12 +12,8 @@ use aws_smithy_runtime_api::client::orchestrator::HttpRequest;
 use aws_smithy_runtime_api::client::runtime_components::{GetIdentityResolver, RuntimeComponents};
 use aws_smithy_types::config_bag::ConfigBag;
 use chrono::{DateTime, Utc};
-use hmac::{Hmac, KeyInit, Mac};
 use percent_encoding::percent_decode_str;
-use sha2::{Digest, Sha256};
 use url::Url;
-
-type HmacSha256 = Hmac<Sha256>;
 
 const OSS_AUTH_SCHEME_ID: AuthSchemeId = aws_runtime::auth::sigv4::SCHEME_ID;
 const OSS_SIGN_ALGORITHM: &str = "OSS4-HMAC-SHA256";
@@ -485,22 +481,22 @@ fn signature(
     let region_key = hmac_sha256(&date_key, region.as_bytes())?;
     let product_key = hmac_sha256(&region_key, OSS_PRODUCT.as_bytes())?;
     let signing_key = hmac_sha256(&product_key, OSS_TERMINATOR.as_bytes())?;
-    Ok(hex::encode(hmac_sha256(
+    Ok(aster_forge_crypto::bytes_to_hex(&hmac_sha256(
         &signing_key,
         string_to_sign.as_bytes(),
     )?))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
+    aster_forge_crypto::sha256_hex(bytes)
 }
 
 fn hmac_sha256(key: &[u8], message: &[u8]) -> std::result::Result<Vec<u8>, BoxError> {
-    let mut mac = HmacSha256::new_from_slice(key)?;
-    mac.update(message);
-    Ok(mac.finalize().into_bytes().to_vec())
+    let Some(key) = aster_forge_crypto::HmacSha256Key::new(key) else {
+        let error: BoxError = std::io::Error::other("empty HMAC key").into();
+        return Err(error);
+    };
+    Ok(key.mac(&[message]).to_vec())
 }
 
 #[cfg(test)]

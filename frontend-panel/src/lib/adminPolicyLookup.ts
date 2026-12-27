@@ -25,7 +25,7 @@ async function listAllPolicies(pageSize: number) {
 	}
 
 	const allPolicies: StoragePolicy[] = [];
-	let offset = 0;
+	let cursor: { id: number; value: string } | null = null;
 	let total = 0;
 	let pageCount = 0;
 	let maxPages = Number.POSITIVE_INFINITY;
@@ -36,25 +36,35 @@ async function listAllPolicies(pageSize: number) {
 			throw new Error("pagination exceeded max iterations");
 		}
 
-		const previousOffset = offset;
 		const previousCount = allPolicies.length;
 		const page = await adminPolicyService.list({
 			limit: pageSize,
-			offset,
+			after_value: cursor?.value,
+			after_id: cursor?.id,
+			sort_by: "id",
+			sort_order: "asc",
 		});
 		allPolicies.push(...page.items);
 		total = Number.isFinite(page.total) ? page.total : allPolicies.length;
 		maxPages = Math.max(1, Math.ceil(total / pageSize)) + 2;
-		offset += page.items.length;
-		if (page.items.length === 0) {
-			if (allPolicies.length < total) {
+		const nextCursor = page.next_cursor ?? null;
+		if (nextCursor == null) {
+			if (allPolicies.length < total && page.items.length === 0) {
 				throw new Error("incomplete pages from adminPolicyService.list");
 			}
 			break;
 		}
-		if (offset <= previousOffset || allPolicies.length <= previousCount) {
+		if (page.items.length === 0 || allPolicies.length <= previousCount) {
 			throw new Error("pagination did not make progress");
 		}
+		if (
+			cursor != null &&
+			nextCursor.value === cursor.value &&
+			nextCursor.id === cursor.id
+		) {
+			throw new Error("pagination did not make progress");
+		}
+		cursor = nextCursor;
 	} while (allPolicies.length < total);
 
 	return allPolicies;

@@ -422,8 +422,6 @@ export const authService = {
 
 	// The activation link carries its secret in the URL fragment; the page submits
 	// it with the account's password and receives a session (or an MFA challenge).
-	// TODO(#880): confirm the route path and response shape when the Drive kernel
-	// branch wires the Forge activation flow onto its routes.
 	activateAccount: async (
 		token: string,
 		password: string,
@@ -442,8 +440,28 @@ export const authService = {
 	requestPasswordReset: (payload: PasswordResetRequestRequest) =>
 		api.post<ActionMessageResp>("/auth/password/reset/request", payload),
 
-	confirmPasswordReset: (payload: PasswordResetConfirmRequest) =>
-		api.post<ActionMessageResp>("/auth/password/reset/confirm", payload),
+	// OpenAPI currently documents ActionMessageResp here, but the kernel route
+	// returns a LoginResponse: a completed reset signs the user in with the reset
+	// session (restricted until the access review is finished).
+	confirmPasswordReset: async (
+		payload: PasswordResetConfirmRequest,
+	): Promise<LoginResult> => {
+		invalidateAuthIdentityCaches();
+		const data = await api.post<RawLoginResponse>(
+			"/auth/password/reset/confirm",
+			payload,
+		);
+		return normalizeLoginResult(data);
+	},
+
+	// Finishes the access review a password reset opened: ends every other session
+	// of the account and renews the restricted reset session.
+	finishAccessReview: async (): Promise<AuthSessionState> => {
+		const data = await api.post<AuthTokenResp>("/auth/access-review/finish");
+		return {
+			expiresIn: Number(data.expires_in) || 900,
+		};
+	},
 
 	// Forge's invitation flow keeps the one-time token in the path; the page
 	// reads it from the mailed link's fragment and passes it here.
@@ -609,8 +627,6 @@ export const authService = {
 
 	// Confirms a pending email change in the signed-in session; the mailed link's
 	// token comes from the URL fragment.
-	// TODO(#880): confirm the route path and response shape when the Drive kernel
-	// branch wires the Forge email-change flow onto its routes.
 	confirmEmailChange: async (token: string) =>
 		api.post<EmailChangeConfirmation>("/auth/email/change/confirm", { token }),
 

@@ -112,7 +112,25 @@ vi.mock("@/services/tagService", () => ({
 	tagService: {
 		createTag: (...args: unknown[]) => mockState.createTag(...args),
 		deleteTag: (...args: unknown[]) => mockState.deleteTag(...args),
-		listTags: (...args: unknown[]) => mockState.listTags(...args),
+		listTags: (...args: unknown[]) =>
+			Promise.resolve(mockState.listTags(...args)).then(
+				(page: { items: TagInfo[]; next_cursor?: unknown; total: number }) => {
+					const last = page.items.at(-1);
+					return {
+						...page,
+						next_cursor:
+							page.next_cursor !== undefined
+								? page.next_cursor
+								: last && page.items.length < page.total
+									? {
+											id: last.id,
+											name: last.name,
+											sort_order: last.sort_order,
+										}
+									: null,
+					};
+				},
+			),
 		patchTag: (...args: unknown[]) => mockState.patchTag(...args),
 	},
 }));
@@ -171,7 +189,7 @@ describe("TagLibraryManagerDialog", () => {
 
 		expect(await screen.findByText("Beta")).toBeInTheDocument();
 		expect(mockState.listTags).toHaveBeenNthCalledWith(1, {
-			params: { limit: 50, offset: 0 },
+			params: { limit: 50 },
 		});
 		expect(
 			screen.getByRole("button", { name: "tag_library_load_more" }),
@@ -183,7 +201,7 @@ describe("TagLibraryManagerDialog", () => {
 
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(2, {
-				params: { limit: 50, offset: 0, q: "Alpha" },
+				params: { limit: 50, q: "Alpha" },
 			});
 		});
 		expect(await screen.findByText("Alpha")).toBeInTheDocument();
@@ -193,7 +211,7 @@ describe("TagLibraryManagerDialog", () => {
 		});
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(3, {
-				params: { limit: 50, offset: 0 },
+				params: { limit: 50 },
 			});
 		});
 		fireEvent.click(
@@ -202,7 +220,12 @@ describe("TagLibraryManagerDialog", () => {
 
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(4, {
-				params: { limit: 50, offset: 1 },
+				params: {
+					after_id: 3,
+					after_name: "Gamma",
+					after_sort_order: 0,
+					limit: 50,
+				},
 			});
 		});
 	});
@@ -232,7 +255,7 @@ describe("TagLibraryManagerDialog", () => {
 		});
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenLastCalledWith({
-				params: { limit: 50, offset: 0, q: "Alpha" },
+				params: { limit: 50, q: "Alpha" },
 			});
 		});
 
@@ -326,7 +349,7 @@ describe("TagLibraryManagerDialog", () => {
 		});
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenLastCalledWith({
-				params: { limit: 50, offset: 0, q: "alpha" },
+				params: { limit: 50, q: "alpha" },
 			});
 		});
 		expect(screen.queryByRole("button", { name: /create:/ })).toBeNull();
@@ -464,7 +487,7 @@ describe("TagLibraryManagerDialog", () => {
 
 		await waitFor(() => {
 			expect(mockState.listTags).toHaveBeenNthCalledWith(2, {
-				params: { limit: 50, offset: 0, q: "missing" },
+				params: { limit: 50, q: "missing" },
 			});
 		});
 		expect(await screen.findByText("tag_search_empty")).toBeInTheDocument();

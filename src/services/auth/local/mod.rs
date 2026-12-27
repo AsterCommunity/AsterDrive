@@ -10,24 +10,16 @@ mod session;
 mod sign_in;
 mod validation;
 
-use aster_forge_auth::accounts::lifecycle::AdminChange;
-use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
-use aster_forge_auth::{AccountId, AuthConnection};
-use aster_forge_db::transaction::with_transaction;
-use aster_forge_validation::identity::login::LoginIdentifier;
 use chrono::{DateTime, Utc};
 use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::errors::{AsterError, Result};
+use crate::errors::Result;
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
-use crate::services::auth::kernel::map_flow_error;
-use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
+use crate::services::ops::audit::{AuditContext, AuditRequestInfo};
 use aster_drive_model::entities::{account_profile, user};
-use aster_drive_model::types::{
-    StoredUserConfig, TokenType, UserRole, UserStatus, VerificationPurpose,
-};
+use aster_drive_model::types::{StoredUserConfig, TokenType, UserRole, UserStatus};
 
 pub use context::{
     AuthCredential, RequestClient, auth_credential, check_source, cookie_headers,
@@ -129,17 +121,6 @@ fn effective_password_change_required(
 
 fn password_login_enabled(state: &impl SharedRuntimeState) -> bool {
     RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).password_login_enabled
-}
-
-/// Outcome of confirming a contact-verification token.
-#[derive(Debug)]
-pub struct ContactVerificationConfirmResult {
-    /// Purpose the consumed token was issued for.
-    pub purpose: VerificationPurpose,
-    /// Account the token belonged to.
-    pub user_id: i64,
-    /// Address the token was issued against.
-    pub target: String,
 }
 
 /// Minimal account identity safe to embed in audit records and non-committal responses.
@@ -340,13 +321,6 @@ pub fn is_email_verified(user: &user::Model) -> bool {
     user.email_verified_at.is_some()
 }
 
-/// Outcome of a password-reset request.
-#[derive(Debug)]
-pub struct PasswordResetRequestResult {
-    /// Auditable identity when known before queueing; `None` otherwise (the worker audits).
-    pub user: Option<UserAuditInfo>,
-}
-
 /// Session material issued after a completed password login (legacy service helper shape).
 #[derive(Debug)]
 pub struct LoginResult {
@@ -358,49 +332,6 @@ pub struct LoginResult {
     pub user_id: i64,
     /// Whether the client must complete a forced password change before further use.
     pub password_change_required: bool,
-}
-
-/// Result of attempting to re-send a registration activation email (legacy outcome vocabulary).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RegisterActivationResendOutcome {
-    /// Activation mail issued and enqueued.
-    Sent(UserAuditInfo),
-    /// No account matches the identifier.
-    EmailNotFound,
-    /// The account already completed activation.
-    AlreadyActive,
-    /// The account is disabled.
-    AccountDisabled,
-    /// Skipped by cooldown.
-    Cooldown,
-    /// Skipped by email policy.
-    EmailPolicyRejected,
-}
-
-impl RegisterActivationResendOutcome {
-    /// Metric `reason` label.
-    pub fn metric_reason(&self) -> &'static str {
-        match self {
-            Self::Sent(_) => "pending_activation",
-            Self::EmailNotFound => "email_not_found",
-            Self::AlreadyActive => "already_active",
-            Self::AccountDisabled => "account_disabled",
-            Self::Cooldown => "rate_limited",
-            Self::EmailPolicyRejected => "email_policy_rejected",
-        }
-    }
-
-    /// Metric `status` label.
-    pub fn metric_status(&self) -> &'static str {
-        match self {
-            Self::Sent(_) => "sent",
-            Self::EmailNotFound
-            | Self::AlreadyActive
-            | Self::AccountDisabled
-            | Self::Cooldown
-            | Self::EmailPolicyRejected => "skipped",
-        }
-    }
 }
 
 /// Facade type re-exported here so existing service paths can keep their import.
@@ -415,30 +346,6 @@ pub fn audit_info_from_context(ctx: &AuditContext) -> AuditRequestInfo {
     }
 }
 
-/// Creates the first administrator account and records a `SystemSetup` audit entry.
-pub async fn setup_with_audit(
-    state: &impl SharedRuntimeState,
-    username: &str,
-    email: &str,
-    password: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<AuthUserInfo> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    let user = setup_with_origin(state, username, email, password, &origin).await?;
-    let audit_ctx = request_info.to_context(user.id);
-    audit::log(
-        state,
-        &audit_ctx,
-        audit::AuditAction::SystemSetup,
-        audit::AuditEntityType::User,
-        None,
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
-}
-
 /// Compatibility wrapper for setup without an HTTP request.
 pub async fn setup(
     state: &impl SharedRuntimeState,
@@ -448,31 +355,6 @@ pub async fn setup(
 ) -> Result<AuthUserInfo> {
     let origin = synthetic_request_origin(state.runtime_config());
     setup_with_origin(state, username, email, password, &origin).await
-}
-
-/// Self-service registration plus a `UserRegister` audit entry.
-pub async fn register_with_audit(
-    state: &impl MailRuntimeState,
-    username: &str,
-    email: &str,
-    password: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<AuthUserInfo> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    let user =
-        register_with_origin(state, username, email, password, &origin, request_info).await?;
-    let audit_ctx = request_info.to_context(user.id);
-    audit::log(
-        state,
-        &audit_ctx,
-        audit::AuditAction::UserRegister,
-        audit::AuditEntityType::User,
-        None,
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
 }
 
 /// Compatibility wrapper for registration without an HTTP request.
@@ -488,310 +370,6 @@ pub async fn register(
         user_agent: None,
     };
     register_with_origin(state, username, email, password, &origin, &info).await
-}
-
-/// Re-sends a registration activation email (legacy outcome wrapper).
-pub async fn resend_register_activation(
-    state: &impl MailRuntimeState,
-    identifier: &str,
-) -> Result<RegisterActivationResendOutcome> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    let info = AuditRequestInfo {
-        ip_address: None,
-        user_agent: None,
-    };
-    resend_activation(state, identifier, &origin, info)?;
-    let parsed = LoginIdentifier::parse(
-        identifier.trim(),
-        &crate::services::auth::kernel::USERNAME_POLICY,
-    )
-    .ok();
-    let account = match parsed {
-        Some(identifier) => state
-            .account_kernel()
-            .accounts()
-            .find_login_in(state.writer_db(), &identifier)
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-    let Some(account) = account else {
-        return Ok(RegisterActivationResendOutcome::EmailNotFound);
-    };
-    let account = account.account();
-    if account.status() == aster_forge_auth::accounts::AccountStatus::Disabled {
-        return Ok(RegisterActivationResendOutcome::AccountDisabled);
-    }
-    if account.standing() != aster_forge_auth::accounts::EmailStanding::AwaitingActivation {
-        return Ok(RegisterActivationResendOutcome::AlreadyActive);
-    }
-    Ok(RegisterActivationResendOutcome::Sent(
-        user_audit_info_from_account(account),
-    ))
-}
-
-/// Re-sends a registration activation email plus audit.
-pub async fn resend_register_activation_with_audit(
-    state: &impl MailRuntimeState,
-    identifier: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<Option<UserAuditInfo>> {
-    let outcome = resend_register_activation(state, identifier).await?;
-    state.metrics().record_auth_event(
-        "register_activation_resend",
-        outcome.metric_status(),
-        outcome.metric_reason(),
-    );
-    let RegisterActivationResendOutcome::Sent(user) = &outcome else {
-        return Ok(None);
-    };
-    let audit_ctx = request_info.to_context(user.id);
-    audit::log(
-        state,
-        &audit_ctx,
-        audit::AuditAction::UserResendRegistration,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(Some(user.clone()))
-}
-
-/// Queues a password reset mail (legacy wrapper).
-pub async fn request_password_reset(
-    state: &impl MailRuntimeState,
-    email: &str,
-) -> Result<PasswordResetRequestResult> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    let info = AuditRequestInfo {
-        ip_address: None,
-        user_agent: None,
-    };
-    request_password_reset_for(state, email, &origin, info)?;
-    Ok(PasswordResetRequestResult { user: None })
-}
-
-/// Queues a password reset and audits when a user is known.
-pub async fn request_password_reset_with_audit(
-    state: &impl MailRuntimeState,
-    email: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<PasswordResetRequestResult> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    request_password_reset_for(state, email, &origin, request_info.clone())?;
-    Ok(PasswordResetRequestResult { user: None })
-}
-
-/// Confirms a password reset token and returns the account info (legacy wrapper).
-pub async fn confirm_password_reset(
-    state: &impl MailRuntimeState,
-    token: &str,
-    new_password: &str,
-) -> Result<AuthUserInfo> {
-    let info = AuditRequestInfo {
-        ip_address: None,
-        user_agent: None,
-    };
-    match confirm_password_reset_factor(state, token, new_password, &info).await? {
-        Ok(factor) => {
-            let account_id = factor.account();
-            let account = state
-                .account_kernel()
-                .accounts()
-                .find_in(state.writer_db(), account_id)
-                .await
-                .map_err(AsterError::from)?
-                .ok_or_else(|| {
-                    AsterError::record_not_found(format!("user #{}", account_id.get()))
-                })?;
-            let profile = crate::db::repository::account_profile_repo::find_by_id(
-                state.writer_db(),
-                account_id.get(),
-            )
-            .await?;
-            Ok(auth_user_info_for_account(&account, profile.as_ref()))
-        }
-        Err(()) => Err(AsterError::contact_verification_invalid(
-            "password reset link is invalid",
-        )),
-    }
-}
-
-/// Confirms a password reset and writes a `UserConfirmPasswordReset` audit entry.
-pub async fn confirm_password_reset_with_audit(
-    state: &impl MailRuntimeState,
-    token: &str,
-    new_password: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<AuthUserInfo> {
-    let origin = synthetic_request_origin(state.runtime_config());
-    match confirm_password_reset_factor(state, token, new_password, request_info).await? {
-        Ok(factor) => {
-            let account_id = factor.account();
-            let account = state
-                .account_kernel()
-                .accounts()
-                .find_in(state.writer_db(), account_id)
-                .await
-                .map_err(AsterError::from)?
-                .ok_or_else(|| {
-                    AsterError::record_not_found(format!("user #{}", account_id.get()))
-                })?;
-            let profile = crate::db::repository::account_profile_repo::find_by_id(
-                state.writer_db(),
-                account_id.get(),
-            )
-            .await?;
-            let _ = origin;
-            Ok(auth_user_info_for_account(&account, profile.as_ref()))
-        }
-        Err(()) => Err(AsterError::contact_verification_invalid(
-            "password reset link is invalid",
-        )),
-    }
-}
-
-/// Legacy email-change request wrapper: changes the address through the administration flow when
-/// no request session proof is available (route paths use [`request_email_change_for_request`]).
-pub async fn request_email_change(
-    state: &impl MailRuntimeState,
-    user_id: i64,
-    new_email: &str,
-) -> Result<AuthUserInfo> {
-    let email = aster_forge_validation::email::NormalizedEmail::parse(new_email.trim())
-        .map_err(|error| AsterError::validation_error(error.to_string()))?;
-    let kernel = state.account_kernel();
-    let info = AuditRequestInfo {
-        ip_address: None,
-        user_agent: None,
-    };
-    with_transaction(
-        &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<()> {
-            let AdminLock::Held(held) = kernel
-                .accounts()
-                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
-                .await
-                .map_err(AsterError::from)?
-            else {
-                return Err(AsterError::record_not_found(format!("user #{user_id}")));
-            };
-            let changes = [AdminChange::Email(&email)];
-            let _administered = kernel
-                .flows()
-                .administer_in(held, &changes, &info)
-                .await
-                .map_err(map_flow_error)?;
-            Ok(())
-        },
-    )
-    .await?;
-    state.mail_outbox_wakeup().notify();
-    let account = state
-        .account_kernel()
-        .accounts()
-        .find_in(state.writer_db(), AccountId::new(user_id))
-        .await
-        .map_err(AsterError::from)?
-        .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))?;
-    let profile =
-        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
-    Ok(auth_user_info_for_account(&account, profile.as_ref()))
-}
-
-/// Re-sends an email-change confirmation (legacy helper: the Forge flow is request-scoped).
-pub async fn resend_email_change(
-    _state: &impl MailRuntimeState,
-    _user_id: i64,
-) -> Result<Option<UserAuditInfo>> {
-    Ok(None)
-}
-
-/// Confirms a contact-verification token (legacy helper; request-scoped flows serve HTTP).
-pub async fn confirm_contact_verification(
-    _state: &impl MailRuntimeState,
-    _token: &str,
-) -> Result<ContactVerificationConfirmResult> {
-    Err(AsterError::contact_verification_invalid(
-        "use the request-scoped activation or email-change confirmation",
-    ))
-}
-
-/// Confirms a contact-verification token and audits (legacy helper).
-pub async fn confirm_contact_verification_with_audit(
-    state: &impl MailRuntimeState,
-    token: &str,
-    _request_info: &AuditRequestInfo,
-) -> Result<ContactVerificationConfirmResult> {
-    confirm_contact_verification(state, token).await
-}
-
-/// Starts an email change plus audit for the request path.
-pub async fn request_email_change_with_audit(
-    state: &impl MailRuntimeState,
-    user_id: i64,
-    new_email: &str,
-    audit_ctx: &AuditContext,
-) -> Result<AuthUserInfo> {
-    let user = request_email_change(state, user_id, new_email).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::UserRequestEmailChange,
-        audit::AuditEntityType::User,
-        Some(user.id),
-        Some(&user.username),
-        None,
-    )
-    .await;
-    Ok(user)
-}
-
-/// Re-sends an email-change confirmation plus audit (legacy wrapper).
-pub async fn resend_email_change_with_audit(
-    state: &impl MailRuntimeState,
-    user_id: i64,
-    audit_ctx: &AuditContext,
-) -> Result<Option<UserAuditInfo>> {
-    let user = resend_email_change(state, user_id).await?;
-    if let Some(user) = user.as_ref() {
-        audit::log(
-            state,
-            audit_ctx,
-            audit::AuditAction::UserResendEmailChange,
-            audit::AuditEntityType::User,
-            Some(user.id),
-            Some(&user.username),
-            None,
-        )
-        .await;
-    }
-    Ok(user)
-}
-
-/// Authenticated self-service password change plus audit (legacy service helper).
-pub async fn change_password_with_audit(
-    state: &impl SharedRuntimeState,
-    claims: &Claims,
-    current_password: &str,
-    new_password: &str,
-    audit_ctx: &AuditContext,
-) -> Result<AuthUserInfo> {
-    let user = change_password(state, claims, current_password, new_password).await?;
-    audit::log(
-        state,
-        audit_ctx,
-        audit::AuditAction::UserChangePassword,
-        audit::AuditEntityType::User,
-        None,
-        None,
-        None,
-    )
-    .await;
-    Ok(user)
 }
 
 /// Administrator revoke-all-sessions; the Forge administration flow writes

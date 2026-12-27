@@ -9,14 +9,13 @@ interface UseTeamManageActionsArgs {
 	canArchiveTeam: boolean;
 	canManageTeam: boolean;
 	currentUserId: number | null;
-	loadAuditEntries: (teamId: number, offset?: number) => Promise<void>;
-	loadMembers: (teamId: number, offset?: number) => Promise<void>;
+	loadAuditEntries: () => Promise<void>;
+	loadMembers: () => Promise<void>;
 	loadTeamDetail: (teamId: number) => Promise<void>;
 	onExit: () => void;
 	onTeamsReload: () => Promise<void>;
-	safeMemberOffset: number;
+	resetMembers: () => Promise<void>;
 	setMemberIdentifier: (identifier: string) => void;
-	setMemberOffset: (offset: number) => void;
 	setMemberRole: (role: TeamMemberRole) => void;
 	teamDetail: TeamInfo | null;
 	teamId: number;
@@ -31,9 +30,8 @@ export function useTeamManageActions({
 	loadTeamDetail,
 	onExit,
 	onTeamsReload,
-	safeMemberOffset,
+	resetMembers,
 	setMemberIdentifier,
-	setMemberOffset,
 	setMemberRole,
 	teamDetail,
 	teamId,
@@ -60,7 +58,7 @@ export function useTeamManageActions({
 				});
 				await Promise.all([
 					loadTeamDetail(teamDetail.id),
-					canManageTeam ? loadAuditEntries(teamDetail.id) : Promise.resolve(),
+					canManageTeam ? loadAuditEntries() : Promise.resolve(),
 					onTeamsReload(),
 				]);
 				toast.success(t("settings:settings_team_updated"));
@@ -99,11 +97,10 @@ export function useTeamManageActions({
 				});
 				setMemberIdentifier("");
 				setMemberRole("member");
-				setMemberOffset(0);
 				await Promise.all([
 					loadTeamDetail(teamId),
-					loadMembers(teamId, 0),
-					loadAuditEntries(teamId),
+					resetMembers(),
+					loadAuditEntries(),
 					onTeamsReload(),
 				]);
 				toast.success(t("settings:settings_team_member_added"));
@@ -116,11 +113,10 @@ export function useTeamManageActions({
 		[
 			canManageTeam,
 			loadAuditEntries,
-			loadMembers,
 			loadTeamDetail,
 			onTeamsReload,
+			resetMembers,
 			setMemberIdentifier,
-			setMemberOffset,
 			setMemberRole,
 			t,
 			teamId,
@@ -138,8 +134,8 @@ export function useTeamManageActions({
 				await teamService.updateMember(teamId, memberUserId, { role });
 				await Promise.all([
 					loadTeamDetail(teamId),
-					loadMembers(teamId, safeMemberOffset),
-					loadAuditEntries(teamId),
+					loadMembers(),
+					loadAuditEntries(),
 				]);
 				toast.success(t("settings:settings_team_member_role_updated"));
 			} catch (error) {
@@ -148,15 +144,7 @@ export function useTeamManageActions({
 				setMutating(false);
 			}
 		},
-		[
-			canManageTeam,
-			loadAuditEntries,
-			loadMembers,
-			loadTeamDetail,
-			safeMemberOffset,
-			t,
-			teamId,
-		],
+		[canManageTeam, loadAuditEntries, loadMembers, loadTeamDetail, t, teamId],
 	);
 
 	const handleRemoveMember = useCallback(
@@ -173,8 +161,8 @@ export function useTeamManageActions({
 				} else {
 					await Promise.all([
 						loadTeamDetail(teamId),
-						loadMembers(teamId, safeMemberOffset),
-						loadAuditEntries(teamId),
+						loadMembers(),
+						loadAuditEntries(),
 					]);
 					toast.success(t("settings:settings_team_member_removed"));
 				}
@@ -191,7 +179,6 @@ export function useTeamManageActions({
 			loadTeamDetail,
 			onExit,
 			onTeamsReload,
-			safeMemberOffset,
 			t,
 			teamId,
 		],

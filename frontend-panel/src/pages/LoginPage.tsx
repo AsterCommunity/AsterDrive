@@ -12,6 +12,7 @@ import type { z } from "zod/v4";
 import { AuthPageShell } from "@/components/auth/AuthPageShell";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { isAccessReviewPendingError } from "@/lib/authErrors";
 import {
 	clearContactVerificationRedirectSearch,
 	getContactVerificationRedirectState,
@@ -568,11 +569,37 @@ function useLoginPageController() {
 
 	const finishPasswordChangeRequiredLogin = useCallback(
 		async (session: { expiresIn: number }) => {
+			const user = await authService.me();
+			if (!user.must_change_password) {
+				// A reset session restricted to the access review also answers with
+				// `password_change_required`; keep the local auth store untouched so
+				// LoginGuard does not bounce straight back into the app.
+				exitAndNavigateTo("/reset-password?review=required");
+				return;
+			}
 			syncSession(session.expiresIn);
 			await refreshUser();
 			exitAndNavigateTo("/force-password-change");
 		},
 		[exitAndNavigateTo, refreshUser, syncSession],
+	);
+
+	const finishPendingAccessReviewLogin = useCallback(
+		async (returnPath: string, successMessage: string) => {
+			const session = await authService.finishAccessReview();
+			syncSession(session.expiresIn);
+			const user = await authService.me();
+			await refreshUser();
+			toast.success(successMessage);
+			exitAndNavigateTo(
+				user.must_change_password
+					? "/force-password-change"
+					: setupState === "needs_storage"
+						? "/setup/storage"
+						: returnPath || "/",
+			);
+		},
+		[exitAndNavigateTo, refreshUser, setupState, syncSession],
 	);
 
 	const handleLoginResult = useCallback(
@@ -1112,6 +1139,17 @@ function useLoginPageController() {
 			if (mode === "login" && isLoginUnavailableError(error)) {
 				toast.error(t("login_failed_unavailable"));
 				return;
+			}
+			if (mode === "login" && isAccessReviewPendingError(error)) {
+				try {
+					await finishPendingAccessReviewLogin(
+						loginReturnPath,
+						loginSuccessMessage,
+					);
+					return;
+				} catch {
+					// The reset session is gone; report the original pending-review refusal.
+				}
 			}
 			handleApiError(error);
 		} finally {

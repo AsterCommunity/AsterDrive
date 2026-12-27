@@ -438,6 +438,7 @@ function createTask(overrides: Partial<TaskInfo> = {}): TaskInfo {
 				};
 
 	return {
+		entry: "task",
 		attempt_count: 0,
 		can_retry: false,
 		can_cancel: false,
@@ -632,8 +633,8 @@ describe("TasksPage", () => {
 
 		await waitFor(() => {
 			expect(mockState.listInWorkspace).toHaveBeenCalledWith({
+				after_id: undefined,
 				limit: 20,
-				offset: 0,
 			});
 		});
 
@@ -1039,21 +1040,7 @@ describe("TasksPage", () => {
 					status_text: null,
 					steps: [],
 				}),
-				createTask({
-					display_name: "Hourly cleanup",
-					id: 4,
-					kind: "system_runtime",
-					payload: {
-						kind: "system_runtime",
-						task_name: "audit-log-cleanup",
-					},
-					progress_current: 0,
-					progress_percent: 0,
-					progress_total: 0,
-					status: "succeeded",
-					status_text: null,
-					steps: [],
-				}),
+				{ id: 4, entry: "undecodable" } as never,
 			],
 			total: 4,
 		});
@@ -1076,13 +1063,10 @@ describe("TasksPage", () => {
 		expect(
 			screen.getByText("tasks:kind_storage_policy_temp_cleanup"),
 		).toBeInTheDocument();
-		expect(
-			screen.getByText("tasks:summary_system_runtime"),
-		).toBeInTheDocument();
-		expect(screen.getByText("tasks:kind_system_runtime")).toBeInTheDocument();
+		expect(screen.getByText("tasks:undecodable_title")).toBeInTheDocument();
+		expect(screen.getByText("tasks:undecodable_desc")).toBeInTheDocument();
 		expect(screen.getAllByText("icon:FileImage").length).toBeGreaterThan(0);
 		expect(screen.getAllByText("icon:Info").length).toBeGreaterThan(0);
 		expect(screen.getByText("icon:Clock")).toBeInTheDocument();
-		expect(screen.getByText("icon:Gear")).toBeInTheDocument();
 	});
 });

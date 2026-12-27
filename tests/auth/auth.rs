@@ -225,16 +225,43 @@ fn configure_avatar_vips(state: &aster_drive::runtime::PrimaryAppState) {
 }
 
 fn extract_verification_token(message: &aster_forge_mail::MailMessage) -> String {
-    common::extract_token_from_mail_message(
-        message,
-        "/api/v1/auth/contact-verification/confirm?token=",
-    )
-    .expect("verification link missing from mail body")
+    common::extract_token_from_mail_message(message, "/login#token=")
+        .expect("verification link missing from mail body")
 }
 
 fn extract_password_reset_token(message: &aster_forge_mail::MailMessage) -> String {
-    common::extract_token_from_mail_message(message, "/reset-password?token=")
+    common::extract_token_from_mail_message(message, "/reset-password#token=")
         .expect("password reset link missing from mail body")
+}
+
+/// Ages the Forge verification row for `(subject, purpose)` past its expiry. Test fixture
+/// only: production code changes links through Forge's verification store.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixture ages one Forge verification row by its full primary key to exercise the expired-link answer"
+)]
+async fn expire_forge_link_row(
+    state: &aster_drive::runtime::PrimaryAppState,
+    subject: &str,
+    purpose: &str,
+) {
+    use sea_orm::ConnectionTrait as _;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .expect("test clock should read");
+    let mut update = Query::update();
+    update
+        .table(Alias::new("aster_forge_auth_verification_tokens"))
+        .value(Alias::new("expires_at"), now - chrono::Duration::seconds(1))
+        .and_where(Expr::col(Alias::new("subject")).eq(subject))
+        .and_where(Expr::col(Alias::new("purpose")).eq(purpose));
+    state
+        .writer_db()
+        .execute(&update)
+        .await
+        .expect("verification token fixture update should succeed");
 }
 
 async fn read_next_sse_json<B>(body: &mut B) -> Value
@@ -1861,6 +1888,7 @@ async fn test_register_is_blocked_when_public_registration_is_disabled() {
 #[actix_web::test]
 async fn test_local_email_policy_allows_registration_when_lists_are_empty() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &[], &[]);
     let app = create_test_app!(state);
 
@@ -1892,6 +1920,7 @@ async fn test_local_email_policy_allows_registration_when_lists_are_empty() {
 #[actix_web::test]
 async fn test_local_email_policy_allows_registration_by_exact_domain_allowlist() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["example.com"], &[]);
     let app = create_test_app!(state);
 
@@ -1923,6 +1952,7 @@ async fn test_local_email_policy_allows_registration_by_exact_domain_allowlist()
 #[actix_web::test]
 async fn test_local_email_policy_rejects_registration_outside_allowlist() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["example.com"], &[]);
     let app = create_test_app!(state);
 
@@ -1960,6 +1990,7 @@ async fn test_local_email_policy_rejects_registration_outside_allowlist() {
 #[actix_web::test]
 async fn test_local_email_policy_allows_registration_by_full_email_allowlist_only() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["alice@example.com"], &[]);
     let app = create_test_app!(state);
 
@@ -2005,6 +2036,7 @@ async fn test_local_email_policy_allows_registration_by_full_email_allowlist_onl
 #[actix_web::test]
 async fn test_local_email_policy_blocks_registration_by_domain_and_email() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &[], &["tempmail.test", "blocked@example.com"]);
     let app = create_test_app!(state);
 
@@ -2047,6 +2079,7 @@ async fn test_local_email_policy_blocks_registration_by_domain_and_email() {
 #[actix_web::test]
 async fn test_local_email_policy_blocklist_wins_over_allowlist() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["example.com"], &["blocked@example.com"]);
     let app = create_test_app!(state);
 
@@ -2092,6 +2125,7 @@ async fn test_local_email_policy_blocklist_wins_over_allowlist() {
 #[actix_web::test]
 async fn test_local_email_policy_does_not_match_subdomains_for_registration() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["example.com"], &[]);
     let app = create_test_app!(state);
 
@@ -2165,6 +2199,7 @@ async fn test_admin_create_user_bypasses_local_email_policy() {
 #[actix_web::test]
 async fn test_register_requires_activation_until_confirmed() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2206,21 +2241,56 @@ async fn test_register_requires_activation_until_confirmed() {
             .expect("activation email should be sent"),
     );
 
-    let req = test::TestRequest::get()
-        .uri(&format!(
-            "/api/v1/auth/contact-verification/confirm?token={}",
-            urlencoding::encode(&token)
-        ))
+    // The link alone is not enough: the account's password proves the owner.
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/register/activate")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({
+            "token": token,
+            "password": "wrong-password"
+        }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 302);
-    common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let location = resp
-        .headers()
-        .get("Location")
-        .and_then(|value| value.to_str().ok())
-        .expect("contact verification redirect location missing");
-    assert_eq!(location, "/login?contact_verification=register-activated");
+    assert_eq!(resp.status(), 401);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.credentials_failed");
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/register/activate")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({
+            "token": token,
+            "password": "password123"
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let access = common::extract_cookie(&resp, "drive-access").expect("activation should sign in");
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["status"], "authenticated");
+
+    let req = test::TestRequest::get()
+        .uri("/api/v1/auth/me")
+        .insert_header(("Cookie", common::access_cookie_header(&access)))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["username"], "pendinguser");
+
+    // A spent activation link is invalid even though the account is active now.
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/register/activate")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({
+            "token": token,
+            "password": "password123"
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 
     let (_access, _refresh) = login_user!(app, "pendinguser", "password123");
 }
@@ -2228,6 +2298,7 @@ async fn test_register_requires_activation_until_confirmed() {
 #[actix_web::test]
 async fn test_register_skips_activation_when_register_activation_is_disabled() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2263,6 +2334,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
 #[actix_web::test]
 async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2314,16 +2386,20 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
         "If the account can be reactivated, an activation email will be sent"
     );
 
-    {
-        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
-
-        let user = user_repo::find_by_id(state.writer_db(), state.account_store(), active_user_id)
-            .await
-            .expect("user lookup should succeed");
-        let mut active = user.into_active_model();
-        active.status = Set(UserStatus::Disabled);
-        active.update(state.writer_db()).await.unwrap();
-    }
+    aster_drive::services::user::account::update(
+        &state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: active_user_id,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
 
     let resp = test::call_service(&app, resend("activeuser@example.com")).await;
     assert_eq!(resp.status(), 200);
@@ -2344,6 +2420,7 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
 #[actix_web::test]
 async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2402,8 +2479,9 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
 }
 
 #[actix_web::test]
-async fn test_email_change_confirmation_redirects_and_notifies_previous_email() {
+async fn test_email_change_confirmation_changes_address_and_notifies_previous_email() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2430,26 +2508,32 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
             .expect("email change confirmation should be sent"),
     );
 
-    let req = test::TestRequest::get()
-        .uri(&format!(
-            "/api/v1/auth/contact-verification/confirm?token={}",
-            urlencoding::encode(&token)
-        ))
+    // The link confirms only inside a session of the same account.
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/email/change/confirm")
+        .set_json(serde_json::json!({ "token": token }))
+        .to_request();
+    assert_service_status!(app, req, 401);
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/email/change/confirm")
         .insert_header(("Cookie", common::access_cookie_header(&access)))
         .insert_header(common::csrf_header_for(&access))
+        .set_json(serde_json::json!({ "token": token }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 302);
+    assert_eq!(resp.status(), 200);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"], "changed");
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let location = resp
-        .headers()
-        .get("Location")
-        .and_then(|value| value.to_str().ok())
-        .expect("contact verification redirect location missing");
-    assert_eq!(
-        location,
-        "/settings/security?contact_verification=email-changed&email=updated%40example.com"
-    );
+
+    let req = test::TestRequest::get()
+        .uri("/api/v1/auth/me")
+        .insert_header(("Cookie", common::access_cookie_header(&access)))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["email"], "updated@example.com");
 
     let messages = memory_sender.messages();
     let previous_email_notice = messages
@@ -2470,6 +2554,7 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
 #[actix_web::test]
 async fn test_local_email_policy_applies_to_email_change_request() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     configure_local_email_policy(&state, &["example.com"], &["blocked@example.com"]);
     let app = create_test_app!(state);
 
@@ -2516,6 +2601,7 @@ async fn test_local_email_policy_applies_to_email_change_request() {
 #[actix_web::test]
 async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
     let (state, _mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2565,8 +2651,9 @@ async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
 }
 
 #[actix_web::test]
-async fn test_email_change_resend_returns_generic_success_during_cooldown() {
+async fn test_email_change_resend_reports_cooldown_without_mailing_again() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2592,12 +2679,9 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
         .insert_header(common::csrf_header_for(&access))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.status(), 429);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(
-        body["data"]["message"],
-        "If an email change is pending, a confirmation email will be sent"
-    );
+    assert_eq!(body["code"], "rate_limited");
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
     let memory_sender = &mailbox;
@@ -2607,6 +2691,7 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
 #[actix_web::test]
 async fn test_password_reset_request_is_generic_for_unknown_email() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let app = create_test_app!(state);
 
     let req = test::TestRequest::post()
@@ -2628,6 +2713,7 @@ async fn test_password_reset_request_is_generic_for_unknown_email() {
 #[actix_web::test]
 async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_logs() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2662,6 +2748,10 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+    let reset_access = common::extract_cookie(&resp, "drive-access")
+        .expect("password reset should open its reviewing session");
+    let _reset_refresh = common::extract_cookie(&resp, "drive-refresh")
+        .expect("password reset should open its reviewing session");
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
     let messages = memory_sender.messages();
@@ -2709,6 +2799,29 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 401);
 
+    // Until the review is finished, the reset's own session is the only way in.
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/login")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({
+            "identifier": "testuser",
+            "password": "newsecret456"
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 403);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.access_review_pending");
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/access-review/finish")
+        .insert_header(("Cookie", common::access_cookie_header(&reset_access)))
+        .insert_header(common::csrf_header_for(&reset_access))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
@@ -2752,6 +2865,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
 #[actix_web::test]
 async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabled() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2784,9 +2898,9 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
             .to_request()
     };
     let resp = test::call_service(&app, confirm()).await;
-    assert_eq!(resp.status(), 403);
+    assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "auth.password_login_disabled");
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
@@ -2803,6 +2917,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_reused_token() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2854,14 +2969,12 @@ async fn test_password_reset_confirm_rejects_reused_token() {
 
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_expired_token() {
-    use aster_drive_model::entities::contact_verification_token;
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
-
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     let _ = register_and_login!(app);
 
     let req = test::TestRequest::post()
@@ -2882,16 +2995,12 @@ async fn test_password_reset_confirm_rejects_expired_token() {
             .expect("password reset email should be sent"),
     );
 
-    let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
-    let record = contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::TokenHash.eq(token_hash))
-        .one(&db)
-        .await
-        .unwrap()
-        .expect("password reset token record should exist");
-    let mut active = record.into_active_model();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
-    active.update(&db).await.unwrap();
+    expire_forge_link_row(
+        &state,
+        "account:1",
+        aster_forge_auth::flows::PASSWORD_RESET.as_str(),
+    )
+    .await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/password/reset/confirm")
@@ -2902,19 +3011,20 @@ async fn test_password_reset_confirm_rejects_expired_token() {
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 410);
+    assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "auth.contact_verification_expired");
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 }
 
 #[actix_web::test]
-async fn test_contact_verification_confirm_rejects_password_reset_token() {
+async fn test_email_change_confirm_rejects_password_reset_token() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
     let app = create_test_app!(state);
-    let _ = register_and_login!(app);
+    let (access, _refresh) = register_and_login!(app);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/password/reset/request")
@@ -2934,25 +3044,35 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
             .expect("password reset email should be sent"),
     );
 
-    let req = test::TestRequest::get()
-        .uri(&format!(
-            "/api/v1/auth/contact-verification/confirm?token={}",
-            urlencoding::encode(&token)
-        ))
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/email/change/confirm")
+        .insert_header(("Cookie", common::access_cookie_header(&access)))
+        .insert_header(common::csrf_header_for(&access))
+        .set_json(serde_json::json!({ "token": token }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 302);
-    let location = resp
-        .headers()
-        .get("Location")
-        .and_then(|value| value.to_str().ok())
-        .expect("contact verification redirect location missing");
-    assert_eq!(location, "/login?contact_verification=invalid");
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/register/activate")
+        .peer_addr("127.0.0.1:12345".parse().unwrap())
+        .set_json(serde_json::json!({
+            "token": token,
+            "password": "password123"
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 }
 
 #[actix_web::test]
 async fn test_password_reset_request_cooldown_returns_generic_success() {
     let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2978,89 +3098,6 @@ async fn test_password_reset_request_cooldown_returns_generic_success() {
 
     let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
-}
-
-#[actix_web::test]
-async fn test_contact_verification_tokens_allow_only_one_unconsumed_token_per_purpose() {
-    use aster_drive::db::repository::{contact_verification_token_repo, user_repo};
-    use aster_drive_model::entities::contact_verification_token;
-    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-    use sea_orm::Set;
-
-    let state = common::setup().await;
-    let db = state.writer_db().clone();
-    let app = create_test_app!(state.clone());
-    let _ = register_and_login!(app);
-
-    let user = user_repo::find_by_email(&db, state.account_store(), "test@example.com")
-        .await
-        .unwrap()
-        .expect("test user should exist");
-    let now = chrono::Utc::now();
-
-    contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email.clone()),
-            token_hash: Set("token-hash-1".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(10)),
-            consumed_at: Set(None),
-            created_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    let duplicate = contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email.clone()),
-            token_hash: Set("token-hash-2".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(20)),
-            consumed_at: Set(None),
-            created_at: Set(now + chrono::Duration::seconds(1)),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(duplicate.is_err());
-
-    let first = contact_verification_token_repo::find_latest_active_for_user(
-        &db,
-        user.id,
-        VerificationChannel::Email,
-        VerificationPurpose::PasswordReset,
-    )
-    .await
-    .unwrap()
-    .expect("first token should still be active");
-    contact_verification_token_repo::mark_consumed(&db, first)
-        .await
-        .unwrap();
-
-    contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email),
-            token_hash: Set("token-hash-3".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(30)),
-            consumed_at: Set(None),
-            created_at: Set(now + chrono::Duration::seconds(2)),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
 }
 
 #[actix_web::test]

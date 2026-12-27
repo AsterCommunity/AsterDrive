@@ -18,11 +18,13 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_admin_workspace_content_access_enabled_label", "settings_item_admin_workspace_content_access_enabled_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
         .described("Allow reason-bound, mandatory-audited administrator workspace inspection and download initialization");
-    /// Whether auth and share verification cookies require HTTPS
+    /// Whether public-share password verification cookies require HTTPS. Session and flow
+    /// cookies get `Secure` from the request origin (Forge cookie transport), independent of this
+    /// setting.
     pub const AUTH_COOKIE_SECURE: Switch = ("auth_cookie_secure", || Switch::from(false))
         .i18n("settings_item_auth_cookie_secure_label", "settings_item_auth_cookie_secure_desc")
         .in_category(CONFIG_CATEGORY_AUTH)
-        .described("Whether auth and share verification cookies require HTTPS");
+        .described("Whether public-share password verification cookies require HTTPS; session cookies follow the request origin");
     /// Access token lifetime in seconds
     pub const AUTH_ACCESS_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_access_token_ttl_secs", Bounded::new::<900>)
         .i18n("settings_item_auth_access_token_ttl_secs_label", "settings_item_auth_access_token_ttl_secs_desc")
@@ -161,8 +163,8 @@ pub const AUTH_PASSKEY_LOGIN_ENABLED_KEY: &str = AUTH_PASSKEY_LOGIN_ENABLED.key(
 /// Key of [`AUTH_PASSWORD_LOGIN_ENABLED`].
 pub const AUTH_PASSWORD_LOGIN_ENABLED_KEY: &str = AUTH_PASSWORD_LOGIN_ENABLED.key();
 
-/// Default for `auth_cookie_secure` in the system_config registry: plain HTTP
-/// first boot is allowed.
+/// Default for `auth_cookie_secure` in the system_config registry: plain HTTP share
+/// verification is allowed on first boot.
 pub const DEFAULT_AUTH_COOKIE_SECURE: bool = false;
 /// Default for `auth_allow_user_registration`: public registration is open.
 pub const DEFAULT_AUTH_ALLOW_USER_REGISTRATION: bool = true;
@@ -200,7 +202,8 @@ pub const DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: u64 = 60;
 /// Snapshot of the runtime auth policy read once per request scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeAuthPolicy {
-    /// Whether auth cookies are marked `Secure` (HTTPS-only).
+    /// Whether public-share password verification cookies are marked `Secure` (HTTPS-only).
+    /// Session and flow cookies derive `Secure` from the request origin through Forge.
     pub cookie_secure: bool,
     /// Whether self-service user registration is allowed at all.
     pub allow_user_registration: bool,

@@ -42,7 +42,7 @@ const SKIP_REFRESH_PATHS = [
 	"/auth/register/resend",
 	"/auth/logout",
 	"/auth/check",
-	"/auth/contact-verification/confirm",
+	"/auth/access-review/finish",
 	"/auth/password/reset/request",
 	"/auth/password/reset/confirm",
 	"/auth/external-auth/providers",

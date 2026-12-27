@@ -797,6 +797,7 @@ describe("http api helpers", () => {
 			"/auth/invitations/token/accept",
 			"/auth/password/reset/request",
 			"/auth/password/reset/confirm",
+			"/auth/access-review/finish",
 			"/auth/external-auth/email-verification/confirm?token=abc",
 			"/auth/external-auth/oidc/example/callback?code=abc",
 		];

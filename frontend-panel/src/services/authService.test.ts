@@ -162,7 +162,8 @@ describe("authService", () => {
 			if (
 				url === "/auth/login" ||
 				url === "/auth/refresh" ||
-				url === "/auth/passkeys/login/finish"
+				url === "/auth/passkeys/login/finish" ||
+				url === "/auth/password/reset/confirm"
 			) {
 				return { expires_in: 900 };
 			}
@@ -218,10 +219,12 @@ describe("authService", () => {
 		authService.register("alice", "alice@example.com", "secret");
 		authService.resendRegisterActivation("alice@example.com");
 		authService.requestPasswordReset({ email: "alice@example.com" });
-		authService.confirmPasswordReset({
-			new_password: "newsecret",
-			token: "reset-token",
-		});
+		await expect(
+			authService.confirmPasswordReset({
+				new_password: "newsecret",
+				token: "reset-token",
+			}),
+		).resolves.toEqual({ status: "authenticated", expiresIn: 900 });
 		authService.setup("owner", "owner@example.com", "secret");
 		authService.logout();
 		await expect(authService.refreshToken()).resolves.toEqual({
@@ -380,7 +383,8 @@ describe("authService", () => {
 			if (
 				url === "/auth/login" ||
 				url === "/auth/refresh" ||
-				url === "/auth/passkeys/login/finish"
+				url === "/auth/passkeys/login/finish" ||
+				url === "/auth/access-review/finish"
 			) {
 				return { expires_in: 0 };
 			}
@@ -400,6 +404,9 @@ describe("authService", () => {
 			expiresIn: 900,
 		});
 		await expect(authService.refreshToken()).resolves.toEqual({
+			expiresIn: 900,
+		});
+		await expect(authService.finishAccessReview()).resolves.toEqual({
 			expiresIn: 900,
 		});
 		await expect(
@@ -519,6 +526,43 @@ describe("authService", () => {
 			status: "password_change_required",
 			expiresIn: 600,
 		});
+	});
+
+	it("normalizes password reset confirm login responses", async () => {
+		mockState.post.mockReturnValueOnce({
+			status: "mfa_required",
+			expires_in: 300,
+			flow_token: "reset-mfa-flow",
+			methods: ["totp", "sms"],
+		});
+
+		await expect(
+			authService.confirmPasswordReset({
+				token: "reset-token",
+				new_password: "newsecret",
+			}),
+		).resolves.toEqual({
+			status: "mfa_required",
+			expiresIn: 300,
+			flowToken: "reset-mfa-flow",
+			methods: ["totp"],
+		});
+		expect(mockState.post).toHaveBeenCalledWith(
+			"/auth/password/reset/confirm",
+			{
+				token: "reset-token",
+				new_password: "newsecret",
+			},
+		);
+	});
+
+	it("finishes access review on the restricted reset session", async () => {
+		mockState.post.mockResolvedValueOnce({ expires_in: 600 });
+
+		await expect(authService.finishAccessReview()).resolves.toEqual({
+			expiresIn: 600,
+		});
+		expect(mockState.post).toHaveBeenCalledWith("/auth/access-review/finish");
 	});
 
 	it("parses forced password-change passkey login responses", async () => {

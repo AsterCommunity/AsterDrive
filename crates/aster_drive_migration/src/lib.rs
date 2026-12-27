@@ -16,11 +16,10 @@
 
 pub use sea_orm_migration::prelude::*;
 
-use aster_forge_db::clock::Clock;
 use aster_forge_db::schema::ForgeReady;
 use aster_forge_db_migration::{
-    ForgeMigrationsError, ForgeMigrationsErrorKind, ProductHistory, inspect_product_history,
-    run_product_migrations,
+    ForgeMigrationsError, ForgeMigrationsErrorKind, ProductContext, ProductHistory,
+    inspect_product_history, run_product_migrations,
 };
 use sea_orm_migration::sea_orm::{ConnectionTrait as SeaConnectionTrait, DatabaseConnection};
 
@@ -113,6 +112,9 @@ mod m20261227_000002_discard_legacy_auth_state;
 mod m20261227_000003_import_external_identities;
 mod m20261227_000004_session_extras;
 mod m20261227_000005_remote_request_nonces;
+mod m20261227_000006_import_totp_factors;
+mod migration_context;
+mod totp_import;
 
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
@@ -122,6 +124,7 @@ pub use coordination::{
     MIGRATION_LOCK_NAMESPACE, PRODUCT_NAMESPACE, database_migration_lock_options, forge_migrations,
     system_clock,
 };
+pub use migration_context::MigrationContext;
 
 /// SeaORM migrator entry point for AsterDrive product migrations.
 ///
@@ -198,15 +201,12 @@ impl Migrator {
     /// operator at startup and never into a client response.
     pub async fn run(
         database: &DatabaseConnection,
-        clock: Clock,
+        context: MigrationContext,
     ) -> Result<ForgeReady, ForgeMigrationsError> {
-        run_product_migrations::<Self>(
-            database,
-            forge_migrations(),
-            &database_migration_lock_options(),
-            clock,
-        )
-        .await
+        let options = database_migration_lock_options()
+            .with_product_context(ProductContext::new(context.clone()));
+        run_product_migrations::<Self>(database, forge_migrations(), &options, context.clock())
+            .await
     }
 
     /// Applies pending migrations for tools and tests that do not need a [`ForgeReady`].
@@ -220,7 +220,7 @@ impl Migrator {
     pub async fn up(database: &DatabaseConnection, steps: Option<u32>) -> Result<(), DbErr> {
         match steps {
             Some(step_count) => <Self as MigratorTrait>::up(database, Some(step_count)).await,
-            None => Self::run(database, system_clock())
+            None => Self::run(database, MigrationContext::without_mfa_key(system_clock()))
                 .await
                 .map(|_ready| ())
                 .map_err(|error| DbErr::Migration(error.to_string())),
@@ -325,6 +325,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000003_import_external_identities::Migration),
             Box::new(m20261227_000004_session_extras::Migration),
             Box::new(m20261227_000005_remote_request_nonces::Migration),
+            Box::new(m20261227_000006_import_totp_factors::Migration),
         ]
     }
 }
@@ -449,7 +450,7 @@ mod tests {
             .await
             .expect("SQLite fixture should connect");
 
-        let ready = Migrator::run(&db, system_clock())
+        let ready = Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
             .await
             .expect("fresh SQLite schema should migrate");
         assert!(!ready.tables().is_empty());
@@ -512,10 +513,10 @@ mod tests {
         let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
             .await
             .expect("SQLite fixture should connect");
-        Migrator::run(&db, system_clock())
+        Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
             .await
             .expect("first run should migrate");
-        Migrator::run(&db, system_clock())
+        Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
             .await
             .expect("second run should be a no-op");
         let history = inspect_migration_history(&db).await.unwrap();

@@ -26,8 +26,8 @@ describe("webdavAccountService", () => {
 	});
 
 	it("builds list queries and account management endpoints", () => {
-		webdavAccountService.list({ limit: 20, offset: 40 });
-		webdavAccountService.listForTeam(3, { limit: 10, offset: 30 });
+		webdavAccountService.list({ limit: 20, after_id: 40 });
+		webdavAccountService.listForTeam(3, { limit: 10, after_id: 30 });
 		webdavAccountService.create({
 			username: "alice",
 			password: "secret",
@@ -53,10 +53,10 @@ describe("webdavAccountService", () => {
 		webdavAccountService.test({ username: "alice", password: "secret" });
 
 		expect(mockState.get).toHaveBeenCalledWith(
-			"/webdav-accounts?limit=20&offset=40",
+			"/webdav-accounts?limit=20&after_id=40",
 		);
 		expect(mockState.get).toHaveBeenCalledWith(
-			"/teams/3/webdav-accounts?limit=10&offset=30",
+			"/teams/3/webdav-accounts?limit=10&after_id=30",
 		);
 		expect(mockState.post).toHaveBeenNthCalledWith(1, "/webdav-accounts", {
 			username: "alice",

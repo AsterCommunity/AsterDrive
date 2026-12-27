@@ -13,7 +13,12 @@ import { SIDEBAR_SECTION_PADDING_CLASS } from "@/lib/constants";
 import { formatBytes } from "@/lib/format";
 import { getUserDisplayName } from "@/lib/user";
 import { adminContentAccessService } from "@/services/adminContentAccessService";
-import type { AdminTeamInfo, FolderListItem, UserInfo } from "@/types/api";
+import type {
+	AdminTeamInfo,
+	FolderListItem,
+	StringIdCursor,
+	UserInfo,
+} from "@/types/api";
 
 export interface AdminWorkspaceIdentity {
 	user?: UserInfo;
@@ -33,14 +38,23 @@ function ScopedFolderChildren({
 	depth?: number;
 }) {
 	const { t } = useTranslation(["files", "core"]);
+	const scopeKey = `${accessId}:${parentId ?? "root"}`;
 	const [items, setItems] = useState<FolderListItem[]>([]);
-	const [offset, setOffset] = useState(0);
-	const [total, setTotal] = useState(0);
+	const [storedPage, setStoredPage] = useState<{
+		cursor: StringIdCursor | null;
+		key: string;
+		nextCursor: StringIdCursor | null;
+	}>({ cursor: null, key: scopeKey, nextCursor: null });
+	const page =
+		storedPage.key === scopeKey
+			? storedPage
+			: { cursor: null, key: scopeKey, nextCursor: null };
 	const [busy, setBusy] = useState(true);
 	const [failed, setFailed] = useState(false);
 	const [expanded, setExpanded] = useState<Set<number>>(new Set());
 	useEffect(() => {
 		let active = true;
+		const requestCursor = page.cursor;
 		setBusy(true);
 		setFailed(false);
 		adminContentAccessService
@@ -48,18 +62,22 @@ function ScopedFolderChildren({
 				access_id: accessId,
 				folder_id: parentId ?? undefined,
 				folder_limit: 100,
-				folder_offset: offset,
+				folder_after_value: requestCursor?.value,
+				folder_after_id: requestCursor?.id,
 				file_limit: 0,
 			})
-			.then((page) => {
-				if (active) {
-					setItems((previous) =>
-						offset === 0
-							? page.contents.folders
-							: [...previous, ...page.contents.folders],
-					);
-					setTotal(page.contents.folders_total);
-				}
+			.then((result) => {
+				if (!active) return;
+				setItems((previous) =>
+					requestCursor
+						? [...previous, ...result.contents.folders]
+						: result.contents.folders,
+				);
+				setStoredPage({
+					cursor: requestCursor,
+					key: scopeKey,
+					nextCursor: result.contents.next_folder_cursor ?? null,
+				});
 			})
 			.catch((error) => {
 				if (active) {
@@ -73,7 +91,7 @@ function ScopedFolderChildren({
 		return () => {
 			active = false;
 		};
-	}, [accessId, parentId, offset]);
+	}, [accessId, page.cursor, parentId, scopeKey]);
 	return (
 		<>
 			{items.map((folder) => (
@@ -121,11 +139,17 @@ function ScopedFolderChildren({
 				<p role="alert" className="px-3 py-2 text-xs">
 					{t("admin:content_workspace_unavailable")}
 				</p>
-			) : items.length < total ? (
+			) : page.nextCursor != null ? (
 				<Button
 					variant="ghost"
 					size="sm"
-					onClick={() => setOffset(items.length)}
+					onClick={() =>
+						setStoredPage({
+							cursor: page.nextCursor,
+							key: scopeKey,
+							nextCursor: null,
+						})
+					}
 				>
 					{t("admin:content_next_folders")}
 				</Button>

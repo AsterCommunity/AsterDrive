@@ -86,7 +86,7 @@ Environment=RUST_LOG=info
 WantedBy=multi-user.target
 ```
 
-内网 HTTP 测试环境默认就能完成首次登录，不需要额外设置 `auth.bootstrap_insecure_cookies`。它默认是 `true`，只影响数据库第一次初始化时 Cookie 的 HTTPS 要求；如果管理员从 HTTPS 来源创建，setup 会自动开启 Secure Cookie。以后才切到 HTTPS 时，请在后台开启对应设置。
+内网 HTTP 测试环境默认就能完成首次登录，不需要额外设置 `auth.bootstrap_insecure_cookies`。登录和会话 Cookie 的 `Secure` 由请求来源自动决定；`bootstrap_insecure_cookies` 只决定第一次初始化时 `auth_cookie_secure`（分享密码验证 Cookie 的 HTTPS 要求）的默认值。
 
 ## 5. 启动服务
 

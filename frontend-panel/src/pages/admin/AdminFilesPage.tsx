@@ -8,7 +8,7 @@ import {
 } from "react-router-dom";
 import { toast } from "sonner";
 import { AdminNumberUnitInput } from "@/components/admin/AdminNumberUnitInput";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { AdminSearchFilter } from "@/components/admin/AdminSearchFilter";
 import { AdminFileDownloads } from "@/components/admin/content-access/AdminFileDownloads";
 import { AdminFilterToolbar } from "@/components/common/AdminFilterToolbar";
@@ -60,7 +60,6 @@ import { useDebouncedQueryDraft } from "@/hooks/useDebouncedQueryDraft";
 import {
 	useManagedAdminList,
 	useManagedAdminListDetailDialog,
-	useManagedOffset,
 } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
@@ -77,7 +76,6 @@ import {
 import { ADMIN_CONTROL_HEIGHT_CLASS } from "@/lib/constants";
 import { formatBytes, formatDateAbsoluteWithOffset } from "@/lib/format";
 import {
-	parseOffsetSearchParam,
 	parsePageSizeOption,
 	parsePageSizeSearchParam,
 	parseSortOrderSearchParam,
@@ -94,6 +92,7 @@ import type {
 	AdminFileDetail,
 	AdminFileInfo,
 	BlobMaintenanceAction,
+	StringIdCursor,
 } from "@/types/api";
 
 type AdminFilesPageKind = "files" | "blobs";
@@ -105,7 +104,6 @@ type ManagedFileQuery = {
 	sizeMinUnit: ByteFilterUnit;
 	sizeMaxUnit: ByteFilterUnit;
 	deleted: DeletedFilter;
-	offset: number;
 	ownerUserId?: number;
 	pageSize: (typeof PAGE_SIZE_OPTIONS)[number];
 	policyId?: number;
@@ -157,10 +155,6 @@ const DEFAULT_FILE_SORT_BY = "created_at" as const satisfies AdminFileSortBy;
 const DEFAULT_BLOB_SORT_BY =
 	"created_at" as const satisfies AdminFileBlobSortBy;
 const DEFAULT_SORT_ORDER = "desc" as const satisfies SortOrder;
-
-function normalizeOffset(offset: number) {
-	return Math.max(0, Math.floor(offset));
-}
 
 function parseOptionalNumber(value: string | null) {
 	if (value == null || value.trim() === "") return undefined;
@@ -220,7 +214,6 @@ function createManagedFileQueryDefaults(
 		sizeMinUnit: "B",
 		sizeMaxUnit: "B",
 		deleted: "__all__",
-		offset: 0,
 		ownerUserId: undefined,
 		pageSize: DEFAULT_PAGE_SIZE,
 		policyId: undefined,
@@ -294,12 +287,6 @@ function createManagedFileQuerySchema(
 			parse: (searchParams) => parseDeletedFilter(searchParams.get("deleted")),
 			serialize: (value) =>
 				isFiles && value !== "__all__" ? { deleted: value } : undefined,
-		},
-		offset: {
-			keys: ["offset"],
-			parse: (searchParams) =>
-				normalizeOffset(parseOffsetSearchParam(searchParams.get("offset"))),
-			serialize: (value) => (value > 0 ? value : undefined),
 		},
 		ownerUserId: {
 			keys: ["ownerUserId"],
@@ -815,7 +802,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 	);
 	const {
 		deleted,
-		offset,
 		ownerUserId,
 		pageSize,
 		policyId,
@@ -909,7 +895,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 		},
 		onCommit: (value) =>
 			setFileQuery({
-				offset: 0,
 				sizeMinUnit: value.sizeMinUnit,
 				sizeMaxUnit: value.sizeMaxUnit,
 				text: value.text,
@@ -1007,7 +992,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 	const [fullMaintenanceAction, setFullMaintenanceAction] =
 		useState<BlobMaintenanceAction | null>(null);
 	const maintenanceLockRef = useRef(false);
-	const setOffset = useManagedOffset(setFileQuery, normalizeOffset);
 	const activeFilterCount =
 		(text.trim() ? 1 : 0) +
 		(policyId != null ? 1 : 0) +
@@ -1027,22 +1011,27 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items,
 		loading,
 		nextPageDisabled,
+		prevPageDisabled,
 		reload,
 		total,
 		totalPages,
 	} = useManagedAdminList<
 		AdminFileInfo | AdminFileBlobInfo,
-		Omit<ManagedFileQuery, "sizeMinUnit" | "sizeMaxUnit">
+		Omit<ManagedFileQuery, "sizeMinUnit" | "sizeMaxUnit">,
+		StringIdCursor
 	>({
 		deps: [isFiles],
-		loadPage: (query) =>
+		loadPage: (query, cursor) =>
 			isFiles
 				? adminFileService.listFiles({
 						limit: query.pageSize,
-						offset: query.offset,
+						after_value: cursor?.value,
+						after_id: cursor?.id,
 						name: query.text.trim() || undefined,
 						blob_id: query.secondaryId,
 						owner_user_id: query.ownerUserId,
@@ -1054,7 +1043,8 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 					})
 				: adminFileService.listBlobs({
 						limit: query.pageSize,
-						offset: query.offset,
+						after_value: cursor?.value,
+						after_id: cursor?.id,
 						hash: query.text.trim() || undefined,
 						uploader_user_id: query.uploaderUserId,
 						health: query.health === "__all__" ? undefined : query.health,
@@ -1070,20 +1060,19 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 						sort_order: query.sortOrder,
 					}),
 		query: listQuery,
-		setOffset,
 	});
 
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setFileQuery({ offset: 0, pageSize: next });
+		setFileQuery({ pageSize: next });
 	};
 	const handleSortChange = useCallback(
 		(
 			nextSortBy: AdminFileSortBy | AdminFileBlobSortBy,
 			nextOrder: SortOrder,
 		) => {
-			setFileQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+			setFileQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 		},
 		[setFileQuery],
 	);
@@ -1096,7 +1085,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 			sizeMinUnit: "B",
 			sizeMaxUnit: "B",
 			deleted: "__all__",
-			offset: 0,
 			ownerUserId: undefined,
 			policyId: undefined,
 			refCountMax: undefined,
@@ -1358,7 +1346,7 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 								kind="policies"
 								value={policyId}
 								label={t("filter_policy")}
-								onChange={(policyId) => setFileQuery({ offset: 0, policyId })}
+								onChange={(policyId) => setFileQuery({ policyId })}
 							/>
 							<AdminSearchFilter
 								kind="users"
@@ -1366,7 +1354,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 								label={t(isFiles ? "filter_owner" : "filter_uploader")}
 								onChange={(userId) =>
 									setFileQuery({
-										offset: 0,
 										...(isFiles
 											? { ownerUserId: userId }
 											: { uploaderUserId: userId }),
@@ -1397,7 +1384,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 										onValueChange={(value) => {
 											setFileQuery({
 												deleted: parseDeletedFilter(value),
-												offset: 0,
 											});
 										}}
 									>
@@ -1483,7 +1469,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 										value={health}
 										onValueChange={(value) =>
 											setFileQuery({
-												offset: 0,
 												health: BLOB_HEALTH_OPTIONS.includes(
 													value as AdminFileBlobHealth,
 												)
@@ -1511,7 +1496,6 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 										value={hashKind}
 										onValueChange={(value) =>
 											setFileQuery({
-												offset: 0,
 												hashKind: BLOB_HASH_OPTIONS.includes(
 													value as AdminFileBlobHashKind,
 												)
@@ -1567,15 +1551,15 @@ function useAdminFilesPageContent(kind: AdminFilesPageKind) {
 						)
 					}
 				/>
-				<AdminOffsetPagination
+				<AdminPagination
 					currentPage={currentPage}
 					nextDisabled={nextPageDisabled}
-					onNext={() => setOffset((current) => current + pageSize)}
+					onNext={goNextPage}
 					onPageSizeChange={handlePageSizeChange}
-					onPrevious={() => setOffset(Math.max(0, offset - pageSize))}
+					onPrevious={goPreviousPage}
 					pageSize={String(pageSize)}
 					pageSizeOptions={pageSizeOptions}
-					prevDisabled={offset === 0}
+					prevDisabled={prevPageDisabled}
 					total={total}
 					totalPages={totalPages}
 				/>

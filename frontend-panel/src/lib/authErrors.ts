@@ -122,3 +122,15 @@ export function isStaleRefreshTokenError(error: unknown): boolean {
 	const code = readApiCode(error) ?? readApiResponseCode(error);
 	return code === ApiErrorCode.RefreshTokenStale;
 }
+
+export function isAccessReviewPendingError(error: unknown): boolean {
+	return readRawErrorCode(error) === ApiErrorCode.AuthAccessReviewPending;
+}
+
+export function isAccessReviewNotDueError(error: unknown): boolean {
+	return readRawErrorCode(error) === ApiErrorCode.AuthAccessReviewNotDue;
+}
+
+export function isPasswordChangeRequiredError(error: unknown): boolean {
+	return readRawErrorCode(error) === ApiErrorCode.AuthPasswordChangeRequired;
+}

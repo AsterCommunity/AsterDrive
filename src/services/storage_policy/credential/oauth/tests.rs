@@ -153,7 +153,7 @@ async fn setup_credential(
         .unwrap();
     crate::storage::connectors::persist_connector_credential_payload(
         &db,
-        KEY,
+        &crate::storage::connectors::test_support::credential_sealer(KEY),
         policy.id,
         &ConnectorId::new("asterdrive.storage.onedrive"),
         1,
@@ -172,7 +172,7 @@ fn decode_payload(
     credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
 ) -> OneDriveCredentialV1 {
     crate::storage::connectors::decode_typed_connector_credential(
-        KEY,
+        &crate::storage::connectors::test_support::credential_sealer(KEY),
         credential,
         &ConnectorId::new("asterdrive.storage.onedrive"),
         1,
@@ -273,7 +273,7 @@ async fn cached_access_token_does_not_refresh_before_expiry() {
     let refresher = Arc::new(TestTokenRefresher::new(Vec::new()));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
         crate::storage::connectors::test_support::credential_persistence(&db).await,
-        KEY.to_string(),
+        crate::storage::connectors::test_support::credential_sealer(KEY),
         &policy,
         &credential,
         payload,
@@ -303,7 +303,7 @@ async fn refresh_success_rotates_tokens_and_revision() {
     ))]));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
         crate::storage::connectors::test_support::credential_persistence(&db).await,
-        KEY.to_string(),
+        crate::storage::connectors::test_support::credential_sealer(KEY),
         &policy,
         &credential,
         payload,
@@ -340,7 +340,7 @@ async fn missing_refresh_token_marks_reauthorization_required() {
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
         crate::storage::connectors::test_support::credential_persistence(&db).await,
-        KEY.to_string(),
+        crate::storage::connectors::test_support::credential_sealer(KEY),
         &policy,
         &credential,
         payload,
@@ -380,7 +380,7 @@ async fn transient_refresh_failure_preserves_authorized_status() {
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
         crate::storage::connectors::test_support::credential_persistence(&db).await,
-        KEY.to_string(),
+        crate::storage::connectors::test_support::credential_sealer(KEY),
         &policy,
         &credential,
         payload,

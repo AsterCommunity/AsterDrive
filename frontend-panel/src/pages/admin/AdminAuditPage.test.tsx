@@ -410,10 +410,12 @@ describe("AdminAuditPage", () => {
 		mockState.list
 			.mockResolvedValueOnce({
 				items: [createEntry()],
+				next_cursor: { id: 1, value: "2026-03-28T00:00:00Z" },
 				total: 21,
 			})
 			.mockResolvedValueOnce({
 				items: [createEntry({ id: 2, entity_name: null, ip_address: null })],
+				next_cursor: null,
 				total: 21,
 			})
 			.mockResolvedValueOnce({
@@ -432,7 +434,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -449,7 +452,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 20,
+				after_value: "2026-03-28T00:00:00Z",
+				after_id: 1,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -469,7 +473,8 @@ describe("AdminAuditPage", () => {
 				action: "file_delete",
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -486,7 +491,8 @@ describe("AdminAuditPage", () => {
 				action: "file_delete",
 				entity_type: "folder",
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -570,7 +576,8 @@ describe("AdminAuditPage", () => {
 				action: "file_delete",
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -587,7 +594,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -607,7 +615,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -622,7 +631,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 50,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -635,7 +645,8 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 50,
-				offset: 0,
+				after_value: undefined,
+				after_id: undefined,
 				sort_by: "action",
 				sort_order: "asc",
 			});
@@ -651,9 +662,10 @@ describe("AdminAuditPage", () => {
 		});
 		expect(mockState.list).toHaveBeenLastCalledWith({
 			action: undefined,
+			after_id: undefined,
+			after_value: undefined,
 			entity_type: undefined,
 			limit: 50,
-			offset: 0,
 			sort_by: "action",
 			sort_order: "asc",
 		});

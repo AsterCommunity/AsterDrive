@@ -71,8 +71,8 @@ vi.mock("@/components/admin/admin-remote-nodes-page/RemoteNodesTable", () => ({
 		</div>
 	),
 }));
-vi.mock("@/components/admin/AdminOffsetPagination", () => ({
-	AdminOffsetPagination: () => <div>pagination</div>,
+vi.mock("@/components/admin/AdminPagination", () => ({
+	AdminPagination: () => <div>pagination</div>,
 }));
 vi.mock("@/components/common/ConfirmDialog", () => ({
 	ConfirmDialog: () => null,

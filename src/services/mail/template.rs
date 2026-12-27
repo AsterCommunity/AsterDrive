@@ -25,6 +25,8 @@ pub enum MailTemplate {
     PasswordReset,
     /// The notice that the password was reset.
     PasswordResetNotice,
+    /// The notice that an administrator removed the account's second factors.
+    SecondFactorRemoved,
     /// The notice to the old address that the email address changed.
     ContactChangeNotice,
     /// The confirmation link for an external sign-in's email address.
@@ -39,11 +41,12 @@ pub enum MailTemplate {
 
 impl MailTemplate {
     /// Every template, in registry order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RegisterActivation,
         Self::ContactChangeConfirmation,
         Self::PasswordReset,
         Self::PasswordResetNotice,
+        Self::SecondFactorRemoved,
         Self::ContactChangeNotice,
         Self::ExternalAuthEmailVerification,
         Self::ExternalAuthSignInMethodAdded,
@@ -59,6 +62,7 @@ impl MailTemplate {
             Self::ContactChangeConfirmation => "contact_change_confirmation",
             Self::PasswordReset => "password_reset",
             Self::PasswordResetNotice => "password_reset_notice",
+            Self::SecondFactorRemoved => "second_factor_removed",
             Self::ContactChangeNotice => "contact_change_notice",
             Self::ExternalAuthEmailVerification => "external_auth_email_verification",
             Self::ExternalAuthSignInMethodAdded => "external_auth_sign_in_method_added",
@@ -116,6 +120,16 @@ pub struct PasswordResetPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordResetNoticePayload {
     /// Display name of the user whose password was changed.
+    pub username: String,
+    /// Branding title shown in the mail body, defaulted for old stored rows.
+    #[serde(default = "default_site_name")]
+    pub site_name: String,
+}
+
+/// Template variables for the notice that an administrator removed the account's second factors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecondFactorRemovedPayload {
+    /// Display name of the account whose second factors were removed.
     pub username: String,
     /// Branding title shown in the mail body, defaulted for old stored rows.
     #[serde(default = "default_site_name")]
@@ -213,6 +227,8 @@ pub enum MailTemplatePayload {
     PasswordReset(PasswordResetPayload),
     /// Payload for the post-reset security notice mail.
     PasswordResetNotice(PasswordResetNoticePayload),
+    /// Payload for the second-factor removal notice mail.
+    SecondFactorRemoved(SecondFactorRemovedPayload),
     /// Payload for the contact-change notice mail.
     ContactChangeNotice(ContactChangeNoticePayload),
     /// Payload for the external-auth email verification mail.
@@ -226,8 +242,8 @@ pub enum MailTemplatePayload {
 }
 
 impl MailTemplatePayload {
-    /// Builds the payload for the register activation mail; `token` is
-    /// exchanged at the contact-verification confirm endpoint.
+    /// Builds the payload for the register activation mail; `token` is the mailed link URL
+    /// (or, for legacy rows, a bare token rendered onto the link page's fragment).
     pub fn register_activation(username: &str, token: &str, site_name: &str) -> Self {
         Self::RegisterActivation(RegisterActivationPayload {
             username: username.to_string(),
@@ -237,7 +253,7 @@ impl MailTemplatePayload {
     }
 
     /// Builds the payload for the contact-change confirmation mail sent to
-    /// the new address; `token` is exchanged at the confirm endpoint.
+    /// the new address; `token` is the mailed link URL (or a legacy bare token).
     pub fn contact_change_confirmation(username: &str, token: &str, site_name: &str) -> Self {
         Self::ContactChangeConfirmation(ContactChangeConfirmationPayload {
             username: username.to_string(),
@@ -260,6 +276,15 @@ impl MailTemplatePayload {
     /// reset has been applied; carries no token or link.
     pub fn password_reset_notice(username: &str, site_name: &str) -> Self {
         Self::PasswordResetNotice(PasswordResetNoticePayload {
+            username: username.to_string(),
+            site_name: site_name.to_string(),
+        })
+    }
+
+    /// Builds the payload for the notice that an administrator removed the
+    /// account's second factors; carries no token or link.
+    pub fn second_factor_removed(username: &str, site_name: &str) -> Self {
+        Self::SecondFactorRemoved(SecondFactorRemovedPayload {
             username: username.to_string(),
             site_name: site_name.to_string(),
         })
@@ -348,6 +373,7 @@ impl MailTemplatePayload {
             Self::ContactChangeConfirmation(_) => MailTemplate::ContactChangeConfirmation,
             Self::PasswordReset(_) => MailTemplate::PasswordReset,
             Self::PasswordResetNotice(_) => MailTemplate::PasswordResetNotice,
+            Self::SecondFactorRemoved(_) => MailTemplate::SecondFactorRemoved,
             Self::ContactChangeNotice(_) => MailTemplate::ContactChangeNotice,
             Self::ExternalAuthEmailVerification(_) => MailTemplate::ExternalAuthEmailVerification,
             Self::ExternalAuthSignInMethodAdded(_) => MailTemplate::ExternalAuthSignInMethodAdded,
@@ -394,6 +420,7 @@ impl MailTemplatePayload {
             }
             Self::PasswordReset(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::PasswordResetNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
+            Self::SecondFactorRemoved(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::ContactChangeNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::ExternalAuthEmailVerification(payload) => {
                 serialize_payload(payload).map(StoredMailPayload)
@@ -422,6 +449,9 @@ impl MailTemplatePayload {
                 payload.as_ref(),
             )?)),
             MailTemplate::PasswordResetNotice => Ok(Self::PasswordResetNotice(
+                deserialize_payload(template.code(), payload.as_ref())?,
+            )),
+            MailTemplate::SecondFactorRemoved => Ok(Self::SecondFactorRemoved(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
             MailTemplate::ContactChangeNotice => Ok(Self::ContactChangeNotice(
@@ -520,6 +550,8 @@ const PASSWORD_RESET_VARIABLES: &[TemplateVariableSpec] =
     &[USERNAME_VARIABLE, RESET_URL_VARIABLE, SITE_NAME_VARIABLE];
 const PASSWORD_RESET_NOTICE_VARIABLES: &[TemplateVariableSpec] =
     &[USERNAME_VARIABLE, SITE_NAME_VARIABLE];
+const SECOND_FACTOR_REMOVED_VARIABLES: &[TemplateVariableSpec] =
+    &[USERNAME_VARIABLE, SITE_NAME_VARIABLE];
 const CONTACT_CHANGE_NOTICE_VARIABLES: &[TemplateVariableSpec] = &[
     USERNAME_VARIABLE,
     PREVIOUS_EMAIL_VARIABLE,
@@ -576,6 +608,12 @@ const MAIL_TEMPLATE_DEFINITIONS: &[MailTemplateDefinition] = &[
         crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
         "settings_mail_template_group_password_reset_notice",
         PASSWORD_RESET_NOTICE_VARIABLES,
+    ),
+    MailTemplateDefinition::new(
+        MailTemplate::SecondFactorRemoved.code(),
+        crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
+        "settings_mail_template_group_second_factor_removed",
+        SECOND_FACTOR_REMOVED_VARIABLES,
     ),
     MailTemplateDefinition::new(
         MailTemplate::ContactChangeNotice.code(),
@@ -705,6 +743,16 @@ pub fn render(
             )
         }
         MailTemplatePayload::PasswordResetNotice(payload) => TemplatePlaceholderSet::new(
+            vec![
+                ("username", payload.username.clone()),
+                ("site_name", payload.site_name.clone()),
+            ],
+            vec![
+                ("username", escape_html(&payload.username)),
+                ("site_name", escape_html(&payload.site_name)),
+            ],
+        ),
+        MailTemplatePayload::SecondFactorRemoved(payload) => TemplatePlaceholderSet::new(
             vec![
                 ("username", payload.username.clone()),
                 ("site_name", payload.site_name.clone()),
@@ -857,16 +905,13 @@ fn deserialize_payload<T: DeserializeOwned>(
 
 fn verification_link(runtime_config: &RuntimeConfig, token: &str) -> String {
     // New rows store Forge's complete link URL (its page plus the token fragment); legacy rows
-    // store the bare token and keep the old confirmation route.
+    // store the bare token, rendered onto the same fragment page the frontend reads.
     if token.starts_with("http://") || token.starts_with("https://") {
         return token.to_string();
     }
     site_url::public_app_url_or_path(
         runtime_config,
-        &format!(
-            "/api/v1/auth/contact-verification/confirm?token={}",
-            urlencoding::encode(token)
-        ),
+        &format!("/login#token={}", urlencoding::encode(token)),
     )
 }
 
@@ -876,7 +921,7 @@ fn password_reset_link(runtime_config: &RuntimeConfig, token: &str) -> String {
     }
     site_url::public_app_url_or_path(
         runtime_config,
-        &format!("/reset-password?token={}", urlencoding::encode(token)),
+        &format!("/reset-password#token={}", urlencoding::encode(token)),
     )
 }
 
@@ -964,6 +1009,25 @@ mod tests {
         assert!(rendered.html_body.contains("A&amp;B"));
         assert!(rendered.html_body.contains("Drive &amp; Files"));
         assert!(rendered.subject.contains("Drive & Files"));
+    }
+
+    #[test]
+    fn render_second_factor_removed_escapes_html() {
+        let runtime_config = RuntimeConfig::new();
+        let payload = MailTemplatePayload::second_factor_removed("A&B", "Drive & Files");
+        let stored = payload.to_stored().unwrap();
+        let rendered = render(
+            &runtime_config,
+            MailTemplate::SecondFactorRemoved.code(),
+            &stored,
+        )
+        .unwrap();
+
+        assert!(rendered.subject.contains("Drive & Files"));
+        assert!(rendered.html_body.contains("A&amp;B"));
+        assert!(rendered.html_body.contains("Drive &amp; Files"));
+        assert!(!rendered.html_body.contains("{{username}}"));
+        assert!(rendered.text_body.contains("A&B"));
     }
 
     #[test]

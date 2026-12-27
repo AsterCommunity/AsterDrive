@@ -422,6 +422,7 @@ vi.mock("@/services/adminService", () => ({
 
 function createTask(overrides: Partial<TaskInfo> = {}): TaskInfo {
 	return {
+		entry: "task",
 		attempt_count: 0,
 		can_retry: false,
 		can_cancel: false,
@@ -536,6 +537,7 @@ describe("AdminTasksPage", () => {
 						updated_at: "2026-04-17T00:05:00Z",
 					}),
 				],
+				next_cursor: { id: 32 },
 				total: 25,
 			})
 			.mockResolvedValueOnce({
@@ -550,6 +552,7 @@ describe("AdminTasksPage", () => {
 						updated_at: "2026-04-17T00:07:00Z",
 					}),
 				],
+				next_cursor: null,
 				total: 25,
 			})
 			.mockResolvedValueOnce({
@@ -562,9 +565,7 @@ describe("AdminTasksPage", () => {
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(1, {
 				limit: 20,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 			});
 		});
 		expect(screen.getByText("Extract report archive")).toBeInTheDocument();
@@ -582,9 +583,7 @@ describe("AdminTasksPage", () => {
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(2, {
 				limit: 20,
-				offset: 20,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: 32,
 			});
 		});
 		expect(await screen.findByText("source:team:8")).toBeInTheDocument();
@@ -595,9 +594,7 @@ describe("AdminTasksPage", () => {
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(3, {
 				limit: 50,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 			});
 		});
 	});
@@ -614,9 +611,7 @@ describe("AdminTasksPage", () => {
 			expect(mockState.list).toHaveBeenCalledWith({
 				kind: "archive_compress",
 				limit: 20,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 				status: "failed",
 			});
 		});
@@ -651,9 +646,7 @@ describe("AdminTasksPage", () => {
 			expect(mockState.list).toHaveBeenCalledWith({
 				kind: "trash_purge_all",
 				limit: 20,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 			});
 		});
 		expect(screen.getByText("Empty trash")).toBeInTheDocument();
@@ -719,9 +712,7 @@ describe("AdminTasksPage", () => {
 			expect(mockState.list).toHaveBeenCalledWith({
 				kind: "storage_policy_migration",
 				limit: 20,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 			});
 		});
 		expect(screen.getByText("Migrate blobs")).toBeInTheDocument();
@@ -772,9 +763,7 @@ describe("AdminTasksPage", () => {
 			expect(mockState.list).toHaveBeenCalledWith({
 				kind: "storage_policy_forced_purge",
 				limit: 20,
-				offset: 0,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: undefined,
 			});
 		});
 		expect(
@@ -950,6 +939,7 @@ describe("AdminTasksPage", () => {
 						status: "failed",
 					}),
 				],
+				next_cursor: { id: 31 },
 				total: 25,
 			})
 			.mockResolvedValueOnce({
@@ -961,6 +951,7 @@ describe("AdminTasksPage", () => {
 						status: "failed",
 					}),
 				],
+				next_cursor: null,
 				total: 25,
 			});
 
@@ -974,9 +965,7 @@ describe("AdminTasksPage", () => {
 		await waitFor(() => {
 			expect(mockState.list).toHaveBeenNthCalledWith(2, {
 				limit: 20,
-				offset: 20,
-				sort_by: "updated_at",
-				sort_order: "desc",
+				after_id: 31,
 			});
 		});
 		expect(

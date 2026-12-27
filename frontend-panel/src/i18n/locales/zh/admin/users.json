@@ -67,6 +67,7 @@
 	"edit_quota": "点击修改",
 	"quota_unlimited_short": "无限制",
 	"user_deleted": "用户已删除",
+	"user_deleted_named": "用户 {{username}} 已删除",
 	"view_details": "查看详情",
 	"user_details": "用户详情",
 	"user_details_page_desc": "管理用户资料、存储分配与账号安全操作",

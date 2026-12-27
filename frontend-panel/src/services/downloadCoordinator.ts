@@ -475,13 +475,16 @@ async function listAllFolderContents(
 	const folders: FolderContents["folders"] = [];
 	const files: FolderContents["files"] = [];
 
-	for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+	let folderCursor: FolderContents["next_folder_cursor"] = null;
+	let pageHasFolders = true;
+	do {
 		throwIfCanceled(signal);
 		const page = await service.listFolder(
 			folderId,
 			{
 				folder_limit: LIST_PAGE_SIZE,
-				folder_offset: offset,
+				folder_after_value: folderCursor?.value,
+				folder_after_id: folderCursor?.id,
 				file_limit: 0,
 				sort_by: "name",
 				sort_order: "asc",
@@ -492,9 +495,16 @@ async function listAllFolderContents(
 		budget.remaining -= page.folders.length;
 		if (budget.remaining < 0) throw new Error("download_directory_limit");
 		folders.push(...page.folders);
-		if (folders.length >= page.folders_total || page.folders.length === 0)
-			break;
-	}
+		folderCursor = page.next_folder_cursor ?? null;
+		pageHasFolders = page.folders.length > 0;
+		if (
+			folderCursor &&
+			page.folders.length > 0 &&
+			folderCursor.id === page.folders[page.folders.length - 1]?.id
+		) {
+			throw new Error("folder cursor did not advance");
+		}
+	} while (folderCursor && pageHasFolders);
 
 	let cursor: FolderContents["next_file_cursor"] = null;
 	let pageHasFiles = true;

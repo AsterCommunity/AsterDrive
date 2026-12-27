@@ -1114,6 +1114,10 @@ describe("TrashPage", () => {
 					folders: [folderItem(11, "folder-a", "2026-04-08T00:00:00Z")],
 					folders_total: 2,
 					next_file_cursor: null,
+					next_folder_cursor: {
+						expires_at: "2026-04-08T00:00:00Z",
+						id: 11,
+					},
 				} as never)
 				.mockResolvedValueOnce({
 					files: [],
@@ -1121,6 +1125,7 @@ describe("TrashPage", () => {
 					folders: [folderItem(12, "folder-b", "2026-04-07T00:00:00Z")],
 					folders_total: 2,
 					next_file_cursor: null,
+					next_folder_cursor: null,
 				} as never);
 
 			render(
@@ -1149,8 +1154,9 @@ describe("TrashPage", () => {
 				file_after_expires_at: undefined,
 				file_after_id: undefined,
 				file_limit: 0,
+				folder_after_expires_at: "2026-04-08T00:00:00Z",
+				folder_after_id: 11,
 				folder_limit: 1000,
-				folder_offset: 1,
 			});
 		} finally {
 			Object.defineProperty(window, "IntersectionObserver", {

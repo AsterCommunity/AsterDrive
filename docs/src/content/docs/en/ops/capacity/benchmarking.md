@@ -46,7 +46,7 @@ Current benchmarks cover the core scenarios listed in issue `#120`:
 
 1. Start the service in a production-like way. `cargo run --profile release-performance` is recommended.
 2. Point it at an independent database and independent local storage directory.
-3. A new database allows local HTTP first login by default; when reusing an older benchmark database, confirm runtime `auth_cookie_secure` is disabled.
+3. Over local HTTP, login and session cookies omit `Secure` from the request origin; `auth_cookie_secure` only affects share password verification cookies and does not matter for login benchmarks.
 4. Install `k6`.
 5. Run seed once first.
 

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { AdminOffsetPagination } from "@/components/admin/AdminOffsetPagination";
+import { AdminPagination } from "@/components/admin/AdminPagination";
 import { AdminSearchFilter } from "@/components/admin/AdminSearchFilter";
 import { AdminFilterToolbar } from "@/components/common/AdminFilterToolbar";
 import {
@@ -29,14 +29,10 @@ import {
 } from "@/components/ui/select";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
 	managedEnumQueryField,
-	managedOffsetQueryField,
 	managedOptionalNumberQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
@@ -53,7 +49,7 @@ import { formatDateShort } from "@/lib/format";
 import { parsePageSizeOption, type SortOrder } from "@/lib/pagination";
 import { adminShareService } from "@/services/adminService";
 import type { AdminShareSortBy } from "@/types/adminSort";
-import type { ShareInfo } from "@/types/api";
+import type { ShareInfo, StringIdCursor } from "@/types/api";
 
 const SHARE_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_SHARE_PAGE_SIZE = 20 as const;
@@ -73,7 +69,6 @@ const DEFAULT_SHARE_SORT_ORDER = "desc" as const satisfies SortOrder;
 type ManagedShareQuery = {
 	userId?: number;
 	targetType: "__all__" | "file" | "folder";
-	offset: number;
 	pageSize: (typeof SHARE_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminShareSortBy;
 	sortOrder: SortOrder;
@@ -82,7 +77,6 @@ type ManagedShareQuery = {
 const MANAGED_SHARE_QUERY_DEFAULTS = {
 	userId: undefined,
 	targetType: "__all__",
-	offset: 0,
 	pageSize: DEFAULT_SHARE_PAGE_SIZE,
 	sortBy: DEFAULT_SHARE_SORT_BY,
 	sortOrder: DEFAULT_SHARE_SORT_ORDER,
@@ -95,7 +89,6 @@ const MANAGED_SHARE_QUERY_SCHEMA = {
 		defaultValue: "__all__",
 		options: ["__all__", "file", "folder"],
 	}),
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		SHARE_PAGE_SIZE_OPTIONS,
 		DEFAULT_SHARE_PAGE_SIZE,
@@ -114,7 +107,7 @@ export default function AdminSharesPage() {
 		searchParams,
 		setSearchParams,
 	});
-	const { offset, pageSize, sortBy, sortOrder, userId, targetType } = query;
+	const { pageSize, sortBy, sortOrder, userId, targetType } = query;
 	const targetOptions = (["__all__", "file", "folder"] as const).map(
 		(value) => ({
 			value,
@@ -127,9 +120,10 @@ export default function AdminSharesPage() {
 			),
 		}),
 	);
-	const setOffset = useManagedOffset(setQuery);
 	const {
 		currentPage,
+		goNextPage,
+		goPreviousPage,
 		items: shares,
 		setItems: setShares,
 		setTotal,
@@ -138,11 +132,12 @@ export default function AdminSharesPage() {
 		loading,
 		nextPageDisabled,
 		prevPageDisabled,
-	} = useManagedAdminList<ShareInfo, ManagedShareQuery>({
-		loadPage: (query) =>
+	} = useManagedAdminList<ShareInfo, ManagedShareQuery, StringIdCursor>({
+		loadPage: (query, cursor) =>
 			adminShareService.list({
 				limit: query.pageSize,
-				offset: query.offset,
+				after_value: cursor?.value,
+				after_id: cursor?.id,
 				user_id: query.userId,
 				target_type:
 					query.targetType === "__all__" ? undefined : query.targetType,
@@ -150,7 +145,6 @@ export default function AdminSharesPage() {
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 	const pageSizeOptions = SHARE_PAGE_SIZE_OPTIONS.map((size) => ({
 		label: t("page_size_option", { count: size }),
@@ -162,14 +156,14 @@ export default function AdminSharesPage() {
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, SHARE_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleSortChange = (
 		nextSortBy: AdminShareSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 
 	const handleDelete = async (id: number) => {
@@ -177,12 +171,8 @@ export default function AdminSharesPage() {
 			try {
 				await adminShareService.delete(id);
 				const isLastItemOnPage = shares.length === 1;
-				const nextOffset =
-					isLastItemOnPage && offset > 0
-						? Math.max(0, offset - pageSize)
-						: offset;
-				if (nextOffset !== offset) {
-					setOffset(nextOffset);
+				if (isLastItemOnPage && !prevPageDisabled) {
+					goPreviousPage();
 				} else {
 					setShares((prev) => prev.filter((s) => s.id !== id));
 					setTotal((prev) => Math.max(0, prev - 1));
@@ -212,7 +202,7 @@ export default function AdminSharesPage() {
 			: "";
 	const sharesEmptyIcon = <Icon name="LinkSimple" className="size-10" />;
 	const sharesPagination = (
-		<AdminOffsetPagination
+		<AdminPagination
 			total={total}
 			currentPage={currentPage}
 			totalPages={totalPages}
@@ -221,8 +211,8 @@ export default function AdminSharesPage() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => Math.max(0, current - pageSize))}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goPreviousPage}
+			onNext={goNextPage}
 		/>
 	);
 	const sharesTableHeader = (
@@ -303,7 +293,6 @@ export default function AdminSharesPage() {
 								setQuery({
 									userId: undefined,
 									targetType: "__all__",
-									offset: 0,
 								})
 							}
 						>
@@ -312,7 +301,6 @@ export default function AdminSharesPage() {
 								value={targetType}
 								onValueChange={(value) =>
 									setQuery({
-										offset: 0,
 										targetType:
 											value === "file" || value === "folder"
 												? value
@@ -335,7 +323,7 @@ export default function AdminSharesPage() {
 								kind="users"
 								value={userId}
 								label={t("filter_share_user")}
-								onChange={(userId) => setQuery({ userId, offset: 0 })}
+								onChange={(userId) => setQuery({ userId })}
 							/>
 						</AdminFilterToolbar>
 					}

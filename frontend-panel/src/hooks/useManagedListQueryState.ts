@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { logger } from "@/lib/logger";
 import {
-	parseOffsetSearchParam,
 	parsePageSizeSearchParam,
 	parseSortOrderSearchParam,
 	parseSortSearchParam,
@@ -40,16 +39,6 @@ export type ManagedListQuerySchema<Query extends object> = {
 export type ManagedListQueryUpdate<Query extends object> =
 	| Partial<Query>
 	| ((current: Readonly<Query>) => Partial<Query>);
-
-export function managedOffsetQueryField<
-	Query extends object,
->(): ManagedListQueryField<Query, number> {
-	return {
-		keys: ["offset"],
-		parse: (searchParams) => parseOffsetSearchParam(searchParams.get("offset")),
-		serialize: (value) => (value > 0 ? value : undefined),
-	};
-}
 
 export function managedPageSizeQueryField<
 	Query extends object,

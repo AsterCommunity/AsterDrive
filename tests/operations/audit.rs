@@ -1719,9 +1719,14 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
     ))
     .await
     .unwrap();
-    aster_drive_migration::Migrator::run(&db, aster_drive_migration::system_clock())
-        .await
-        .unwrap();
+    aster_drive_migration::Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .unwrap();
     db.close().await.unwrap();
     let state = common::setup_with_database_url(&database_url).await;
     let app = create_test_app!(state.clone());

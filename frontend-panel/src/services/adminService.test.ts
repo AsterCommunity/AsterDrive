@@ -70,14 +70,22 @@ describe("adminService", () => {
 
 	it("sends lookup cancellation and the new list filters to their owning APIs", () => {
 		const config = { signal: new AbortController().signal };
-		adminUserService.list({ keyword: "alice", limit: 20, offset: 20 }, config);
+		adminUserService.list(
+			{ keyword: "alice", limit: 20, after_value: "alice", after_id: 20 },
+			config,
+		);
 		adminUserService.get(5, config);
 		adminPolicyService.list(
-			{ keyword: "Archive", limit: 20, offset: 40 },
+			{ keyword: "Archive", limit: 20, after_value: "Archive", after_id: 40 },
 			config,
 		);
 		adminPolicyService.get(7, config);
-		adminShareService.list({ user_id: 5, target_type: "folder", offset: 20 });
+		adminShareService.list({
+			user_id: 5,
+			target_type: "folder",
+			after_value: "share",
+			after_id: 20,
+		});
 		adminFileService.listBlobs({
 			uploader_user_id: 5,
 			health: "orphan",
@@ -86,11 +94,19 @@ describe("adminService", () => {
 			size_max: 3072,
 		});
 		expect(mockState.get.mock.calls).toEqual([
-			["/admin/users?limit=20&offset=20&keyword=alice", config],
+			[
+				"/admin/users?limit=20&after_value=alice&after_id=20&keyword=alice",
+				config,
+			],
 			["/admin/users/5", config],
-			["/admin/policies?limit=20&offset=40&keyword=Archive", config],
+			[
+				"/admin/policies?limit=20&after_value=Archive&after_id=40&keyword=Archive",
+				config,
+			],
 			["/admin/policies/7", config],
-			["/admin/shares?offset=20&target_type=folder&user_id=5"],
+			[
+				"/admin/shares?after_value=share&after_id=20&target_type=folder&user_id=5",
+			],
 			[
 				"/admin/file-blobs?uploader_user_id=5&health=orphan&hash_kind=content_sha256&size_min=1536&size_max=3072",
 			],
@@ -100,52 +116,77 @@ describe("adminService", () => {
 	it("builds list endpoints with optional query strings", () => {
 		adminUserService.list({
 			limit: 20,
-			offset: 40,
+			after_value: "alice",
+			after_id: 40,
 			keyword: "alice",
 			role: "admin" as never,
 			status: "active" as never,
 			sort_by: "username",
 			sort_order: "asc",
 		});
-		adminPolicyService.list({ limit: 5, offset: 10, sort_by: "name" });
-		adminRemoteNodeService.list({ limit: 7, offset: 14, sort_order: "desc" });
+		adminPolicyService.list({
+			limit: 5,
+			after_value: "name",
+			after_id: 10,
+			sort_by: "name",
+		});
+		adminRemoteNodeService.list({
+			limit: 7,
+			after_value: "node",
+			after_id: 14,
+			sort_order: "desc",
+		});
 		adminPolicyGroupService.list({
 			limit: 6,
-			offset: 12,
+			after_value: "group",
+			after_id: 12,
 			sort_by: "updated_at",
 			sort_order: "asc",
 		});
-		adminShareService.list({ limit: 8, offset: 16, sort_by: "created_at" });
-		adminLockService.list({ limit: 9, sort_by: "path" });
-		adminConfigService.list({ offset: 3 });
+		adminShareService.list({
+			limit: 8,
+			after_value: "share",
+			after_id: 16,
+			sort_by: "created_at",
+		});
+		adminLockService.list({
+			limit: 9,
+			after_value: "lock",
+			after_id: 3,
+			sort_by: "lockroot_path",
+		});
+		adminConfigService.list({ after_id: 3 });
 
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			1,
-			"/admin/users?limit=20&offset=40&keyword=alice&role=admin&status=active&sort_by=username&sort_order=asc",
+			"/admin/users?limit=20&after_value=alice&after_id=40&keyword=alice&role=admin&status=active&sort_by=username&sort_order=asc",
 			undefined,
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			2,
-			"/admin/policies?limit=5&offset=10&sort_by=name",
+			"/admin/policies?limit=5&after_value=name&after_id=10&sort_by=name",
 			undefined,
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			3,
-			"/admin/remote-nodes?limit=7&offset=14&sort_order=desc",
+			"/admin/remote-nodes?limit=7&after_value=node&after_id=14&sort_order=desc",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			4,
-			"/admin/policy-groups?limit=6&offset=12&sort_by=updated_at&sort_order=asc",
+			"/admin/policy-groups?limit=6&after_value=group&after_id=12&sort_by=updated_at&sort_order=asc",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			5,
-			"/admin/shares?limit=8&offset=16&sort_by=created_at",
+			"/admin/shares?limit=8&after_value=share&after_id=16&sort_by=created_at",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			6,
-			"/admin/locks?limit=9&sort_by=path",
+			"/admin/locks?limit=9&after_value=lock&after_id=3&sort_by=lockroot_path",
 		);
-		expect(mockState.get).toHaveBeenNthCalledWith(7, "/admin/config?offset=3");
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			7,
+			"/admin/config?after_id=3",
+		);
 	});
 
 	it("exports a team audit log through the binary download service", () => {
@@ -222,12 +263,16 @@ describe("adminService", () => {
 	});
 
 	it("uses admin user invitation endpoints", () => {
-		adminUserService.listInvitations({ limit: 10, offset: 20 });
+		adminUserService.listInvitations({
+			limit: 10,
+			after_created_at: "2026-04-01T00:00:00Z",
+			after_id: 20,
+		});
 		adminUserService.createInvitation({ email: "invitee@example.com" });
 		adminUserService.revokeInvitation(42);
 
 		expect(mockState.get).toHaveBeenCalledWith(
-			"/admin/users/invitations?limit=10&offset=20",
+			"/admin/users/invitations?limit=10&after_created_at=2026-04-01T00%3A00%3A00Z&after_id=20",
 		);
 		expect(mockState.post).toHaveBeenNthCalledWith(
 			1,
@@ -264,13 +309,13 @@ describe("adminService", () => {
 			.mockResolvedValueOnce({
 				items: [{ id: 1 }, { id: 2 }],
 				limit: 2,
-				offset: 0,
+				next_cursor: { id: 2, value: "2" },
 				total: 3,
 			})
 			.mockResolvedValueOnce({
 				items: [{ id: 3 }],
 				limit: 2,
-				offset: 2,
+				next_cursor: null,
 				total: 3,
 			});
 
@@ -281,11 +326,11 @@ describe("adminService", () => {
 		]);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			1,
-			"/admin/policy-groups?limit=2&offset=0",
+			"/admin/policy-groups?limit=2&sort_by=id&sort_order=asc",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			2,
-			"/admin/policy-groups?limit=2&offset=2",
+			"/admin/policy-groups?limit=2&after_value=2&after_id=2&sort_by=id&sort_order=asc",
 		);
 	});
 
@@ -294,13 +339,13 @@ describe("adminService", () => {
 			.mockResolvedValueOnce({
 				items: [{ id: 1 }, { id: 2 }],
 				limit: 2,
-				offset: 0,
+				next_cursor: { id: 2, value: "2" },
 				total: 3,
 			})
 			.mockResolvedValueOnce({
 				items: [],
 				limit: 2,
-				offset: 2,
+				next_cursor: null,
 				total: 3,
 			});
 
@@ -310,11 +355,15 @@ describe("adminService", () => {
 	});
 
 	it("fails when policy group pagination exceeds the safety cap", async () => {
-		mockState.get.mockResolvedValue({
-			items: [{ id: 1 }],
-			limit: 100,
-			offset: 0,
-			total: 100,
+		let cursorId = 0;
+		mockState.get.mockImplementation(async () => {
+			cursorId += 1;
+			return {
+				items: [{ id: cursorId }],
+				limit: 100,
+				next_cursor: { id: cursorId, value: String(cursorId) },
+				total: 1_000_000,
+			};
 		});
 
 		await expect(adminPolicyGroupService.listAll(100)).rejects.toThrow(
@@ -337,11 +386,9 @@ describe("adminService", () => {
 	it("builds admin task list endpoints", () => {
 		adminTaskService.list({
 			limit: 12,
-			offset: 24,
+			after_id: 24,
 			kind: "storage_policy_migration" as never,
 			status: "running" as never,
-			sort_by: "display_name",
-			sort_order: "asc",
 		});
 		adminTaskService.list();
 		adminTaskService.cleanupCompleted({
@@ -351,7 +398,7 @@ describe("adminService", () => {
 
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			1,
-			"/admin/tasks?limit=12&offset=24&kind=storage_policy_migration&status=running&sort_by=display_name&sort_order=asc",
+			"/admin/tasks?limit=12&after_id=24&kind=storage_policy_migration&status=running",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(2, "/admin/tasks");
 		expect(mockState.post).toHaveBeenCalledWith("/admin/tasks/cleanup", {
@@ -454,7 +501,11 @@ describe("adminService", () => {
 		});
 		adminRemoteNodeService.createEnrollmentCommand(6);
 		adminExternalAuthService.listKinds();
-		adminExternalAuthService.list({ limit: 20, offset: 0 });
+		adminExternalAuthService.list({
+			limit: 20,
+			after_value: "provider",
+			after_id: 1,
+		});
 		adminExternalAuthService.get(15);
 		adminExternalAuthService.create({
 			client_id: "client-id",
@@ -594,7 +645,7 @@ describe("adminService", () => {
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			7,
-			"/admin/external-auth/providers?limit=20&offset=0",
+			"/admin/external-auth/providers?limit=20&after_value=provider&after_id=1",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			8,
@@ -819,7 +870,8 @@ describe("adminService", () => {
 	it("creates blob maintenance tasks", () => {
 		adminFileService.listFiles({
 			limit: 25,
-			offset: 50,
+			after_value: "file",
+			after_id: 50,
 			name: "report",
 			blob_id: 31,
 			policy_id: 3,
@@ -832,7 +884,8 @@ describe("adminService", () => {
 		adminFileService.getFile(21);
 		adminFileService.listBlobs({
 			limit: 10,
-			offset: 20,
+			after_value: "blob",
+			after_id: 20,
 			hash: "sha256:abc",
 			policy_id: 3,
 			storage_path: "tenant-a/archive.bin",
@@ -854,12 +907,12 @@ describe("adminService", () => {
 
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			1,
-			"/admin/files?limit=25&offset=50&name=report&blob_id=31&policy_id=3&owner_user_id=5&team_id=8&deleted=true&sort_by=size&sort_order=desc",
+			"/admin/files?limit=25&after_value=file&after_id=50&name=report&blob_id=31&policy_id=3&owner_user_id=5&team_id=8&deleted=true&sort_by=size&sort_order=desc",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(2, "/admin/files/21");
 		expect(mockState.get).toHaveBeenNthCalledWith(
 			3,
-			"/admin/file-blobs?limit=10&offset=20&hash=sha256%3Aabc&policy_id=3&storage_path=tenant-a%2Farchive.bin&ref_count_min=0&ref_count_max=2&size_min=1024&size_max=4096&sort_by=size&sort_order=asc",
+			"/admin/file-blobs?limit=10&after_value=blob&after_id=20&hash=sha256%3Aabc&policy_id=3&storage_path=tenant-a%2Farchive.bin&ref_count_min=0&ref_count_max=2&size_min=1024&size_max=4096&sort_by=size&sort_order=asc",
 		);
 		expect(mockState.get).toHaveBeenNthCalledWith(4, "/admin/file-blobs/31");
 		expect(mockState.post).toHaveBeenCalledWith(
