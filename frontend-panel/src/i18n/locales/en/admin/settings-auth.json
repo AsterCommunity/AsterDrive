@@ -1,6 +1,6 @@
 {
-	"settings_item_auth_cookie_secure_label": "HTTPS-only auth cookies",
-	"settings_item_auth_cookie_secure_desc": "Controls whether auth and share-verification cookies are only sent over HTTPS. You can disable it for temporary plain-HTTP internal testing, but it should stay enabled in production.",
+	"settings_item_auth_cookie_secure_label": "HTTPS-only share verification cookies",
+	"settings_item_auth_cookie_secure_desc": "Controls whether public-share password verification cookies are sent only over HTTPS. Session and auth cookies derive the Secure attribute from the request origin (HTTPS/HTTP) independently of this setting.",
 	"settings_item_auth_allow_user_registration_label": "Allow public user registration",
 	"settings_item_auth_allow_user_registration_desc": "Controls whether new users can create accounts from the public sign-up flow. When disabled, only the initial setup flow and admin-created accounts remain available.",
 	"settings_item_auth_register_activation_enabled_label": "Require email activation after registration",

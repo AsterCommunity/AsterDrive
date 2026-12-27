@@ -46,7 +46,7 @@ AsterDrive 的性能基准脚本放在仓库里的 `tests/performance/`。
 
 1. 用接近生产的方式启动服务，推荐 `cargo run --profile release-performance`
 2. 指向一个独立的数据库和独立的本地存储目录
-3. 新数据库默认允许本地 HTTP 首次登录；复用旧压测数据库时，确认后台 `auth_cookie_secure` 已关闭
+3. 本地 HTTP 下登录和会话 Cookie 按请求来源自动不带 `Secure`；`auth_cookie_secure` 只影响分享密码验证 Cookie，与登录压测无关
 4. 安装 `k6`
 5. 先跑一次 seed
 

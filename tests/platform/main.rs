@@ -20,4 +20,5 @@ mod remote_request_nonce;
 mod remote_target_audit_migration;
 mod schema_drift;
 mod security_fixes;
+mod totp_import_migration;
 mod upload_session_repair_migration;

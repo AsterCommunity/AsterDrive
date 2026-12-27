@@ -86,7 +86,7 @@ Environment=RUST_LOG=info
 WantedBy=multi-user.target
 ```
 
-An intranet HTTP test environment supports first login by default, without an extra `auth.bootstrap_insecure_cookies` override. Its default is `true`, and it only affects the Cookie HTTPS requirement during the first database initialization. Setup enables Secure cookies automatically when the administrator is created from an HTTPS origin; if HTTPS is added later, enable the corresponding admin setting.
+An intranet HTTP test environment supports first login by default, without an extra `auth.bootstrap_insecure_cookies` override. Login and session cookies derive `Secure` from the request origin; `bootstrap_insecure_cookies` only decides the initial `auth_cookie_secure` value (the HTTPS requirement for share password verification cookies).
 
 ## 5. Start the Service
 

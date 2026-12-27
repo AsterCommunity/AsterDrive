@@ -441,9 +441,12 @@ impl AccountHooks for DriveAccountHooks {
                 );
                 Self::outbox_row(mail, &payload, Some(username))
             }
-            FlowMail::SecondFactorRemoved(_) => Err(AsterError::internal_error(
-                "second-factor removal notice has no Drive mail template yet (TODO(#879))",
-            )),
+            FlowMail::SecondFactorRemoved(notice) => {
+                let username = notice.account().username();
+                let payload =
+                    MailTemplatePayload::second_factor_removed(username, &self.site_name());
+                Self::outbox_row(mail, &payload, Some(username))
+            }
             // Not admitted yet: TODO(#880) covers Drive's taken-address and address-in-use
             // notices.
             FlowMail::AddressTaken(_) | FlowMail::AddressInUse(_) => {
@@ -458,10 +461,13 @@ impl AccountHooks for DriveAccountHooks {
         context: &AuditRequestInfo,
     ) -> Result<Option<AuditLogCreate>> {
         let event = audit_entry.event();
-        // Drive writes the creation's product snapshot (role, quota, policy
-        // group, generated password flag) itself in `create_with_audit`; the
-        // flow audit cannot see those product fields.
-        if matches!(event, AccountEvent::Administered(AdminAction::Create)) {
+        // Drive writes the creation's product snapshot (role, quota, policy group, generated
+        // password flag) itself in `create_with_audit` and the MFA reset's factor counts itself
+        // in `reset_user_mfa`; the flow audit cannot see those fields.
+        if matches!(
+            event,
+            AccountEvent::Administered(AdminAction::Create | AdminAction::RemoveSecondFactor)
+        ) {
             return Ok(None);
         }
         let Some((action, entity_type)) = flow_audit_target(event) else {

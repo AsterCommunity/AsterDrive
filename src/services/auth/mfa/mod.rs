@@ -2,9 +2,10 @@
 //! second-factor step (through the pending sign-in) and the administrator's MFA reset.
 //!
 //! Forge's public projection has one persistent TOTP factor per account and no per-factor row
-//! id; the legacy `mfa_factors` import is tracked under Drive #970, so this module only manages the
-//! Forge-owned tables. Drive's pre-Forge recovery codes stay valid through Forge's
-//! `LegacyRecoveryCodes` hook until the legacy path is removed.
+//! id; the legacy `mfa_factors` rows are imported into Forge's tables by the adoption migration
+//! (`m20261227_000006_import_totp_factors`), so this module only manages the Forge-owned tables.
+//! Drive's pre-Forge recovery codes stay valid through Forge's `LegacyRecoveryCodes` hook until
+//! the legacy path is removed.
 
 mod crypto;
 pub mod legacy;
@@ -14,11 +15,13 @@ pub mod totp;
 use actix_web::HttpRequest;
 use aster_drive_model::types::{MfaMethod, MfaPersistentFactorMethod};
 use aster_forge_auth::AuthConnection;
+use aster_forge_auth::accounts::lifecycle::AdminChange;
 use aster_forge_auth::accounts::{AccountLock, AccountStoreError};
+use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::mfa::{
     DEFAULT_RECOVERY_CODES, MfaStoreError, SecondFactorOutcome, TOTP_ENROLLMENT_TTL,
 };
-use aster_forge_auth::sessions::{Recency, SessionLock, SessionProof};
+use aster_forge_auth::sessions::{Actor, AdminLock, Recency, SessionLock, SessionProof};
 use aster_forge_auth::sign_in::{ReverifyInput, ReverifyLock, SignInDecision};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::with_transaction;
@@ -798,12 +801,16 @@ pub async fn regenerate_recovery_codes(
     Err(factor_required())
 }
 
-/// Administrator emergency MFA reset: removes every Forge second factor and ends every session.
+/// Administrator emergency MFA reset: removes every second factor (Forge factors, recovery
+/// codes and Drive's legacy recovery codes through the hook) and ends every session through
+/// Forge's administration flow, which also queues the second-factor-removed notice mail in the
+/// transaction. Drive records the `AdminResetUserMfa` audit entry with the factor counts itself.
 pub async fn reset_user_mfa(
     state: &impl SharedRuntimeState,
     user_id: i64,
     audit_ctx: &AuditContext,
 ) -> Result<()> {
+    let context = local::audit_info_from_context(audit_ctx);
     let kernel = state.account_kernel();
     let status = kernel
         .mfa()
@@ -813,33 +820,43 @@ pub async fn reset_user_mfa(
     let factor_count = usize::from(status.totp_enabled_at.is_some());
     let recovery_code_count =
         usize::try_from(status.recovery_codes_remaining).unwrap_or(usize::MAX);
-    let (username, _, _) = with_transaction(
+    let changes = [AdminChange::RemoveSecondFactor];
+    let (refused, username) = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<(String, usize, usize)> {
-            let AccountLock::Held(mut held) = kernel
+        async |auth| -> Result<(bool, String)> {
+            let AdminLock::Held(held) = kernel
                 .accounts()
-                .lock(auth, aster_forge_auth::AccountId::new(user_id))
+                .lock_for_admin(
+                    auth,
+                    &Actor::Offline,
+                    aster_forge_auth::AccountId::new(user_id),
+                    Recency::Any,
+                )
                 .await
                 .map_err(account_error)?
             else {
                 return Err(AsterError::record_not_found(format!("user #{user_id}")));
             };
-            let username = held.account().username().to_owned();
-            kernel
-                .accounts()
-                .bump_session_version(&mut held)
+            let username = held.target().username().to_owned();
+            let administered = kernel
+                .flows()
+                .administer_in(held, &changes, &context)
                 .await
-                .map_err(account_error)?;
-            let held_mfa = held.advance::<aster_forge_auth::stage::Mfa>();
-            kernel
-                .mfa()
-                .delete_account_in(held_mfa.auth())
-                .await
-                .map_err(mfa_error)?;
-            Ok((username, factor_count, recovery_code_count))
+                .map_err(map_flow_error)?;
+            match administered.outcome() {
+                AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, username)),
+                AdminOutcome::Refused => Ok((true, username)),
+                other => Err(AsterError::validation_error(format!(
+                    "MFA reset refused: {}",
+                    other.as_str()
+                ))),
+            }
         },
     )
     .await?;
+    if refused {
+        return Err(AsterError::validation_error("MFA reset refused"));
+    }
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
         profile.updated_at = state
             .clock()

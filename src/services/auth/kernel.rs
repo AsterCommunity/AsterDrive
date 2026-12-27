@@ -6,9 +6,9 @@
 //! kernel over their in-memory database. The flows' deferred mail worker is handed out once by
 //! [`AccountKernel::connect`] and runs as the process's `account_flows` component.
 //!
-//! Drive's pre-Forge recovery codes stay valid through Forge's `LegacyRecoveryCodes` hook.
-//! TODO(#970): Drive's legacy `mfa_factors` rows still await an explicit `TotpImport` migration
-//! into Forge's tables; this pin keeps those legacy tables unchanged.
+//! Drive's pre-Forge TOTP factors are imported into Forge's tables by the adoption migration
+//! (`m20261227_000006_import_totp_factors`); its legacy recovery codes stay valid through
+//! Forge's `LegacyRecoveryCodes` hook until 1.0.
 
 use std::sync::{Arc, OnceLock, Weak};
 

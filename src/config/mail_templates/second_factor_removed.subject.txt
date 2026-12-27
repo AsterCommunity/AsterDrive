@@ -1,0 +1,1 @@
+Second factor removed from your {{site_name}} account
