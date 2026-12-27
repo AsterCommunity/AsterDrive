@@ -281,6 +281,7 @@ async fn new_identity_enforces_missing_and_unverified_email_policy() {
     for kind in [Kind::GitHub, Kind::Google] {
         for (email, verified) in [(None, false), (Some("unverified@example.com"), false)] {
             let state = common::setup().await;
+            common::configure_test_mail_delivery(&state);
             external_auth::oauth2::configure_oauth2_public_site_url(&state);
             let driver = ProfileDriver::new(kind);
             driver.profile(|profile| {
@@ -309,6 +310,74 @@ async fn new_identity_enforces_missing_and_unverified_email_policy() {
             );
         }
     }
+}
+
+#[actix_web::test]
+async fn unverified_identity_without_mail_is_rejected_before_the_mail_step() {
+    let state = common::setup().await;
+    external_auth::oauth2::configure_oauth2_public_site_url(&state);
+    let driver = ProfileDriver::new(Kind::GitHub);
+    driver.profile(|profile| {
+        profile.email = Some("unverified@example.com".into());
+        profile.email_verification = EmailVerification::Unverified;
+    });
+    let app = create_test_app!(state.clone(), driver.registry());
+    provider(&state, Kind::GitHub, "no-mail", true).await;
+    let flow = begin(&app, Kind::GitHub, "no-mail").await;
+    let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
+    external_auth::oauth2::assert_oauth2_error_redirect(&resp);
+    assert!(
+        forge_external_auth_identities::Entity::find()
+            .all(state.writer_db())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[actix_web::test]
+async fn mail_step_refuses_mail_unavailable_after_callback() {
+    let state = common::setup().await;
+    common::configure_test_mail_delivery(&state);
+    external_auth::oauth2::configure_oauth2_public_site_url(&state);
+    let driver = ProfileDriver::new(Kind::GitHub);
+    driver.profile(|profile| {
+        profile.email = Some("mail-step@example.com".into());
+        profile.email_verification = EmailVerification::Unverified;
+    });
+    let app = create_test_app!(state.clone(), driver.registry());
+    provider(&state, Kind::GitHub, "mail-step", true).await;
+    let flow = begin(&app, Kind::GitHub, "mail-step").await;
+    let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
+    let pending = external_auth::oauth2::oauth2_email_required_flow(&resp);
+
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::mail::MAIL_SMTP_HOST_KEY,
+        "",
+    ));
+    let req = test::TestRequest::post()
+        .uri("/api/v1/auth/external-auth/email-verification/start")
+        .insert_header((
+            "Cookie",
+            external_auth::external_auth_binding_cookie_header(&pending),
+        ))
+        .insert_header(("Origin", "http://localhost:8080"))
+        .set_json(serde_json::json!({
+            "pending": pending,
+            "email": "mail-step@example.com",
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 503);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "mail.not_configured");
+    assert_eq!(body["msg"], "mail delivery is not configured");
 }
 
 #[actix_web::test]
@@ -352,6 +421,7 @@ async fn existing_identity_survives_missing_provider_email() {
 #[actix_web::test]
 async fn qq_profile_without_email_requires_local_verification() {
     let state = common::setup().await;
+    common::configure_test_mail_delivery(&state);
     external_auth::oauth2::configure_oauth2_public_site_url(&state);
     let driver = ProfileDriver::new(Kind::Qq);
     driver.profile(|profile| {

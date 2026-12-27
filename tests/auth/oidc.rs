@@ -1513,6 +1513,7 @@ async fn microsoft_callback_missing_email_uses_local_email_verification_flow() {
 
     let state = common::setup().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let mut provider_model =
         microsoft_external_auth_provider_model("microsoft-test", &mock_provider.issuer, true);
@@ -1706,6 +1707,7 @@ async fn no_email_claim_can_register_after_local_email_verification() {
 
     let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key = create_external_auth_provider_with_key(
@@ -1821,6 +1823,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
 
     let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let linked_user_id = admin_create_user!(
@@ -1893,6 +1896,7 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
 
     let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let linked_user_id = admin_create_user!(
@@ -1963,6 +1967,7 @@ async fn oidc_email_verification_respects_global_registration_setting() {
 
     let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key = create_external_auth_provider_with_key(
@@ -1980,16 +1985,20 @@ async fn oidc_email_verification_respects_global_registration_setting() {
         "false",
     ));
 
-    assert_start_oidc_email_verification_ok(
+    let resp = start_oidc_email_verification(
         &app,
         &flow_token,
         "registration-closed-fallback@example.com",
     )
     .await;
-    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
-    let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 403);
     assert!(common::extract_cookie(&resp, "drive-access").is_none());
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "forbidden");
+    assert_eq!(body["msg"], "new user registration is disabled");
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
+    assert!(mailbox.messages().is_empty());
 
     assert_eq!(
         aster_drive::db::repository::account_profile_repo::count_live(state.writer_db())
@@ -2014,6 +2023,7 @@ async fn oidc_email_verification_enforces_entered_email_domain() {
 
     let state = common::setup().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key = create_external_auth_provider_with_key(
@@ -2050,6 +2060,7 @@ async fn oidc_email_verification_rejects_replay() {
 
     let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let provider_key = create_external_auth_provider_with_key(

@@ -3,7 +3,9 @@
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_api::PageLimit;
-use aster_forge_tasks::{TaskEntry, TaskFilter, TaskKind, TaskKindName, TaskStatus, TaskView};
+use aster_forge_tasks::{
+    TaskEntry, TaskFilter, TaskKind, TaskKindFilter, TaskKindName, TaskStatus, TaskView,
+};
 use chrono::Utc;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -56,7 +58,7 @@ pub(crate) async fn list_kind(
     limit: u64,
 ) -> Vec<TaskView> {
     let filter = TaskFilter {
-        kind: Some(TaskKindName::new(kind.as_str())),
+        kind: TaskKindFilter::Only(TaskKindName::new(kind.as_str())),
         statuses: &[],
         subject: None,
     };
@@ -81,7 +83,7 @@ pub(crate) async fn list_kind_name(
     limit: u64,
 ) -> Vec<TaskView> {
     let filter = TaskFilter {
-        kind: Some(TaskKindName::new(kind)),
+        kind: TaskKindFilter::Only(TaskKindName::new(kind)),
         statuses: &[],
         subject: None,
     };

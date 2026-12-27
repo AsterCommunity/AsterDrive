@@ -1200,9 +1200,9 @@ mod tests {
             .task_queue()
             .list(
                 &aster_forge_tasks::TaskFilter {
-                    kind: Some(aster_forge_tasks::TaskKindName::new(
-                        "image_preview_generate",
-                    )),
+                    kind: aster_forge_tasks::TaskKindFilter::Only(
+                        aster_forge_tasks::TaskKindName::new("image_preview_generate"),
+                    ),
                     statuses: &[],
                     subject: None,
                 },

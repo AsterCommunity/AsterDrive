@@ -10,7 +10,9 @@ impl From<aster_forge_tasks::TaskStoreError> for AsterError {
         use aster_forge_tasks::TaskStoreError;
         let message = error.to_string();
         match error {
-            TaskStoreError::InvalidEntry { .. } => AsterError::validation_error(message),
+            TaskStoreError::InvalidEntry { .. } | TaskStoreError::NonFinishedPurgeStatus { .. } => {
+                AsterError::validation_error(message)
+            }
             TaskStoreError::Clock(_)
             | TaskStoreError::AfterInsert(_)
             | TaskStoreError::CorruptRow { .. }

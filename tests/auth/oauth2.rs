@@ -660,6 +660,7 @@ async fn unverified_email_does_not_auto_link_existing_user() {
 
     let state = common::setup().await;
     configure_oauth2_public_site_url(&state);
+    common::configure_test_mail_delivery(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
     let _linked_user_id = admin_create_user!(

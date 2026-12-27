@@ -260,6 +260,9 @@ fn rejected(rejection: ExternalRejection) -> AsterError {
         ExternalRejection::RegistrationClosed => {
             AsterError::auth_forbidden("new user registration is disabled")
         }
+        ExternalRejection::MailUnavailable => {
+            AsterError::mail_not_configured("mail delivery is not configured")
+        }
         ExternalRejection::TryAgain => AsterError::validation_error(
             "failed to allocate unique username for external auth user",
         ),

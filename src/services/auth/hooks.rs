@@ -19,7 +19,7 @@ use aster_forge_auth::accounts::lifecycle::{
 use aster_forge_auth::accounts::{
     Account, AccountStatus, AdminActor, DeletedAccount, EmailStanding,
 };
-use aster_forge_auth::external::sign_in::{ExternalHooks, ProviderPolicy};
+use aster_forge_auth::external::sign_in::{ExternalHooks, MailAvailability, ProviderPolicy};
 use aster_forge_auth::external::store::ProviderId;
 use aster_forge_auth::flows::{
     AccountHooks, AdminRequest, AuditedAccount, FlowAudit, FlowMail, LinkPage, PurgeStep,
@@ -116,12 +116,18 @@ impl DriveAccountHooks {
         } else {
             aster_forge_auth::external::sign_in::AccountCreation::AfterMailConfirmation
         };
+        let mail = if self.mail_configured() {
+            MailAvailability::Available
+        } else {
+            MailAvailability::Unavailable
+        };
         Ok(ProviderPolicy {
             enabled: provider.enabled,
             display_name: provider.display_name.clone(),
             kind: provider.provider_kind,
             account_creation,
             registration_open: self.registration_open(),
+            mail,
             allowed_domains: (!allowed_domains.is_empty()).then_some(allowed_domains),
             // Drive's provider table predates these policy columns; until a migration adds
             // them, no domain is authoritative and no Microsoft tenant is trusted.
@@ -357,6 +363,11 @@ impl AccountHooks for DriveAccountHooks {
             // behavior of mailing nothing for a registration with a taken address.
             aster_forge_auth::flows::MailFlow::AddressTaken => false,
         })
+    }
+
+    async fn has_passkey(&self, account: &Account) -> Result<bool> {
+        let runtime = self.runtime();
+        passkey_repo::exists_for_user(&runtime.writer, account.id().get()).await
     }
 
     fn flow_mail(

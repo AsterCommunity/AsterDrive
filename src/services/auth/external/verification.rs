@@ -214,6 +214,9 @@ fn mail_step_rejected(rejection: MailStepRejection) -> AsterError {
         MailStepRejection::RegistrationClosed => {
             AsterError::auth_forbidden("new user registration is disabled")
         }
+        MailStepRejection::MailUnavailable => {
+            AsterError::mail_not_configured("mail delivery is not configured")
+        }
         MailStepRejection::SignInWithProviderAgain | MailStepRejection::ProviderChanged => {
             start_again()
         }
