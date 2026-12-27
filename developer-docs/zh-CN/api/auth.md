@@ -134,20 +134,21 @@
 }
 ```
 
-成功后会写入两个 HttpOnly Cookie：
+成功后会写入三个 Cookie，均为 `Path=/`、`SameSite=Lax`：
 
-- `drive-access`
-- `drive-refresh`
+- `drive-access`（HttpOnly）
+- `drive-refresh`（HttpOnly）
+- `drive-csrf`（页面脚本可读，不安全请求通过 `X-CSRF-Token` 回传）
 
-其中 `drive-refresh` 的 Cookie Path 是 `/api/v1/auth`，会随 `/api/v1/auth/*` 下的请求一起发送。
+HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refresh`、`__Host-drive-csrf`）并带 `Secure`。`POST /auth/check` 会按当前来源返回 `csrf_cookie_name`，面板据此读取准确的 Cookie 名。Cookie 认证的不安全请求需要可信来源和双提交 CSRF 令牌；`Authorization: Bearer` 请求不校验 CSRF，令牌直接放在 JSON 响应体中返回。
 
 相关接口：
 
-- `POST /auth/refresh`：读取 refresh Cookie，原子消费旧 refresh token，签发新的 access/refresh token；旧 refresh token 再次使用会被视为复用攻击并撤销该用户全部会话
-- `POST /auth/logout`：清除认证 Cookie，并按已验签的 session 身份吊销当前会话；access 与 refresh 立即失效，旧轮换 Cookie 仍能定位同一会话
+- `POST /auth/refresh`：只读取 refresh Cookie，原子轮换令牌并写回新的 access/refresh/CSRF Cookie。轮换后 10 秒宽限期内再次使用上一枚 refresh token 会返回当前令牌对；超过宽限期或使用更早的 token 只吊销当前会话（`auth.refresh_token_reuse_detected`）
+- `POST /auth/logout`：清除认证 Cookie，并按 access Cookie 定位并吊销会话；access 已过期时由 refresh Cookie 定位
 - `GET /auth/me`：既支持 Cookie，也支持 `Authorization: Bearer <jwt>`
-- `GET /auth/sessions`：列出当前用户的活跃登录设备 / 会话；如果请求带当前 refresh Cookie，会标记当前会话
-- `DELETE /auth/sessions/others`：要求当前请求能定位到 refresh session，只吊销其他会话
+- `GET /auth/sessions`：列出当前用户的活跃浏览器会话；按当前会话 id 标记当前会话
+- `DELETE /auth/sessions/others`：吊销该账号的其他浏览器会话
 - `DELETE /auth/sessions/{id}`：吊销指定会话；如果删的是当前会话，响应会同时清理认证 Cookie
 
 未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。

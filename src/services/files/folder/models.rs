@@ -9,8 +9,8 @@ use crate::services::content::tag::TagSummary;
 use crate::services::files::lock::LockStateMap;
 use crate::services::files::lock::ResourceLockState;
 use aster_drive_model::entities::{file, folder};
-use aster_forge_api::StringIdCursor;
 use aster_drive_model::types::EntityType;
+use aster_forge_api::StringIdCursor;
 
 use super::FolderIcon;
 

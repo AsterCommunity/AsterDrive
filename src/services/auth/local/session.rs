@@ -20,7 +20,6 @@ use aster_forge_auth::{AccountId, SessionId};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::with_transaction;
 use aster_forge_middleware::browser::BrowserHeaders;
-use chrono::Utc;
 use sea_orm::IntoActiveModel;
 
 use super::context::{browser, refusal_error};
@@ -34,7 +33,7 @@ use crate::db::repository::{
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::kernel::token_lifetimes;
+use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
@@ -610,7 +609,7 @@ pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
                 .flows()
                 .administer_in(held, &changes, context)
                 .await
-                .map_err(crate::services::auth::kernel::map_flow_error)?;
+                .map_err(map_flow_error)?;
             match administered.outcome() {
                 AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, Some(account))),
                 AdminOutcome::Refused => Ok((true, None)),
@@ -628,7 +627,10 @@ pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
     let account =
         account.ok_or_else(|| AsterError::internal_error("revoked account was not loaded"))?;
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
-        profile.updated_at = Utc::now();
+        profile.updated_at = state
+            .clock()
+            .now_unlocked(WaitBound::NoLock)
+            .map_err(|error| AsterError::internal_error(error.to_string()))?;
         account_profile_repo::update(state.writer_db(), profile.into_active_model()).await?;
     }
     Ok(user_audit_info_from_account(&account))
@@ -725,12 +727,49 @@ pub async fn sign_out_browser<S: SharedRuntimeState>(
     })
 }
 
+/// Finishes the access review a password reset opened, for the session `req` carries: every
+/// other session of the account ends and this session goes on with a new pair.
+pub async fn finish_access_review_for_request<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+    delivery: SessionDelivery,
+    context: &crate::services::ops::audit::AuditRequestInfo,
+) -> Result<PanelSession> {
+    use aster_forge_auth::flows::AccessReviewFinish;
+    use aster_forge_auth::sessions::AccessReviewProof;
+
+    let live = current_live(state, req).await?;
+    let proof = AccessReviewProof::new(&live).map_err(|_| {
+        auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordChangeRequired,
+            "this session is not restricted to an access review",
+        )
+    })?;
+    let lifetimes = token_lifetimes(state.runtime_config())?;
+    let kernel = state.account_kernel();
+    match kernel
+        .flows()
+        .finish_access_review(kernel.sessions(), &proof, lifetimes, context)
+        .await
+        .map_err(map_flow_error)?
+    {
+        AccessReviewFinish::Finished(issued) => {
+            PanelSession::issue(state, delivery, issued, lifetimes)
+        }
+        AccessReviewFinish::NothingToDo => Err(AsterError::conflict("no access review is due")
+            .with_api_error_code(ApiErrorCode::AuthAccessReviewNotDue)),
+        AccessReviewFinish::SignInAgain => Err(AsterError::auth_token_invalid(
+            "sign in again to finish the access review",
+        )),
+    }
+}
+
 /// Writes a session extras row for a newly issued session inside its transaction.
 pub(crate) async fn record_session_extras<C: sea_orm::ConnectionTrait>(
     db: &C,
     session_id: &str,
     client: &super::context::RequestClient,
-    last_seen_at: chrono::DateTime<Utc>,
+    last_seen_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     auth_session_extra_repo::upsert(
         db,

@@ -212,7 +212,8 @@ pub(crate) async fn create_in_scope(
     }
 
     let name = aster_forge_validation::filename::normalize_validate_name(name)?;
-    let created_by_username = load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
+    let created_by_username =
+        load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
     if let Some(parent_id) = parent_id {
         let parent = folder_repo::find_by_id(state.writer_db(), parent_id).await?;
         ensure_folder_model_in_scope(&parent, scope)?;

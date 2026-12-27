@@ -110,7 +110,7 @@ impl DriveAccountHooks {
     ) -> Result<ProviderPolicy> {
         let allowed_domains =
             external_auth_normalize::parse_allowed_domains(provider.allowed_domains.as_deref())?;
-        let account_creation = if provider.auto_provision_enabled || !self.mail_configured() {
+        let account_creation = if provider.auto_provision_enabled {
             aster_forge_auth::external::sign_in::AccountCreation::Immediate
         } else {
             aster_forge_auth::external::sign_in::AccountCreation::AfterMailConfirmation

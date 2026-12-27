@@ -21,7 +21,7 @@ use crate::db::repository::account_profile_repo;
 use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::account_profile;
-use aster_drive_model::entities::user::{self, Entity as User};
+use aster_drive_model::entities::user;
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_auth::AccountId;
@@ -29,14 +29,12 @@ use aster_forge_auth::accounts::{
     Account, AccountCursor, AccountFilter, AccountOrder, AccountPageQuery, AccountScope,
     AccountSearch, AccountSortKey, AccountSortValue, AccountStatus, AccountStore, EmailStanding,
 };
-use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::sort::order_by_column_with_id;
 use aster_forge_db::transaction::InTransaction;
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
-    EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 
 /// Filters and ordering for the admin user list page.
@@ -454,7 +452,6 @@ fn admin_user_cursor_value(model: &user::Model, sort_by: AdminUserSortBy) -> Str
     }
 }
 
-
 /// Locks the product profile row of a live account inside the caller's write transaction.
 /// Product quota and lock flows use this row lock in place of the legacy user-row lock.
 pub async fn lock_profile_by_id<C: InTransaction>(db: &C, id: i64) -> Result<()> {
@@ -474,7 +471,6 @@ pub async fn find_profile_by_id<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
-
 /// Lists every live account with its profile, ordered by account id ascending.
 pub async fn find_all<C: ConnectionTrait>(
     db: &C,
@@ -491,8 +487,10 @@ pub async fn find_all<C: ConnectionTrait>(
         .find_many_in(db, &ids)
         .await
         .map_err(AsterError::from)?;
-    let profiles: HashMap<i64, account_profile::Model> =
-        profiles.into_iter().map(|profile| (profile.id, profile)).collect();
+    let profiles: HashMap<i64, account_profile::Model> = profiles
+        .into_iter()
+        .map(|profile| (profile.id, profile))
+        .collect();
     let mut items = read
         .items
         .iter()
@@ -632,10 +630,9 @@ pub async fn find_by_email<C: ConnectionTrait>(
     accounts: &AccountStore,
     email: &str,
 ) -> Result<Option<user::Model>> {
-    let normalized = aster_forge_validation::email::NormalizedEmail::parse(email)
-        .map_err(AsterError::from)?;
-    let identifier =
-        aster_forge_validation::identity::login::LoginIdentifier::Email(normalized);
+    let normalized =
+        aster_forge_validation::email::NormalizedEmail::parse(email).map_err(AsterError::from)?;
+    let identifier = aster_forge_validation::identity::login::LoginIdentifier::Email(normalized);
     let Some(login) = accounts
         .find_login_in(db, &identifier)
         .await

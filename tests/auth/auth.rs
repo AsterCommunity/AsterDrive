@@ -526,7 +526,10 @@ async fn testuser_id(state: &aster_drive::runtime::PrimaryAppState) -> i64 {
 
 #[actix_web::test]
 async fn test_register_and_login() {
-    let state = common::setup().await;
+    let mut state = common::setup().await;
+    let mut config = (*state.config).clone();
+    config.rate_limit.auth.enabled = false;
+    state.config = std::sync::Arc::new(config);
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
         "false",
@@ -826,10 +829,11 @@ async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
         let resp = test::call_service(&app, req).await;
         assert_eq!(resp.status(), 201, "{} setup", profile.as_str());
 
-        let admin = user_repo::find_by_username(state.writer_db(), state.account_store(), &username)
-            .await
-            .unwrap()
-            .expect("first admin should be created");
+        let admin =
+            user_repo::find_by_username(state.writer_db(), state.account_store(), &username)
+                .await
+                .unwrap()
+                .expect("first admin should be created");
         assert!(admin.role.is_admin());
         assert_eq!(admin.policy_group_id, None);
         assert_eq!(
@@ -890,7 +894,9 @@ async fn test_repeated_setup_returns_stable_already_initialized_error() {
         ApiErrorCode::ValidationSystemAlreadyInitialized
     );
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].username, "firstadmin");
     assert!(users[0].role.is_admin());
@@ -952,7 +958,9 @@ async fn test_concurrent_setup_requests_create_exactly_one_admin() {
         ApiErrorCode::ValidationSystemAlreadyInitialized.as_str()
     );
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert!(users[0].role.is_admin());
 }
@@ -999,7 +1007,9 @@ async fn assert_concurrent_setup_across_independent_connections(database_url: St
         loser.api_error_code(),
         ApiErrorCode::ValidationSystemAlreadyInitialized
     );
-    let users = user_repo::find_all(state_a.writer_db(), state_a.account_store()).await.unwrap();
+    let users = user_repo::find_all(state_a.writer_db(), state_a.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.len(), 1);
     assert!(users[0].role.is_admin());
 }
@@ -1104,7 +1114,9 @@ async fn test_concurrent_setup_and_register_never_promotes_registration_to_admin
         );
     }
 
-    let users = user_repo::find_all(state.writer_db(), state.account_store()).await.unwrap();
+    let users = user_repo::find_all(state.writer_db(), state.account_store())
+        .await
+        .unwrap();
     assert_eq!(users.iter().filter(|user| user.role.is_admin()).count(), 1);
     let admin = users
         .iter()
@@ -3082,8 +3094,8 @@ async fn test_token_refresh() {
 async fn test_login_uses_runtime_auth_policy() {
     let state = common::setup().await;
     state.runtime_config.apply(common::system_config_model(
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "true",
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["https://localhost:8080"]"#,
     ));
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_ACCESS_TOKEN_TTL_SECS_KEY,
@@ -3922,9 +3934,10 @@ async fn test_auth_middleware_ignores_legacy_status_cache_and_rechecks_writer() 
     let state = common::setup_with_memory_cache().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let id = local::verify_token(&token, &state.config.auth.jwt_secret)
-        .unwrap()
-        .user_id;
+    let (claims, _) = local::authenticate_access_token(&state, &token)
+        .await
+        .unwrap();
+    let id = claims.user_id;
     let current = local::get_current_auth_snapshot(&state, id).await.unwrap();
     let key = format!("auth_snapshot:{id}");
     for poison_cache in [false, true] {
@@ -5256,7 +5269,6 @@ async fn test_passkey_register_login_and_replay_protection() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-
     let resp = passkey_login_finish(&app, &flow_id, replay_credential).await;
     assert_eq!(resp.status(), 401);
 }
@@ -5864,11 +5876,12 @@ async fn login_rejection_fixture() -> aster_drive::runtime::PrimaryAppState {
             .unwrap();
     }
     for username in ["disabled", "pending"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
+        let mut user =
+            user_repo::find_by_username(state.writer_db(), state.account_store(), username)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
         if username == "disabled" {
             user.status = Set(UserStatus::Disabled);
         } else {
@@ -5925,11 +5938,12 @@ async fn login_verifies_the_password_before_account_state() {
 
     let state = login_rejection_fixture().await;
     for username in ["disabled", "pending"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
+        let mut user =
+            user_repo::find_by_username(state.writer_db(), state.account_store(), username)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
         user.password_hash = Set("not-a-password-hash".to_string());
         user.update(state.writer_db()).await.unwrap();
         let error = local::login(&state, username, "wrong-password", None, None)
@@ -5955,11 +5969,12 @@ async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
         aster_forge_crypto::hash_password("password123", &common::test_password_hash_policy(8))
             .unwrap();
     for username in ["active", "disabled"] {
-        let mut user = user_repo::find_by_username(state.writer_db(), state.account_store(), username)
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
+        let mut user =
+            user_repo::find_by_username(state.writer_db(), state.account_store(), username)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_active_model();
         user.password_hash = Set(legacy_hash.clone());
         user.update(state.writer_db()).await.unwrap();
     }
@@ -5977,9 +5992,10 @@ async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
         .await
         .unwrap_err();
     assert_eq!(error.api_error_code(), ApiErrorCode::CredentialsFailed);
-    let unchanged = user_repo::find_by_username(state.writer_db(), state.account_store(), "disabled")
-        .await
-        .unwrap()
-        .unwrap();
+    let unchanged =
+        user_repo::find_by_username(state.writer_db(), state.account_store(), "disabled")
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(unchanged.password_hash, legacy_hash);
 }

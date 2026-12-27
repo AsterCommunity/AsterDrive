@@ -338,7 +338,7 @@ mod tests {
         stream_path, verify_shared_payload,
     };
     use crate::config::RuntimeConfig;
-    use aster_drive_model::entities::{file, share};
+    use aster_drive_model::entities::share;
     use chrono::Utc;
 
     #[test]

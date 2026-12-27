@@ -8,10 +8,7 @@ use super::{
     AuthTokenResp, ChangePasswordReq, LoginResponse, MeQuery, apply_auth_mail_response_floor,
     storage_event_frame,
 };
-use crate::api::api_error_code::ApiErrorCode;
 use crate::api::response::RemovedCountResponse;
-use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::config::site_url;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, StorageChangeRuntimeState};
 use crate::services::auth::local::{
@@ -20,9 +17,8 @@ use crate::services::auth::local::{
 };
 use crate::services::events::storage_change::StorageChangeWorkspace;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
-use crate::services::{auth::local as auth_local, user::account, workspace::team};
+use crate::services::{user::account, workspace::team};
 use actix_web::{HttpRequest, HttpResponse, ResponseError as _, web};
-use aster_drive_model::types::TokenType;
 use aster_forge_auth::browser::RequestSourceMode;
 use aster_forge_auth::sessions::RefreshRefusal;
 use aster_forge_auth::tokens::Restriction;
@@ -123,8 +119,7 @@ fn attach_cleared_cookies(
 ) -> Result<HttpResponse> {
     let mut response = error.error_response();
     for (name, value) in cookie_headers(state, req, cookies)? {
-        let lowered = name.to_ascii_lowercase();
-        let name = actix_web::http::header::HeaderName::from_lowercase(lowered.as_bytes())
+        let name = actix_web::http::header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| AsterError::internal_error("invalid cookie header name"))?;
         let value = actix_web::http::header::HeaderValue::from_str(&value)
             .map_err(|_| AsterError::internal_error("invalid cookie header value"))?;
@@ -335,6 +330,45 @@ pub async fn get_storage_events(
         .insert_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
 }
+/// Finishes the access review a password reset opened: every other session of the account ends
+/// and this session goes on with fresh credentials.
+#[aster_forge_api_docs_macros::path(
+    post,
+    path = "/api/v1/auth/access-review/finish",
+    tag = "auth",
+    operation_id = "finish_access_review",
+    responses(
+        (status = 200, description = "Access review finished and session renewed", body = inline(ApiResponse<AuthTokenResp>)),
+        (status = 401, description = "Session ended; sign in again"),
+        (status = 403, description = "Restricted session or untrusted request source"),
+        (status = 409, description = "No access review is due"),
+    ),
+    security(("bearer" = [])),
+)]
+pub async fn finish_access_review(
+    state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
+) -> Result<HttpResponse> {
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let session =
+        local::finish_access_review_for_request(state.get_ref(), &req, delivery, &audit_info)
+            .await?;
+    Ok(
+        with_cookies(state.get_ref(), &req, HttpResponse::Ok(), session.cookies())?
+            .json(crate::api::response::success(auth_token_body(&session))),
+    )
+}
+
 /// Logs in with identifier (username or email) and password; on success sets the
 /// session tokens in HttpOnly cookies, or returns an MFA challenge when required.
 #[aster_forge_api_docs_macros::path(

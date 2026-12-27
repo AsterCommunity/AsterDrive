@@ -1,6 +1,6 @@
 use chrono::Utc;
 use chrono_tz::Tz;
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::Set;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::db::repository::{account_profile_repo, user_repo};
@@ -139,13 +139,15 @@ async fn save_user_config(
     let now = Utc::now();
     match account_profile_repo::find_by_id(state.writer_db(), user.id).await? {
         Some(current) => {
-            let mut active: aster_drive_model::entities::account_profile::ActiveModel = current.into();
+            let mut active: aster_drive_model::entities::account_profile::ActiveModel =
+                current.into();
             active.config = Set(stored);
             active.updated_at = Set(now);
             account_profile_repo::update(state.writer_db(), active).await?;
         }
         None => {
-            let mut active = crate::services::user::profile::shared::default_profile_active_model(user.id, now);
+            let mut active =
+                crate::services::user::profile::shared::default_profile_active_model(user.id, now);
             active.config = Set(stored);
             account_profile_repo::create(state.writer_db(), active).await?;
         }

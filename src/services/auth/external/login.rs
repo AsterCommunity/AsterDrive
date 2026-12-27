@@ -15,11 +15,11 @@ use crate::services::ops::audit::AuditRequestInfo;
 
 use super::normalize::callback_redirect_uri;
 use super::providers::external_auth_provider_config;
-use crate::services::auth::kernel::map_external_flow_error;
 use super::{
     EXTERNAL_AUTH_URL_MAX_LEN, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
     ExternalAuthCallbackRoute, ExternalAuthRequestOrigin, ExternalAuthSignedIn,
 };
+use crate::services::auth::kernel::map_external_flow_error;
 
 /// Starts an external sign-in through `provider_kind`/`provider_key`: Forge creates the login
 /// flow bound to this browser and answers the authorization URL plus the cookie intents the route
@@ -203,18 +203,23 @@ pub async fn finish_callback(
         } => {
             let account_id = first_factor.account();
             match load_user_model(state, account_id.get()).await {
-                Ok(user) => Ok(ExternalAuthCallbackOutcome::SignedIn(
-                    ExternalAuthSignedIn {
-                        user,
-                        return_path,
-                        provider_key: provider.key.clone(),
-                        issuer: profile.identity_namespace.clone(),
-                        subject: profile.subject.clone(),
-                        created: how == SignedInHow::Created,
-                        first_factor,
-                        checked,
-                    },
-                )),
+                Ok(user) => {
+                    if how == SignedInHow::Created {
+                        super::verification::sync_created_account_policy_group(state, &user);
+                    }
+                    Ok(ExternalAuthCallbackOutcome::SignedIn(
+                        ExternalAuthSignedIn {
+                            user,
+                            return_path,
+                            provider_key: provider.key.clone(),
+                            issuer: profile.identity_namespace.clone(),
+                            subject: profile.subject.clone(),
+                            created: how == SignedInHow::Created,
+                            first_factor,
+                            checked,
+                        },
+                    ))
+                }
                 Err(error) => Err(error),
             }
         }
@@ -264,7 +269,6 @@ fn rejected(rejection: ExternalRejection) -> AsterError {
     }
 }
 
-
 /// Loads a Forge account and its Drive profile as Drive's internal user projection.
 pub(super) async fn load_user_model(
     state: &PrimaryAppState,
@@ -281,9 +285,8 @@ pub(super) async fn load_user_model(
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("user #{account_id}")))?;
     let profile = account_profile_repo::find_by_id(state.writer_db(), account_id).await?;
-    Ok(crate::services::auth::local::auth_user_info_for_account(
-        &account,
-        profile.as_ref(),
+    Ok(
+        crate::services::auth::local::auth_user_info_for_account(&account, profile.as_ref())
+            .into_user_model(),
     )
-    .into_user_model())
 }

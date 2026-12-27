@@ -14,10 +14,10 @@ use crate::services::auth::external::{
     self as external, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
     ExternalAuthEmailConfirmOutcome, ExternalAuthEmailVerificationConfirmRequest,
     ExternalAuthEmailVerificationStartRequest, ExternalAuthLoginAuditDetails,
-    ExternalAuthRequestOrigin, ExternalAuthStartLoginRequest, ExternalAuthStartLoginResponse,
-    ExternalAuthPendingSignInQuery, ExternalAuthPendingSignInRequest,
+    ExternalAuthPendingSignInQuery, ExternalAuthPendingSignInRequest, ExternalAuthRequestOrigin,
+    ExternalAuthStartLoginRequest, ExternalAuthStartLoginResponse,
 };
-use crate::services::auth::kernel::{COOKIE_PREFIX, map_external_flow_error};
+use crate::services::auth::kernel::COOKIE_PREFIX;
 use crate::services::auth::local::{
     self, Claims, FactorCompletion, RequestClient, SessionDelivery, check_source,
 };
@@ -72,7 +72,7 @@ fn attach_cookie_intents(
     cookies: &[CookieIntent],
 ) -> Result<HttpResponse> {
     for (name, value) in transport.response_headers(cookies) {
-        let header_name = HeaderName::from_lowercase(name.as_bytes())
+        let header_name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| AsterError::internal_error("invalid cookie response header name"))?;
         let header_value = HeaderValue::from_str(&value)
             .map_err(|_| AsterError::internal_error("invalid cookie response header value"))?;
@@ -671,7 +671,6 @@ pub async fn decline_link(
     let answered = external::decline_link(state.get_ref(), &body.pending, cookies).await?;
     respond_flow_result(answered.answer, transport, &answered.cookies)
 }
-
 
 fn page_redirect_response(
     state: &PrimaryAppState,

@@ -19,11 +19,11 @@ use aster_forge_db::transaction::with_transaction;
 use aster_forge_validation::email::NormalizedEmail;
 use sea_orm::Set;
 
+use super::AuthUserInfo;
 use super::auth_user_info_for_account;
 use super::context::RequestClient;
 use super::session::{PanelSession, SessionDelivery};
 use super::sign_in::{FactorCompletion, PasswordLoginOutcome, complete_first_factor};
-use super::{AuthUserInfo, RegisterActivationResendOutcome};
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{account_profile_repo, system_initialization_repo};
 use crate::errors::{
@@ -97,7 +97,9 @@ fn parse_username(username: &str) -> Result<aster_forge_validation::identity::us
 }
 
 fn parse_email(email: &str) -> Result<NormalizedEmail> {
-    NormalizedEmail::parse(email.trim())
+    super::validate_email(email)?;
+    let normalized = super::validation::normalize_email(email)?;
+    NormalizedEmail::parse(&normalized)
         .map_err(|error| AsterError::validation_error(error.to_string()))
 }
 
@@ -246,12 +248,6 @@ pub async fn setup_with_origin<S: SharedRuntimeState>(
     Ok(info)
 }
 
-/// What a self-service registration did.
-pub enum RegisterOutcome {
-    /// The account exists; its activation mail was queued when activation is required.
-    Created(AuthUserInfo),
-}
-
 /// Self-service registration on Forge's flows. With activation on, the response does not tell a
 /// taken address from a free one and queues the activation mail (or the taken-address notice if
 /// admitted).
@@ -392,11 +388,6 @@ pub fn resend_activation<S: SharedRuntimeState>(
         .flows()
         .request_activation(identifier.trim(), origin, context)
         .map_err(map_request_refused)
-}
-
-/// Compatibility outcome for the old resend endpoint: the new flow answers uniformly.
-pub fn resend_activation_outcome(outcome: Result<()>) -> Result<RegisterActivationResendOutcome> {
-    outcome.map(|()| RegisterActivationResendOutcome::EmailNotFound)
 }
 
 /// Queues a password reset mail for `email`.

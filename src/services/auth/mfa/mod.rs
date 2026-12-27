@@ -11,38 +11,28 @@ pub mod legacy;
 pub mod totp;
 
 use actix_web::HttpRequest;
-use aster_forge_auth::{AuthConnection, SessionId};
+use aster_drive_model::types::{MfaMethod, MfaPersistentFactorMethod};
+use aster_forge_auth::AuthConnection;
 use aster_forge_auth::accounts::{AccountLock, AccountStoreError};
-use aster_forge_auth::cookies::CookieHeaders;
-use aster_forge_auth::credentials::PasswordWorkError;
 use aster_forge_auth::mfa::{
     DEFAULT_RECOVERY_CODES, MfaStoreError, SecondFactorOutcome, TOTP_ENROLLMENT_TTL,
 };
-use aster_forge_auth::sessions::{
-    HeldSession, Recency, SessionLock, SessionProof,
-};
+use aster_forge_auth::sessions::{Recency, SessionLock, SessionProof};
 use aster_forge_auth::sign_in::{ReverifyInput, ReverifyLock, SignInDecision};
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::with_transaction;
-use aster_forge_middleware::browser::BrowserHeaders;
 use chrono::{DateTime, Utc};
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::IntoActiveModel;
 use serde::{Deserialize, Serialize};
-
-use aster_drive_model::entities::account_profile;
-use aster_drive_model::types::{MfaMethod, MfaPersistentFactorMethod};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::branding;
 use crate::db::repository::account_profile_repo;
-use crate::errors::{
-    AsterError, Result, auth_forbidden_with_code, auth_mfa_failed_with_code,
-};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code, auth_mfa_failed_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::kernel::map_flow_error;
 use crate::services::auth::local::{
-    self, MfaVerifyOutcome, RequestClient, SessionDelivery, check_source,
-    verify_pending_second_factor,
+    self, MfaVerifyOutcome, SessionDelivery, verify_pending_second_factor,
 };
 use crate::services::ops::audit::{self, AuditContext};
 
@@ -261,10 +251,6 @@ fn mfa_error(error: MfaStoreError) -> AsterError {
     AsterError::database_operation(format!("MFA operation failed: {error}"))
 }
 
-fn password_work_error(error: PasswordWorkError) -> AsterError {
-    AsterError::internal_error(format!("password work failed: {error}"))
-}
-
 fn account_error(error: AccountStoreError) -> AsterError {
     AsterError::from(error)
 }
@@ -315,32 +301,14 @@ pub async fn get_status(state: &impl SharedRuntimeState, user_id: i64) -> Result
     })
 }
 
-async fn load_account_status<S: SharedRuntimeState>(
-    state: &S,
-    user_id: i64,
-) -> Result<aster_forge_auth::accounts::Account> {
-    state
-        .account_kernel()
-        .accounts()
-        .find_in(
-            state.writer_db(),
-            aster_forge_auth::AccountId::new(user_id),
-        )
-        .await
-        .map_err(account_error)?
-        .ok_or_else(|| AsterError::record_not_found(format!("user #{user_id}")))
-}
-
 fn ensure_can_manage(account: &aster_forge_auth::accounts::Account) -> Result<()> {
     if account.status() != aster_forge_auth::accounts::AccountStatus::Active {
         return Err(AsterError::auth_forbidden("account is disabled"));
     }
     match account.standing() {
-        aster_forge_auth::accounts::EmailStanding::AwaitingActivation => {
-            Err(AsterError::auth_pending_activation(
-                "account pending activation",
-            ))
-        }
+        aster_forge_auth::accounts::EmailStanding::AwaitingActivation => Err(
+            AsterError::auth_pending_activation("account pending activation"),
+        ),
         _ => Ok(()),
     }
 }
@@ -367,9 +335,20 @@ pub async fn start_totp_setup_for_request(
     let proof = current_proof(state, req).await?;
     let kernel = state.account_kernel();
     let issuer = branding::title_or_default(state.runtime_config());
-    let staged = with_transaction(
+    let status = kernel
+        .mfa()
+        .status(proof.account())
+        .await
+        .map_err(mfa_error)?;
+    if status.totp_enabled_at.is_some() {
+        return Err(auth_forbidden_with_code(
+            ApiErrorCode::AuthMfaFactorAlreadyExists,
+            "TOTP MFA is already enabled",
+        ));
+    }
+    let (secret, label) = with_transaction(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<(String, String, DateTime<Utc>)> {
+        async |auth| -> Result<(String, String)> {
             let SessionLock::Held(held) = kernel
                 .accounts()
                 .lock_session(auth, &proof, Recency::Any)
@@ -379,42 +358,20 @@ pub async fn start_totp_setup_for_request(
                 return Err(AsterError::auth_token_invalid("the session ended"));
             };
             ensure_can_manage(held.held().account())?;
-            let user_id = held.held().account().id().get();
-            let status = kernel
-                .mfa()
-                .status(held.held().account().id())
-                .await
-                .map_err(mfa_error)?;
-            if status.totp_enabled_at.is_some() {
-                return Err(auth_forbidden_with_code(
-                    ApiErrorCode::AuthMfaFactorAlreadyExists,
-                    "TOTP MFA is already enabled",
-                ));
-            }
             let label = held.held().account().email().to_owned();
             let enrollment = kernel
                 .mfa()
                 .stage_totp_in(held.into_held(), &issuer, &label)
                 .await
                 .map_err(mfa_error)?;
-            Ok((
-                user_id.to_string(),
-                enrollment.secret_base32().to_owned(),
-                enrollment.expires_at(),
-            ))
+            Ok((enrollment.secret_base32().to_owned(), label))
         },
     )
     .await?;
-    // Re-stage is not needed; build the URI from the secret/issuer/label directly using the
-    // same RFC 6238 parameters Forge uses.
-    let user_id = proof.account().get();
-    let account = load_account_status(state, user_id).await?;
-    let label = account.email();
-    let (_, secret, _expires_at) = staged;
     Ok(TotpSetupStartResponse {
         flow_token: "staged".to_string(),
         expires_in: TOTP_ENROLLMENT_TTL.as_secs(),
-        otpauth_uri: totp::otpauth_uri(&secret, &issuer, label),
+        otpauth_uri: totp::otpauth_uri(&secret, &issuer, &label),
         secret,
     })
 }
@@ -477,11 +434,12 @@ pub async fn verify_totp_setup_for_request(
     match outcome {
         SetupOutcome::Confirmed(recovery_codes) => {
             let user_id = proof.account().get();
-            let status = kernel.mfa().status(proof.account()).await.map_err(mfa_error)?;
-            let factor = factor_info(
-                user_id,
-                status.totp_enabled_at.unwrap_or_else(Utc::now),
-            );
+            let status = kernel
+                .mfa()
+                .status(proof.account())
+                .await
+                .map_err(mfa_error)?;
+            let factor = factor_info(user_id, status.totp_enabled_at.unwrap_or(now_utc(state)?));
             audit::log(
                 state,
                 audit_ctx,
@@ -527,7 +485,9 @@ pub async fn start_totp_setup(
                 .await
                 .map_err(account_error)?
             else {
-                return Err(AsterError::record_not_found(format!("user #{user_id_copy}")));
+                return Err(AsterError::record_not_found(format!(
+                    "user #{user_id_copy}"
+                )));
             };
             ensure_can_manage(held.account())?;
             let label = held.account().email().to_owned();
@@ -575,11 +535,7 @@ pub async fn verify_totp_setup(
             ensure_can_manage(held.account())?;
             let (held_mfa, outcome) = kernel
                 .mfa()
-                .confirm_totp_in(
-                    held,
-                    kernel.mfa_sensitive_budget(),
-                    input.code.trim(),
-                )
+                .confirm_totp_in(held, kernel.mfa_sensitive_budget(), input.code.trim())
                 .await
                 .map_err(mfa_error)?;
             match outcome {
@@ -594,9 +550,7 @@ pub async fn verify_totp_setup(
                     ))
                 }
                 SecondFactorOutcome::Rejected => Ok(Outcome::Rejected),
-                SecondFactorOutcome::Limited { retry_after } => {
-                    Ok(Outcome::Limited(retry_after))
-                }
+                SecondFactorOutcome::Limited { retry_after } => Ok(Outcome::Limited(retry_after)),
             }
         },
     )
@@ -608,10 +562,7 @@ pub async fn verify_totp_setup(
                 .status(aster_forge_auth::AccountId::new(user_id))
                 .await
                 .map_err(mfa_error)?;
-            let factor = factor_info(
-                user_id,
-                status.totp_enabled_at.unwrap_or_else(Utc::now),
-            );
+            let factor = factor_info(user_id, status.totp_enabled_at.unwrap_or(now_utc(state)?));
             audit::log(
                 state,
                 audit_ctx,
@@ -658,6 +609,17 @@ pub async fn delete_factor_for_request(
     let audit_info = local::audit_info_from_context(audit_ctx);
     let kernel = state.account_kernel();
     let account_id = proof.account();
+    if factor_id != account_id.get() {
+        return Err(AsterError::record_not_found(format!(
+            "MFA factor #{factor_id}"
+        )));
+    }
+    let status = kernel.mfa().status(account_id).await.map_err(mfa_error)?;
+    if status.totp_enabled_at.is_none() {
+        return Err(AsterError::record_not_found(format!(
+            "MFA factor #{factor_id}"
+        )));
+    }
     let removed = with_transaction(
         &AuthConnection::new(state.writer_db()),
         async |auth| -> Result<bool> {
@@ -686,17 +648,6 @@ pub async fn delete_factor_for_request(
                 .map_err(mfa_error)?
             {
                 SignInDecision::Completed(reverified) => {
-                    if factor_id != account_id.get() {
-                        return Err(AsterError::record_not_found(format!(
-                            "MFA factor #{factor_id}"
-                        )));
-                    }
-                    let status = kernel.mfa().status(account_id).await.map_err(mfa_error)?;
-                    if status.totp_enabled_at.is_none() {
-                        return Err(AsterError::record_not_found(format!(
-                            "MFA factor #{factor_id}"
-                        )));
-                    }
                     let held = reverified.into_held();
                     kernel
                         .mfa()
@@ -766,6 +717,10 @@ pub async fn regenerate_recovery_codes_for_request(
     let audit_info = local::audit_info_from_context(audit_ctx);
     let kernel = state.account_kernel();
     let account_id = proof.account();
+    let status = kernel.mfa().status(account_id).await.map_err(mfa_error)?;
+    if status.totp_enabled_at.is_none() {
+        return Err(factor_required());
+    }
     let codes = with_transaction(
         &AuthConnection::new(state.writer_db()),
         async |auth| -> Result<Vec<String>> {
@@ -794,10 +749,6 @@ pub async fn regenerate_recovery_codes_for_request(
                 .map_err(mfa_error)?
             {
                 SignInDecision::Completed(reverified) => {
-                    let status = kernel.mfa().status(account_id).await.map_err(mfa_error)?;
-                    if status.totp_enabled_at.is_none() {
-                        return Err(factor_required());
-                    }
                     let held = reverified.into_held();
                     let codes = kernel
                         .mfa()
@@ -853,7 +804,15 @@ pub async fn reset_user_mfa(
     audit_ctx: &AuditContext,
 ) -> Result<()> {
     let kernel = state.account_kernel();
-    let (username, factor_count, recovery_code_count) = with_transaction(
+    let status = kernel
+        .mfa()
+        .status(aster_forge_auth::AccountId::new(user_id))
+        .await
+        .map_err(mfa_error)?;
+    let factor_count = usize::from(status.totp_enabled_at.is_some());
+    let recovery_code_count =
+        usize::try_from(status.recovery_codes_remaining).unwrap_or(usize::MAX);
+    let (username, _, _) = with_transaction(
         &AuthConnection::new(state.writer_db()),
         async |auth| -> Result<(String, usize, usize)> {
             let AccountLock::Held(mut held) = kernel
@@ -865,13 +824,6 @@ pub async fn reset_user_mfa(
                 return Err(AsterError::record_not_found(format!("user #{user_id}")));
             };
             let username = held.account().username().to_owned();
-            let status = kernel
-                .mfa()
-                .status(held.account().id())
-                .await
-                .map_err(mfa_error)?;
-            let factor_count = usize::from(status.totp_enabled_at.is_some());
-            let recovery_code_count = usize::try_from(status.recovery_codes_remaining).unwrap_or(usize::MAX);
             kernel
                 .accounts()
                 .bump_session_version(&mut held)
@@ -888,7 +840,10 @@ pub async fn reset_user_mfa(
     )
     .await?;
     if let Some(mut profile) = account_profile_repo::find_by_id(state.writer_db(), user_id).await? {
-        profile.updated_at = Utc::now();
+        profile.updated_at = state
+            .clock()
+            .now_unlocked(WaitBound::NoLock)
+            .map_err(|error| AsterError::internal_error(error.to_string()))?;
         account_profile_repo::update(state.writer_db(), profile.into_active_model()).await?;
     }
     audit::log(
@@ -960,4 +915,3 @@ pub async fn send_pending_email_code(
 ) -> Result<local::EmailCodeOutcome> {
     local::send_pending_email_code(state, req, audit_info).await
 }
-

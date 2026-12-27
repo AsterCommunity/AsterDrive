@@ -525,15 +525,18 @@ pub async fn latest_oidc_email_verification_token(
 }
 
 pub async fn disable_user(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) {
-    let user = user::Entity::find_by_id(user_id)
-        .one(state.writer_db())
-        .await
-        .expect("user should query")
-        .expect("user should exist");
-    let mut active = user.into_active_model();
-    active.status = Set(aster_drive_model::types::UserStatus::Disabled);
-    active
-        .update(state.writer_db())
-        .await
-        .expect("user should update");
+    aster_drive::services::user::account::update(
+        state,
+        aster_drive::services::user::account::UpdateUserInput {
+            id: user_id,
+            email_verified: None,
+            role: None,
+            status: Some(aster_drive_model::types::UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
+        },
+    )
+    .await
+    .expect("user should disable");
 }

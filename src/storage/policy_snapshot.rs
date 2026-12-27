@@ -597,15 +597,13 @@ mod tests {
     use super::PolicySnapshot;
     use crate::config::DatabaseConfig;
     use crate::db;
-    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, user_repo};
+    use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo};
     use crate::services::storage_policy::policy::placement::{
         PlacementMatcher, PlacementPayloadEnvelope, StorageAdmissionConstraints,
         StoragePlacementContext,
     };
     use crate::storage::connectors::builtin_storage_connector_registry;
-    use aster_drive_model::types::{
-        RemoteDownloadStrategy, RemoteUploadStrategy, UserRole, UserStatus,
-    };
+    use aster_drive_model::types::{RemoteDownloadStrategy, RemoteUploadStrategy};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
@@ -784,10 +782,15 @@ mod tests {
         username: &str,
         email: &str,
     ) -> aster_drive_model::entities::account_profile::Model {
-        let info =
-            crate::services::auth::local::create_user_by_admin(state, username, email, "Passw0rd!Strong", false)
-                .await
-                .unwrap();
+        let info = crate::services::auth::local::create_user_by_admin(
+            state,
+            username,
+            email,
+            "Passw0rd!Strong",
+            false,
+        )
+        .await
+        .unwrap();
         crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), info.id)
             .await
             .unwrap()
@@ -950,12 +953,7 @@ mod tests {
             let policy = create_policy(&db, "Original", "/tmp/generation-original", true).await;
             let group = create_group(&db, "Original", policy.id, true, 0, 0).await;
             let next_group = create_group(&db, "Next", policy.id, false, 0, 0).await;
-            let user = create_user(
-                &state,
-                "generation-user",
-                "generation-user@example.test",
-            )
-            .await;
+            let user = create_user(&state, "generation-user", "generation-user@example.test").await;
             set_user_policy_group(&db, user.id, Some(group.id)).await;
             let team_record = |group_id| team::ActiveModel {
                 id: Set(744),

@@ -10,12 +10,8 @@ mod session;
 mod sign_in;
 mod validation;
 
-use actix_web::HttpRequest;
 use aster_forge_auth::accounts::lifecycle::AdminChange;
-use aster_forge_auth::accounts::lifecycle::OtherWaysIn;
-use aster_forge_auth::credentials::{Admission, CredentialAttempt, CredentialOutcome};
 use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
-use aster_forge_auth::tokens::Restriction;
 use aster_forge_auth::{AccountId, AuthConnection};
 use aster_forge_db::transaction::with_transaction;
 use aster_forge_validation::identity::login::LoginIdentifier;
@@ -23,14 +19,10 @@ use chrono::{DateTime, Utc};
 use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 
-use crate::api::api_error_code::ApiErrorCode;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::errors::{
-    AsterError, Result, auth_forbidden_with_code, auth_invalid_credentials_with_code,
-};
+use crate::errors::{AsterError, Result};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::kernel::map_flow_error;
-use crate::services::auth::mfa::PrimaryLoginCompletion;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use aster_drive_model::entities::{account_profile, user};
 use aster_drive_model::types::{
@@ -51,14 +43,15 @@ pub use flows::{
     resend_email_change_for_request, set_password_with_context, setup_with_origin,
     sign_in_factor_for_request,
 };
+pub(crate) use password::ensure_password_login_enabled;
 pub use password::{change_password, login, set_password};
-pub(crate) use password::{ensure_password_login_enabled, verify_user_password};
 pub use session::{
     PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
     authenticate_access_token, authenticate_live, cleanup_expired_auth_sessions, current_live,
-    get_current_auth_snapshot, list_auth_sessions, refresh_browser, revoke_auth_session,
-    revoke_other_auth_sessions, revoke_other_sessions_for_request, revoke_session_for_request,
-    revoke_user_sessions, revoke_user_sessions_with_context, sign_out_browser,
+    finish_access_review_for_request, get_current_auth_snapshot, list_auth_sessions,
+    refresh_browser, revoke_auth_session, revoke_other_auth_sessions,
+    revoke_other_sessions_for_request, revoke_session_for_request, revoke_user_sessions,
+    revoke_user_sessions_with_context, sign_out_browser,
 };
 pub use sign_in::{
     EmailCodeOutcome, FactorCompletion, MfaVerifyOutcome, PasswordLoginOutcome, PendingMfa,
@@ -117,14 +110,6 @@ pub struct AuthSnapshot {
     pub session_version: i64,
     /// Whether an administrator-forced password change is still outstanding.
     pub must_change_password: bool,
-}
-
-/// Whether login must steer into the forced password-change step.
-pub(crate) fn password_change_required_for_login(
-    state: &impl SharedRuntimeState,
-    user: &user::Model,
-) -> bool {
-    effective_password_change_required(password_login_enabled(state), user.must_change_password)
 }
 
 /// Same restriction evaluated on an [`AuthSnapshot`].
@@ -698,7 +683,7 @@ pub async fn request_email_change(
                 return Err(AsterError::record_not_found(format!("user #{user_id}")));
             };
             let changes = [AdminChange::Email(&email)];
-            kernel
+            let _administered = kernel
                 .flows()
                 .administer_in(held, &changes, &info)
                 .await

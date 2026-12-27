@@ -8,11 +8,14 @@ use serde_json::Value;
 
 type Response = actix_web::dev::ServiceResponse<actix_web::body::BoxBody>;
 
-async fn setup_totp(app: &impl actix_web::dev::Service<
-    actix_http::Request,
-    Response = Response,
-    Error = actix_web::Error,
->, access: &str) -> (String, Vec<String>) {
+async fn setup_totp(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = Response,
+        Error = actix_web::Error,
+    >,
+    access: &str,
+) -> (String, Vec<String>) {
     let req = actix_web::test::TestRequest::post()
         .uri("/api/v1/auth/mfa/totp/setup/start")
         .insert_header(("Cookie", common::access_cookie_header(access)))
@@ -82,7 +85,12 @@ async fn totp_setup_and_login_requires_pending_cookie() {
     assert_eq!(body["data"]["status"], "mfa_required");
     let flow_token = body["data"]["flow_token"].as_str().unwrap().to_string();
 
-    let code = totp::code_for_time(&totp::decode_secret(&secret).unwrap(), Utc::now()).unwrap();
+    // The setup confirmation spent the current time step; sign in with the next step.
+    let code = totp::code_for_time(
+        &totp::decode_secret(&secret).unwrap(),
+        Utc::now() + chrono::Duration::seconds(30),
+    )
+    .unwrap();
     let req = actix_web::test::TestRequest::post()
         .uri("/api/v1/auth/mfa/challenge/verify")
         .peer_addr("127.0.0.1:12345".parse().unwrap())
@@ -94,7 +102,14 @@ async fn totp_setup_and_login_requires_pending_cookie() {
         }))
         .to_request();
     let resp = actix_web::test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
+    if resp.status() != 200 {
+        let status = resp.status();
+        let body = actix_web::test::read_body(resp).await;
+        panic!(
+            "MFA verify failed {status}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
     assert!(common::extract_cookie(&resp, "drive-access").is_some());
     assert!(common::extract_cookie(&resp, "drive-refresh").is_some());
 }

@@ -19,7 +19,10 @@ use bytes::Bytes;
 use rand::RngExt;
 
 pub use self::external_auth::{
-    complete_link as complete_external_auth_link, confirm_email_verification as confirm_external_auth_email_verification, delete_link as delete_external_auth_link, describe_link as describe_external_auth_link, decline_link as decline_external_auth_link,
+    complete_link as complete_external_auth_link,
+    confirm_email_verification as confirm_external_auth_email_verification,
+    decline_link as decline_external_auth_link, delete_link as delete_external_auth_link,
+    describe_link as describe_external_auth_link,
     finish_legacy_login as finish_legacy_external_auth_login,
     finish_login as finish_external_auth_login, list_links as list_external_auth_links,
     list_providers as list_external_auth_providers,
@@ -176,6 +179,12 @@ pub fn routes(
             web::resource("/logout")
                 .wrap(limiters.auth())
                 .route(web::post().to(logout)),
+        )
+        .service(
+            web::resource("/access-review/finish")
+                .wrap(JwtAuth)
+                .wrap(limiters.api())
+                .route(web::post().to(session::finish_access_review)),
         )
         .service(
             web::resource("/me")

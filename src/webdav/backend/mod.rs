@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use sea_orm::ConnectionTrait;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::db::repository::{file_repo, folder_repo, property_repo, team_repo, user_repo};
+use crate::db::repository::{file_repo, folder_repo, property_repo, team_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
     commit_effects::StorageCommitEffects,
@@ -671,18 +671,17 @@ impl AsterDavFs {
     pub async fn get_quota(&self) -> Result<(u64, Option<u64>), DavBackendError> {
         let (storage_used, storage_quota) = match self.scope {
             WorkspaceStorageScope::Personal { user_id } => {
-                let profile =
-                    crate::db::repository::account_profile_repo::find_by_id(
-                        self.state.reader_db(),
-                        user_id,
-                    )
-                    .await
-                    .map_err(to_backend_error)?
-                    .ok_or_else(|| {
-                        to_backend_error(crate::errors::AsterError::record_not_found(format!(
-                            "profile for user #{user_id}"
-                        )))
-                    })?;
+                let profile = crate::db::repository::account_profile_repo::find_by_id(
+                    self.state.reader_db(),
+                    user_id,
+                )
+                .await
+                .map_err(to_backend_error)?
+                .ok_or_else(|| {
+                    to_backend_error(crate::errors::AsterError::record_not_found(format!(
+                        "profile for user #{user_id}"
+                    )))
+                })?;
                 (profile.storage_used, profile.storage_quota)
             }
             WorkspaceStorageScope::Team { team_id, .. } => {
