@@ -1,6 +1,4 @@
 {
-	"settings_item_auth_cookie_secure_label": "分享验证 Cookie 仅 HTTPS 发送",
-	"settings_item_auth_cookie_secure_desc": "控制公开分享密码验证 Cookie 是否只能通过 HTTPS 发送。登录和会话 Cookie 的 Secure 属性由请求来源（HTTPS/HTTP）自动决定，不受此项影响",
 	"settings_item_auth_allow_user_registration_label": "允许公开注册新用户",
 	"settings_item_auth_allow_user_registration_desc": "控制外部用户是否还能通过公开注册流程创建账号。关闭后，只保留首个管理员初始化和管理员后台创建用户",
 	"settings_item_auth_register_activation_enabled_label": "注册后要求邮件激活",

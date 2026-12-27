@@ -44,7 +44,6 @@ jobs:
           mkdir -p /tmp/asterdrive-perf/tmp /tmp/asterdrive-perf/uploads
           ASTER__SERVER__HOST=127.0.0.1 \
           ASTER__SERVER__PORT=3000 \
-          ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=true \
           ASTER__DATABASE__URL="sqlite:///tmp/asterdrive-perf/asterdrive.db?mode=rwc" \
           ASTER__SERVER__TEMP_DIR="/tmp/asterdrive-perf/tmp" \
           ASTER__SERVER__UPLOAD_TEMP_DIR="/tmp/asterdrive-perf/uploads" \

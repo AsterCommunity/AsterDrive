@@ -54,7 +54,7 @@ async fn cli_config_location_resolves_relative_database_and_service_environment_
             "config",
             "get",
             "--key",
-            "auth_cookie_secure",
+            "auth_allow_user_registration",
         ],
         vec![
             "config",
@@ -62,7 +62,7 @@ async fn cli_config_location_resolves_relative_database_and_service_environment_
             data.to_str().unwrap(),
             "get",
             "--key",
-            "auth_cookie_secure",
+            "auth_allow_user_registration",
         ],
     ] {
         let output = run_aster_drive_with_env_in_dir(&args, &[], &cwd);
@@ -79,7 +79,7 @@ async fn cli_config_location_resolves_relative_database_and_service_environment_
         );
     }
     let env = run_aster_drive_with_env_in_dir(
-        &["config", "get", "--key", "auth_cookie_secure"],
+        &["config", "get", "--key", "auth_allow_user_registration"],
         &[
             ("ASTER_CLI_CONFIG_FILE", config_path.to_str().unwrap()),
             ("ASTER__DATABASE__URL", &seeded),
@@ -248,7 +248,7 @@ async fn offline_config_and_doctor_ignore_uncompiled_exporters() {
         std::fs::write(&path, &content).unwrap();
         for action in [
             vec!["list"],
-            vec!["get", "--key", "auth_cookie_secure"],
+            vec!["get", "--key", "auth_allow_user_registration"],
             vec!["export"],
             vec!["validate", "--key", "custom.preview", "--value", "preview"],
             vec!["set", "--key", "custom.offline", "--value", "updated"],
@@ -308,8 +308,7 @@ async fn server_starts_and_keeps_metrics_route_absent_for_uncompiled_exporters()
             .env("ASTER__SERVER__PORT", port.to_string())
             .env("ASTER__SERVER__WORKERS", "1")
             .env("ASTER__DATABASE__URL", "sqlite://asterdrive.db?mode=rwc")
-            .env("ASTER__DATABASE__POOL_SIZE", "2")
-            .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true");
+            .env("ASTER__DATABASE__POOL_SIZE", "2");
         if !cfg!(feature = "metrics") {
             command
                 .env("ASTER__OBSERVABILITY__PROMETHEUS__ENABLED", "true")

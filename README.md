@@ -89,7 +89,7 @@ http://127.0.0.1:3000
 Complete the first-start setup screen to create the initial `admin`. Ordinary registration is
 available only after setup and never grants the administrator role.
 
-Fresh installations allow the first login over HTTP by default. When the first administrator is created through an HTTPS origin, AsterDrive automatically enables Secure cookies before the following login. For production, keep AsterDrive behind HTTPS and confirm HTTPS-only cookies are enabled in System Settings.
+Fresh installations allow the first login over HTTP by default. Cookie `Secure` attributes follow the request origin and the public site URL, so HTTPS requests get Secure cookies and plain-HTTP requests do not; there is no separate cookie switch. For production, keep AsterDrive behind HTTPS and set the public site URL to the real HTTPS origin.
 
 You can also use the included Compose file:
 

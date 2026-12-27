@@ -71,7 +71,7 @@ single 可以在管理端创建 `local` 策略，例如把绝对路径设为 `/d
 - 完成默认存储初始化后，新用户会自动绑定当前默认策略组
 - 新创建团队如果没有单独指定策略组，也会使用当前默认策略组
 
-`auth.bootstrap_insecure_cookies` 默认是 `true`；登录和会话 Cookie 的 `Secure` 由请求来源自动决定，因此纯 HTTP 首次登录无需额外配置。这个静态值只决定数据库第一次写入的 `auth_cookie_secure`（分享密码验证 Cookie 的 HTTPS 要求），已有运行时设置不会在重启时被覆盖。
+登录/会话 Cookie 与分享密码验证 Cookie 的 `Secure` 由请求来源（HTTPS/HTTP，或匹配请求 Host 的公开站点地址）自动决定，因此纯 HTTP 首次登录无需额外配置，也没有单独的 Cookie 开关。
 
 ## 默认目录通常会出现哪些内容
 

@@ -11,7 +11,6 @@ use crate::api::pagination::FolderListQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::files;
-use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::config::operations;
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
@@ -57,6 +56,21 @@ fn share_cookie_name(token: &str) -> String {
 
 fn share_cookie_path(token: &str) -> String {
     format!("/api/v1/s/{token}")
+}
+
+/// Share password cookies follow the same request-scheme rule as Forge's
+/// `CookieTransport::for_request`: the scheme of a configured public origin matching the
+/// request host, otherwise the request's own scheme.
+fn share_cookie_secure(
+    request_origin: &aster_forge_utils::url::RequestOrigin,
+    public_origins: &aster_forge_utils::url::PublicSiteOrigins,
+) -> bool {
+    matches!(
+        public_origins
+            .scheme_for(request_origin)
+            .or(request_origin.scheme()),
+        Some(aster_forge_utils::net::Scheme::Https)
+    )
 }
 
 fn build_share_cookie(
@@ -310,15 +324,14 @@ pub async fn verify_password(
     body: web::Json<VerifyPasswordReq>,
     req: actix_web::HttpRequest,
 ) -> Result<HttpResponse> {
+    let request_origin = crate::config::site_url::request_origin(&req)?;
+    let public_origins =
+        crate::config::site_url::public_site_origins(state.get_ref().runtime_config());
+    let secure = share_cookie_secure(&request_origin, &public_origins);
     let binding = share_cookie_binding(&req);
     let result =
         share::verify_password_and_sign(state.get_ref(), &path, &body.password, &binding).await?;
-    let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
-    let cookie = build_share_cookie(
-        path.as_str(),
-        result.cookie_signature,
-        auth_policy.cookie_secure,
-    );
+    let cookie = build_share_cookie(path.as_str(), result.cookie_signature, secure);
 
     Ok(HttpResponse::Ok()
         .cookie_0_18(cookie)
@@ -1191,6 +1204,54 @@ mod tests {
     use sea_orm::{ActiveModelTrait, Set};
     use std::io::Cursor;
     use std::sync::Arc;
+
+    #[actix_web::test]
+    async fn share_cookie_secure_follows_public_site_origin_then_request_scheme() {
+        use super::share_cookie_secure;
+        use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
+        use aster_forge_utils::url::PublicSiteOrigins;
+
+        let request = |scheme, host| {
+            TrustedProxies::default().request_origin(
+                "192.0.2.10".parse().unwrap(),
+                OriginFields {
+                    scheme,
+                    host: Some(host),
+                    forwarded_proto: None,
+                    forwarded_host: None,
+                },
+            )
+        };
+        let no_origins = PublicSiteOrigins::default();
+        assert!(share_cookie_secure(
+            &request(Scheme::Https, "drive.example.com"),
+            &no_origins
+        ));
+        assert!(!share_cookie_secure(
+            &request(Scheme::Http, "drive.example.com"),
+            &no_origins
+        ));
+
+        let https_origin: PublicSiteOrigins = r#"["https://drive.example.com"]"#.parse().unwrap();
+        assert!(share_cookie_secure(
+            &request(Scheme::Http, "drive.example.com"),
+            &https_origin
+        ));
+        assert!(!share_cookie_secure(
+            &request(Scheme::Http, "other.example.com"),
+            &https_origin
+        ));
+
+        let http_origin: PublicSiteOrigins = r#"["http://drive.example.com"]"#.parse().unwrap();
+        assert!(!share_cookie_secure(
+            &request(Scheme::Https, "drive.example.com"),
+            &http_origin
+        ));
+        assert!(share_cookie_secure(
+            &request(Scheme::Https, "other.example.com"),
+            &http_origin
+        ));
+    }
 
     async fn latest_image_preview_task(
         state: &PrimaryAppState,

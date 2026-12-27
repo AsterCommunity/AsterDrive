@@ -324,7 +324,7 @@ assert b"configuration validation failed (values redacted)" in output
 assert cli("get", "wopi_discovery_cache_ttl_secs") == before
 cli("set", "wopi_discovery_cache_ttl_secs", "300")
 
-result, output = interact(["set", "auth_cookie_secure"],
+result, output = interact(["set", "auth_allow_user_registration"],
     [(normal_prompt, b"not-a-boolean\r", False),
      (b"configuration validation failed", b"\x7f" * len(b"not-a-boolean") + b"2\r", False)])
 assert result["data"]["value"] == "false"

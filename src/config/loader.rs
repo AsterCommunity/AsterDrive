@@ -35,6 +35,10 @@ pub(super) const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations
             key: &["config_sync", "topic"],
             reason: "the reload channel is derived from the product namespace and the Redis database",
         },
+        ConfigMigration::Remove {
+            key: &["auth", "bootstrap_insecure_cookies"],
+            reason: "cookie Secure attributes follow the request origin and public_site_url; there is no switch",
+        },
     ],
 };
 
@@ -650,5 +654,35 @@ mod tests {
 
     fn url_as_url(url: &aster_forge_utils::url::CredentialedUrl) -> Option<&str> {
         url.as_url()
+    }
+
+    #[test]
+    fn bootstrap_insecure_cookies_is_removed_from_config_file_and_refused_in_environment() {
+        use aster_forge_config::file::migrations::migrate_config_read_only;
+
+        let dir = make_temp_dir("remove-bootstrap-insecure-cookies");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        super::write_private_config(&path, "[auth]\nbootstrap_insecure_cookies = true\n", true)
+            .unwrap();
+
+        let error = migrate_config_read_only(&path, &super::CONFIG_MIGRATIONS, |key| {
+            matches!(key, ["auth", "bootstrap_insecure_cookies"])
+        })
+        .expect_err("the removed cookie bootstrap environment override must refuse startup");
+        assert!(
+            error
+                .to_string()
+                .contains("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES"),
+            "{error}"
+        );
+
+        load_from(&dir, &path, None, false).unwrap();
+        let migrated = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !migrated.contains("bootstrap_insecure_cookies"),
+            "{migrated}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

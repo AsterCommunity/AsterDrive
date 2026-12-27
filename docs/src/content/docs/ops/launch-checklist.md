@@ -14,7 +14,7 @@ title: "生产上线检查清单"
 | 数据目录 | `config.toml`、数据库、本地存储目录和头像目录都已持久化 | [备份与恢复](/ops/backup/) |
 | 访问入口 | 用户访问的是 HTTPS，反向代理保留必要请求头和响应头 | [反向代理](/deploy/reverse-proxy/) |
 | 公开站点地址 | `管理 -> 系统设置 -> 站点配置 -> 公开站点地址` 是真实 HTTPS 来源 | [系统设置](/reference/config/runtime/site/) |
-| 登录安全 | `jwt_secret` 已固定，Cookie 仅 HTTPS 发送已开启 | [登录与会话](/reference/config/auth/) |
+| 登录安全 | `jwt_secret` 已固定，站点只通过 HTTPS 访问（Cookie 的 `Secure` 由请求来源和公开站点地址自动决定） | [登录与会话](/reference/config/auth/) |
 | 存储路线 | 默认存储策略、默认策略组、用户/团队绑定都符合预期 | [存储策略](/admin/storage-policies/) |
 | 邮件 | 注册激活、密码重置、邮箱改绑邮件能发通 | [邮件](/admin/mail/) |
 | 负载均衡与多实例 | Primary 共享数据库、Redis、静态密钥和支持的存储数据面，跨实例切换已验收 | [负载均衡与多实例](/deploy/multi-instance/) |
@@ -72,19 +72,12 @@ https://panel.example.com
 上线前确认：
 
 - `auth.jwt_secret` 已经固定，不再使用临时随机值
-- `管理 -> 系统设置 -> 认证与 Cookie -> 认证 Cookie 仅 HTTPS 发送` 已开启
+- `公开站点地址` 已填成真实 HTTPS 来源，反向代理正确传递公网协议（Cookie 的 `Secure` 与 `__Host-` 由请求来源和公开站点地址自动决定，没有单独开关）
 - Access Token / Refresh Token 有效期符合你的安全策略
 - 第一个管理员账号密码已经更换为正式密码
 - 管理员账号不止一个，或者至少确认恢复流程里能重建管理员
 
-新安装默认采用以下首次引导值，让 HTTP 首次登录可以工作：
-
-```toml
-[auth]
-bootstrap_insecure_cookies = true
-```
-
-如果管理员直接从 HTTPS 来源创建，setup 会在自动登录前自动开启 Cookie 安全要求；如果你最初用 HTTP 引导、之后才切到 HTTPS，则要在后台手动开启。这个 bootstrap 配置只影响系统设置第一次初始化，后续以后台系统设置为准。
+新安装默认允许纯 HTTP 首次登录，不需要额外的 Cookie 开关。Cookie 的 `Secure` 属性由请求来源和 `公开站点地址` 自动决定；正式环境通过 HTTPS 访问即可，若最初用 HTTP 引导、之后才切到 HTTPS，请更新 `公开站点地址` 并让代理传递 HTTPS 协议。
 
 ## 4. 存储策略和策略组
 

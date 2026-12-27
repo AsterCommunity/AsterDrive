@@ -35,20 +35,13 @@ Once the first administrator is created, the system enters the `needs_storage` s
 
 ## Cookie Policy for the First Login
 
-Fresh installations allow the administrator to be created and logged in directly over HTTP without an extra environment variable:
+Fresh installations allow the administrator to be created and logged in directly over HTTP without an extra environment variable or cookie switch.
 
-```toml
-[auth]
-bootstrap_insecure_cookies = true
-```
+Login, session, and password-flow cookies plus public-share password verification cookies derive `Secure` from the request origin (HTTPS/HTTP, or the public site origin matching the request host): over HTTPS, login/session cookies use `Secure` and the `__Host-` prefix; over plain HTTP they omit it. No configuration setting controls this behavior.
 
-Login, session, and password-flow cookies derive their `Secure` attribute from the request origin (HTTPS/HTTP, or a configured public site URL), so no switch is needed for first login.
-
-- **Administrator created from an HTTP origin** — keep `auth_cookie_secure = false` when `bootstrap_insecure_cookies` retains its default `true`; an explicit `false` or existing database value of `true` is never downgraded
-- **Administrator created from an HTTPS origin** — automatically promote `auth_cookie_secure` to `true` before the following login
-- **Require the first initialization to store `auth_cookie_secure = true`** — explicitly set `bootstrap_insecure_cookies = false` before the database is initialized
-
-`auth_cookie_secure` now controls only the `Secure` attribute of public-share password verification cookies; this static option **only affects the first database write** of `auth_cookie_secure`, and changing `config.toml` later does not rewrite an existing runtime setting. If the instance was bootstrapped over HTTP and later moves to HTTPS, enable `HTTPS-only share verification cookies` under `Admin -> System Settings -> Authentication and Cookies`.
+- **Administrator created from an HTTP origin** — HTTP-compatible cookies are used automatically
+- **Administrator created from an HTTPS origin** — Secure cookies are used automatically
+- **Bootstrapped over HTTP and later moved to HTTPS** — set `Admin -> System Settings -> Site Configuration -> Public Site URL` to the real `https://` origin and make the reverse proxy pass the public protocol; later requests are then treated as HTTPS
 
 ## Related Pages
 

@@ -4,7 +4,7 @@
 	"settings_subcategory_user_registration_and_login": "Registration & Login",
 	"settings_subcategory_user_avatar": "Avatar Settings",
 	"settings_category_auth": "Auth & Cookies",
-	"settings_category_auth_desc": "Cookie security policy plus access-token and refresh-token lifetimes.",
+	"settings_category_auth_desc": "Access-token, refresh-token, and link lifetimes, email-code MFA, and other authentication settings.",
 	"settings_category_mail": "Mail Delivery",
 	"settings_category_mail_desc": "SMTP and sender settings for registration activation, email change confirmation, and other transactional mail.",
 	"settings_subcategory_mail_config": "Mail sending settings",

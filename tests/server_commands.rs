@@ -112,8 +112,7 @@ async fn service_roles_start_and_worker_does_not_expose_product_routes() {
             .env("ASTER__SERVER__HOST", "127.0.0.1")
             .env("ASTER__SERVER__PORT", port.to_string())
             .env("ASTER__SERVER__WORKERS", "1")
-            .env("ASTER__DATABASE__POOL_SIZE", "2")
-            .env("ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES", "true");
+            .env("ASTER__DATABASE__POOL_SIZE", "2");
         let mut process = TestProcess::spawn(&format!("service-role-{role}"), &mut command);
         let client = aster_forge_http::HttpClient::builder()
             .no_proxy()

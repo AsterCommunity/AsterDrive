@@ -19,7 +19,7 @@ title: "系统设置"
 | 目标 | 先看分组 | 如果还是不对 |
 | --- | --- | --- |
 | 站点链接、分享链接、邮件链接域名不对 | [站点配置](/reference/config/runtime/site/) | 再看 [反向代理](/deploy/reverse-proxy/) |
-| 登录 Cookie、Token、激活链接、邮箱验证码 MFA 时效不合适 | [认证与 Cookie](/reference/config/runtime/auth/) | 再看 [登录与会话](/reference/config/auth/) |
+| Token、激活链接、邮箱验证码 MFA 时效不合适 | [认证与 Cookie](/reference/config/runtime/auth/) | 再看 [登录与会话](/reference/config/auth/) |
 | 注册、密码 / Passkey 登录、本地邮箱白名单 / 黑名单、头像、Gravatar 行为不符合预期 | [用户管理](/reference/config/runtime/users/) | 再看 [登录与会话](/reference/config/auth/) |
 | Passkey、MFA、外部登录、外部身份绑定不符合预期 | [站点配置](/reference/config/runtime/site/) / 管理 -> 外部认证 / [认证与 Cookie](/reference/config/runtime/auth/) | 再看 [登录与会话](/reference/config/auth/) |
 | 邮件收不到或链接不对 | [邮件投递](/reference/config/runtime/mail/) | 再看 [邮件](/admin/mail/) |
@@ -44,7 +44,7 @@ title: "系统设置"
 | 临时关闭密码登录 | `用户管理 -> 注册与登录 -> 允许使用密码登录` |
 | 限制本地注册和本地邮箱改绑可用的邮箱 | `用户管理 -> 注册与登录 -> 本地账号邮箱白名单 / 黑名单` |
 | 改新用户默认配额（未手动填配额的新团队也会用它；创建团队后再核对实际团队配额） | `存储与保留 -> 新用户默认存储配额` |
-| 调 Cookie 安全要求、Access / Refresh Token 有效期 | `认证与 Cookie` |
+| 调 Access / Refresh Token 有效期、链接时效 | `认证与 Cookie` |
 | 调激活、改绑、密码重置链接有效期 | `认证与 Cookie` |
 | 开启邮箱验证码 MFA，或允许 TOTP 用户用邮箱验证码兜底 | `认证与 Cookie` |
 | 调外部登录邮箱验证邮件模版 | `邮件投递 -> 外部登录邮箱验证` |
@@ -64,7 +64,7 @@ title: "系统设置"
 
 - **[站点配置](/reference/config/runtime/site/)** —— 公开站点地址、标题、Logo、favicon、预览应用
 - **[用户管理](/reference/config/runtime/users/)** —— 公开注册、注册激活、密码 / Passkey 登录、本地邮箱白名单 / 黑名单、头像、Gravatar
-- **[认证与 Cookie](/reference/config/runtime/auth/)** —— Cookie 安全规则、Token 有效期、激活/改绑/重置链接有效期、邮箱验证码 MFA
+- **[认证与 Cookie](/reference/config/runtime/auth/)** —— Token 有效期、激活/改绑/重置链接有效期、邮箱验证码 MFA
 - **[邮件投递](/reference/config/runtime/mail/)** —— SMTP、发件人、测试邮件、注册激活/改绑/密码重置/外部登录邮箱验证/登录邮箱验证码邮件模版
 - **[网络访问](/reference/config/runtime/network/)** —— 浏览器跨站访问规则（CORS）
 - **[运行时](/reference/config/runtime/jobs/)** —— 邮件队列、后台任务、任务临时产物保留、任务车道并发、分享流播放 session、周期清理、底层一致性检查、远程节点健康检测、列表上限
@@ -88,7 +88,7 @@ title: "系统设置"
 | 外部登录提供商 | 保存后登录页和后续外部登录流程按新规则 |
 | 外部登录邮箱验证邮件模版、登录邮箱验证码邮件模版 | 之后新发出的对应邮件按新规则 |
 | 邮箱验证码 MFA 开关、兜底策略、有效期和重发冷却 | 之后新的 MFA 登录流程和新发送的邮箱验证码按新规则 |
-| Cookie 安全、Token 有效期 | 之后新登录、刷新、分享密码验证按新规则 |
+| Token 有效期 | 之后新登录、刷新按新规则 |
 | 头像目录、头像上限 | 之后新上传头像按新规则 |
 | 默认配额 | 只影响之后新创建的账号，以及创建时未手动指定配额的团队 |
 | 审计日志开关、记录范围 | 之后新写入的审计记录按新规则 |

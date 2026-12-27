@@ -4,7 +4,7 @@
 	"settings_subcategory_user_registration_and_login": "注册与登录",
 	"settings_subcategory_user_avatar": "头像设置",
 	"settings_category_auth": "认证与 Cookie",
-	"settings_category_auth_desc": "认证 Cookie 安全策略，以及访问令牌、刷新令牌的有效期",
+	"settings_category_auth_desc": "访问令牌、刷新令牌与链接时效、邮箱验证码 MFA 等认证设置",
 	"settings_category_mail": "邮件投递",
 	"settings_category_mail_desc": "SMTP 和发件人配置，用于注册激活、邮箱改绑等事务邮件",
 	"settings_subcategory_mail_config": "发信设置",

@@ -86,7 +86,7 @@ Environment=RUST_LOG=info
 WantedBy=multi-user.target
 ```
 
-An intranet HTTP test environment supports first login by default, without an extra `auth.bootstrap_insecure_cookies` override. Login and session cookies derive `Secure` from the request origin; `bootstrap_insecure_cookies` only decides the initial `auth_cookie_secure` value (the HTTPS requirement for share password verification cookies).
+An intranet HTTP test environment supports first login by default, without an extra cookie switch. Login/session cookies and share password verification cookies derive `Secure` from the request origin (or the public site origin matching the request host): plain HTTP omits `Secure`, HTTPS includes it.
 
 ## 5. Start the Service
 
