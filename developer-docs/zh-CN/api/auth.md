@@ -383,7 +383,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 - `GET /auth/external-auth/links`
 - `DELETE /auth/external-auth/links/{id}`
 
-外部认证临时 login flow 和 email verification flow 会由 primary 后台的 `external-auth-flow-cleanup` 周期任务清理。
+外部认证临时 login flow 和 email verification flow 由 Forge 的 `com.astercosm.forge.auth.external.upkeep` 计划任务清理。
 
 ## Cookie 写操作的 CSRF 来源判断
 

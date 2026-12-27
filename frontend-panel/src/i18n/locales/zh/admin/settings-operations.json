@@ -16,7 +16,7 @@
 	"settings_item_share_stream_session_ttl_secs_label": "分享流播放会话有效期",
 	"settings_item_share_stream_session_ttl_secs_desc": "控制分享页音频和视频使用 Range 播放链接时，单个临时流会话能保持有效多久。调长后更适合后台播放音乐，但泄漏后的可访问窗口也会变长",
 	"settings_item_maintenance_cleanup_interval_secs_label": "周期性维护扫描间隔",
-	"settings_item_maintenance_cleanup_interval_secs_desc": "系统每隔多久运行一次周期性维护清理，包含上传会话、回收站、锁、团队归档、审计日志和任务产物等过期数据。数值越小，清理会更及时，但后台扫描也会更频繁",
+	"settings_item_maintenance_cleanup_interval_secs_desc": "系统每隔多久运行一次周期性维护与 Forge 领域 upkeep，覆盖上传会话、回收站、锁、团队归档、WOPI 会话、管理端内容访问授权、审计日志、邮件 outbox 行、账号流程、外部登录流程和已结束任务（60 至 86400 秒）。数值越小，清理会更及时，但后台扫描也会更频繁",
 	"settings_item_blob_reconcile_interval_secs_label": "底层 Blob 一致性扫描间隔",
 	"settings_item_blob_reconcile_interval_secs_desc": "系统每隔多久做一次全量 Blob 一致性检查，对比数据库里的引用记录和底层存储里的 Blob 对象是否仍然一致，用来发现缺失引用或孤儿数据。数值越小，异常发现越快，但全量扫描的开销也会更高",
 	"settings_item_remote_node_health_test_interval_secs_label": "系统健康检测间隔",

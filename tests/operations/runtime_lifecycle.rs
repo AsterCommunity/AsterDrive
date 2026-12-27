@@ -2,9 +2,10 @@
 
 use std::{process::Command, time::Duration};
 
-use aster_drive_model::{entities::audit_log, types::AuditAction};
+use aster_drive_model::types::AuditAction;
+use aster_forge_db::ExecuteSql as _;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, Statement};
 
 async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     let port = available_loopback_port();
@@ -79,8 +80,8 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     .unwrap_or_else(|error| panic!("startup audit missing: {error}\n{}", process.diagnostics()));
     assert_eq!(count(&db, AuditAction::ServerShutdown).await, 0);
     if fail_shutdown_audit {
-        db.execute_unprepared(
-            "CREATE TRIGGER fail_shutdown_audit BEFORE INSERT ON audit_logs \
+        db.execute_sql(
+            "CREATE TRIGGER fail_shutdown_audit BEFORE INSERT ON aster_forge_audit_logs \
              WHEN NEW.action = 'server_shutdown' \
              BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;",
         )
@@ -108,13 +109,13 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(files[0].path()).unwrap()).unwrap();
         assert_eq!(saved["requires_database_reconciliation"], true);
-        assert_eq!(saved["batch_failure_class"], "Permanent");
+        assert_eq!(saved["batch_failure_class"], "NotCommitted");
         assert_eq!(saved["records"].as_array().unwrap().len(), 1);
         assert_eq!(saved["records"][0]["action"], "server_shutdown");
+        let diagnostics = process.diagnostics();
         assert!(
-            process
-                .diagnostics()
-                .contains("unconfirmed audit records saved")
+            diagnostics.contains("Preserved {") && diagnostics.contains("remaining: 1"),
+            "{diagnostics}"
         );
     } else {
         assert!(
@@ -141,11 +142,19 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
 }
 
 async fn count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
+    let row = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!(
+                "SELECT COUNT(*) FROM aster_forge_audit_logs WHERE action = '{}'",
+                action.as_str()
+            ),
+        ))
         .await
         .unwrap()
+        .unwrap();
+    let count: i64 = row.try_get_by_index(0).unwrap();
+    u64::try_from(count).unwrap()
 }
 
 #[tokio::test]

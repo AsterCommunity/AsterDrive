@@ -1364,30 +1364,6 @@ async fn wait_for_mail_outbox_sent(
     }
 }
 
-async fn scheduled_runtime_records(
-    database: &DatabaseConnection,
-    task_name: &str,
-) -> Vec<aster_drive_model::entities::background_task::Model> {
-    aster_drive_model::entities::background_task::Entity::find()
-        .filter(
-            aster_drive_model::entities::background_task::Column::Kind
-                .eq(aster_drive_model::types::BackgroundTaskKind::SystemRuntime),
-        )
-        .all(database)
-        .await
-        .expect("query scheduled runtime records")
-        .into_iter()
-        .filter(|task| {
-            task.dedupe_key.is_some()
-                && serde_json::from_str::<Value>(task.payload_json.as_ref())
-                    .ok()
-                    .and_then(|payload| payload["task_name"].as_str().map(str::to_string))
-                    .as_deref()
-                    == Some(task_name)
-        })
-        .collect()
-}
-
 struct SyntheticTunnelFollower {
     shutdown: CancellationToken,
     task: tokio::task::JoinHandle<()>,
@@ -1800,7 +1776,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     aster_drive::db::repository::config_repo::upsert_with_actor(
         &database,
         aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY,
-        "1",
+        "60",
         None,
     )
     .await
@@ -2038,7 +2014,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     // Primary A may have owned the scheduler lease when it was terminated above.
     // Allow standby takeover plus the cleanup task's configured jitter before
     // treating missing expiry cleanup as a failure.
-    let expiry_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let expiry_deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     loop {
         let (status, _) = upload_progress(
             &client,
@@ -2917,13 +2893,6 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
         1,
         "partition recovery must not create duplicate mail side effects"
     );
-    let records = scheduled_runtime_records(&database, "mail-outbox-dispatch").await;
-    assert_eq!(
-        records.len(),
-        1,
-        "partition recovery must keep one scheduled firing"
-    );
-
     primary_a.terminate();
     primary_b.terminate();
     database
@@ -2936,7 +2905,7 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and two real AsterDrive primary processes"]
-async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primaries() {
+async fn mail_outbox_consumer_has_one_delivery_across_primaries() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;
@@ -2965,14 +2934,6 @@ async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primarie
     );
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(services.smtp.message_count().await, 1);
-
-    let records = scheduled_runtime_records(&database, "mail-outbox-dispatch").await;
-    assert_eq!(
-        records.len(),
-        1,
-        "one scheduled firing must create one history row"
-    );
-    assert!(records[0].dedupe_key.is_some());
 
     primary_a.terminate();
     primary_b.terminate();

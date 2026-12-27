@@ -28,6 +28,11 @@ fn denied(code: ApiErrorCode) -> crate::errors::AsterError {
     auth_forbidden_with_code(code, "administrator content access denied")
 }
 
+/// Deletes expired administrator content-access grants and returns how many were removed.
+pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
+    admin_content_access_repo::delete_expired(state.writer_db()).await
+}
+
 /// Read the authority, not a potentially stale per-instance configuration projection.
 pub async fn is_enabled(state: &impl SharedRuntimeState) -> Result<bool> {
     Ok(config_repo::find_by_key(

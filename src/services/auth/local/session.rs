@@ -2,8 +2,6 @@
 //! the device list and revocations. Drive's per-session extras (client address, user agent, last
 //! activity) live in `auth_session_extras`, keyed by Forge's `sid` with `ON DELETE CASCADE`.
 
-use std::num::NonZeroU32;
-
 use actix_web::HttpRequest;
 use aster_forge_auth::AuthConnection;
 use aster_forge_auth::browser::{BrowserAuth, BrowserRefresh, SignOut};
@@ -24,7 +22,7 @@ use chrono::Utc;
 use super::context::{browser, refusal_error};
 use super::{AuthSessionInfo, AuthSnapshot, Claims, UserAuditInfo, auth_user_info_for_account, user_audit_info_from_account};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{account_profile_repo, admin_content_access_repo, auth_session_extra_repo};
+use crate::db::repository::{account_profile_repo, auth_session_extra_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::token_lifetimes;
@@ -546,21 +544,6 @@ pub async fn revoke_other_auth_sessions<S: SharedRuntimeState>(
     )
     .await?;
     Ok(removed)
-}
-
-/// Deletes ended sessions and expired flows through Forge's cleanup; also cleans expired admin
-/// content-access grants.
-pub async fn cleanup_expired_auth_sessions<S: SharedRuntimeState>(state: &S) -> Result<u64> {
-    let limit = NonZeroU32::new(1000)
-        .ok_or_else(|| AsterError::internal_error("session cleanup limit must be positive"))?;
-    let sessions = state
-        .account_kernel()
-        .sessions()
-        .delete_expired(limit)
-        .await
-        .map_err(map_account_store_error)?;
-    let accesses = admin_content_access_repo::delete_expired(state.writer_db()).await?;
-    Ok(sessions.saturating_add(accesses))
 }
 
 /// Bumps the account's session version and ends every live session ("sign out everywhere").

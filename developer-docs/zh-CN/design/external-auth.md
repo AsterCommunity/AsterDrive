@@ -28,7 +28,7 @@
 - `external_auth_login_flows`
 - `external_auth_email_verification_flows`
 
-临时登录 flow 的 TTL 是 300 秒；邮箱补验 flow 的 TTL 是 1800 秒。过期清理由 primary 后台任务 `external-auth-flow-cleanup` 执行。
+临时登录 flow 的 TTL 是 300 秒；邮箱补验 flow 的 TTL 是 1800 秒。过期清理由 Forge 的 `com.astercosm.forge.auth.external.upkeep` 计划任务执行。
 
 ## Provider options 持久化
 
