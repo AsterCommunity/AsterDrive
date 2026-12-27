@@ -573,6 +573,10 @@ pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Res
 /// statements, returning how many rows were removed. The account purge uses it
 /// after locking the rows it listed, so a session that committed meanwhile is
 /// left for the next batch.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the purge deletes only locked upload-session ids in bind-limit sized chunks"
+)]
 pub async fn delete_by_ids<C: ConnectionTrait>(db: &C, ids: &[String]) -> Result<u64> {
     if ids.is_empty() {
         return Ok(0);

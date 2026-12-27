@@ -5302,6 +5302,10 @@ async fn test_admin_force_unlock() {
 #[actix_web::test]
 async fn test_admin_batch_update_user() {
     let state = common::setup().await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
+        r#"["http://localhost"]"#,
+    ));
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
