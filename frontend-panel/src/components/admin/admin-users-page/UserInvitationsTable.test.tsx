@@ -103,7 +103,6 @@ function invitation(
 		email: "invitee@example.com",
 		expires_at: "2026-06-10T10:00:00Z",
 		id: 1,
-		invitation_url: "https://drive.example.test/invite/token",
 		invited_by: 1,
 		mail_queued: false,
 		revoked_at: null,
@@ -145,10 +144,6 @@ describe("UserInvitationsTable", () => {
 		expect(screen.getByText("invitation_accepted_user:44")).toBeInTheDocument();
 		expect(screen.getByText("date:2026-06-10T10:00:00Z")).toBeInTheDocument();
 		expect(screen.getByText("date:2026-06-07T10:00:00Z")).toBeInTheDocument();
-		expect(
-			screen.queryByRole("button", { name: "invitation_copy_link" }),
-		).not.toBeInTheDocument();
-
 		fireEvent.click(screen.getByRole("button", { name: "revoke_invitation" }));
 		expect(onRevokeInvitation).toHaveBeenCalledWith(item);
 	});
@@ -160,7 +155,6 @@ describe("UserInvitationsTable", () => {
 			invitations: [
 				invitation({
 					id: 2,
-					invitation_url: null,
 					status: "accepted",
 				}),
 			],

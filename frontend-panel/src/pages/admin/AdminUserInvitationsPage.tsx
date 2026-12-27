@@ -31,7 +31,6 @@ import {
 } from "@/hooks/useManagedListQueryState";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { usePendingId } from "@/hooks/usePendingId";
-import { writeTextToClipboard } from "@/lib/clipboard";
 import { ADMIN_CONTROL_HEIGHT_CLASS } from "@/lib/constants";
 import { parsePageSizeOption } from "@/lib/pagination";
 import { emailSchema } from "@/lib/validation";
@@ -255,18 +254,6 @@ export default function AdminUserInvitationsPage() {
 		dispatch({ type: "inviteFieldChanged", key, value });
 	};
 
-	const copyInvitationLink = async (value: string) => {
-		if (!value) {
-			return;
-		}
-		try {
-			await writeTextToClipboard(value);
-			toast.success(t("core:copied_to_clipboard"));
-		} catch (error) {
-			handleApiError(error);
-		}
-	};
-
 	const isInviteCurrent = useDialogActivity(undefined, inviteDialogOpen);
 	const handleInviteUser = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -425,7 +412,6 @@ export default function AdminUserInvitationsPage() {
 				errors={inviteErrors}
 				inviting={inviting}
 				createdInvitation={createdInvitation}
-				onCopyLink={(value) => void copyInvitationLink(value)}
 				onFieldChange={handleInviteFormChange}
 				onFieldValidate={validateInviteField}
 				onSubmit={handleInviteUser}

@@ -30,11 +30,9 @@
 	"invite_user_desc": "向指定邮箱发送注册链接。该邮箱已有的待处理邀请会被替换",
 	"send_invitation": "发送邀请",
 	"invitation_created": "邀请已创建",
-	"invitation_mail_queued": "邮件已入队",
-	"invitation_copy_link": "复制邀请链接",
 	"invitations": "邀请",
 	"user_invitations": "邀请管理",
-	"user_invitations_intro": "管理用户邀请、复制注册链接或撤销仍在待处理状态的邀请",
+	"user_invitations_intro": "管理用户邀请，或撤销仍在待处理状态的邀请",
 	"invitation_records": "邀请记录",
 	"back_to_users": "返回用户",
 	"invitation_status_pending": "待接受",
@@ -103,5 +101,7 @@
 	"initial_admin_delete_blocked": "初始管理员账号不可删除",
 	"initial_admin_status_blocked": "初始管理员账号不可被禁用",
 	"initial_admin_email_verification_blocked": "初始管理员账号的邮箱验证状态不可修改",
-	"initial_admin_role_blocked": "初始管理员账号不可被降级"
+	"initial_admin_role_blocked": "初始管理员账号不可被降级",
+	"invitation_email_sent": "邀请邮件已发送至 {{email}}",
+	"invitation_email_not_sent": "邀请已创建，但邮件未能入队"
 }
