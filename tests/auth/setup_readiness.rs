@@ -141,12 +141,14 @@ async fn invitation_acceptance_requires_ready_setup() {
 async fn administrator_account_creation_requires_ready_setup() {
     // NeedsAdmin.
     let state = common::setup().await;
-    let error = aster_drive::services::auth::local::create_user_by_admin(
+    let error = aster_drive::services::user::account::create(
         &state,
-        "earlyuser",
-        "earlyuser@example.com",
-        "password123",
-        false,
+        aster_drive::services::user::account::CreateUserInput {
+            username: "earlyuser",
+            email: "earlyuser@example.com",
+            password: Some("password123"),
+            must_change_password: Some(false),
+        },
     )
     .await
     .expect_err("NeedsAdmin must refuse account creation");
@@ -206,14 +208,16 @@ async fn administrator_account_creation_requires_ready_setup() {
         setup_state(state.writer_db()).await.unwrap(),
         SystemSetupState::Ready
     );
-    let user = aster_drive::services::auth::local::create_user_by_admin(
+    let user = aster_drive::services::user::account::create(
         &state,
-        "readyuser",
-        "readyuser@example.com",
-        "password123",
-        false,
+        aster_drive::services::user::account::CreateUserInput {
+            username: "readyuser",
+            email: "readyuser@example.com",
+            password: Some("password123"),
+            must_change_password: Some(false),
+        },
     )
     .await
     .expect("ready system should create the account");
-    assert_eq!(user.username, "readyuser");
+    assert_eq!(user.user.username, "readyuser");
 }

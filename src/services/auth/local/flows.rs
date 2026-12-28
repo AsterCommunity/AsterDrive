@@ -733,7 +733,6 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
     password: &str,
     must_change_password: bool,
 ) -> Result<AuthUserInfo> {
-    crate::services::system_setup::require_ready(state.writer_db()).await?;
     let username = parse_username(username)?;
     let email = parse_email(email)?;
     let hash = state
