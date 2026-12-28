@@ -33,7 +33,7 @@ description: AsterDrive 多 Primary 负载均衡部署契约，覆盖共享依�
 | Cache | `[cache].backend = "redis"`，并连接同一份共享缓存 |
 | 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同的 endpoint（同一 Redis 和数据库号）；reload 与 Storage SSE 通道自动派生 |
 | 存储数据面 | 默认策略以及用户、团队可能命中的策略必须从每个 Primary 可访问 |
-| 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key`（或升级后的主密钥字段）在所有 Primary 上保持一致 |
+| 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key`、`webdav_auth_cache_secret` 在所有 Primary 上保持一致 |
 | 内部代理密钥 | 使用 reverse tunnel 时，所有 Primary 使用相同的 `internal_proxy_secret` |
 
 `config_sync` 只通知其他进程重新读取数据库里的运行时配置，不会同步 `config.toml`、环境变量或 Secret。除监听地址、实例名和 `deployment.internal_endpoint` 这类实例专属值外，建议让所有 Primary 使用同一份静态配置模板。
@@ -60,7 +60,7 @@ cluster 模式允许使用现有 `local` 存储策略，但它属于部署管理
 
 ## 配置、事件与一致性
 
-运行时配置、存储策略、策略组、存储凭据、远程节点拓扑和用户策略组绑定以数据库为权威。写入实例完成数据库事务后，通过 Redis 通知其他实例重新加载对应 snapshot。跨实例 Storage SSE 使用独立的 Redis channel（`com.astercosm.drive.storage_events`），不与配置 reload（`com.astercosm.drive.config_reload`）共用 channel；两者的实际 channel 都带 endpoint 中的 Redis 数据库号，派生规则见[配置同步](/reference/config/config-sync/#通道怎么派生)。
+运行时配置、存储策略、策略组、存储凭据、远程节点拓扑和用户策略组绑定以数据库为权威。写入实例完成数据库事务后，通过 Redis 通知其他实例重新加载对应 snapshot。跨实例 Storage SSE 使用独立的 topic `aster_drive.storage_events`（Redis channel 为 `aster_drive:storage_events:db<N>`），不与配置 reload（`com.astercosm.drive.config_reload`，channel 为 `com:astercosm:drive:config_reload:db<N>`）共用 channel；两者的实际 channel 都带 endpoint 中的 Redis 数据库号，派生规则见[配置同步](/reference/config/config-sync/#通道怎么派生)。
 
 Redis pub/sub 不保存历史消息。某个 Primary 断线时，客户端会收到 `sync.required` 并从权威 API 刷新；订阅恢复后，实例会重新加载完整运行时配置和存储拓扑，再继续接收新事件。完整故障语义见[配置同步](/reference/config/config-sync/#redis-故障时会怎样)。
 
@@ -85,7 +85,7 @@ Kubernetes、Ingress controller 和其他负载均衡器应只把 `/health/ready
 
 ## Migration、调度器与后台任务
 
-每个 Primary 都可以在启动时执行 migration。PostgreSQL 使用事务级 advisory lock，MySQL 使用 named lock，把 migration history 检查和 DDL 串行化；数据库账号仍需具备 DDL 权限。
+每个 Primary 都可以在启动时执行 migration。PostgreSQL 使用会话级 advisory lock（带超时轮询），MySQL 使用 named lock，SQLite 使用 `BEGIN IMMEDIATE` 写锁，把 migration history 检查和 DDL 串行化；数据库账号仍需具备 DDL 权限。
 
 周期任务由共享数据库 lease 选出一个 owner，standby 在 owner 退出或 lease 过期后接管。普通后台任务通过数据库 claim、lease 和 fencing token 防止两个 Primary 同时提交同一任务结果。实例故障时，正在使用本地临时文件的任务可能从重试点重新执行，而不是从中断的字节位置继续。
 
@@ -93,7 +93,7 @@ Kubernetes、Ingress controller 和其他负载均衡器应只把 `/health/ready
 
 应用层档位保护各入口的请求速率，不替代 Ingress/LB 的全局限流；严格全局限额应配置在 Ingress/LB 层。限流档位由 Forge 的 GCRA 限流器执行，计数范围跟随实际构造出的 cache：
 
-- `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时按每档配置回退到进程内计数；Drive 的档位使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
+- `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时 `auth` 档使用 `Refuse`（认证请求被拒绝）；`public`、`api`、`write` 档使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
 - `[cache].backend = "memory"`：每个进程各自计数，同一客户端可能分别消耗每个实例的 burst 配额
 
 使用 Redis 作为 cache 时，限流器会在启动时检查 Redis 版本（5.0 及以上）和驱逐策略：默认要求 `maxmemory 0` 或 `maxmemory-policy noeviction`，否则拒绝启动并指出实际设置；接受桶可能被驱逐的部署需要显式选择 `accept_eviction_risk`。详见[访问限流](/reference/config/rate-limit/#多实例计数边界与-redis-要求)。

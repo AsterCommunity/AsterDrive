@@ -190,6 +190,7 @@ dashboard 的查询基于 AsterDrive 当前指标标签：
 - `service_name`
 - `deployment_environment_name`
 - `aster_role`
+- `aster_node_mode`
 - `service_instance_id`
 - `aster_metrics_schema_version`
 - `http_request_method`

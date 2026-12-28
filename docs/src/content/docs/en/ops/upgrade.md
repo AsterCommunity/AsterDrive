@@ -86,13 +86,7 @@ sudo journalctl -u asterdrive -f
 
 Migrations run automatically at startup. Seeing the service listen on the port normally is enough.
 
-If you want to run migration separately before startup, for example to separate migration errors from service startup errors, use:
-
-```bash
-sudo -u asterdrive ./aster_drive database-migrate
-```
-
-See [Operations CLI](./cli/).
+Schema migrations run automatically at startup; the migration-phase error in startup logs is the detailed error. Run `aster_drive doctor` to inspect database and migration status. `database-migrate` is a cross-database-backend data migration command that requires explicit `--source-database-url` and `--target-database-url` and does not run in-place schema upgrades; see [Operations CLI](./cli/).
 
 ## MySQL Large Table ALTER Notes
 

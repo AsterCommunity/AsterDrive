@@ -190,6 +190,7 @@ Dashboard queries are based on AsterDrive's current metric labels:
 - `service_name`
 - `deployment_environment_name`
 - `aster_role`
+- `aster_node_mode`
 - `service_instance_id`
 - `aster_metrics_schema_version`
 - `http_request_method`

@@ -33,7 +33,7 @@ An established long-lived connection still remains on one Primary. When that Pri
 | Cache | Set `[cache].backend = "redis"` and use the same shared cache |
 | Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint (same Redis and database number) on every instance; reload and Storage SSE channels are derived |
 | Storage data plane | The default policy and every policy reachable by users or teams must be accessible from every Primary |
-| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, and `storage_credential_secret_key` (or the renamed master-key fields after upgrading) identical on every Primary |
+| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, `storage_credential_secret_key`, and `webdav_auth_cache_secret` identical on every Primary |
 | Internal proxy secret | When reverse tunnels are used, every Primary must use the same `internal_proxy_secret` |
 
 `config_sync` only tells other processes to reload runtime settings from the database. It does not synchronize `config.toml`, environment variables, or Secrets. Except for instance-specific values such as listen addresses, instance names, and `deployment.internal_endpoint`, use one static configuration template for all Primaries.
@@ -60,7 +60,7 @@ Do not use sticky sessions or identical path strings to disguise separate Pod-lo
 
 ## Configuration, Events, and Consistency
 
-Runtime settings, storage policies, policy groups, storage credentials, remote-node topology, and user policy-group bindings are authoritative in the database. After the writer commits its database transaction, Redis tells other instances to reload the relevant snapshot. Cross-instance Storage SSE uses its own Redis channel (`com.astercosm.drive.storage_events`), separate from configuration reloads (`com.astercosm.drive.config_reload`); both channels carry the Redis database number from the endpoint, see [Configuration Synchronization](/en/reference/config/config-sync/#how-the-channels-are-derived) for the derivation.
+Runtime settings, storage policies, policy groups, storage credentials, remote-node topology, and user policy-group bindings are authoritative in the database. After the writer commits its database transaction, Redis tells other instances to reload the relevant snapshot. Cross-instance Storage SSE uses its own topic `aster_drive.storage_events` (Redis channel `aster_drive:storage_events:db<N>`), separate from configuration reloads (`com.astercosm.drive.config_reload`, channel `com:astercosm:drive:config_reload:db<N>`); both channels carry the Redis database number from the endpoint, see [Configuration Synchronization](/en/reference/config/config-sync/#how-the-channels-are-derived) for the derivation.
 
 Redis pub/sub does not retain message history. When a Primary loses the subscription, clients receive `sync.required` and refresh from authoritative APIs. After recovery, the instance reloads the full runtime configuration and storage topology before continuing with new events. See [Configuration Synchronization](/en/reference/config/config-sync/#what-happens-when-redis-fails) for the complete failure behavior.
 
@@ -85,7 +85,7 @@ A fresh database creates no default storage policy in either single or cluster. 
 
 ## Migrations, Scheduler, and Background Tasks
 
-Every Primary may run migrations during startup. PostgreSQL uses a transaction-scoped advisory lock and MySQL uses a named lock to serialize the migration-history check and DDL. The database account still needs DDL permissions.
+Every Primary may run migrations during startup. PostgreSQL uses a session-level advisory lock (with timeout polling), MySQL uses a named lock, and SQLite uses a `BEGIN IMMEDIATE` write lock to serialize the migration-history check and DDL. The database account still needs DDL permissions.
 
 Scheduled work uses a shared database lease to elect one owner, and a standby takes over after the owner exits or its lease expires. Normal background tasks use database claims, leases, and fencing tokens to prevent two Primaries from committing the same result. After an instance failure, work that used local temporary files may restart from a retry point instead of continuing from the interrupted byte position.
 
@@ -93,7 +93,7 @@ Scheduled work uses a shared database lease to elect one owner, and a standby ta
 
 Application tiers protect each entry point's request rate and do not replace global Ingress/LB rate limits; configure strict global quotas at the Ingress/LB layer. Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
 
-- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
+- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage `auth` uses `Refuse` (authentication requests fail); the `public`, `api`, and `write` tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
 - `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each instance
 
 With Redis as the cache, the limiter checks the Redis version (5.0 or later) and its eviction policy at startup: by default it requires `maxmemory 0` or `maxmemory-policy noeviction` and refuses startup naming the actual setting; a deployment that accepts evicted buckets must explicitly choose `accept_eviction_risk`. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-and-redis-requirements).

@@ -39,7 +39,7 @@ title: "升级到 AsterForge 运行时"
    ```
 
    另外：日志文件打不开、`RUST_LOG` 无效或已安装订阅器现在会拒绝启动（以前只警告）；`RUST_LOG` 只接受 `target=level`，不支持 span/字段过滤或正则。
-8. **删除 `[config_sync].topic` 和 `ASTER__CONFIG_SYNC__TOPIC`。** reload 通道由产品命名空间和 `config_sync.endpoint` 中的 Redis 数据库号派生（reload 为 `com.astercosm.drive.config_reload`，Storage SSE 为 `com.astercosm.drive.storage_events`，实际 Redis channel 为 `com:astercosm:drive:<name>:db<N>`）。配置文件里的旧 `topic` 会在启动时自动删除并保留 `config.toml.bak-*`；环境变量设置它会拒绝启动。两个部署共用同一个 Redis 时，改用不同的数据库号区分。见 [配置同步](/reference/config/config-sync/#通道怎么派生)。
+8. **删除 `[config_sync].topic` 和 `ASTER__CONFIG_SYNC__TOPIC`。** reload 通道由产品命名空间和 `config_sync.endpoint` 中的 Redis 数据库号派生：reload 的 topic 为 `com.astercosm.drive.config_reload`，Redis channel 为 `com:astercosm:drive:config_reload:db<N>`；Storage SSE 仍使用独立的 topic `aster_drive.storage_events`，Redis channel 为 `aster_drive:storage_events:db<N>`。配置文件里的旧 `topic` 会在启动时自动删除并保留 `config.toml.bak-*`；环境变量设置它会拒绝启动。两个部署共用同一个 Redis 时，改用不同的数据库号区分。见 [配置同步](/reference/config/config-sync/#通道怎么派生)。
 9. **检查 `network_trust.trusted_proxies`。** 无效条目（包括前后带空白）现在会拒绝启动并指出第几条无效，不再只是跳过并警告。未写 `trusted_proxies` 的配置现在默认使用 `["private"]`（RFC 1918、`100.64.0.0/10`、`fc00::/7`，不含 loopback），显式写 `[]` 仍然谁都不信；原来由旧模板写出的 `trusted_proxies = []` 会保持不信任。反向代理或 CDN 后面要列出从 AsterDrive 看到的整条代理链（loopback 代理补 `127.0.0.1`/`::1`，CDN 另列 CDN 网段）；共享内网中不可信对端能直连监听端口时建议写 `[]` 或只列自己的代理地址。对端不在列表里却携带转发头时，每个进程会记录一条 `WARN` 提示漏了代理跳。配置方法见 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
 10. **检查主密钥和存储凭据加密密钥。** `auth.mfa_secret_key` 和 `auth.storage_credential_secret_key` 现在按 Forge 主密钥规则校验：**32 到 1024 个可打印 ASCII 字符，首尾不能有空白，至少 8 个不同字符**。不满足的密钥会拒绝启动并指出问题，不会自动修剪。
     - storage credential 密钥：旧版本加密前会先去掉首尾空白，所以如果配置里的值带了空白，删掉空白即可保持已有存储凭据可解密。
@@ -54,7 +54,7 @@ title: "升级到 AsterForge 运行时"
 - **所有人需要重新登录。** 会话改由 Forge 管理，账号导入会推进会话版本，升级前发出的浏览器会话和 Bearer 令牌全部失效。Cookie 名称改为带前缀的 `<prefix>-access`、`<prefix>-refresh` 和 `<prefix>-csrf`（HTTPS 下带 `__Host-`），refresh Cookie 挂在 `Path=/`；旧的 Cookie 不再被读取。面板和 API 客户端都要重新登录。
 - **旧的邮件链接和验证全部失效。** 升级时未使用的激活、密码重置、邮箱更换验证码会被删除，旧的外部登录流程表（包含未完成的外部登录邮箱验证）会整表删除；待确认的邮箱更换被清除。受影响的用户重新发起即可。已使用的链接记录保留。
 - **尚未接受的邀请在升级时作废。** 待处理邀请会被删除，旧的 `user_invitations` 历史表也会在升级迁移中整体删除（已接受、已撤销和已过期的旧记录不再保留），管理员需要重新发送。
-- **邀请只通过邮件发送。** 邀请链接只发到受邀地址，管理后台不再显示可复制的链接；接受邀请创建的账号地址直接视为已证明。默认有效期为 7 天，同一地址每分钟最多 1 封、每天最多 5 封邀请邮件。未配置邮件发送或未配置公开站点地址时，发邀请会被拒绝。
+- **邀请只通过邮件发送。** 邀请链接只发到受邀地址，管理后台不再显示可复制的链接；接受邀请创建的账号地址直接视为已证明。默认有效期为 72 小时（3 天），同一地址每分钟最多 1 封、每天最多 5 封邀请邮件。未配置邮件发送或未配置公开站点地址时，发邀请会被拒绝。
 - **邮件中的链接需要公开站点地址。** 激活、重置、邮箱更换、邀请和外部登录邮箱验证链接指向已配置的公开站点地址，密钥在 URL 片段里（`#token=…`），页面读取片段后用 `POST` 提交。未配置公开站点地址时，这些流程返回配置错误（`config.public_site_url_required`）。
 - **激活需要密码。** 激活链接打开的页面要求输入账号密码，然后直接登录。
 - **注册不暴露已占用的邮箱。** 开启激活时，用已有账号的邮箱注册，回答和其他注册一样是“请查收邮件”；该地址的主人会收到一封提醒而不是激活链接。关闭激活时，已占用的用户名或邮箱会直接提示。

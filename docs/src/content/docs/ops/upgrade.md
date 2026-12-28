@@ -86,13 +86,7 @@ sudo journalctl -u asterdrive -f
 
 启动时 migration 自动跑。看到服务正常监听端口即可。
 
-如果你想在启动前先单独跑一次 migration（比如想把 migration 报错和服务启动报错分开看），可以用：
-
-```bash
-sudo -u asterdrive ./aster_drive database-migrate
-```
-
-详见 [运维 CLI](./cli/)。
+启动时会自动执行 schema migration；启动日志里的 migration 阶段报错就是最详细的错误。可以运行 `aster_drive doctor` 检查数据库与 migration 状态。`database-migrate` 是跨数据库后端的数据迁移命令，必须显式指定 `--source-database-url` 和 `--target-database-url`，不会执行同库 schema 升级；详见 [运维 CLI](./cli/)。
 
 ## MySQL 大表 ALTER 注意事项
 
