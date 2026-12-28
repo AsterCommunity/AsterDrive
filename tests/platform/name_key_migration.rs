@@ -8,7 +8,9 @@ use aster_forge_db_migration::{
     run_product_migrations,
 };
 use aster_forge_validation::name_key::FoldedName;
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, FromQueryResult, Statement, Value,
+};
 
 const ADD_NAME_KEYS_MIGRATION: &str = "m20261228_000003_add_name_keys";
 
@@ -370,4 +372,30 @@ async fn name_key_migration_million_row_measurement() {
     println!(
         "name_key migration: 1,000,000 files rows seeded in {seed_elapsed:?}, migrated in {migration_elapsed:?}"
     );
+}
+
+/// Loads a file through its entity on a schema that predates `name_key`: the revision
+/// repository ignores the key, and the zero key only lets the historical row map onto the
+/// current entity without rewriting the migration fixture.
+pub(super) async fn load_file_before_name_key(
+    db: &DatabaseConnection,
+    id: i64,
+) -> aster_drive_model::entities::file::Model {
+    let zero_key = match db.get_database_backend() {
+        DbBackend::Sqlite => "X'00000000000000000000000000000000'".to_string(),
+        DbBackend::Postgres => "'\\x00000000000000000000000000000000'::bytea".to_string(),
+        DbBackend::MySql => "UNHEX('00000000000000000000000000000000')".to_string(),
+        other => panic!("unsupported backend for the historical file fixture: {other:?}"),
+    };
+    aster_drive_model::entities::file::Model::find_by_statement(Statement::from_string(
+        db.get_database_backend(),
+        format!(
+            "SELECT *, NULL AS modified_by_user_id, NULL AS modified_by_username, \
+             NULL AS modified_at, {zero_key} AS name_key FROM files WHERE id = {id}"
+        ),
+    ))
+    .one(db)
+    .await
+    .expect("historical file should load")
+    .expect("historical file should exist")
 }
