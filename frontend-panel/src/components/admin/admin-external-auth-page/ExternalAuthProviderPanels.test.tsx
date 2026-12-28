@@ -198,12 +198,10 @@ function kind(
 	return {
 		authorization_url_required: false,
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "",
 			enabled: true,
 			options: {},
-			require_email_verified: true,
 			scopes: "openid email profile",
 		},
 		default_scopes: "openid email profile",
@@ -276,12 +274,10 @@ function microsoftKind(
 		description: "Microsoft sign-in.",
 		display_name: "Microsoft",
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "Microsoft",
 			enabled: true,
 			options: { microsoft: { tenant: "common" } },
-			require_email_verified: false,
 			scopes: "openid profile email",
 		},
 		issuer_url_supported: false,
@@ -306,12 +302,10 @@ function qqKind(
 		description: "QQ sign-in.",
 		display_name: "QQ",
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "QQ",
 			enabled: true,
 			options: {},
-			require_email_verified: false,
 			scopes: "get_user_info",
 		},
 		issuer_url_supported: false,
@@ -332,6 +326,7 @@ function provider(
 ): AdminExternalAuthProviderInfo {
 	return {
 		allowed_domains: ["example.com"],
+		authoritative_domains: [],
 		callback_mode: "legacy",
 		callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/oidc/example/callback",
@@ -340,7 +335,6 @@ function provider(
 		unified_callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/callback",
 		authorization_url: null,
-		auto_link_verified_email_enabled: false,
 		auto_provision_enabled: false,
 		avatar_url_claim: null,
 		client_id: "client-123",
@@ -360,11 +354,11 @@ function provider(
 		options: {},
 		protocol: "oidc",
 		provider_kind: "oidc",
-		require_email_verified: true,
 		scopes: "openid email profile",
 		subject_claim: null,
 		token_url: null,
 		updated_at: "2026-05-17T10:00:00Z",
+		trusted_tenant: null,
 		userinfo_url: null,
 		username_claim: null,
 		...overrides,
@@ -378,10 +372,8 @@ describe("ExternalAuthProviderPanels", () => {
 		render(
 			<ExternalAuthAccessPolicyPanel
 				form={form({
-					autoLinkVerifiedEmailEnabled: true,
 					autoProvisionEnabled: false,
 					enabled: true,
-					requireEmailVerified: false,
 				})}
 				onFieldChange={onFieldChange}
 			/>,
@@ -394,16 +386,6 @@ describe("ExternalAuthProviderPanels", () => {
 		);
 		fireEvent.click(
 			screen.getByRole("switch", {
-				name: "external_auth_provider_require_email_verified",
-			}),
-		);
-		fireEvent.click(
-			screen.getByRole("switch", {
-				name: "external_auth_provider_auto_link",
-			}),
-		);
-		fireEvent.click(
-			screen.getByRole("switch", {
 				name: "external_auth_provider_auto_provision",
 			}),
 		);
@@ -411,16 +393,6 @@ describe("ExternalAuthProviderPanels", () => {
 		expect(onFieldChange).toHaveBeenNthCalledWith(1, "enabled", false);
 		expect(onFieldChange).toHaveBeenNthCalledWith(
 			2,
-			"requireEmailVerified",
-			true,
-		);
-		expect(onFieldChange).toHaveBeenNthCalledWith(
-			3,
-			"autoLinkVerifiedEmailEnabled",
-			false,
-		);
-		expect(onFieldChange).toHaveBeenNthCalledWith(
-			4,
 			"autoProvisionEnabled",
 			true,
 		);
@@ -903,6 +875,11 @@ describe("ExternalAuthProviderPanels", () => {
 				"allowedDomains",
 				"example.com",
 			],
+			[
+				"external_auth_provider_authoritative_domains",
+				"authoritativeDomains",
+				"corp.example",
+			],
 			["external_auth_provider_subject_claim", "subjectClaim", "sub_id"],
 			["external_auth_provider_username_claim", "usernameClaim", "username"],
 			[
@@ -926,6 +903,32 @@ describe("ExternalAuthProviderPanels", () => {
 			});
 			expect(onFieldChange).toHaveBeenCalledWith(field, value);
 		}
+
+		view.rerender(
+			<ExternalAuthProviderRulesPanel
+				form={form({ providerKind: "microsoft" })}
+				onFieldChange={onFieldChange}
+				selectedKind={kind({
+					kind: "microsoft",
+					display_name: "Microsoft",
+					create_defaults: {
+						auto_provision_enabled: false,
+						display_name: "Microsoft",
+						enabled: true,
+						options: { microsoft: { tenant: "common" } },
+						scopes: "openid profile email",
+					},
+				})}
+			/>,
+		);
+		fireEvent.change(
+			screen.getByLabelText("external_auth_provider_trusted_tenant"),
+			{ target: { value: "11111111-2222-3333-4444-555555555555" } },
+		);
+		expect(onFieldChange).toHaveBeenCalledWith(
+			"trustedTenant",
+			"11111111-2222-3333-4444-555555555555",
+		);
 
 		view.rerender(
 			<ExternalAuthProviderRulesPanel

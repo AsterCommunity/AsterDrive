@@ -45,6 +45,8 @@ export function SecuritySettingsView() {
 							newPassword={controller.account.newPassword}
 							passwordBusy={controller.account.passwordBusy}
 							resendingEmailChange={controller.account.resendingEmailChange}
+							totpCode={controller.account.totpCode}
+							totpRequired={controller.account.totpRequired}
 							user={controller.user}
 							onConfirmPasswordChange={controller.onConfirmPasswordChange}
 							onCurrentPasswordChange={controller.onCurrentPasswordChange}
@@ -55,6 +57,7 @@ export function SecuritySettingsView() {
 								void controller.onPasswordSubmit(event)
 							}
 							onResendEmailChange={() => void controller.onResendEmailChange()}
+							onTotpCodeChange={controller.onTotpCodeChange}
 						/>
 					</TabsContent>
 

@@ -119,6 +119,7 @@ function provider(
 ): AdminExternalAuthProviderInfo {
 	return {
 		allowed_domains: ["example.com"],
+		authoritative_domains: [],
 		callback_mode: "legacy",
 		callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/oidc/example/callback",
@@ -127,7 +128,6 @@ function provider(
 		unified_callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/callback",
 		authorization_url: null,
-		auto_link_verified_email_enabled: false,
 		auto_provision_enabled: false,
 		avatar_url_claim: null,
 		client_id: "client-123",
@@ -147,11 +147,11 @@ function provider(
 		options: {},
 		protocol: "oidc",
 		provider_kind: "oidc",
-		require_email_verified: true,
 		scopes: "openid email profile",
 		subject_claim: null,
 		token_url: null,
 		updated_at: "2026-05-17T10:00:00Z",
+		trusted_tenant: null,
 		userinfo_url: null,
 		username_claim: null,
 		...overrides,
@@ -162,12 +162,10 @@ const providerKinds: AdminExternalAuthProviderKindInfo[] = [
 	{
 		authorization_url_required: false,
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "",
 			enabled: true,
 			options: {},
-			require_email_verified: true,
 			scopes: "openid email profile",
 		},
 		default_scopes: "openid email profile",
@@ -215,10 +213,7 @@ describe("ExternalAuthProvidersTable", () => {
 			screen.getByText("external_auth_provider_enabled_badge"),
 		).toBeInTheDocument();
 		expect(
-			screen.getByText("external_auth_provider_mode_manual"),
-		).toBeInTheDocument();
-		expect(
-			screen.getByText("external_auth_provider_require_email_verified"),
+			screen.getByText("external_auth_provider_mode_link"),
 		).toBeInTheDocument();
 
 		const row = screen.getByText("Example IDP").closest("tr");
@@ -258,13 +253,11 @@ describe("ExternalAuthProvidersTable", () => {
 		const onEdit = vi.fn();
 		const disabledProvider = provider({
 			allowed_domains: [],
-			auto_link_verified_email_enabled: true,
 			display_name: "Manual IDP",
 			enabled: false,
 			id: 2,
 			issuer_url: null,
 			key: "",
-			require_email_verified: false,
 			scopes: "",
 			token_url: "https://idp.example.com/token",
 		});
@@ -294,9 +287,6 @@ describe("ExternalAuthProvidersTable", () => {
 		expect(
 			screen.getByText("external_auth_provider_mode_link"),
 		).toBeInTheDocument();
-		expect(
-			screen.queryByText("external_auth_provider_require_email_verified"),
-		).not.toBeInTheDocument();
 
 		const row = screen.getByText("Manual IDP").closest("tr");
 		if (!row) throw new Error("provider row not found");

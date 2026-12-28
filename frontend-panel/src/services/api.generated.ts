@@ -2424,7 +2424,7 @@ export interface paths {
         put?: never;
         /**
          * One-time initial setup: creates the first admin account. Also bootstraps the
-         *     public site URL and secure-cookie config from the request origin.
+         *     public site URL from the request origin.
          */
         post: operations["setup"];
         delete?: never;
@@ -5664,10 +5664,13 @@ export interface components {
         AdminExternalAuthProviderInfo: {
             /** @description Email domains allowed to log in or link through this provider; empty allows all. */
             allowed_domains: string[];
+            /**
+             * @description Email domains this provider is authoritative for; a verified address there counts as
+             *     proven.
+             */
+            authoritative_domains: string[];
             /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
             authorization_url?: string | null;
-            /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-            auto_link_verified_email_enabled: boolean;
             /** @description Whether first-time external logins create local accounts automatically. */
             auto_provision_enabled: boolean;
             /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -5715,14 +5718,17 @@ export interface components {
             protocol: components["schemas"]["ExternalAuthProtocol"];
             /** @description Provider family that selects the protocol driver. */
             provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-            /** @description Whether logins are rejected unless the provider asserts a verified email. */
-            require_email_verified: boolean;
             /** @description Space-separated OAuth scopes requested during authorization. */
             scopes: string;
             /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
             subject_claim?: string | null;
             /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
             token_url?: string | null;
+            /**
+             * @description Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+             *     configured with that single tenant.
+             */
+            trusted_tenant?: string | null;
             /** @description Absolute unified callback URI shared by all providers. */
             unified_callback_uri: string;
             /** @description When the provider row was last updated, including successful connection tests. */
@@ -7464,6 +7470,8 @@ export interface components {
         };
         /** @description Change the authenticated user's password. */
         ChangePasswordReq: {
+            /** @description TOTP second-factor code, required when the account has TOTP enabled. */
+            code?: string | null;
             /** @description Current password, for re-authentication. */
             current_password: string;
             /** @description New password to set. */
@@ -7701,10 +7709,10 @@ export interface components {
         CreateExternalAuthProviderInput: {
             /** @description Email domains allowed to log in or link through this provider; empty allows all. */
             allowed_domains?: string[] | null;
+            /** @description Email domains this provider is authoritative for; empty or absent for none. */
+            authoritative_domains?: string[] | null;
             /** @description Manual authorization endpoint; requires a kind that supports manual configuration. */
             authorization_url?: string | null;
-            /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-            auto_link_verified_email_enabled?: boolean | null;
             /** @description Whether first-time external logins create local accounts automatically. */
             auto_provision_enabled?: boolean | null;
             /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -7733,14 +7741,14 @@ export interface components {
             options?: components["schemas"]["ExternalAuthProviderOptions"] | null;
             /** @description Provider family to create; selects the driver and validation rules. */
             provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-            /** @description Whether logins are rejected unless the provider asserts a verified email. */
-            require_email_verified?: boolean | null;
             /** @description Space-separated scopes; the kind's defaults apply when omitted. */
             scopes?: string | null;
             /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
             subject_claim?: string | null;
             /** @description Manual token endpoint; requires a kind that supports manual configuration. */
             token_url?: string | null;
+            /** @description Microsoft Entra tenant ID trusted for the authoritative domains (Microsoft only). */
+            trusted_tenant?: string | null;
             /** @description Manual userinfo endpoint; requires a kind that supports manual configuration. */
             userinfo_url?: string | null;
             /** @description Claim mapped to the local preferred username; `None` uses the protocol default. */
@@ -7953,10 +7961,13 @@ export interface components {
             items: {
                 /** @description Email domains allowed to log in or link through this provider; empty allows all. */
                 allowed_domains: string[];
+                /**
+                 * @description Email domains this provider is authoritative for; a verified address there counts as
+                 *     proven.
+                 */
+                authoritative_domains: string[];
                 /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
                 authorization_url?: string | null;
-                /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-                auto_link_verified_email_enabled: boolean;
                 /** @description Whether first-time external logins create local accounts automatically. */
                 auto_provision_enabled: boolean;
                 /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -8004,14 +8015,17 @@ export interface components {
                 protocol: components["schemas"]["ExternalAuthProtocol"];
                 /** @description Provider family that selects the protocol driver. */
                 provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-                /** @description Whether logins are rejected unless the provider asserts a verified email. */
-                require_email_verified: boolean;
                 /** @description Space-separated OAuth scopes requested during authorization. */
                 scopes: string;
                 /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
                 subject_claim?: string | null;
                 /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
                 token_url?: string | null;
+                /**
+                 * @description Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+                 *     configured with that single tenant.
+                 */
+                trusted_tenant?: string | null;
                 /** @description Absolute unified callback URI shared by all providers. */
                 unified_callback_uri: string;
                 /** @description When the provider row was last updated, including successful connection tests. */
@@ -9625,8 +9639,6 @@ export interface components {
         ExternalAuthProtocol: "oidc" | "oauth2";
         /** @description Initial settings suggested in the admin UI when creating a provider of a given kind. */
         ExternalAuthProviderCreateDefaults: {
-            /** @description Default for linking identities automatically to accounts with a verified matching email. */
-            auto_link_verified_email_enabled: boolean;
             /** @description Default for creating local accounts automatically on first external login. */
             auto_provision_enabled: boolean;
             /** @description Pre-filled display name; empty for kinds that require custom endpoints or tenants. */
@@ -9635,8 +9647,6 @@ export interface components {
             enabled: boolean;
             /** @description Kind-specific options (e.g. the Microsoft tenant) suggested at creation. */
             options: components["schemas"]["ExternalAuthProviderOptions"];
-            /** @description Default for rejecting logins whose email is not verified at the provider. */
-            require_email_verified: boolean;
             /** @description Suggested space-separated scopes taken from the kind descriptor. */
             scopes: string;
         };
@@ -15033,10 +15043,10 @@ export interface components {
         UpdateExternalAuthProviderInput: {
             /** @description Email domains allowed to log in or link; `null` resets to allow all. */
             allowed_domains?: string[] | null;
+            /** @description Email domains this provider is authoritative for; `null` clears them. */
+            authoritative_domains?: string[] | null;
             /** @description New manual authorization endpoint; `null` clears it, absent keeps the current one. */
             authorization_url?: string | null;
-            /** @description Toggle automatic linking to accounts with a verified matching email. */
-            auto_link_verified_email_enabled?: boolean | null;
             /** @description Toggle automatic local account creation on first external login. */
             auto_provision_enabled?: boolean | null;
             /** @description Claim read as the avatar image URL; `null` disables avatar sync. */
@@ -15066,14 +15076,14 @@ export interface components {
             /** @description New issuer URL for discovery-based kinds; `null` clears it, absent keeps the current one. */
             issuer_url?: string | null;
             options?: components["schemas"]["ExternalAuthProviderOptions"] | null;
-            /** @description Toggle rejection of logins without a provider-verified email. */
-            require_email_verified?: boolean | null;
             /** @description New space-separated scopes; absent keeps the current ones. */
             scopes?: string | null;
             /** @description Claim that identifies the account at the provider; `null` resets to the protocol default. */
             subject_claim?: string | null;
             /** @description New manual token endpoint; `null` clears it, absent keeps the current one. */
             token_url?: string | null;
+            /** @description Microsoft Entra tenant ID trusted for the authoritative domains; `null` clears it. */
+            trusted_tenant?: string | null;
             /** @description New manual userinfo endpoint; `null` clears it, absent keeps the current one. */
             userinfo_url?: string | null;
             /** @description Claim mapped to the local preferred username; `null` resets to the protocol default. */
@@ -17045,10 +17055,13 @@ export interface operations {
                         data?: {
                             /** @description Email domains allowed to log in or link through this provider; empty allows all. */
                             allowed_domains: string[];
+                            /**
+                             * @description Email domains this provider is authoritative for; a verified address there counts as
+                             *     proven.
+                             */
+                            authoritative_domains: string[];
                             /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
                             authorization_url?: string | null;
-                            /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-                            auto_link_verified_email_enabled: boolean;
                             /** @description Whether first-time external logins create local accounts automatically. */
                             auto_provision_enabled: boolean;
                             /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -17096,14 +17109,17 @@ export interface operations {
                             protocol: components["schemas"]["ExternalAuthProtocol"];
                             /** @description Provider family that selects the protocol driver. */
                             provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-                            /** @description Whether logins are rejected unless the provider asserts a verified email. */
-                            require_email_verified: boolean;
                             /** @description Space-separated OAuth scopes requested during authorization. */
                             scopes: string;
                             /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
                             subject_claim?: string | null;
                             /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
                             token_url?: string | null;
+                            /**
+                             * @description Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+                             *     configured with that single tenant.
+                             */
+                            trusted_tenant?: string | null;
                             /** @description Absolute unified callback URI shared by all providers. */
                             unified_callback_uri: string;
                             /** @description When the provider row was last updated, including successful connection tests. */
@@ -17234,10 +17250,13 @@ export interface operations {
                         data?: {
                             /** @description Email domains allowed to log in or link through this provider; empty allows all. */
                             allowed_domains: string[];
+                            /**
+                             * @description Email domains this provider is authoritative for; a verified address there counts as
+                             *     proven.
+                             */
+                            authoritative_domains: string[];
                             /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
                             authorization_url?: string | null;
-                            /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-                            auto_link_verified_email_enabled: boolean;
                             /** @description Whether first-time external logins create local accounts automatically. */
                             auto_provision_enabled: boolean;
                             /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -17285,14 +17304,17 @@ export interface operations {
                             protocol: components["schemas"]["ExternalAuthProtocol"];
                             /** @description Provider family that selects the protocol driver. */
                             provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-                            /** @description Whether logins are rejected unless the provider asserts a verified email. */
-                            require_email_verified: boolean;
                             /** @description Space-separated OAuth scopes requested during authorization. */
                             scopes: string;
                             /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
                             subject_claim?: string | null;
                             /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
                             token_url?: string | null;
+                            /**
+                             * @description Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+                             *     configured with that single tenant.
+                             */
+                            trusted_tenant?: string | null;
                             /** @description Absolute unified callback URI shared by all providers. */
                             unified_callback_uri: string;
                             /** @description When the provider row was last updated, including successful connection tests. */
@@ -17403,10 +17425,13 @@ export interface operations {
                         data?: {
                             /** @description Email domains allowed to log in or link through this provider; empty allows all. */
                             allowed_domains: string[];
+                            /**
+                             * @description Email domains this provider is authoritative for; a verified address there counts as
+                             *     proven.
+                             */
+                            authoritative_domains: string[];
                             /** @description Manually configured authorization endpoint; only present for manual-endpoint kinds. */
                             authorization_url?: string | null;
-                            /** @description Whether identities are linked automatically to accounts with a verified matching email. */
-                            auto_link_verified_email_enabled: boolean;
                             /** @description Whether first-time external logins create local accounts automatically. */
                             auto_provision_enabled: boolean;
                             /** @description Claim read as the avatar image URL; `None` disables avatar sync. */
@@ -17454,14 +17479,17 @@ export interface operations {
                             protocol: components["schemas"]["ExternalAuthProtocol"];
                             /** @description Provider family that selects the protocol driver. */
                             provider_kind: components["schemas"]["ExternalAuthProviderKind"];
-                            /** @description Whether logins are rejected unless the provider asserts a verified email. */
-                            require_email_verified: boolean;
                             /** @description Space-separated OAuth scopes requested during authorization. */
                             scopes: string;
                             /** @description Claim that identifies the account at the provider; `None` uses the protocol default. */
                             subject_claim?: string | null;
                             /** @description Manually configured token endpoint; only present for manual-endpoint kinds. */
                             token_url?: string | null;
+                            /**
+                             * @description Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+                             *     configured with that single tenant.
+                             */
+                            trusted_tenant?: string | null;
                             /** @description Absolute unified callback URI shared by all providers. */
                             unified_callback_uri: string;
                             /** @description When the provider row was last updated, including successful connection tests. */

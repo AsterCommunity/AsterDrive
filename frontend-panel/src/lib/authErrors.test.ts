@@ -8,6 +8,7 @@ import {
 	isSessionAuthFailure,
 	isStaleRefreshTokenError,
 	isTokenAuthError,
+	mfaSecondFactorFailure,
 } from "@/lib/authErrors";
 import { ApiErrorCode } from "@/types/api-helpers";
 
@@ -203,5 +204,20 @@ describe("isTokenAuthError", () => {
 		expect(isPasswordChangeRequiredError({ code: "auth.token_invalid" })).toBe(
 			false,
 		);
+	});
+
+	it("classifies MFA second-factor failures for password changes", () => {
+		expect(
+			mfaSecondFactorFailure({
+				response: { data: { code: ApiErrorCode.AuthMfaFactorRequired } },
+			}),
+		).toBe("required");
+		expect(
+			mfaSecondFactorFailure({ code: ApiErrorCode.AuthMfaCodeInvalid }),
+		).toBe("invalid");
+		expect(
+			mfaSecondFactorFailure({ code: "auth.credentials_failed" }),
+		).toBeNull();
+		expect(mfaSecondFactorFailure(null)).toBeNull();
 	});
 });

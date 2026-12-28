@@ -64,8 +64,6 @@ test("external recovery completes in the initiating browser after the provider r
 					scopes: "profile",
 					enabled: true,
 					auto_provision_enabled: false,
-					auto_link_verified_email_enabled: false,
-					require_email_verified: false,
 					subject_claim: "id",
 					username_claim: "login",
 					display_name_claim: "name",

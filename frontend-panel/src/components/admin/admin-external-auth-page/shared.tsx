@@ -93,8 +93,8 @@ const EXTERNAL_AUTH_MANAGED_QUERY_KEYS = ["pageSize"] as const;
 
 export interface ExternalAuthProviderFormData {
 	allowedDomains: string;
+	authoritativeDomains: string;
 	authorizationUrl: string;
-	autoLinkVerifiedEmailEnabled: boolean;
 	autoProvisionEnabled: boolean;
 	avatarUrlClaim: string;
 	clientId: string;
@@ -112,10 +112,10 @@ export interface ExternalAuthProviderFormData {
 	microsoftTenantMode: MicrosoftTenantMode;
 	microsoftTenant: string;
 	providerKind: ExternalAuthProviderKind;
-	requireEmailVerified: boolean;
 	scopes: string;
 	subjectClaim: string;
 	tokenUrl: string;
+	trustedTenant: string;
 	userinfoUrl: string;
 	usernameClaim: string;
 }
@@ -134,8 +134,8 @@ export interface ExternalAuthCreateStep {
 
 export const emptyForm: ExternalAuthProviderFormData = {
 	allowedDomains: "",
+	authoritativeDomains: "",
 	authorizationUrl: "",
-	autoLinkVerifiedEmailEnabled: false,
 	autoProvisionEnabled: false,
 	avatarUrlClaim: "",
 	clientId: "",
@@ -153,10 +153,10 @@ export const emptyForm: ExternalAuthProviderFormData = {
 	microsoftTenantMode: MICROSOFT_DEFAULT_TENANT,
 	microsoftTenant: MICROSOFT_DEFAULT_TENANT,
 	providerKind: "oidc",
-	requireEmailVerified: true,
 	scopes: DEFAULT_SCOPES,
 	subjectClaim: "",
 	tokenUrl: "",
+	trustedTenant: "",
 	userinfoUrl: "",
 	usernameClaim: "",
 };
@@ -169,15 +169,12 @@ export function formFromProviderKind(
 		MICROSOFT_DEFAULT_TENANT;
 	return {
 		...emptyForm,
-		autoLinkVerifiedEmailEnabled:
-			kind.create_defaults.auto_link_verified_email_enabled,
 		autoProvisionEnabled: kind.create_defaults.auto_provision_enabled,
 		displayName: kind.create_defaults.display_name,
 		enabled: kind.create_defaults.enabled,
 		microsoftTenantMode: microsoftTenantModeForValue(microsoftTenant),
 		microsoftTenant,
 		providerKind: kind.kind,
-		requireEmailVerified: kind.create_defaults.require_email_verified,
 		scopes: kind.create_defaults.scopes,
 	};
 }
@@ -194,8 +191,8 @@ export function formFromProvider(
 		: MICROSOFT_DEFAULT_TENANT;
 	return {
 		allowedDomains: provider.allowed_domains.join(", "),
+		authoritativeDomains: provider.authoritative_domains.join(", "),
 		authorizationUrl: provider.authorization_url ?? "",
-		autoLinkVerifiedEmailEnabled: provider.auto_link_verified_email_enabled,
 		autoProvisionEnabled: provider.auto_provision_enabled,
 		avatarUrlClaim: provider.avatar_url_claim ?? "",
 		clientId: provider.client_id,
@@ -213,10 +210,10 @@ export function formFromProvider(
 		microsoftTenantMode: microsoftTenantModeForValue(microsoftTenant),
 		microsoftTenant,
 		providerKind: provider.provider_kind,
-		requireEmailVerified: provider.require_email_verified,
 		scopes: provider.scopes || DEFAULT_SCOPES,
 		subjectClaim: provider.subject_claim ?? "",
 		tokenUrl: provider.token_url ?? "",
+		trustedTenant: provider.trusted_tenant ?? "",
 		userinfoUrl: provider.userinfo_url ?? "",
 		usernameClaim: provider.username_claim ?? "",
 	};
@@ -581,14 +578,16 @@ export function createPayload(
 	selectedKind?: AdminExternalAuthProviderKindInfo | null,
 ): CreateExternalAuthProviderInput {
 	const allowedDomains = parseAllowedDomains(form.allowedDomains);
+	const authoritativeDomains = parseAllowedDomains(form.authoritativeDomains);
 	return {
 		allowed_domains: allowedDomains.length > 0 ? allowedDomains : null,
+		authoritative_domains:
+			authoritativeDomains.length > 0 ? authoritativeDomains : null,
 		authorization_url: formManualEndpointForPayload(
 			form,
 			form.authorizationUrl,
 			selectedKind,
 		),
-		auto_link_verified_email_enabled: form.autoLinkVerifiedEmailEnabled,
 		auto_provision_enabled: form.autoProvisionEnabled,
 		avatar_url_claim: nullableText(form.avatarUrlClaim),
 		client_id: form.clientId.trim(),
@@ -604,10 +603,10 @@ export function createPayload(
 		issuer_url: formIssuerUrlForPayload(form, selectedKind),
 		options: formOptionsForPayload(form, selectedKind),
 		provider_kind: form.providerKind,
-		require_email_verified: form.requireEmailVerified,
 		scopes: form.scopes.trim() || defaultScopesForKind(selectedKind),
 		subject_claim: nullableText(form.subjectClaim),
 		token_url: formManualEndpointForPayload(form, form.tokenUrl, selectedKind),
+		trusted_tenant: trustedTenantValue(form),
 		userinfo_url: formManualEndpointForPayload(
 			form,
 			form.userinfoUrl,
@@ -617,19 +616,28 @@ export function createPayload(
 	};
 }
 
+/** The trusted tenant applies to Microsoft providers only; other kinds clear it. */
+function trustedTenantValue(form: ExternalAuthProviderFormData): string | null {
+	return form.providerKind === "microsoft"
+		? nullableText(form.trustedTenant)
+		: null;
+}
+
 export function updatePayload(
 	form: ExternalAuthProviderFormData,
 	selectedKind?: AdminExternalAuthProviderKindInfo | null,
 ): UpdateExternalAuthProviderInput {
 	const allowedDomains = parseAllowedDomains(form.allowedDomains);
+	const authoritativeDomains = parseAllowedDomains(form.authoritativeDomains);
 	return {
 		allowed_domains: allowedDomains.length > 0 ? allowedDomains : null,
+		authoritative_domains:
+			authoritativeDomains.length > 0 ? authoritativeDomains : null,
 		authorization_url: formManualEndpointForPayload(
 			form,
 			form.authorizationUrl,
 			selectedKind,
 		),
-		auto_link_verified_email_enabled: form.autoLinkVerifiedEmailEnabled,
 		auto_provision_enabled: form.autoProvisionEnabled,
 		avatar_url_claim: nullableText(form.avatarUrlClaim),
 		client_id: form.clientId.trim(),
@@ -646,10 +654,10 @@ export function updatePayload(
 		icon_url: nullableText(form.iconUrl),
 		issuer_url: formIssuerUrlForPayload(form, selectedKind),
 		options: formOptionsForPayload(form, selectedKind),
-		require_email_verified: form.requireEmailVerified,
 		scopes: form.scopes.trim() || defaultScopesForKind(selectedKind),
 		subject_claim: nullableText(form.subjectClaim),
 		token_url: formManualEndpointForPayload(form, form.tokenUrl, selectedKind),
+		trusted_tenant: trustedTenantValue(form),
 		userinfo_url: formManualEndpointForPayload(
 			form,
 			form.userinfoUrl,
@@ -782,19 +790,9 @@ export function securityModeLabel(
 	t: TFunction,
 	provider: AdminExternalAuthProviderInfo,
 ) {
-	if (
-		provider.auto_provision_enabled &&
-		provider.auto_link_verified_email_enabled
-	) {
-		return t("external_auth_provider_mode_link_and_provision");
-	}
-	if (provider.auto_provision_enabled) {
-		return t("external_auth_provider_mode_provision");
-	}
-	if (provider.auto_link_verified_email_enabled) {
-		return t("external_auth_provider_mode_link");
-	}
-	return t("external_auth_provider_mode_manual");
+	return provider.auto_provision_enabled
+		? t("external_auth_provider_mode_provision")
+		: t("external_auth_provider_mode_link");
 }
 
 export function providerPrimaryEndpoint(

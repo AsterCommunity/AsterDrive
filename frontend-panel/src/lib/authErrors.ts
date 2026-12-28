@@ -134,3 +134,12 @@ export function isAccessReviewNotDueError(error: unknown): boolean {
 export function isPasswordChangeRequiredError(error: unknown): boolean {
 	return readRawErrorCode(error) === ApiErrorCode.AuthPasswordChangeRequired;
 }
+
+export function mfaSecondFactorFailure(
+	error: unknown,
+): "required" | "invalid" | null {
+	const code = readRawErrorCode(error);
+	if (code === ApiErrorCode.AuthMfaFactorRequired) return "required";
+	if (code === ApiErrorCode.AuthMfaCodeInvalid) return "invalid";
+	return null;
+}

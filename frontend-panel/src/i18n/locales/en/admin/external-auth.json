@@ -119,16 +119,15 @@
 	"external_auth_provider_qq_claims_desc": "The QQ provider uses openid from /oauth2.0/me as the external identity key and reads nickname from get_user_info. QQ does not return email.",
 	"external_auth_provider_enabled": "Enable this provider",
 	"external_auth_provider_enabled_desc": "When disabled, it is hidden from the sign-in page and existing callbacks are rejected.",
-	"external_auth_provider_require_email_verified": "Require verified email",
-	"external_auth_provider_require_email_verified_desc": "When enabled, external identities without a verified email from the identity provider cannot sign in through this provider.",
-	"external_auth_provider_auto_link": "Auto-link by verified email",
-	"external_auth_provider_auto_link_desc": "Only links when the provider returns email_verified=true and a unique local email matches.",
 	"external_auth_provider_auto_provision": "Auto-provision local users",
-	"external_auth_provider_auto_provision_desc": "Unlinked identities can create standard users. Disable this to require an existing link or email auto-link.",
+	"external_auth_provider_auto_provision_desc": "Unlinked identities create standard users once the provider or a confirmation email vouches for the address. Disable this to require a confirmation email before creating the account.",
 	"external_auth_provider_enabled_badge": "Enabled",
 	"external_auth_provider_disabled_badge": "Disabled",
-	"external_auth_provider_mode_manual": "Manual link",
-	"external_auth_provider_mode_link": "Email link",
+	"external_auth_provider_mode_link": "Email confirmation",
 	"external_auth_provider_mode_provision": "Auto-provision",
-	"external_auth_provider_mode_link_and_provision": "Email link + auto-provision"
+	"external_auth_provider_authoritative_domains": "Authoritative email domains",
+	"external_auth_provider_authoritative_domains_hint": "Email domains this provider is authoritative for: a verified address in them counts as proven. Separate with commas or new lines; leave blank for none.",
+	"external_auth_provider_trusted_tenant": "Trusted tenant ID",
+	"external_auth_provider_trusted_tenant_hint": "The Microsoft Entra tenant ID (a UUID) this provider is configured with, trusted for the authoritative domains. Enable the xms_edov optional claim in the app registration, or no address counts.",
+	"external_auth_provider_authoritative_domains_none": "None"
 }

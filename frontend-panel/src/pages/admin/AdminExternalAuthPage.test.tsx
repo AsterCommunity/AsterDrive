@@ -370,11 +370,11 @@ function AdminExternalAuthPage() {
 function savedProvider(overrides: Record<string, unknown> = {}) {
 	return {
 		allowed_domains: [],
+		authoritative_domains: [],
 		callback_mode: "legacy",
 		callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/oidc/example/callback",
 		authorization_url: null,
-		auto_link_verified_email_enabled: false,
 		auto_provision_enabled: false,
 		avatar_url_claim: null,
 		client_id: "client-123",
@@ -395,10 +395,10 @@ function savedProvider(overrides: Record<string, unknown> = {}) {
 			"https://app.example.com/api/v1/auth/external-auth/oidc/example/callback",
 		protocol: "oidc",
 		provider_kind: "oidc",
-		require_email_verified: true,
 		scopes: "openid email profile",
 		subject_claim: null,
 		token_url: null,
+		trusted_tenant: null,
 		updated_at: "2026-05-17T10:00:00Z",
 		userinfo_url: null,
 		username_claim: null,
@@ -417,13 +417,11 @@ function providerKind(
 	return {
 		authorization_url_required: false,
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name:
 				kind === "oidc" || kind === "generic_oauth2" ? "" : displayName,
 			enabled: true,
 			options: kind === "microsoft" ? { microsoft: { tenant: "common" } } : {},
-			require_email_verified: kind !== "microsoft" && kind !== "qq",
 			scopes: defaultScopes,
 		},
 		default_scopes: defaultScopes,
@@ -486,11 +484,11 @@ describe("AdminExternalAuthPage", () => {
 		mockState.get.mockResolvedValue(savedProvider());
 		mockState.create.mockResolvedValue({
 			allowed_domains: ["example.com"],
+			authoritative_domains: [],
 			callback_mode: "unified",
 			callback_uri:
 				"https://app.example.com/api/v1/auth/external-auth/callback",
 			authorization_url: null,
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			avatar_url_claim: null,
 			client_id: "client-123",
@@ -511,10 +509,10 @@ describe("AdminExternalAuthPage", () => {
 				"https://app.example.com/api/v1/auth/external-auth/oidc/example/callback",
 			protocol: "oidc",
 			provider_kind: "oidc",
-			require_email_verified: true,
 			scopes: "openid email profile",
 			subject_claim: null,
 			token_url: null,
+			trusted_tenant: null,
 			updated_at: "2026-05-17T10:00:00Z",
 			userinfo_url: null,
 			username_claim: null,
@@ -608,6 +606,7 @@ describe("AdminExternalAuthPage", () => {
 		expect(mockState.create).toHaveBeenCalledWith(
 			expect.objectContaining({
 				allowed_domains: ["example.com"],
+				authoritative_domains: null,
 				client_id: "client-123",
 				display_name: "Example IDP",
 				enabled: true,
@@ -947,7 +946,6 @@ describe("AdminExternalAuthPage", () => {
 				issuer_url: "https://login.microsoftonline.com/organizations/v2.0",
 				key: "microsoft",
 				provider_kind: "microsoft",
-				require_email_verified: false,
 				scopes: "openid profile email",
 			}),
 		);
@@ -1023,7 +1021,6 @@ describe("AdminExternalAuthPage", () => {
 					},
 				},
 				provider_kind: "microsoft",
-				require_email_verified: false,
 				scopes: "openid profile email",
 				token_url: null,
 				userinfo_url: null,
@@ -1054,7 +1051,6 @@ describe("AdminExternalAuthPage", () => {
 				issuer_url: "qq:100000001",
 				key: "qq",
 				provider_kind: "qq",
-				require_email_verified: false,
 				scopes: "get_user_info",
 			}),
 		);
@@ -1131,7 +1127,6 @@ describe("AdminExternalAuthPage", () => {
 				display_name: "QQ",
 				issuer_url: null,
 				provider_kind: "qq",
-				require_email_verified: false,
 				scopes: "get_user_info",
 				token_url: null,
 				userinfo_url: null,
@@ -1401,7 +1396,6 @@ describe("AdminExternalAuthPage", () => {
 			issuer_url: "https://login.microsoftonline.com/common/v2.0",
 			key: "microsoft",
 			provider_kind: "microsoft",
-			require_email_verified: false,
 			scopes: "openid profile email",
 		});
 		mockState.get.mockResolvedValue(microsoftProvider);
@@ -1510,8 +1504,8 @@ describe("AdminExternalAuthPage", () => {
 			items: [
 				{
 					allowed_domains: [],
+					authoritative_domains: [],
 					authorization_url: null,
-					auto_link_verified_email_enabled: false,
 					auto_provision_enabled: false,
 					avatar_url_claim: null,
 					client_id: "client-123",
@@ -1530,10 +1524,10 @@ describe("AdminExternalAuthPage", () => {
 					key: "example",
 					protocol: "oidc",
 					provider_kind: "oidc",
-					require_email_verified: true,
 					scopes: "openid email profile",
 					subject_claim: null,
 					token_url: null,
+					trusted_tenant: null,
 					updated_at: "2026-05-17T10:00:00Z",
 					userinfo_url: null,
 					username_claim: null,
@@ -1561,8 +1555,8 @@ describe("AdminExternalAuthPage", () => {
 			items: [
 				{
 					allowed_domains: [],
+					authoritative_domains: [],
 					authorization_url: null,
-					auto_link_verified_email_enabled: false,
 					auto_provision_enabled: false,
 					avatar_url_claim: null,
 					client_id: "client-123",
@@ -1581,10 +1575,10 @@ describe("AdminExternalAuthPage", () => {
 					key: "example",
 					protocol: "oidc",
 					provider_kind: "oidc",
-					require_email_verified: true,
 					scopes: "openid email profile",
 					subject_claim: null,
 					token_url: null,
+					trusted_tenant: null,
 					updated_at: "2026-05-17T10:00:00Z",
 					userinfo_url: null,
 					username_claim: null,
