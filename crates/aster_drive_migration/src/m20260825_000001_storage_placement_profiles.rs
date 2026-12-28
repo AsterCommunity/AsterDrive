@@ -10,6 +10,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{
     ConnectionTrait, DbBackend, Statement, TransactionTrait, prelude::DateTimeUtc,
@@ -120,7 +121,7 @@ async fn restore_remote_storage_target_default(manager: &SchemaManager<'_>) -> R
     };
     manager
         .get_connection()
-        .execute_unprepared(restore_default_sql)
+        .execute_sql(restore_default_sql)
         .await?;
     manager
         .create_index(
@@ -483,7 +484,7 @@ async fn materialize_legacy_items(manager: &SchemaManager<'_>) -> Result<(), DbE
         ] {
             manager
                 .get_connection()
-                .execute_unprepared(&format!(
+                .execute_sql(&format!(
                     "SELECT setval(pg_get_serial_sequence('{table}', 'id'), COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
                 ))
                 .await?;
@@ -558,13 +559,14 @@ enum RemoteStorageTargets {
 #[cfg(test)]
 mod tests {
     use super::{remove_remote_storage_target_default, restore_remote_storage_target_default};
+    use aster_forge_db::ExecuteSql as _;
     use sea_orm_migration::SchemaManager;
     use sea_orm_migration::sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 
     #[tokio::test]
     async fn sqlite_removes_and_restores_default_target_schema() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
+        db.execute_sql(
             "CREATE TABLE remote_storage_targets (\
                 id INTEGER PRIMARY KEY, \
                 master_binding_id INTEGER NOT NULL, \

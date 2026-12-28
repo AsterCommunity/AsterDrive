@@ -3,6 +3,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{DbBackend, Statement};
 
@@ -54,14 +55,11 @@ impl MigrationTrait for Migration {
                     "ALTER TABLE file_blobs ADD CONSTRAINT {BLOB_BACKING_CHECK_NAME} CHECK ({BLOB_BACKING_PREDICATE})"
                 )
             };
-            manager
-                .get_connection()
-                .execute_unprepared(&add_check)
-                .await?;
+            manager.get_connection().execute_sql(&add_check).await?;
             if manager.get_database_backend() == DbBackend::Postgres {
                 manager
                     .get_connection()
-                    .execute_unprepared(&format!(
+                    .execute_sql(&format!(
                         "ALTER TABLE file_blobs VALIDATE CONSTRAINT {BLOB_BACKING_CHECK_NAME}"
                     ))
                     .await?;
@@ -189,7 +187,7 @@ impl MigrationTrait for Migration {
         if manager.get_database_backend() == DbBackend::MySql {
             manager
                 .get_connection()
-                .execute_unprepared(&format!(
+                .execute_sql(&format!(
                     "ALTER TABLE file_blobs DROP CHECK {BLOB_BACKING_CHECK_NAME}"
                 ))
                 .await?;
@@ -332,7 +330,7 @@ async fn rebuild_sqlite_file_blobs_down_unchecked(
         .await?;
     manager
         .get_connection()
-        .execute_unprepared(
+        .execute_sql(
             "INSERT INTO file_blobs_stored_rebuild \
              (id, hash, size, policy_id, storage_path, thumbnail_path, thumbnail_processor, thumbnail_version, ref_count, created_at, updated_at) \
              SELECT id, hash, size, policy_id, storage_path, thumbnail_path, thumbnail_processor, thumbnail_version, ref_count, created_at, updated_at \
@@ -442,7 +440,7 @@ async fn rebuild_sqlite_file_blobs(manager: &SchemaManager<'_>) -> Result<(), Db
         .await?;
     manager
         .get_connection()
-        .execute_unprepared(
+        .execute_sql(
             "INSERT INTO file_blobs_virtual_empty_rebuild \
              (id, hash, size, policy_id, storage_path, backing, thumbnail_path, thumbnail_processor, thumbnail_version, ref_count, created_at, updated_at) \
              SELECT id, hash, size, policy_id, storage_path, 'stored', thumbnail_path, thumbnail_processor, thumbnail_version, ref_count, created_at, updated_at FROM file_blobs",

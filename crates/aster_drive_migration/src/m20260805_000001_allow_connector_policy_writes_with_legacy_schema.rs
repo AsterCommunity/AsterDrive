@@ -17,6 +17,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -82,7 +83,7 @@ async fn set_postgres_legacy_driver_type_default(
     };
     manager
         .get_connection()
-        .execute_unprepared(statement)
+        .execute_sql(statement)
         .await
         .map(|_| ())
 }
@@ -147,9 +148,7 @@ async fn rebuild_sqlite_storage_policies(
     let connection = manager.get_connection();
     let foreign_keys_enabled = sqlite_foreign_keys_enabled(connection).await?;
     if foreign_keys_enabled {
-        connection
-            .execute_unprepared("PRAGMA foreign_keys = OFF")
-            .await?;
+        connection.execute_sql("PRAGMA foreign_keys = OFF").await?;
     }
 
     let rebuild_result = async {
@@ -200,9 +199,7 @@ async fn rebuild_sqlite_storage_policies(
 
     let restore_result = async {
         if foreign_keys_enabled {
-            connection
-                .execute_unprepared("PRAGMA foreign_keys = ON")
-                .await?;
+            connection.execute_sql("PRAGMA foreign_keys = ON").await?;
         }
         Ok::<(), DbErr>(())
     }
