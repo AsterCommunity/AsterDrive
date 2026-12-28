@@ -13,6 +13,7 @@ publish.workspace = true
 default = []
 metrics = [
     "aster_forge_metrics/allocator-metrics",
+    "aster_forge_metrics/db",
     "aster_forge_metrics/runtime-health",
 ]
 

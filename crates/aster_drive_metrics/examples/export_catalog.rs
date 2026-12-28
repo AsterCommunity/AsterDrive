@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_prometheus()?
         .build()?;
     let _recorder = aster_drive_metrics::create_metrics_recorder(provider.clone())?;
+    let _db_metrics = aster_forge_metrics::DbClientMetrics::new(&provider)?;
     let instruments:Vec<_>=provider.descriptors().iter().map(|d|serde_json::json!({
         "name":if d.subsystem.is_empty(){d.name.to_string()}else{format!("{}.{}",d.subsystem,d.name)},
         "prometheus":d.prometheus_name(),
