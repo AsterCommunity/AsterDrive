@@ -137,12 +137,13 @@ pub async fn move_many_to_folder<C: ConnectionTrait>(
 /// no-op returning 0 when the two ids are equal.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn replace_file_blob_refs<C: ConnectionTrait>(
     db: &C,
     old_blob_id: i64,
     new_blob_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<u64> {
     if old_blob_id == new_blob_id {
         return Ok(0);
@@ -150,7 +151,7 @@ pub async fn replace_file_blob_refs<C: ConnectionTrait>(
 
     let result = File::update_many()
         .col_expr(file::Column::BlobId, Expr::value(new_blob_id))
-        .col_expr(file::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file::Column::UpdatedAt, Expr::value(now))
         .filter(file::Column::BlobId.eq(old_blob_id))
         .exec(db)
         .await

@@ -183,7 +183,12 @@ async fn prepare(
     authorize_admin_actor(state, claims, AdminContentOperation::Download).await?;
     require_target(state, scope).await?;
     let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
-    let grant = persist(&txn, claims, &download_payload, &grant_id).await?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "an admin content access transaction",
+        ))?;
+    let grant = persist(&txn, claims, &download_payload, &grant_id, now).await?;
     record(
         state,
         &txn,

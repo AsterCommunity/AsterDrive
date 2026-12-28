@@ -242,10 +242,6 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_migration_backfills_storage_migration_result_renamed_opaque_count() {
     let database_url =
         setup_empty_database_url("asterdrive-cli-storage-migration-result-backfill-test").await;
@@ -281,7 +277,7 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
         "failed_blobs": 0,
         "migrated_bytes": 4096
     });
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let payload_json = serde_json::json!({
         "source_policy_id": 1,
         "target_policy_id": 2,

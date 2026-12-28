@@ -503,10 +503,6 @@ async fn unknown_length_crosses_routing_gap_and_uses_final_size_policy() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn inherited_folder_policy_bounds_unknown_length_upload() {
     let (state, user, policy, _) = build_s3_direct_test_state().await;
     let mut limited = policy;
@@ -519,7 +515,7 @@ async fn inherited_folder_policy_bounds_unknown_length_upload() {
         .unwrap();
     let mut parent_id = None;
     for name in ["parent", "child"] {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let folder = folder::ActiveModel {
             name: Set(name.into()),
             parent_id: Set(parent_id),
@@ -556,17 +552,13 @@ async fn inherited_folder_policy_bounds_unknown_length_upload() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn team_upload_uses_team_quota_instead_of_actor_quota() {
     let (state, user, _, _) = build_s3_direct_test_state().await;
     let group_id = state
         .policy_snapshot
         .require_user_policy_group_id(user.id)
         .unwrap();
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let team = team::ActiveModel {
         name: Set("Quota team".into()),
         description: Set(String::new()),

@@ -4,7 +4,6 @@
 //! and [`PUT Bucket cors`](https://cloud.tencent.com/document/product/436/8279).
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use aster_forge_xml::{
     DocumentDeclaration, ElementRef, NodeRef, OwnedDocument, ParseOptions, XmlStreamWriter,
@@ -518,15 +517,12 @@ fn element_text(element: &ElementRef<'_, Arc<[u8]>>) -> Option<String> {
     non_empty_xml_text(element.text().as_deref())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn cos_key_time() -> Result<String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?
-        .as_secs();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp();
+    let now = u64::try_from(now)
+        .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?;
     Ok(format!("{now};{}", now.saturating_add(300)))
 }
 

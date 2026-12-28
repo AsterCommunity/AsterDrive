@@ -127,6 +127,16 @@ impl std::fmt::Display for StorageError {
 
 impl std::error::Error for StorageError {}
 
+/// A clock reading the storage contract cannot record: the process clock is wrong.
+impl From<aster_forge_utils::time::TimestampProblem> for StorageError {
+    fn from(value: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::new(
+            StorageErrorKind::Unknown,
+            format!("the clock reading is refused: {value}"),
+        )
+    }
+}
+
 /// Result alias for operations implemented against the storage contract.
 pub type Result<T> = std::result::Result<T, StorageError>;
 

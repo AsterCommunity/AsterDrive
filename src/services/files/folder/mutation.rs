@@ -179,10 +179,6 @@ async fn compute_folder_storage_used(
     Ok(total)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -223,7 +219,9 @@ pub(crate) async fn create_in_scope(
         ensure_folder_model_in_scope(&parent, scope)?;
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let created = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
@@ -249,7 +247,11 @@ pub(crate) async fn create_in_scope(
                 };
                 let submitted = lock_credentials.submitted();
                 crate::services::files::lock::enforce_collection_membership_mutation_on(
-                    txn, workspace, parent_id, &submitted,
+                    txn,
+                    workspace,
+                    parent_id,
+                    &submitted,
+                    state.clock(),
                 )
                 .await?;
                 if let Some(pid) = parent_id {
@@ -355,6 +357,7 @@ pub(crate) async fn delete_in_scope(
                 source,
                 access_constraints,
                 state.task_queue(),
+                state.clock(),
             )
             .await
         },
@@ -387,6 +390,10 @@ pub(crate) struct LockedFolderTreeDeletion {
     pub(crate) folder_ids: Vec<i64>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "folder tree deletion locking carries the transaction, scope, traversal bounds, credentials, access constraints, task queue and clock"
+)]
 pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
@@ -395,6 +402,7 @@ pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::In
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
     task_queue: &aster_forge_tasks::TaskQueue,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<LockedFolderTreeDeletion> {
     crate::services::files::trash::coordination::admit_mutation_on(db, scope, task_queue).await?;
     let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
@@ -412,6 +420,7 @@ pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::In
         &snapshot,
         aster_drive_model::types::LockDepth::Infinity,
         credentials,
+        clock,
     )
     .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_folder(&folder)?;
@@ -420,6 +429,7 @@ pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::In
         workspace,
         folder.parent_id,
         credentials,
+        clock,
     )
     .await?;
     let (files, folder_ids) =
@@ -479,10 +489,6 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
 /// The tree is locked before it is re-read, so a concurrent move or child
 /// creation cannot leave part of the tree outside the deletion.
 #[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-#[expect(
     clippy::too_many_arguments,
     reason = "the tree deletion carries the transaction, effects, account store, storage scope, traversal limits, source and access constraints"
 )]
@@ -496,6 +502,7 @@ pub(crate) async fn delete_tree_on<C>(
     source: crate::services::workspace::activity::ActivitySource,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
     task_queue: &aster_forge_tasks::TaskQueue,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<FolderTreeDeletion>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -508,9 +515,13 @@ where
         &crate::services::files::lock::SubmittedLockCredentials::none(),
         access_constraints,
         task_queue,
+        clock,
     )
     .await?;
-    let deletion = apply_locked_tree_deletion_on(txn, accounts, locked, Utc::now(), source).await?;
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a folder tree deletion transaction",
+    ))?;
+    let deletion = apply_locked_tree_deletion_on(txn, accounts, locked, now, source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderTrashed,
         scope,
@@ -648,6 +659,7 @@ pub(crate) async fn update_in_scope(
                 parent_id,
                 policy_id,
                 source,
+                state.clock(),
             )
             .await
         },
@@ -681,13 +693,16 @@ pub(crate) async fn update_in_scope_on<C>(
     parent_id: NullablePatch<i64>,
     policy_id: NullablePatch<i64>,
     source: crate::services::workspace::activity::ActivitySource,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<folder::Model>
 where
     C: aster_forge_db::transaction::InTransaction,
 {
     let renames_or_moves = name.is_some() || parent_id.is_present();
-    let (updated, previous_parent_id) =
-        update_folder_row_on(txn, accounts, scope, id, name, parent_id, policy_id, source).await?;
+    let (updated, previous_parent_id) = update_folder_row_on(
+        txn, accounts, scope, id, name, parent_id, policy_id, source, clock,
+    )
+    .await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderUpdated,
         scope,
@@ -704,10 +719,6 @@ where
 }
 
 #[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-#[expect(
     clippy::too_many_arguments,
     reason = "the folder update carries the transaction, account store, storage scope, diff fields, source and access constraints"
 )]
@@ -720,6 +731,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     parent_id: NullablePatch<i64>,
     policy_id: NullablePatch<i64>,
     source: crate::services::workspace::activity::ActivitySource,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<(folder::Model, Option<i64>)> {
     let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         txn,
@@ -744,6 +756,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
         &preview,
         aster_drive_model::types::LockDepth::Infinity,
         &crate::services::files::lock::SubmittedLockCredentials::none(),
+        clock,
     )
     .await?;
     ensure_folder_model_in_scope(&current, scope)?;
@@ -761,6 +774,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
                 workspace,
                 current.parent_id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                clock,
             )
             .await?;
             crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -768,6 +782,7 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
                 workspace,
                 target_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                clock,
             )
             .await?;
         }
@@ -806,7 +821,11 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     if let Some(policy_id) = policy_id.into_option() {
         active.policy_id = Set(policy_id);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(
+        clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a folder update transaction",
+        ))?,
+    );
     let mut updated = active
         .update(txn)
         .await
@@ -828,10 +847,6 @@ async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction>(
     Ok((updated, previous_parent_id))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn set_icon_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -861,6 +876,7 @@ pub(crate) async fn set_icon_in_scope(
                     &preview,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.clock(),
                 )
                 .await?;
                 ensure_folder_model_in_scope(&current, scope)?;
@@ -874,9 +890,16 @@ pub(crate) async fn set_icon_in_scope(
                 if current.icon_kind == icon_kind && current.icon_value == icon_value {
                     return Ok((previous, current));
                 }
-                let mut updated =
-                    folder_repo::update_icon(txn, current, icon_kind, icon_value, Utc::now())
-                        .await?;
+                let mut updated = folder_repo::update_icon(
+                    txn,
+                    current,
+                    icon_kind,
+                    icon_value,
+                    state
+                        .clock()
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+                )
+                .await?;
                 let _ = audit_context; // Request metadata stays in the security audit boundary.
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
@@ -911,10 +934,6 @@ pub(crate) async fn set_icon_in_scope(
     Ok((previous, updated))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn admin_set_policy(
     state: &impl StorageChangeRuntimeState,
     folder_id: i64,
@@ -938,6 +957,7 @@ pub(crate) async fn admin_set_policy(
                     &snapshot,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.clock(),
                 )
                 .await?;
                 if current.deleted_at.is_some() {
@@ -954,7 +974,9 @@ pub(crate) async fn admin_set_policy(
                 let previous_policy_id = current.policy_id;
                 let mut active: folder::ActiveModel = current.into();
                 active.policy_id = Set(policy_id);
-                active.updated_at = Set(Utc::now());
+                active.updated_at = Set(state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
                 let updated = active.update(txn).await.map_err(AsterError::from)?;
                 Ok((updated, previous_policy_id))
             }
@@ -997,47 +1019,8 @@ async fn find_folder_by_name_in_scope<C: ConnectionTrait>(
     }
 }
 
-async fn collect_locked_folder_tree_in_scope<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
-    scope: WorkspaceStorageScope,
-    folder_id: i64,
-    traversal_limits: Option<super::FolderTreeTraversalLimits>,
-) -> Result<(Vec<file::Model>, Vec<i64>)> {
-    const MAX_STABILIZATION_ATTEMPTS: usize = 8;
-
-    // 第一次遍历拿候选树，锁住目录后再遍历确认；如果目录树在加锁前后变了，
-    // 重新来一轮。这样软删除不会漏掉并发插入/移动进来的子目录。
-    for _ in 0..MAX_STABILIZATION_ATTEMPTS {
-        let (_files, folder_ids) =
-            collect_folder_tree_in_scope(db, scope, folder_id, false, traversal_limits).await?;
-        lock_folder_ids_in_order(db, &folder_ids).await?;
-
-        let (confirmed_files, confirmed_folder_ids) =
-            collect_folder_tree_in_scope(db, scope, folder_id, false, traversal_limits).await?;
-        let locked_ids: BTreeSet<i64> = folder_ids.iter().copied().collect();
-        let confirmed_ids: BTreeSet<i64> = confirmed_folder_ids.iter().copied().collect();
-        if locked_ids == confirmed_ids {
-            return Ok((confirmed_files, confirmed_folder_ids));
-        }
-    }
-
-    Err(AsterError::internal_error(
-        "folder tree did not stabilize while acquiring delete locks",
-    ))
-}
-
-async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
-    ids: &[i64],
-) -> Result<()> {
-    let mut ids: Vec<i64> = ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
-        folder_repo::lock_by_id(db, id).await?;
-    }
-    Ok(())
-}
+mod locking;
+use locking::{collect_locked_folder_tree_in_scope, lock_folder_ids_in_order};
 
 /// Updates a folder in the given user's personal workspace.
 ///

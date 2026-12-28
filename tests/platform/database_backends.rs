@@ -8,6 +8,9 @@
     reason = "test code: a panic fails the test"
 )]
 use crate::common;
+
+mod mysql_migrations;
+use aster_drive::runtime::test_support::test_now as now;
 use aster_forge_db::ExecuteSql as _;
 
 use actix_web::test;
@@ -34,7 +37,7 @@ const VIRTUAL_EMPTY_FILE_BLOBS_MIGRATION: &str = "m20260815_000001_virtual_empty
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_constraints() {
     let state = common::setup().await;
@@ -42,7 +45,7 @@ async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_const
         .await
         .expect("default policy lookup should succeed")
         .expect("default policy should exist");
-    let now = chrono::Utc::now();
+    let now = now();
 
     let invalid_virtual = file_blob::ActiveModel {
         hash: Set(file_blob::Model::EMPTY_SHA256.to_string()),
@@ -135,10 +138,6 @@ async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_const
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn assert_revision_expected_head_serializes_concurrent_appends(
     database_url: &str,
     file_id: i64,
@@ -165,7 +164,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     let first_txn = aster_forge_db::transaction::begin_write(&first_db)
         .await
         .unwrap();
-    file_repo::increment_blob_ref_count(&first_txn, file.blob_id)
+    file_repo::increment_blob_ref_count(&first_txn, file.blob_id, now())
         .await
         .unwrap();
     let first_revision = revision_repo::append(
@@ -181,7 +180,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
             creator_display_name: &file.created_by_username,
             comment: Some("database-backend concurrency winner"),
             reason: revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
+            created_at: now(),
             etag: None,
         },
     )
@@ -207,7 +206,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
                 creator_display_name: &second_file.created_by_username,
                 comment: Some("database-backend concurrency loser"),
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: chrono::Utc::now(),
+                created_at: now(),
                 etag: None,
             },
         )
@@ -245,10 +244,6 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn assert_revision_expected_etag_serializes_concurrent_appends(
     database_url: &str,
     file_id: i64,
@@ -279,7 +274,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
         creator_display_name: &file.created_by_username,
         comment: Some(comment),
         reason: revision_repo::RevisionReason::Overwrite,
-        created_at: chrono::Utc::now(),
+        created_at: now(),
         etag: None,
     };
 
@@ -314,7 +309,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
                 creator_display_name: &second_file.created_by_username,
                 comment: Some("ETag concurrency loser"),
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: chrono::Utc::now(),
+                created_at: now(),
                 etag: None,
             },
         )
@@ -408,10 +403,6 @@ async fn assert_batched_folder_copy_initial_revisions<S, B, E>(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     state: &aster_drive::runtime::PrimaryAppState,
     backend: DbBackend,
@@ -474,7 +465,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    file_repo::increment_blob_ref_count(&txn, file_model.blob_id)
+    file_repo::increment_blob_ref_count(&txn, file_model.blob_id, now())
         .await
         .unwrap();
     let revision = revision_repo::append(
@@ -490,7 +481,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
             creator_display_name: &user.username,
             comment: Some("property namespace case-sensitivity fixture"),
             reason: revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
+            created_at: now(),
             etag: None,
         },
     )
@@ -1606,11 +1597,18 @@ async fn test_mysql_blob_publication_adopts_winner_committed_after_transaction_s
                     1,
                     policy.id,
                     "objects/winner",
+                    now(),
                 )
                 .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &competitor_txn,
+                    hash,
+                    policy.id,
+                    now(),
+                )
+                .await
             }
         }
         .unwrap();
@@ -1621,11 +1619,19 @@ async fn test_mysql_blob_publication_adopts_winner_committed_after_transaction_s
 
         let adopted = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&losing_txn, hash, 1, policy.id, "objects/loser")
-                    .await
+                file_repo::find_or_create_blob(
+                    &losing_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/loser",
+                    now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&losing_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(&losing_txn, hash, policy.id, now())
+                    .await
             }
         }
         .unwrap();
@@ -1680,11 +1686,24 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
             .unwrap();
         let old_generation = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&competitor_txn, hash, 1, policy.id, "objects/old")
-                    .await
+                file_repo::find_or_create_blob(
+                    &competitor_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/old",
+                    now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &competitor_txn,
+                    hash,
+                    policy.id,
+                    now(),
+                )
+                .await
             }
         }
         .unwrap()
@@ -1714,11 +1733,24 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
 
         let published = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&publishing_txn, hash, 1, policy.id, "objects/new")
-                    .await
+                file_repo::find_or_create_blob(
+                    &publishing_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/new",
+                    now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&publishing_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &publishing_txn,
+                    hash,
+                    policy.id,
+                    now(),
+                )
+                .await
             }
         }
         .unwrap();
@@ -1736,54 +1768,6 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
             .unwrap();
         file_repo::delete_blob(db, old_generation.id).await.unwrap();
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
-    let database_url = common::mysql_test_database_url().await;
-    let config = aster_drive::config::DatabaseConfig {
-        url: database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let database_a =
-        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("first MySQL migration connection should succeed");
-    let database_b =
-        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("second MySQL migration connection should succeed");
-
-    let (migration_a, migration_b) = tokio::join!(
-        aster_drive_migration::Migrator::up(&database_a, None),
-        aster_drive_migration::Migrator::up(&database_b, None),
-    );
-    migration_a.expect("first concurrent MySQL migration should succeed");
-    migration_b.expect("second concurrent MySQL migration should succeed");
-
-    let history = aster_drive_migration::inspect_migration_history(&database_a)
-        .await
-        .expect("concurrent MySQL migration history should be readable");
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Current
-    );
-    assert!(history.pending_current.is_empty());
-    assert!(history.unknown_applied.is_empty());
-    assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
-    );
-
-    database_a
-        .close()
-        .await
-        .expect("first MySQL migration connection should close cleanly");
-    database_b
-        .close()
-        .await
-        .expect("second MySQL migration connection should close cleanly");
 }
 
 #[tokio::test]

@@ -262,7 +262,6 @@ impl Default for RuntimeConfig {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
 
     use super::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
@@ -270,10 +269,6 @@ mod tests {
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn model(key: &str, value: &str, requires_restart: bool) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -287,7 +282,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         }
     }

@@ -1,12 +1,12 @@
 //! 文件服务子模块：`transfer`。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
 };
 
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, property_repo};
@@ -157,10 +157,6 @@ pub(crate) enum CopiedFilePropertyMode {
     CopyUserProperties,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -177,7 +173,6 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
             AsterError::internal_error("total copied byte count overflow during batch copy")
         })
     })?;
-    let now = chrono::Utc::now();
 
     let txn = transaction::begin_write(state.writer_db()).await?;
     let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
@@ -194,6 +189,9 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         )
         .await?;
     storage::lock_storage_usage(&txn, scope).await?;
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a file copy transaction"))?;
     let created_by_username = load_scope_actor_username(&txn, state.account_store(), scope).await?;
 
     // 原子性地增加配额（CAS 语义：如果 quota > 0 且 used + total_size > quota，则失败）
@@ -204,7 +202,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         copy_specs.iter().map(|spec| spec.src.blob_id),
         "batch copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()
@@ -296,9 +294,13 @@ pub(crate) async fn duplicate_file_record_in_scope(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<file::Model> {
     let txn = transaction::begin_write(state.writer_db()).await?;
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a file copy transaction"))?;
     let new_file = duplicate_file_record_in_scope_on(
         &txn,
         state.account_store(),
+        now,
         scope,
         src,
         dest_folder_id,
@@ -310,11 +312,16 @@ pub(crate) async fn duplicate_file_record_in_scope(
     Ok(new_file)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "file record duplication carries the transaction, injected clock, actor, source entity and scope metadata"
+)]
 pub(crate) async fn duplicate_file_record_in_scope_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
     db: &C,
     accounts: &aster_forge_auth::accounts::AccountStore,
+    now: chrono::DateTime<chrono::Utc>,
     scope: WorkspaceStorageScope,
     src: &file::Model,
     dest_folder_id: Option<i64>,
@@ -335,7 +342,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
         )
         .await?;
     let new_file = duplicate_file_record_without_initial_revision_in_scope_on(
-        &creation, accounts, src, dest_name, source,
+        &creation, accounts, src, dest_name, source, now,
     )
     .await?;
 
@@ -353,10 +360,6 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
 ///
 /// WebDAV uses this inside one transaction to copy dead properties first; the caller must then
 /// create the initial revision so its property snapshot observes those copied values.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
@@ -365,6 +368,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     src: &file::Model,
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file::Model> {
     // 源读取权限由复制用例校验；目标创建权限由这个不可改写的提交证明约束。
     // 两个 workspace 可以不同，不能为了复用 helper 假装源文件属于目标空间。
@@ -372,14 +376,13 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let scope = creation.scope();
     let dest_folder_id = creation.folder_id();
     let blob = file_repo::find_blob_by_id(db, src.blob_id).await?;
-    let now = Utc::now();
     let blob_size = blob.size;
 
     storage::lock_storage_usage(db, scope).await?;
     let created_by_username = load_scope_actor_username(db, accounts, scope).await?;
     storage::check_quota(db, scope, blob_size).await?;
 
-    file_repo::increment_blob_ref_count(db, blob.id).await?;
+    file_repo::increment_blob_ref_count(db, blob.id, now).await?;
     let classification = aster_forge_file_classification::classify_file(dest_name, &src.mime_type);
 
     let new_file = file::ActiveModel {
@@ -478,10 +481,6 @@ pub(crate) async fn batch_duplicate_file_records_in_scope(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -498,7 +497,6 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             AsterError::internal_error("total copied byte count overflow during folder copy")
         })
     })?;
-    let now = chrono::Utc::now();
 
     storage::check_quota(state.writer_db(), scope, total_size).await?;
 
@@ -523,14 +521,17 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             .await?;
     }
     storage::lock_storage_usage(&txn, scope).await?;
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a file copy transaction"))?;
     let created_by_username = load_scope_actor_username(&txn, state.account_store(), scope).await?;
     storage::check_quota(&txn, scope, total_size).await?;
 
     let blob_counts = collect_blob_ref_count_increments(
         copy_specs.iter().map(|spec| spec.src.blob_id),
-        "folder copy",
+        "file copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()

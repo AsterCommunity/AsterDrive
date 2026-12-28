@@ -108,12 +108,14 @@ pub async fn execute_node_enroll(
         None => config.database_config().map_err(AsterError::from)?,
     };
     let db = prepare_database_config(&database, &config).await?;
+    let clock = aster_drive_migration::system_clock();
     let result = crate::services::remote::node_enrollment::enroll(
         &db,
         crate::services::remote::node_enrollment::NodeEnrollmentInput {
             master_url,
             token: token.expose_secret().to_owned(),
         },
+        &clock,
     )
     .await
     .map_err(|error| {

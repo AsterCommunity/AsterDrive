@@ -9,7 +9,6 @@ use aster_forge_tasks::{
     NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
     TaskProgress, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -78,10 +77,6 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -97,7 +92,11 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             runtime.schema_version = 1;
         }
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -145,7 +144,11 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             )
             .await?;
         }
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
@@ -202,7 +205,11 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             }
         }
 
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PURGE_FILES,
@@ -248,7 +255,11 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             }
             context.save_state(&runtime).await?;
         }
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_CLEANUP_OBJECTS,
@@ -273,7 +284,11 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             TASK_STEP_FINISH,
             Some("Storage policy permanently deleted"),
             None,
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         let result = StoragePolicyForcedPurgeTaskResult {
             policy_id: payload.policy_id,
@@ -382,8 +397,11 @@ pub async fn preview_storage_policy_forced_purge(
         file_repo::summarize_storage_policy_purge_impact(state.writer_db(), policy_id).await?;
     let placement_target_count =
         policy_placement_repo::count_targets_by_policy(state.writer_db(), policy_id).await?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let upload_session_count =
-        upload_session_repo::count_active_by_policy(state.writer_db(), policy_id).await?;
+        upload_session_repo::count_active_by_policy(state.writer_db(), policy_id, now).await?;
     build_forced_purge_preview(
         &policy,
         blobs,
@@ -598,10 +616,6 @@ mod tests {
     use aster_drive_model::types::{StoredStoragePolicyAllowedTypes, StoredStoragePolicyConfig};
 
     /// Builds a stable policy model for digest and confirmation boundary tests.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn policy(name: &str) -> storage_policy::Model {
         storage_policy::Model {
             id: 7,
@@ -612,7 +626,7 @@ mod tests {
             allowed_types: StoredStoragePolicyAllowedTypes::from("[]".to_string()),
             is_default: false,
             chunk_size: 1,
-            created_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
             updated_at: chrono::DateTime::UNIX_EPOCH,
         }
     }

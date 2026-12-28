@@ -3,6 +3,7 @@
 //! 这里处理的是“谁可以创建、查看、删除 share”，而不是公开 token 访问。
 //! 因此所有入口都先建立在 `WorkspaceStorageScope` 之上，再进入 share 记录本身。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use std::collections::HashMap;
 
@@ -34,10 +35,6 @@ use super::shared::{
     resolve_share_status, validate_max_downloads,
 };
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_share_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -78,6 +75,7 @@ pub(crate) async fn create_share_in_scope(
         _ => None,
     };
 
+    let clock = state.clock().clone();
     let created = transaction::with_transaction_effects(
         db,
         CommitEffects::new(state),
@@ -96,22 +94,25 @@ pub(crate) async fn create_share_in_scope(
                 .await?;
                 lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
                 aster_forge_db::pause_point!("share.create.after_resource_lock");
+                let now = clock.now_unlocked(WaitBound::RowLocksOf("a share transaction"))?;
 
                 // share 对同一资源只允许保留一条活跃记录。
                 // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。
                 let existing = match scope {
                     WorkspaceStorageScope::Personal { user_id } => {
-                        share_repo::find_active_by_resource(txn, user_id, file_id, folder_id)
+                        share_repo::find_active_by_resource(txn, user_id, file_id, folder_id, now)
                             .await?
                     }
                     WorkspaceStorageScope::Team { team_id, .. } => {
-                        share_repo::find_active_by_team_resource(txn, team_id, file_id, folder_id)
-                            .await?
+                        share_repo::find_active_by_team_resource(
+                            txn, team_id, file_id, folder_id, now,
+                        )
+                        .await?
                     }
                 };
 
                 if let Some(existing) = existing {
-                    let is_expired = existing.expires_at.is_some_and(|exp| exp < Utc::now());
+                    let is_expired = existing.expires_at.is_some_and(|exp| exp < now);
                     if !is_expired {
                         return Err(AsterError::validation_error(
                             "an active share already exists for this resource",
@@ -120,7 +121,6 @@ pub(crate) async fn create_share_in_scope(
                     share_repo::delete(txn, existing.id).await?;
                 }
 
-                let now = Utc::now();
                 let model = share::ActiveModel {
                     token: Set(id::new_short_token()),
                     user_id: Set(scope.actor_user_id()),
@@ -206,7 +206,8 @@ pub(crate) async fn list_shares_paginated_in_scope(
             share_repo::find_by_team_cursor(state.reader_db(), team_id, limit, after).await?
         }
     };
-    let items = build_my_share_infos(state.reader_db(), page.items).await?;
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    let items = build_my_share_infos(state.reader_db(), page.items, now).await?;
     let page = CursorPage::new(items, page.total, page.limit, page.next_cursor);
     tracing::debug!(
         scope = ?scope,
@@ -233,10 +234,6 @@ pub(crate) async fn delete_share_in_scope(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn update_share_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -280,7 +277,9 @@ pub(crate) async fn update_share_in_scope(
 
     active.expires_at = Set(expires_at);
     active.max_downloads = Set(max_downloads);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a share update"))?);
 
     let updated = share_info_from_model_with_user(
         state,
@@ -658,6 +657,7 @@ async fn load_share_resources(
 async fn build_my_share_infos(
     db: &DatabaseConnection,
     shares: Vec<share::Model>,
+    now: chrono::DateTime<Utc>,
 ) -> Result<Vec<MyShareInfo>> {
     let (file_map, folder_map) = load_share_resources(db, &shares).await?;
 
@@ -665,7 +665,7 @@ async fn build_my_share_infos(
     for share in shares {
         let (resource_id, resource_name, resource_type, resource_deleted) =
             resolve_share_resource(&share, &file_map, &folder_map)?;
-        let status = resolve_share_status(&share, resource_deleted);
+        let status = resolve_share_status(&share, resource_deleted, now);
         let remaining_downloads = remaining_downloads(share.max_downloads, share.download_count);
 
         items.push(MyShareInfo {

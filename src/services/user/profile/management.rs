@@ -1,6 +1,5 @@
 //! 用户资料服务子模块：`profile`。
 
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::{account_profile_repo, user_repo};
@@ -48,10 +47,6 @@ pub async fn get_profile_info(
 ///
 /// The name is trimmed, capped at 64 characters, and an all-blank value
 /// clears it. The profile row is created lazily on first set.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update_profile(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -71,7 +66,9 @@ pub async fn update_profile(
     };
 
     let normalized = normalize_display_name(&display_name)?;
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     let saved = match existing {
         Some(current) => {
@@ -120,10 +117,6 @@ pub async fn get_wopi_user_info(
 
 /// Stores or replaces the WOPI user info blob for a user; unchanged values
 /// skip the write. The profile row is created lazily.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update_wopi_user_info(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -131,7 +124,9 @@ pub async fn update_wopi_user_info(
 ) -> Result<()> {
     user_repo::find_by_id(state.writer_db(), state.account_store(), user_id).await?;
     let existing = account_profile_repo::find_by_id(state.writer_db(), user_id).await?;
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     match existing {
         Some(current) => {

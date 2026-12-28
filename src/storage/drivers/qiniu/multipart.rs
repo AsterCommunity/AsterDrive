@@ -48,10 +48,6 @@ struct PartList {
 }
 
 impl QiniuDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn session(&self, path: &str, id: &str) -> Result<MultipartSession> {
         let session: MultipartSession = serde_json::from_str(id).map_err(|_| invalid("invalid native Kodo multipart session; legacy S3 uploads must be canceled before upgrading"))?;
         if session.key != self.key(path)?
@@ -62,7 +58,11 @@ impl QiniuDriver {
                 "Kodo upload session does not belong to this object/bucket",
             ));
         }
-        if session.expires_at <= chrono::Utc::now().timestamp() {
+        if session.expires_at
+            <= aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp()
+        {
             return Err(storage_driver_error(
                 StorageErrorKind::NotFound,
                 "Kodo multipart session expired",
@@ -91,10 +91,6 @@ impl QiniuDriver {
         Ok(url)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn session_request(
         &self,
         method: Method,
@@ -104,9 +100,12 @@ impl QiniuDriver {
         let session = self.session(path, id)?;
         let token = self.upload_token(
             &session.key,
-            session
-                .expires_at
-                .min(chrono::Utc::now().timestamp().saturating_add(3600)),
+            session.expires_at.min(
+                aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                    .timestamp()
+                    .saturating_add(3600),
+            ),
             None,
             false,
         )?;
@@ -165,10 +164,6 @@ impl QiniuDriver {
         Ok(parts)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn native_part_request(
         &self,
         path: &str,
@@ -193,9 +188,12 @@ impl QiniuDriver {
             i64::try_from(expires.as_secs()).map_err(|_| invalid("Kodo token TTL overflow"))?;
         let token = self.upload_token(
             &session.key,
-            session
-                .expires_at
-                .min(chrono::Utc::now().timestamp().saturating_add(seconds)),
+            session.expires_at.min(
+                aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                    .timestamp()
+                    .saturating_add(seconds),
+            ),
             None,
             true,
         )?;
@@ -268,15 +266,14 @@ impl MultipartStorageDriver for QiniuDriver {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_multipart_upload(&self, path: &str) -> Result<String> {
         let key = self.key(path)?;
         let token = self.upload_token(
             &key,
-            chrono::Utc::now().timestamp().saturating_add(3600),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp()
+                .saturating_add(3600),
             None,
             false,
         )?;
@@ -290,7 +287,12 @@ impl MultipartStorageDriver for QiniuDriver {
                 .map_err(http::transport_error)?,
         )
         .await?;
-        if response.upload_id.is_empty() || response.expires_at <= chrono::Utc::now().timestamp() {
+        if response.upload_id.is_empty()
+            || response.expires_at
+                <= aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                    .timestamp()
+        {
             return Err(invalid("Kodo returned an invalid multipart session"));
         }
         serde_json::to_string(&MultipartSession {

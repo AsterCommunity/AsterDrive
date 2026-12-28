@@ -254,7 +254,7 @@ mod tests {
     use std::sync::OnceLock;
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use ring::{
         rand::SystemRandom,
         signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents},
@@ -359,13 +359,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_accepts_current_signature() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -386,13 +382,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_accepts_old_key_rotation_window() {
         let (_current, old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -413,13 +405,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_accepts_proof_old_signed_by_current_key() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -440,13 +428,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_rejects_proof_old_signed_by_old_key() {
         let (_current, old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -469,13 +453,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_rejects_stale_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(
             now.checked_sub_signed(Duration::minutes(21))
                 .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC),
@@ -504,13 +484,9 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn validate_wopi_proof_rejects_future_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let timestamp = dotnet_ticks(
             now.checked_add_signed(Duration::minutes(21))
                 .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),

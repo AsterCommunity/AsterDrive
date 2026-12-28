@@ -1,4 +1,3 @@
-use chrono::Utc;
 use chrono_tz::Tz;
 use sea_orm::Set;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,10 +113,6 @@ fn normalize_custom_preference_removals(remove_custom_keys: Vec<String>) -> Resu
 }
 
 /// 将用户配置写回 DB。空配置会清空 `users.config`。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn save_user_config(
     state: &impl SharedRuntimeState,
     user: user::Model,
@@ -140,7 +135,9 @@ async fn save_user_config(
         }
         Some(stored)
     };
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     match account_profile_repo::find_by_id(state.writer_db(), user.id).await? {
         Some(current) => {
             let mut active: aster_drive_model::entities::account_profile::ActiveModel =

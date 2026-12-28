@@ -18,6 +18,7 @@ use crate::{
 };
 use aster_drive_model::types::StorageCredentialStatus;
 use aster_drive_storage::{ConnectorId, StorageErrorKind};
+use aster_forge_db::clock::WaitBound;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -33,17 +34,15 @@ pub(super) struct TokenResponse {
 }
 
 impl TokenResponse {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub fn validate(&self) -> Result<()> {
         if self.access_token.is_empty()
             || self
                 .access_token
                 .bytes()
                 .any(|byte| !byte.is_ascii_graphic())
-            || self.expires_at(Utc::now()).is_none()
+            || self
+                .expires_at(aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?)
+                .is_none()
             || self
                 .token_type
                 .as_deref()
@@ -140,10 +139,6 @@ impl GoogleTokenProvider {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn resolve(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         for _ in 0..3 {
@@ -187,9 +182,10 @@ impl GoogleTokenProvider {
                     "Google Drive authorization is not usable; check credential status",
                 ));
             }
+            let now = aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?;
             if !auth.access_token.is_empty()
                 && auth.expires_at.is_some_and(|s| {
-                    s > Utc::now()
+                    s > now
                         .checked_add_signed(chrono::Duration::seconds(60))
                         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
                 })
@@ -264,7 +260,7 @@ impl GoogleTokenProvider {
                 )
             })?;
             token.validate()?;
-            let now = Utc::now();
+            let now = aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?;
             let mut updated = cache.clone();
             let auth = updated.authorization.as_mut().ok_or_else(|| {
                 storage_driver_error(
@@ -377,6 +373,8 @@ async fn persist(
         1,
         &plaintext,
     )?;
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::RowLocksOf("a storage credential update"))?;
     repo::update_if_revision(
         db,
         row.policy_id,
@@ -384,6 +382,7 @@ async fn persist(
         1,
         row.revision,
         ciphertext,
+        now,
     )
     .await
 }

@@ -196,17 +196,13 @@ async fn seed_admin_content_access_fixture(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_file_create_idempotency_fixture(
     db: &DatabaseConnection,
     file_id: i64,
     user: &Account,
 ) {
     let user_id = user.id().get();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let claim = file_create_idempotency_repo::create_claim(
         db,
         file_create_idempotency_repo::FileCreateIdempotencyScope {
@@ -291,13 +287,9 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
     let user_id = user.id().get();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     passkey::ActiveModel {
         user_id: Set(user_id),
@@ -326,10 +318,6 @@ async fn seed_passkey_fixture(db: &DatabaseConnection, user: &Account) {
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
     use aster_drive_model::entities::{
         mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
@@ -338,7 +326,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
     let user_id = user.id().get();
     let session_version =
         i64::try_from(user.session_version().value()).expect("session version should fit i64");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let state_time = chrono::DateTime::parse_from_rfc3339("2026-11-07T01:02:03Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -443,12 +431,8 @@ async fn seed_mfa_fixture(db: &DatabaseConnection, user: &Account) {
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_remote_node_fixture(db: &DatabaseConnection) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let remote_node = managed_follower_repo::create(
         db,
@@ -506,6 +490,7 @@ async fn seed_remote_node_fixture(db: &DatabaseConnection) {
         "asterdrive.storage.remote".to_string(),
         1,
         MIGRATION_REMOTE_POLICY_CIPHERTEXT.to_string(),
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("connector credential migration fixture should be stored");
@@ -555,6 +540,7 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64, user: &Account)
         MIGRATION_TAG_NAME,
         MIGRATION_TAG_NORMALIZED_NAME,
         MIGRATION_TAG_COLOR,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -571,10 +557,6 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64, user: &Account)
     .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn seed_contact_verification_history(database_url: &str) {
     let db = db::connect_with_metrics(
         &DatabaseConfig {
@@ -590,7 +572,7 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
     let user = lookup_seed_account(&db, &forge.account_store, "test@example.com").await;
     let user_id = user.id().get();
     let email = user.email().to_owned();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     for (index, consumed_at) in [
         (1, Some(now - Duration::minutes(30))),

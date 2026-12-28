@@ -1,28 +1,23 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, Set};
 
 use crate::db::repository::file_repo;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::file_blob;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_nondedup_blob_with_key<C: ConnectionTrait>(
     db: &C,
     size: i64,
     policy_id: i64,
     blob_key: &str,
     storage_path: &str,
+    now: DateTime<Utc>,
 ) -> Result<file_blob::Model> {
     if is_content_sha256_blob_key(blob_key) {
         return Err(AsterError::validation_error(
             "non-deduplicated blob keys must not be 64-character hexadecimal content hashes",
         ));
     }
-
-    let now = Utc::now();
 
     file_repo::create_blob(
         db,
@@ -36,6 +31,7 @@ pub(crate) async fn create_nondedup_blob_with_key<C: ConnectionTrait>(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
 }
@@ -44,10 +40,6 @@ fn is_content_sha256_blob_key(blob_key: &str) -> bool {
     blob_key.len() == 64 && blob_key.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
     db: &C,
     size: i64,
@@ -55,8 +47,8 @@ pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
     hash_prefix: &str,
     object_id: &str,
     storage_path: &str,
+    now: DateTime<Utc>,
 ) -> Result<file_blob::Model> {
-    let now = Utc::now();
     let file_hash = format!("{hash_prefix}-{object_id}");
 
     file_repo::create_blob(
@@ -71,6 +63,7 @@ pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
 }

@@ -19,10 +19,6 @@ use super::super::{
 
 impl AsterDavFs {
     /// Deletes one resource and all locks rooted in its namespace in one writer commit.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn delete_with_locks(
         &self,
         path: &DavPath,
@@ -40,9 +36,10 @@ impl AsterDavFs {
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
-                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
+                let mut lock_mutation =
+                    lock::WebDavLockMutation::begin(txn, self.scope, self.state.clock())
+                        .await
+                        .map_err(map_ancestor_lock_error)?;
                 crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     self.scope,
@@ -87,6 +84,7 @@ impl AsterDavFs {
                         deep: is_collection,
                     },
                     &conditions,
+                    self.state.clock(),
                 )
                 .await?;
                 if let Some(parent) = path.parent() {
@@ -101,6 +99,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        self.state.clock(),
                     )
                     .await?;
                 }
@@ -115,6 +114,7 @@ impl AsterDavFs {
                             &lock_credentials.submitted(),
                             &self.access_constraints,
                             self.state.task_queue(),
+                            self.state.clock(),
                         )
                         .await
                         .map_err(|error| {
@@ -133,6 +133,7 @@ impl AsterDavFs {
                     (ResolvedNode::File(file), None) => {
                         file_ops::delete_in_scope_on(
                             txn,
+                            self.state.clock(),
                             self.state.account_store(),
                             self.scope,
                             file.id,
@@ -151,7 +152,9 @@ impl AsterDavFs {
                             txn,
                             self.state.account_store(),
                             locked,
-                            chrono::Utc::now(),
+                            self.state
+                                .clock()
+                                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )
                         .await

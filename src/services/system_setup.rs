@@ -142,7 +142,6 @@ pub async fn configured_default_policy_group_id<C: ConnectionTrait>(db: &C) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     use aster_drive_model::entities::{
@@ -175,12 +174,8 @@ mod tests {
         .expect("setup state test user profile should update");
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn insert_default_policy(db: &sea_orm::DatabaseConnection) -> i64 {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let mut policy = crate::storage::connectors::test_support::s3_policy(
             "http://storage.test",
             "asterdrive",
@@ -201,17 +196,13 @@ mod tests {
             .id
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn insert_default_group(
         db: &sea_orm::DatabaseConnection,
         policy_id: i64,
         is_enabled: bool,
         with_item: bool,
     ) -> i64 {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = storage_policy_group::ActiveModel {
             name: Set("Default Group".to_string()),
             description: Set(String::new()),

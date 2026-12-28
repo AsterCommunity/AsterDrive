@@ -8,7 +8,6 @@
 //! <https://developers.google.com/workspace/drive/api/reference/rest/v3/about>
 use super::*;
 use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
-use chrono::Utc;
 
 #[derive(Deserialize)]
 struct About {
@@ -35,10 +34,6 @@ fn bytes(value: Option<String>) -> Result<Option<i64>> {
 }
 
 impl GoogleDriveDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) async fn observe_capacity(&self) -> Result<StorageCapacityInfo> {
         let mut info = StorageCapacityInfo {
             status: StorageCapacityStatus::Unsupported,
@@ -46,7 +41,8 @@ impl GoogleDriveDriver {
             available_bytes: None,
             used_bytes: None,
             source: "google_drive_account".into(),
-            observed_at: Utc::now(),
+            observed_at: aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         };
         if self.shared_drive_id.is_some() {
             info.source = "google_drive_shared_drive".into();

@@ -1,4 +1,4 @@
-use chrono::Utc;
+use aster_forge_db::clock::WaitBound;
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -68,10 +68,6 @@ pub(crate) async fn parse_relative_upload_path(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn ensure_upload_parent_path_with_created<
     C: aster_forge_db::transaction::InTransaction,
 >(
@@ -136,13 +132,16 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 workspace,
                 current_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.clock(),
             )
             .await?;
             let created_by_username = match actor_username {
                 Some(username) => username.to_string(),
                 None => load_scope_actor_username_cached(state, scope).await?,
             };
-            let now = Utc::now();
+            let now = state
+                .clock()
+                .now_unlocked(WaitBound::RowLocksOf("a folder creation transaction"))?;
             let model = match scope {
                 WorkspaceStorageScope::Personal { user_id } => folder::ActiveModel {
                     name: Set(segment.clone()),

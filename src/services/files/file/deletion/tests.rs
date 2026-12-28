@@ -5,7 +5,6 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 use tokio::io::{AsyncRead, empty};
 
@@ -17,6 +16,7 @@ use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
 use crate::services::mail::sender;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::storage::{DriverRegistry, PolicySnapshot};
+use crate::test_support::test_now;
 use aster_drive_model::entities::{file, file_blob, storage_policy, user};
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_cache as cache;
@@ -43,11 +43,9 @@ impl aster_drive_metrics::MetricsRecorder for CleanupMetrics {
     }
 }
 
+mod batch_purge;
+
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once() {
     let (mut state, _user, policy, driver) = build_deletion_test_state().await;
     let metrics = Arc::new(CleanupMetrics::default());
@@ -79,7 +77,7 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
         .await
         .unwrap()
         .into();
-    retry.updated_at = Set(Utc::now() - chrono::Duration::minutes(11));
+    retry.updated_at = Set(test_now() - chrono::Duration::minutes(11));
     retry.update(state.writer_db()).await.unwrap();
 
     assert_eq!(
@@ -107,9 +105,10 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
 async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referencing() {
     let (state, _user, policy, _driver) = build_deletion_test_state().await;
     let db = state.writer_db();
+    let now = test_now();
     let blob = create_blob(db, policy.id, "files/pending-interval.bin", 9, 2).await;
     assert!(blob.cleanup_pending_since.is_none());
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], now)
         .await
         .unwrap();
     assert!(
@@ -119,7 +118,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], now)
         .await
         .unwrap();
     let pending = file_repo::find_blob_by_id(db, blob.id)
@@ -127,13 +126,25 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .unwrap()
         .cleanup_pending_since
         .unwrap();
-    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    assert!(
+        file_repo::claim_blob_cleanup(db, blob.id, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, now)
+            .await
+            .unwrap()
+    );
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], now)
         .await
         .unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, now)
+        .await
+        .unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, now)
+        .await
+        .unwrap();
     assert_eq!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -141,7 +152,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since,
         Some(pending)
     );
-    file_repo::increment_blob_ref_count(db, blob.id)
+    file_repo::increment_blob_ref_count(db, blob.id, now)
         .await
         .unwrap();
     assert!(
@@ -151,13 +162,13 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::increment_blob_ref_count_by(db, blob.id, 2)
+    file_repo::increment_blob_ref_count_by(db, blob.id, 2, now)
         .await
         .unwrap();
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)])
+    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)], now)
         .await
         .unwrap();
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)], now)
         .await
         .unwrap();
     assert!(
@@ -167,7 +178,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], now)
         .await
         .unwrap();
     let pending_again = file_repo::find_blob_by_id(db, blob.id)
@@ -176,7 +187,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .cleanup_pending_since
         .unwrap();
     assert!(pending_again >= pending);
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 1)], now)
         .await
         .unwrap();
     assert!(
@@ -186,7 +197,9 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, now)
+        .await
+        .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -396,10 +409,6 @@ async fn build_deletion_test_state() -> (
     (state, user, policy, driver)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_blob(
     db: &sea_orm::DatabaseConnection,
     policy_id: i64,
@@ -407,7 +416,7 @@ async fn create_blob(
     size: i64,
     ref_count: i32,
 ) -> file_blob::Model {
-    let now = Utc::now();
+    let now = test_now();
     // Through the production insert, so a claimed fixture (`ref_count = -1`)
     // leaves the dedup key (`adoptable = NULL`) exactly as a real claim does.
     file_repo::create_blob(
@@ -426,15 +435,12 @@ async fn create_blob(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .expect("test blob should insert")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_file(
     db: &sea_orm::DatabaseConnection,
     user_id: i64,
@@ -442,7 +448,7 @@ async fn create_file(
     size: i64,
     name: &str,
 ) -> file::Model {
-    let now = Utc::now();
+    let now = test_now();
     let file = file::ActiveModel {
         name: Set(name.to_string()),
         folder_id: Set(None),
@@ -583,7 +589,7 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         );
         assert_eq!(first_driver.exists(path).await.unwrap(), shared_root);
         assert_eq!(other_driver.get(path).await.unwrap(), b"shared bytes");
-        file_repo::set_blob_ref_count(state.writer_db(), other.id, 0)
+        file_repo::set_blob_ref_count(state.writer_db(), other.id, 0, test_now())
             .await
             .unwrap();
         assert_eq!(
@@ -616,10 +622,6 @@ async fn stale_cleanup_cannot_retire_a_different_physical_generation() {
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn set_user_storage_used(
     db: &sea_orm::DatabaseConnection,
     user_model: &user::Model,
@@ -631,7 +633,7 @@ async fn set_user_storage_used(
         .expect("test user profile should exist")
         .into_active_model();
     active.storage_used = Set(storage_used);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(test_now());
     crate::db::repository::account_profile_repo::update(db, active)
         .await
         .expect("test user storage should update");
@@ -662,13 +664,9 @@ async fn ensure_blob_cleanup_if_unreferenced_deletes_zero_ref_blob() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn ensure_blob_cleanup_if_unreferenced_deletes_virtual_empty_metadata_only() {
     let (state, _user, policy, driver) = build_deletion_test_state().await;
-    let now = Utc::now();
+    let now = test_now();
     let blob = file_blob::ActiveModel {
         hash: Set(file_blob::Model::EMPTY_SHA256.to_string()),
         size: Set(0),
@@ -712,7 +710,11 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
     driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
     create_file(db, user.id, blob.id, 9, "drifted-live.bin").await;
 
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, test_now())
+            .await
+            .unwrap()
+    );
     assert!(
         ensure_blob_cleanup_if_unreferenced(&state, blob.id).await,
         "a live reference means no cleanup is needed"
@@ -727,7 +729,11 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
         "the recount repairs the drifted count"
     );
 
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, test_now())
+            .await
+            .unwrap()
+    );
     let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
     assert_eq!(
         cleanup_unreferenced_blob(&state, &drifted).await,
@@ -921,8 +927,16 @@ async fn purge_releasing_a_reference_to_a_claimed_blob_keeps_the_claim() {
     set_user_storage_used(db, &user, 7).await;
     // Drift the count to zero while the file still references the blob, then
     // let a cleanup worker claim it.
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, test_now())
+            .await
+            .unwrap()
+    );
+    assert!(
+        file_repo::claim_blob_cleanup(db, blob.id, test_now())
+            .await
+            .unwrap()
+    );
 
     let purged = batch_purge_in_scope(
         &state,
@@ -1034,70 +1048,4 @@ async fn batch_purge_in_scope_keeps_blob_when_other_file_still_references_it() {
         reloaded_user.storage_used, 13,
         "only one file's bytes should be reclaimed"
     );
-}
-
-#[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_once() {
-    use crate::db::repository::revision_repo::{self, NewRevision, RevisionReason};
-    let (state, user, policy, driver) = build_deletion_test_state().await;
-    let db = state.writer_db();
-    let mut files = Vec::new();
-    let mut logical_bytes = 0;
-    for index in 1..=16 {
-        let size = index * 3;
-        let path = format!("files/budget-{index}");
-        let blob = create_blob(db, policy.id, &path, size, 3).await;
-        driver.insert_object(&path);
-        let file = create_file(db, user.id, blob.id, size, &format!("file-{index}")).await;
-        for _ in 0..2 {
-            let txn = aster_forge_db::transaction::begin_write(db).await.unwrap();
-            revision_repo::append(
-                &txn,
-                file.id,
-                None,
-                NewRevision {
-                    blob_id: blob.id,
-                    logical_size: size,
-                    mime_type: "application/octet-stream",
-                    content_sha256: None,
-                    creator_user_id: Some(user.id),
-                    creator_display_name: "tester",
-                    comment: None,
-                    reason: RevisionReason::Overwrite,
-                    created_at: Utc::now(),
-                    etag: None,
-                },
-            )
-            .await
-            .unwrap();
-            aster_forge_db::transaction::commit(txn).await.unwrap();
-        }
-        logical_bytes += size * 3;
-        files.push(file);
-    }
-    set_user_storage_used(db, &user, logical_bytes).await;
-    assert_eq!(
-        batch_purge_in_scope(
-            &state,
-            WorkspaceStorageScope::Personal { user_id: user.id },
-            files
-        )
-        .await
-        .unwrap(),
-        16
-    );
-    assert_eq!(driver.delete_calls(), 16);
-    assert_eq!(
-        crate::db::repository::account_profile_repo::find_by_id(db, user.id)
-            .await
-            .unwrap()
-            .expect("user should remain")
-            .storage_used,
-        0
-    );
-    assert!(file_blob::Entity::find().all(db).await.unwrap().is_empty());
 }

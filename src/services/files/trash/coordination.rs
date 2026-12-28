@@ -36,7 +36,8 @@ pub(crate) async fn lock_scope_on<C: InTransaction>(
         WorkspaceResourceScope::Personal { user_id } => LockWorkspace::Personal { user_id },
         WorkspaceResourceScope::Team { team_id } => LockWorkspace::Team { team_id },
     };
-    lock::lock_workspace_for_mutation_on(db, workspace).await?;
+    lock::lock_workspace_for_mutation_on(db, workspace, &aster_drive_migration::system_clock())
+        .await?;
     Ok(())
 }
 

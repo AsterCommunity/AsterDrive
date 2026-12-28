@@ -16,6 +16,7 @@ use crate::services::workspace::storage::{
 };
 use aster_drive_model::entities::{file, storage_policy};
 use aster_drive_storage::StorageDriver;
+use aster_forge_db::clock::WaitBound;
 
 #[derive(Clone)]
 pub(super) struct PreparedStoreFromTemp {
@@ -59,10 +60,6 @@ fn upload_hash_temp_read_failed(message: String) -> AsterError {
     file_upload_error_with_code(ApiErrorCode::UploadHashTempReadFailed, message)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn prepare_store_from_temp(
     state: &PrimaryAppState,
     params: StoreFromTempParams<'_>,
@@ -250,7 +247,9 @@ pub(super) async fn prepare_store_from_temp(
         storage_delta,
         quota_prechecked,
         mime: mime_type,
-        now: Utc::now(),
+        now: state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a file store transaction"))?,
         actor_username: actor_username.map(ToOwned::to_owned),
         lock_credentials,
         file_precondition,
@@ -318,8 +317,13 @@ async fn load_overwrite_context(
 
     let old_file = verify_file_access(state, scope, existing_id).await?;
     let submitted = lock_credentials.submitted();
-    crate::services::files::lock::enforce_file_mutation(state.writer_db(), &old_file, &submitted)
-        .await?;
+    crate::services::files::lock::enforce_file_mutation(
+        state.writer_db(),
+        &old_file,
+        &submitted,
+        state.clock(),
+    )
+    .await?;
 
     let old_blob = file_repo::find_blob_by_id(state.writer_db(), old_file.blob_id).await?;
     if let Err(err) = crate::services::media::processing::delete_thumbnail(state, &old_blob).await {

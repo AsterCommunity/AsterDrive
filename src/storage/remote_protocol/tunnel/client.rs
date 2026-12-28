@@ -31,6 +31,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_db::clock::WaitBound;
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
@@ -1381,15 +1382,13 @@ async fn mark_tunnel_error(
     complete_request(client, binding, response).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn signed_master_ws_request(
     binding: &master_binding::Model,
     url: &str,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::NoLock)?
+        .timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,
@@ -1980,12 +1979,8 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn build_binding() -> master_binding::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         master_binding::Model {
             id: 1,
             name: "binding".to_string(),

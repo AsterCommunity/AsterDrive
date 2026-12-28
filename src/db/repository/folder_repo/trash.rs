@@ -106,14 +106,14 @@ pub async fn find_top_level_deleted_by_team_cursor<C: ConnectionTrait>(
 }
 
 /// 软删除：标记 deleted_at
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub async fn soft_delete<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: chrono::DateTime<Utc>,
+) -> Result<()> {
     let f = find_by_id(db, id).await?;
     let mut active: folder::ActiveModel = f.into();
-    active.deleted_at = Set(Some(Utc::now()));
+    active.deleted_at = Set(Some(now));
     active.update(db).await.map_err(AsterError::from)?;
     Ok(())
 }

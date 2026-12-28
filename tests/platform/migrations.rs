@@ -2504,10 +2504,6 @@ struct LegacyStoragePolicyFixture<'a> {
     options: &'a str,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_legacy_storage_policy(
     db: &DatabaseConnection,
     fixture: LegacyStoragePolicyFixture<'_>,
@@ -2541,8 +2537,8 @@ async fn insert_legacy_storage_policy(
             remote_node_id.into(),
             remote_storage_target_key.into(),
             options.into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await
@@ -2616,10 +2612,6 @@ async fn load_storage_policy_compatibility_row(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_current_storage_policy(db: &DatabaseConnection, name: &str) -> Result<(), DbErr> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -2631,8 +2623,8 @@ async fn insert_current_storage_policy(db: &DatabaseConnection, name: &str) -> R
             name.into(),
             r#"{"format_version":1,"connector":{"format_version":1,"connector_id":"asterdrive.storage.local","schema_version":1,"values":{"base_path":"./data/uploads","content_dedup":false}},"behavior":{"format_version":1,"schema_version":1,"values":{}}}"#
                 .into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await
@@ -3165,10 +3157,6 @@ async fn json_text_columns_are_not_null_in_current_schema() {
 /// Verify the Forge audit table carries every query index after the shared audit contract is in
 /// force, and that the one-way import moves legacy rows onto it under `legacy:<id>` keys.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn forge_audit_query_indexes_are_present_in_current_schema() {
     assert!(
         CurrentMigrator::migrations()
@@ -3199,7 +3187,7 @@ async fn forge_audit_query_indexes_are_present_in_current_schema() {
             "file_upload".into(),
             "file".into(),
             "2001:db8::7".into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await
@@ -3255,10 +3243,6 @@ async fn forge_audit_query_indexes_are_present_in_current_schema() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
     assert!(
         CurrentMigrator::migrations()
@@ -3284,7 +3268,7 @@ async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
             "file_upload".into(),
             "file".into(),
             "2001:db8::7".into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await
@@ -3319,10 +3303,6 @@ async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn forge_system_config_contract_preserves_rows_and_named_index() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -3346,7 +3326,7 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
             "drive".into(),
             "custom".into(),
             "custom viewer flag".into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await
@@ -3410,10 +3390,6 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -3436,9 +3412,9 @@ async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
             r#"{"token":"preserved"}"#.into(),
             "retry".into(),
             2_i32.into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await

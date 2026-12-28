@@ -9,7 +9,6 @@ use aster_drive_model::{
     types::BackgroundTaskStatus,
 };
 use aster_forge_db::ExecuteSql as _;
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
     sea_query::{Alias, Expr, ExprTrait, Query},
@@ -40,7 +39,7 @@ async fn set_status(
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn lifecycle(team: bool) {
     let state = common::setup_with_pool_size(4).await;
@@ -79,7 +78,7 @@ async fn lifecycle(team: bool) {
     .await;
     assert_eq!(status, 201);
     let file_id = body["data"]["id"].as_i64().unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let root = folder::ActiveModel {
         name: Set("small".into()),
         parent_id: Set(None),
@@ -224,10 +223,6 @@ async fn team_trash_restore_lifecycle() {
     lifecycle(true).await;
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn race(team: bool, folder_mode: bool) {
     let state = common::setup_with_pool_size(4).await;
     let app = create_test_app!(state.clone());
@@ -316,7 +311,7 @@ async fn race(team: bool, folder_mode: bool) {
             stats.succeeded,
             1,
             "iteration={iteration}, now={}, stats={stats:?}, tasks={}",
-            Utc::now(),
+            aster_drive::runtime::test_support::test_now(),
             task_support::debug_snapshot(&state).await
         );
         let after = file_repo::find_by_id(state.writer_db(), id).await;
@@ -353,10 +348,6 @@ async fn team_trash_restore_enqueue_race() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn team_scope_blocks_every_member_but_not_other_workspaces() {
     use aster_drive_model::{entities::team_member, types::TeamMemberRole};
     let state = common::setup().await;
@@ -420,7 +411,7 @@ async fn team_scope_blocks_every_member_but_not_other_workspaces() {
             .await
             .unwrap()
             .unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     team_member::ActiveModel {
         team_id: Set(teams[0]),
         user_id: Set(member.id),
@@ -568,10 +559,6 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_restores() {
     use sea_orm::DbBackend;
     let state = common::setup().await;
@@ -582,7 +569,7 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
         .await
         .unwrap()
         .unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     folder_repo::create_many(
         state.writer_db(),
         (0..101)
@@ -838,10 +825,6 @@ async fn manual_purge_retry_and_restore_are_serialized() {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn deletion_lifecycle(team: bool) {
     use aster_drive_model::entities::file_blob;
     let state = common::setup_with_pool_size(4).await;
@@ -868,7 +851,7 @@ async fn deletion_lifecycle(team: bool) {
         None
     };
     let base = team_id.map_or("/api/v1".into(), |id| format!("/api/v1/teams/{id}"));
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let mut folders = Vec::new();
     for (name, deleted) in [
         ("active", false),
@@ -1120,9 +1103,14 @@ async fn mysql_committed_purge_admission_is_visible_inside_open_write_transactio
     assert!(txn.query_one(&queued_rows).await.unwrap().is_none());
     let response = request!(app, token, delete, "/api/v1/trash").await;
     assert_eq!(response.status(), 200);
-    lock_namespace_repo::ensure_and_lock(&txn, LockWorkspaceType::Personal, user.id)
-        .await
-        .unwrap();
+    lock_namespace_repo::ensure_and_lock(
+        &txn,
+        LockWorkspaceType::Personal,
+        user.id,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
     let active_purge = Query::select()
         .column(Alias::new("id"))
         .from(Alias::new("aster_forge_tasks"))

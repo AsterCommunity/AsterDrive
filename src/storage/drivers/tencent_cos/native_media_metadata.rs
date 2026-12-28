@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use aster_forge_xml::{ElementRef, NodeRef, OwnedDocument, ParseOptions};
 use async_trait::async_trait;
-use chrono::Utc;
 
 use crate::errors::{AsterError, MapAsterErr};
 use aster_drive_model::types::{
@@ -29,12 +28,9 @@ fn media_info_xml_options() -> ParseOptions {
 }
 
 impl TencentCosDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn signed_ci_media_info_url(&self, path: &str) -> Result<String> {
-        let now = Utc::now();
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         let start = now.timestamp();
         let thumbnail_ttl = chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
             .map_aster_err_ctx("COS media info expiry", AsterError::storage_driver_error)?;

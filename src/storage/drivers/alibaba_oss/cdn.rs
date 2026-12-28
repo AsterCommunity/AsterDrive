@@ -4,7 +4,7 @@
 //! Type A authenticates the encoded path, timestamp, nonce and uid, not
 //! arbitrary query parameters or response-header overrides.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use aster_drive_storage::{
     DirectDownloadOptions, DirectDownloadRequest, Result, StorageErrorKind, storage_driver_error,
@@ -91,25 +91,21 @@ pub(super) fn validated_cdn_domain(value: &str) -> Result<Url> {
 }
 
 impl CdnConfig {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn download_request(
         &self,
         path: &str,
         expires: Duration,
         options: &DirectDownloadOptions,
     ) -> Result<Option<DirectDownloadRequest>> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| {
-                storage_driver_error(
-                    StorageErrorKind::Misconfigured,
-                    "Alibaba CDN signing clock is before Unix epoch",
-                )
-            })?
-            .as_secs();
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+            .timestamp();
+        let now = u64::try_from(now).map_err(|_| {
+            storage_driver_error(
+                StorageErrorKind::Misconfigured,
+                "Alibaba CDN signing clock is before Unix epoch",
+            )
+        })?;
         self.download_request_at(
             path,
             expires,

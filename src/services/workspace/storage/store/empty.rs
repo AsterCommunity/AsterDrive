@@ -1,5 +1,4 @@
 use aster_forge_db::transaction::InTransaction;
-use chrono::Utc;
 
 use crate::db::repository::file_repo;
 use crate::errors::Result;
@@ -104,6 +103,7 @@ impl PreparedEmptyFile {
     pub(crate) async fn persist_blob_on<C: InTransaction>(
         &self,
         txn: &C,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<file_blob::Model> {
         let policy_id = self.policy_id.ok_or_else(|| {
             crate::errors::AsterError::internal_error(
@@ -114,21 +114,19 @@ impl PreparedEmptyFile {
             txn,
             file_blob::Model::EMPTY_SHA256,
             policy_id,
+            now,
         )
         .await?
         .model)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(crate) async fn create_file_on<C: InTransaction>(
         &self,
         txn: &C,
         accounts: &aster_forge_auth::accounts::AccountStore,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<file::Model> {
         let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
             txn,
@@ -146,7 +144,7 @@ impl PreparedEmptyFile {
                 accounts,
                 filename: &self.filename,
                 blob,
-                now: Utc::now(),
+                now,
                 creation_action: aster_drive_model::types::AuditAction::FileCreate,
                 activity_source: self.activity_source,
                 name_mode: match self.name_mode {

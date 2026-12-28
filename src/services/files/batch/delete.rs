@@ -3,8 +3,6 @@
 use aster_forge_db::transaction;
 use std::collections::HashSet;
 
-use chrono::Utc;
-
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
@@ -17,10 +15,6 @@ use crate::services::{
 
 use super::{BatchResult, NormalizedSelection, load_normalized_selection_in_scope};
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn batch_delete_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -63,6 +57,7 @@ pub(crate) async fn batch_delete_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.clock(),
         )
         .await
         {
@@ -91,6 +86,7 @@ pub(crate) async fn batch_delete_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.clock(),
         )
         .await
         {
@@ -118,7 +114,9 @@ pub(crate) async fn batch_delete_in_scope(
         })
         .collect();
     if !file_ids_to_delete.is_empty() || !root_folder_ids_to_delete.is_empty() {
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         let direct_file_count = direct_file_ids_deleted.len();
         let root_folder_count = root_folder_ids_to_delete.len();
 
@@ -134,8 +132,12 @@ pub(crate) async fn batch_delete_in_scope(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                    .await?;
+                crate::services::files::lock::lock_workspace_for_mutation_on(
+                    txn,
+                    workspace,
+                    state.clock(),
+                )
+                .await?;
                 crate::services::files::trash::coordination::admit_mutation_on(
                     txn,
                     scope,
@@ -153,6 +155,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
                         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
                         state.task_queue(),
+                        state.clock(),
                     )
                     .await?;
                     file_ids_to_delete.extend(locked.file_ids);
@@ -170,6 +173,7 @@ pub(crate) async fn batch_delete_in_scope(
                         txn,
                         &snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.clock(),
                     )
                     .await?;
                     before_files.push(current);
@@ -187,6 +191,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &snapshot,
                         aster_drive_model::types::LockDepth::Resource,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.clock(),
                     )
                     .await?;
                     before_folders.push(current);

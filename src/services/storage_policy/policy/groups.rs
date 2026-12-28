@@ -1,7 +1,6 @@
 //! 存储策略服务子模块：`groups`。
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::Set;
 
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};
@@ -33,13 +32,10 @@ use super::shared::{
 /// previously unassigned users are moved onto it. All steps run in one
 /// transaction after serializing on the default-group assignment lock, so
 /// concurrent Primaries cannot create competing default groups.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn ensure_policy_groups_seeded<C>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()>
 where
     C: sea_orm::ConnectionTrait + transaction::BeginTransaction,
@@ -65,13 +61,18 @@ where
             Some(group) => {
                 let rules = policy_placement_repo::find_all_rules(&txn).await?;
                 if !rules.iter().any(|rule| rule.group_id == group.id) {
-                    create_default_placement_rule(&txn, group.id, default_policy.id, Utc::now())
-                        .await?;
+                    create_default_placement_rule(
+                        &txn,
+                        group.id,
+                        default_policy.id,
+                        clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+                    )
+                    .await?;
                 }
                 group
             }
             None => {
-                let now = Utc::now();
+                let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
                 let group = policy_group_repo::create_group(
                     &txn,
                     storage_policy_group::ActiveModel {
@@ -105,9 +106,13 @@ where
         };
         policy_group_repo::set_only_default_group(&txn, default_group.id).await?;
 
-        account_profile_repo::assign_policy_group_to_unassigned(&txn, default_group.id, Utc::now())
-            .await
-            .map_aster_err(AsterError::database_operation)?;
+        account_profile_repo::assign_policy_group_to_unassigned(
+            &txn,
+            default_group.id,
+            clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+        )
+        .await
+        .map_aster_err(AsterError::database_operation)?;
 
         Ok(())
     }
@@ -157,10 +162,6 @@ pub async fn get_group(state: &impl SharedRuntimeState, id: i64) -> Result<Stora
 /// default-group assignment lock inside the transaction. Commits reload the
 /// compiled policy snapshot and publish a storage topology reload before the
 /// group info is re-read.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create_group(
     state: &impl SharedRuntimeState,
     input: CreateStoragePolicyGroupInput,
@@ -193,7 +194,9 @@ pub async fn create_group(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let now = Utc::now();
+            let now = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
             let group = policy_group_repo::create_group(
                 txn,
                 storage_policy_group::ActiveModel {
@@ -234,10 +237,6 @@ pub async fn create_group(
 /// fails while users or teams are still assigned. Replaced rules are
 /// revalidated, and every mutation bumps `routing_revision` so compiled
 /// placement snapshot entries refresh after the commit.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update_group(
     state: &impl SharedRuntimeState,
     id: i64,
@@ -325,7 +324,9 @@ pub async fn update_group(
             if let Some(value) = execution_preference {
                 active.upload_execution_preference = Set(value.as_str().to_string());
             }
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
             // Every profile mutation invalidates compiled placement snapshot entries.
             active.routing_revision = Set(active
                 .routing_revision
@@ -406,10 +407,6 @@ pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()
 /// The target must be enabled and own at least one placement rule; the source
 /// must differ from the target. Returns the moved assignment counts without
 /// reloading the policy snapshot when nothing was assigned.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn migrate_group_assignments(
     state: &impl SharedRuntimeState,
     source_group_id: i64,
@@ -439,7 +436,9 @@ pub async fn migrate_group_assignments(
         ));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let (affected_users, affected_teams) = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),

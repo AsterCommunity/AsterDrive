@@ -1,7 +1,7 @@
 //! Canonical immutable file revision lifecycle.
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, revision_repo};
@@ -85,17 +85,12 @@ pub(crate) async fn list_authorized_versions(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn restore_version_inner(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
     file: aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
-    let now = Utc::now();
     let (updated, _, target_blob_was_changed) = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
@@ -115,6 +110,7 @@ async fn restore_version_inner(
                     txn,
                     &file,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.clock(),
                 )
                 .await?;
                 if current.blob_id != file.blob_id {
@@ -125,6 +121,9 @@ async fn restore_version_inner(
                 }
                 storage::lock_storage_usage(txn, scope).await?;
                 let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
+                let now = state
+                    .clock()
+                    .now_unlocked(WaitBound::RowLocksOf("a file revision transaction"))?;
                 let target = load_revision_for_file(txn, file.id, revision_id).await?;
                 let target_blob_id = target.blob_id.ok_or_else(|| {
                     AsterError::record_not_found("version content has been purged")
@@ -136,7 +135,7 @@ async fn restore_version_inner(
                 let target_blob_was_changed = target_blob_id != file.blob_id;
 
                 storage::update_storage_used(txn, scope, target.logical_size).await?;
-                file_repo::increment_blob_ref_count(txn, target_blob_id).await?;
+                file_repo::increment_blob_ref_count(txn, target_blob_id, now).await?;
                 revision_repo::restore_user_properties(txn, file.id, target.id).await?;
                 revision_repo::append(
                     txn,
@@ -237,6 +236,9 @@ async fn delete_version_inner(
             let result: Result<(i64, i64)> = async {
                 storage::lock_storage_usage(txn, scope).await?;
                 let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
+                let now = state
+                    .clock()
+                    .now_unlocked(WaitBound::RowLocksOf("a file revision transaction"))?;
                 if history.current_revision_id == Some(revision_id) {
                     return Err(AsterError::validation_error(
                         "the current file revision cannot be deleted",
@@ -247,9 +249,9 @@ async fn delete_version_inner(
                     AsterError::record_not_found("version content has been purged")
                 })?;
                 let reclaimed_bytes = revision.logical_size;
-                revision_repo::tombstone(txn, revision).await?;
+                revision_repo::tombstone(txn, revision, now).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",
                 );
                 if reclaimed_bytes != 0 {
@@ -540,6 +542,9 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
             async |txn, effects| {
                 storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
                 revision_repo::lock_history_by_file_id(txn, file_id).await?;
+                let now = state
+                    .clock()
+                    .now_unlocked(WaitBound::RowLocksOf("a file revision transaction"))?;
                 if revision_repo::count_by_file_id(txn, file_id).await? <= max_total {
                     return Ok::<bool, AsterError>(false);
                 }
@@ -551,9 +556,9 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                     AsterError::internal_error("active historical revision has no blob")
                 })?;
                 let size = oldest.logical_size;
-                revision_repo::tombstone(txn, oldest).await?;
+                revision_repo::tombstone(txn, oldest, now).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",
                 );
                 if size != 0 {

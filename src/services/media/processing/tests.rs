@@ -6,7 +6,6 @@ use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_config::system::{
     ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
 };
-use chrono::Utc;
 use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
 use std::io::Cursor;
 
@@ -14,10 +13,6 @@ use super::avatar::{generate_avatar_variants, validate_avatar_dimensions};
 use super::resolve::resolve_avatar_processor;
 use super::shared::{known_image_preview_cache_paths, known_thumbnail_cache_paths};
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn config_model(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -31,7 +26,7 @@ fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_MEDIA.to_string(),
         description: "test".to_string(),
-        updated_at: Utc::now(),
+        updated_at: crate::test_support::test_now(),
         updated_by: None,
     }
 }

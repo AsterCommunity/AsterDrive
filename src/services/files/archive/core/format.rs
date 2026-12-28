@@ -54,14 +54,9 @@ fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
 
     use super::*;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn source_file(name: &str, mime_type: &str) -> file::Model {
         file::Model {
             id: 1,
@@ -81,8 +76,8 @@ mod tests {
             extension: String::new(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Archive,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         }
     }

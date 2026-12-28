@@ -1,6 +1,6 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#remote
+use aster_forge_db::clock::WaitBound;
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -436,10 +436,6 @@ impl StorageConnector for RemoteConnector {
         true
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn build_cleanup_driver(
         &self,
         context: &super::StorageConnectorContext<'_>,
@@ -451,6 +447,7 @@ impl StorageConnector for RemoteConnector {
             .config()
             .auth
             .envelope_sealer(crate::config::MasterKeySetting::StorageCredential);
+        let now = aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?;
         let follower = managed_follower::Model {
             id: remote.id,
             name: remote.name.clone(),
@@ -482,8 +479,8 @@ impl StorageConnector for RemoteConnector {
             tunnel_last_handshake_at: None,
             binding_revision: 1,
             binding_applied_revision: 0,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
         };
         let config = Self::decode_config(policy)?;
         Ok(Arc::new(context.remote_protocol()?.driver_for_config(

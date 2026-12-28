@@ -194,10 +194,6 @@ impl ObsCorsClient {
         ))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn request(&self, method: &str, xml: Option<String>) -> Result<reqwest::Response> {
         let md5 = xml
             .as_ref()
@@ -209,7 +205,10 @@ impl ObsCorsClient {
             self.use_cname,
             &self.credentials,
             md5.as_deref(),
-            std::time::SystemTime::now(),
+            std::time::SystemTime::from(
+                aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+            ),
         )
         .map_aster_err_ctx("sign OBS CORS request", AsterError::storage_driver_error)?;
         let mut request = self.client.request(

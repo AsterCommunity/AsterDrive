@@ -67,10 +67,6 @@ impl QiniuDriver {
         )
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn source_read_deadline(&self) -> Result<i64> {
         let ttl = self.download_ttl(
             &self.config.download_origin,
@@ -78,7 +74,8 @@ impl QiniuDriver {
         );
         let seconds =
             i64::try_from(ttl.as_secs()).map_err(|_| invalid("Kodo source expiry overflow"))?;
-        chrono::Utc::now()
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .timestamp()
             .checked_add(seconds)
             .ok_or_else(|| invalid("Kodo source deadline overflow"))
@@ -113,10 +110,6 @@ impl QiniuDriver {
 
 #[async_trait::async_trait]
 impl DirectDownloadStorageDriver for QiniuDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn resolve_download_url(
         &self,
         path: &str,
@@ -163,7 +156,8 @@ impl DirectDownloadStorageDriver for QiniuDriver {
         let expires = self.download_ttl(domain, expires);
         let seconds =
             i64::try_from(expires.as_secs()).map_err(|_| invalid("Kodo download TTL overflow"))?;
-        let deadline = chrono::Utc::now()
+        let deadline = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .timestamp()
             .checked_add(seconds)
             .ok_or_else(|| invalid("Kodo download deadline overflow"))?;

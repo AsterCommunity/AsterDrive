@@ -1,6 +1,6 @@
 use aster_forge_db::lock::{Locked, touch_one_for_update};
 use aster_forge_db::transaction::InTransaction;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DbBackend, EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder,
@@ -498,13 +498,10 @@ pub async fn summarize_missing_blobs_between_policies<C: ConnectionTrait>(
 /// backing kind). A row inserted with a non-positive ref count and no cleanup stamp is
 /// marked pending cleanup immediately, so an immediately unreferenced insert cannot
 /// linger outside the cleanup pipeline.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create_blob<C: ConnectionTrait>(
     db: &C,
     mut model: file_blob::ActiveModel,
+    now: DateTime<Utc>,
 ) -> Result<file_blob::Model> {
     validate_blob_active_model_backing(&model)?;
     if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value <= 0)
@@ -513,7 +510,7 @@ pub async fn create_blob<C: ConnectionTrait>(
             ActiveValue::NotSet | ActiveValue::Set(None) | ActiveValue::Unchanged(None)
         )
     {
-        model.cleanup_pending_since = Set(Some(Utc::now()));
+        model.cleanup_pending_since = Set(Some(now));
     }
     if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value == super::BLOB_CLEANUP_CLAIMED_REF_COUNT)
     {
@@ -564,16 +561,13 @@ fn validate_blob_active_model_backing(model: &file_blob::ActiveModel) -> Result<
 }
 
 /// Blob 去重：查找已有 blob 则原子递增 ref_count 并返回，否则新建 ref_count=1。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn find_or_create_blob<C: InTransaction>(
     db: &C,
     hash: &str,
     size: i64,
     policy_id: i64,
     storage_path: &str,
+    now: DateTime<Utc>,
 ) -> Result<FindOrCreateBlobResult> {
     validate_blob_backing(FileBlobBacking::Stored, Some(storage_path), size, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
@@ -587,7 +581,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
                     existing.id, existing.ref_count
                 ))
             })?;
-            match increment_blob_ref_count(db, blob_id).await {
+            match increment_blob_ref_count(db, blob_id, now).await {
                 Ok(()) => {
                     return Ok(FindOrCreateBlobResult {
                         model: find_blob_by_id(db, blob_id).await?,
@@ -605,7 +599,6 @@ pub async fn find_or_create_blob<C: InTransaction>(
             }
         }
 
-        let now = Utc::now();
         let inserted = match FileBlob::insert(file_blob::ActiveModel {
             hash: Set(hash.to_string()),
             size: Set(size),
@@ -665,14 +658,11 @@ pub async fn find_or_create_blob<C: InTransaction>(
 ///
 /// The row has no connector path. `ref_count` is incremented atomically for
 /// every file that adopts it, exactly like a content-addressed stored blob.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
     db: &C,
     hash: &str,
     policy_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<FindOrCreateBlobResult> {
     validate_blob_backing(FileBlobBacking::VirtualEmpty, None, 0, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
@@ -685,7 +675,7 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
                     existing.id, existing.ref_count
                 ))
             })?;
-            match increment_blob_ref_count(db, existing.id).await {
+            match increment_blob_ref_count(db, existing.id, now).await {
                 Ok(()) => {
                     return Ok(FindOrCreateBlobResult {
                         model: find_blob_by_id(db, existing.id).await?,
@@ -701,7 +691,6 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
                 Err(error) => return Err(error),
             }
         } else {
-            let now = Utc::now();
             let inserted = FileBlob::insert(file_blob::ActiveModel {
                 hash: Set(hash.to_string()),
                 size: Set(0),
@@ -1018,13 +1007,15 @@ fn admin_blob_cursor_condition(
 /// across workers: `SELECT ... FOR UPDATE` on PostgreSQL/MySQL, a no-op UPDATE on SQLite
 /// to take the writer lock before the authoritative read. Fails with record-not-found
 /// when the row is missing.
-pub async fn lock_blob_by_id<C: InTransaction>(db: &C, id: i64) -> Result<file_blob::Model> {
+pub async fn lock_blob_by_id<'t, C: InTransaction>(
+    db: &'t C,
+    id: i64,
+) -> Result<Locked<'t, file_blob::Model>> {
     let filter = Condition::all().add(file_blob::Column::Id.eq(id));
     touch_one_for_update::<FileBlob>(db, filter, file_blob::Column::RefCount)
         .await
         .map_err(AsterError::from)?
         .into_option()
-        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}")))
 }
 

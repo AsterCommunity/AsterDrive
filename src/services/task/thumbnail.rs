@@ -2,8 +2,6 @@
 
 use std::num::NonZeroU32;
 
-use chrono::Utc;
-
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::processing;
@@ -133,10 +131,6 @@ impl TaskHandler for ThumbnailGenerateHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -153,7 +147,12 @@ impl TaskHandler for ThumbnailGenerateHandler {
             "processing thumbnail background task"
         );
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -182,7 +181,12 @@ impl TaskHandler for ThumbnailGenerateHandler {
         )
         .await?;
         ctx.ensure_active()?;
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_INSPECT_SOURCE,
@@ -225,7 +229,12 @@ impl TaskHandler for ThumbnailGenerateHandler {
         );
         ctx.ensure_active()?;
 
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         if stored.reused_existing_thumbnail {
             set_task_step_succeeded(
                 &mut steps,
@@ -313,10 +322,6 @@ impl TaskHandler for ImagePreviewGenerateHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -333,7 +338,12 @@ impl TaskHandler for ImagePreviewGenerateHandler {
             "processing image preview background task"
         );
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -362,7 +372,12 @@ impl TaskHandler for ImagePreviewGenerateHandler {
         )
         .await?;
         ctx.ensure_active()?;
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_INSPECT_SOURCE,
@@ -405,7 +420,12 @@ impl TaskHandler for ImagePreviewGenerateHandler {
         );
         ctx.ensure_active()?;
 
-        let at = Utc::now();
+        let at = self
+            .state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         if stored.reused_existing_preview {
             set_task_step_succeeded(
                 &mut steps,

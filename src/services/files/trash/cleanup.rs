@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::Result;
@@ -13,13 +13,11 @@ use aster_drive_model::entities::{file, folder};
 use super::common::{load_retention_days, purge_folder_tree_in_resource_scope};
 
 /// 自动清理过期回收站条目（后台任务调用）
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let retention_days = load_retention_days(state);
-    let cutoff = Utc::now()
+    let cutoff = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
         .checked_sub_signed(Duration::days(retention_days))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
     let mut count: u32 = 0;

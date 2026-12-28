@@ -696,10 +696,6 @@ async fn test_admin_scope_allows_admin_users() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_files_and_file_blobs_observability() {
     let state = common::setup().await;
     let default_policy = policy_repo::find_default(state.writer_db())
@@ -756,7 +752,7 @@ async fn test_admin_files_and_file_blobs_observability() {
         file::ActiveModel {
             id: Set(copy_id),
             blob_id: Set(blob_id),
-            updated_at: Set(Utc::now()),
+            updated_at: Set(aster_drive::runtime::test_support::test_now()),
             ..Default::default()
         }
         .update(state.writer_db())
@@ -840,8 +836,8 @@ async fn test_admin_files_and_file_blobs_observability() {
         thumbnail_processor: Set(None),
         thumbnail_version: Set(None),
         ref_count: Set(0),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -856,8 +852,8 @@ async fn test_admin_files_and_file_blobs_observability() {
         thumbnail_processor: Set(None),
         thumbnail_version: Set(None),
         ref_count: Set(0),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -926,10 +922,6 @@ async fn test_admin_files_and_file_blobs_observability() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_file_blob_health_states_and_reference_boundaries() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -961,7 +953,7 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
     );
     assert_blob_ref_health(&live_blob_detail["data"], 1, 1, 0, "healthy");
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let version_only_blob = file_blob::ActiveModel {
         hash: Set("version-only-hash".to_string()),
         size: Set(33),
@@ -1075,6 +1067,7 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
             updated_at: Set(now),
             ..Default::default()
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("cleanup-claimed blob should insert");
@@ -2766,22 +2759,22 @@ async fn test_admin_shares_support_explicit_sorting() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_locks_support_explicit_sorting() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let namespace_txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .expect("personal lock namespace transaction should begin");
-    let namespace =
-        lock_namespace_repo::ensure_and_lock(&namespace_txn, LockWorkspaceType::Personal, 1)
-            .await
-            .expect("personal lock namespace should exist");
+    let namespace = lock_namespace_repo::ensure_and_lock(
+        &namespace_txn,
+        LockWorkspaceType::Personal,
+        1,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("personal lock namespace should exist");
     aster_forge_db::transaction::commit(namespace_txn)
         .await
         .expect("personal lock namespace transaction should commit");
@@ -3033,10 +3026,6 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_overview() {
     use aster_drive::runtime::tasks::SYSTEM_HEALTH_CHECK;
     use aster_forge_runtime::FencedWrite;
@@ -3160,7 +3149,7 @@ async fn test_admin_overview() {
 
     let reports = data["daily_reports"].as_array().unwrap();
     assert_eq!(reports.len(), 3);
-    let shanghai_today = chrono::Utc::now()
+    let shanghai_today = aster_drive::runtime::test_support::test_now()
         .with_timezone(&chrono_tz::Asia::Shanghai)
         .date_naive();
     assert_eq!(
@@ -3217,13 +3206,14 @@ async fn test_admin_overview_rejects_invalid_timezone() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn test_admin_overview_batches_large_audit_daily_reports() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let target_day = Utc::now().date_naive() - Duration::days(1);
+    let target_day =
+        aster_drive::runtime::test_support::test_now().date_naive() - Duration::days(1);
     let marker = uuid::Uuid::new_v4();
     let inserted_events = 1_005_u64;
     let mut models = Vec::new();
@@ -3308,15 +3298,11 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_tasks_lists_all_recorded_tasks() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/teams")
@@ -3448,15 +3434,11 @@ async fn test_admin_tasks_lists_all_recorded_tasks() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let insert_task = async |kind: BackgroundTaskKind,
                              status: BackgroundTaskStatus,
@@ -3768,10 +3750,6 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_tasks_cleanup_rejects_live_status() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3789,7 +3767,7 @@ async fn test_admin_tasks_cleanup_rejects_live_status() {
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({
-            "finished_before": (Utc::now() + Duration::hours(1)).to_rfc3339(),
+            "finished_before": (aster_drive::runtime::test_support::test_now() + Duration::hours(1)).to_rfc3339(),
             "status": "pending"
         }))
         .to_request();
@@ -5860,10 +5838,6 @@ async fn test_admin_update_user_rejects_negative_storage_quota() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5902,7 +5876,7 @@ async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     .enumerate()
     {
         let is_content = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-        let now = Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         let blob = file_blob::ActiveModel {
             hash: Set(hash),
             size: Set(index as i64 + 1),
@@ -5982,10 +5956,6 @@ async fn test_admin_policy_keyword_filters_before_pagination() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_admin_share_filters_and_batch_target_names() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -6093,7 +6063,7 @@ async fn test_admin_share_filters_and_batch_target_names() {
     // A soft-deleted target still exists in the database, but is unavailable in the admin list.
     file::ActiveModel {
         id: Set(file_ids[0]),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(aster_drive::runtime::test_support::test_now())),
         ..Default::default()
     }
     .update(state.writer_db())

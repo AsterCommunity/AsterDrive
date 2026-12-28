@@ -7,7 +7,6 @@
 use std::io::{Read, Write};
 use std::time::Instant;
 
-use chrono::Utc;
 use sea_orm::{DatabaseConnection, Set};
 
 use crate::db::repository::{file_repo, folder_repo};
@@ -131,10 +130,6 @@ pub(super) async fn create_unique_folder_in_scope(
     )))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn create_folder_exact_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -162,7 +157,11 @@ pub(super) async fn create_folder_exact_in_scope(
         return Err(folder_repo::duplicate_name_error(&name));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a task progress update",
+        ))?;
     let created_by_username =
         load_scope_actor_username(state.writer_db(), state.account_store(), scope).await?;
     aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {

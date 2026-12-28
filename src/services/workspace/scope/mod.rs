@@ -532,7 +532,6 @@ mod tests {
     use aster_drive_model::types::{TeamMemberRole, WebdavAccessMode};
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::sync::Arc;
 
@@ -641,15 +640,11 @@ mod tests {
         .expect("test user should be created")
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_policy_group_with_policy(
         state: &impl SharedRuntimeState,
         name: &str,
     ) -> storage_policy_group::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let mut policy = crate::storage::connectors::test_support::local_policy(format!(
             "/tmp/asterdrive-{name}"
         ));
@@ -721,17 +716,13 @@ mod tests {
         group
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_team_with_member(
         state: &impl SharedRuntimeState,
         owner: &user::Model,
         member: &user::Model,
         policy_group_id: i64,
     ) -> (team::Model, team_member::Model) {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let team = team_repo::create(
             state.writer_db(),
             team::ActiveModel {
@@ -830,14 +821,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn folder_path_cache_hit_rebuilds_path_from_database_names() {
         let state = build_cached_state().await;
         let user = create_user(&state, "folder-owner").await;
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let parent = crate::db::repository::folder_repo::create(
             state.writer_db(),
             aster_drive_model::entities::folder::ActiveModel {
@@ -885,7 +872,7 @@ mod tests {
 
         let mut active = parent.into_active_model();
         active.name = Set("Renamed".to_string());
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(crate::test_support::test_now());
         active
             .update(state.writer_db())
             .await
@@ -901,10 +888,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn team_scope_access_cache_hit_rejects_archived_team() {
         let state = build_cached_state().await;
         let owner = create_user(&state, "archived-owner").await;
@@ -926,7 +909,7 @@ mod tests {
 
         let team_id = team.id;
         let mut active = team.into_active_model();
-        active.archived_at = Set(Some(Utc::now()));
+        active.archived_at = Set(Some(crate::test_support::test_now()));
         team_repo::update(state.writer_db(), active)
             .await
             .expect("team should archive");
@@ -950,16 +933,12 @@ mod tests {
         ));
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn seed_webdav_account_for_scope(
         state: &impl SharedRuntimeState,
         user_id: i64,
         access_mode: WebdavAccessMode,
     ) -> webdav_account::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         webdav_account::ActiveModel {
             user_id: Set(user_id),
             username: Set(format!("dav-scope-{user_id}-{}", now.timestamp_millis())),
@@ -1051,10 +1030,6 @@ mod tests {
     /// row says read_only, and a flip back to read_write takes effect on the
     /// next request without any invalidation notice.
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn webdav_access_mode_is_rechecked_from_the_database_row_on_mutation() {
         let state = build_cached_state().await;
         let owner = create_user(&state, "dav-recheck").await;
@@ -1078,7 +1053,7 @@ mod tests {
 
         let mut active = account.clone().into_active_model();
         active.access_mode = Set(WebdavAccessMode::ReadWrite);
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(crate::test_support::test_now());
         let updated = active
             .update(state.writer_db())
             .await

@@ -147,17 +147,15 @@ mod tests {
     use sea_orm::{Database, DbBackend, QueryTrait, Statement};
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn upload_aggregate_sql_uses_portable_integer_cast_and_one_expiration_expression() {
         for (backend, integer) in [
             (DbBackend::Sqlite, "integer"),
             (DbBackend::Postgres, "bigint"),
             (DbBackend::MySql, "signed"),
         ] {
-            let sql = upload_backlog_query(backend, Utc::now()).build(backend).sql;
+            let sql = upload_backlog_query(backend, crate::test_support::test_now())
+                .build(backend)
+                .sql;
             assert!(sql.contains(&format!(" AS {integer})")), "{sql}");
             assert_eq!(
                 sql.matches("CASE").count(),
@@ -172,10 +170,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn sqlite_aggregates_expiration_states_reservations_and_cleanup_claims() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_sql("CREATE TABLE upload_sessions (id TEXT PRIMARY KEY, session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)").await.unwrap();
@@ -213,7 +207,7 @@ mod tests {
             "SELECT COUNT(*) AS count FROM file_blobs WHERE ref_count > 0 AND cleanup_pending_since IS NULL".to_owned())).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
         assert_eq!(active, 1);
         db.execute_sql("DELETE FROM file_blobs").await.unwrap();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let statement = upload_backlog_query(DbBackend::Sqlite, now).build(DbBackend::Sqlite);
         let plan = db
             .query_all_raw(Statement::from_sql_and_values(

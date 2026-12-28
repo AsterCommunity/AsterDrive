@@ -4,8 +4,6 @@ use aster_forge_db::transaction;
 use aster_forge_validation::name_key::{FoldedName, NameKey};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::Utc;
-
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
@@ -79,10 +77,6 @@ async fn load_target_folder_name_map(
         .collect())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn batch_move_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -156,6 +150,7 @@ pub(crate) async fn batch_move_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.clock(),
         )
         .await
         {
@@ -206,6 +201,7 @@ pub(crate) async fn batch_move_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.clock(),
         )
         .await
         {
@@ -269,7 +265,11 @@ pub(crate) async fn batch_move_in_scope(
     }
 
     if !file_ids_to_move.is_empty() || !folder_ids_to_move.is_empty() {
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a batch move transaction",
+            ))?;
         let file_ids_to_move: Vec<i64> = file_ids_to_move.into_iter().collect();
         let folder_ids_to_move: Vec<i64> = folder_ids_to_move.into_iter().collect();
         let file_parent_ids: Vec<Option<i64>> = file_ids_to_move
@@ -312,14 +312,20 @@ pub(crate) async fn batch_move_in_scope(
                         txn,
                         snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.clock(),
                     )
                     .await?;
                     storage::ensure_active_file_scope(&current, scope)?;
                     before_files.push(current);
                 }
-                let before_folders =
-                    revalidate_batch_folder_move(txn, scope, &folder_ids_to_move, target_folder_id)
-                        .await?;
+                let before_folders = revalidate_batch_folder_move(
+                    txn,
+                    scope,
+                    &folder_ids_to_move,
+                    target_folder_id,
+                    state.clock(),
+                )
+                .await?;
                 // 成员移出集合必须以事务内锁定后的当前 parent 为准。请求前的 file_map
                 // 可能已被并发 MOVE 改变，不能让旧 parent 的校验覆盖另一个当前集合。
                 let parents: BTreeSet<_> = before_files
@@ -394,6 +400,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     scope: WorkspaceStorageScope,
     folder_ids_to_move: &[i64],
     target_folder_id: Option<i64>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<Vec<folder::Model>> {
     let Some(first_folder_id) = folder_ids_to_move.first().copied() else {
         return Ok(Vec::new());
@@ -403,6 +410,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     crate::services::files::lock::lock_workspace_for_mutation_on(
         db,
         crate::services::files::lock::LockWorkspace::from_folder(&workspace_snapshot)?,
+        clock,
     )
     .await?;
     let initial_target_chain = load_active_chain_on(db, scope, target_folder_id).await?;
@@ -420,6 +428,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
             &folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            clock,
         )
         .await?;
         if target_chain.iter().any(|ancestor| ancestor.id == folder_id) {

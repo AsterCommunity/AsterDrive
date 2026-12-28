@@ -20,10 +20,6 @@ use super::super::{
 impl AsterDavFs {
     /// Prepares one collection destination for recursive COPY/MOVE while preserving the existing
     /// destination lock scope in the same writer commit.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
@@ -36,9 +32,10 @@ impl AsterDavFs {
                 self.state.writer_db(),
                 StorageCommitEffects::new(&self.state),
                 async |txn, effects| {
-                    let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
-                        .await
-                        .map_err(map_ancestor_lock_error)?;
+                    let mut lock_mutation =
+                        lock::WebDavLockMutation::begin(txn, self.scope, self.state.clock())
+                            .await
+                            .map_err(map_ancestor_lock_error)?;
                     crate::services::workspace::scope::authorize_workspace_mutation_on(
                         txn,
                         self.scope,
@@ -89,6 +86,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        self.state.clock(),
                     )
                     .await?;
                     let destination_node = match path_resolver::resolve_path_in_scope(
@@ -119,6 +117,7 @@ impl AsterDavFs {
                                 deep: false,
                             },
                             &conditions,
+                            self.state.clock(),
                         )
                         .await?;
                     }
@@ -134,6 +133,7 @@ impl AsterDavFs {
                                 deep: false,
                             },
                             &conditions,
+                            self.state.clock(),
                         )
                         .await?;
                     }
@@ -151,6 +151,7 @@ impl AsterDavFs {
                         Some(ResolvedNode::File(file)) => {
                             file_ops::delete_in_scope_on(
                                 txn,
+                                self.state.clock(),
                                 self.state.account_store(),
                                 self.scope,
                                 file.id,
@@ -182,7 +183,10 @@ impl AsterDavFs {
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
-                        let now = chrono::Utc::now();
+                        let now = self
+                            .state
+                            .clock()
+                            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
                         let folder = crate::services::workspace::activity::create_folder(
                             txn,
                             aster_drive_model::entities::folder::ActiveModel {

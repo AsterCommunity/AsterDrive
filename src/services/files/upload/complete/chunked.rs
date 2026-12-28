@@ -6,7 +6,7 @@
     test,
     expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
 )]
-use chrono::Utc;
+use aster_forge_db::clock::WaitBound;
 use sea_orm::DbBackend;
 use std::time::Instant;
 
@@ -74,6 +74,7 @@ pub(super) async fn complete_chunked_upload_with_actor_username(
             )
             .await
         },
+        state.clock(),
     )
     .await?;
     cleanup_upload_temp_dir(state, &session.id).await;
@@ -383,10 +384,6 @@ async fn stage_chunked_temp_file(
     VerifiedUploadedBlob::preuploaded_non_dedup(preuploaded)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn publish_chunked_upload(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -394,12 +391,16 @@ async fn publish_chunked_upload(
     publication_source: ChunkedBlobPublication,
     actor_username: Option<&str>,
 ) -> Result<Option<file::Model>> {
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload finalize transaction"))?;
+    let clock = state.clock().clone();
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
     let transaction_session = session.clone();
     let transaction_source = publication_source.clone();
     let transaction_actor_username = actor_username.map(str::to_owned);
     let transaction_now = now;
+    let transaction_clock = clock;
     let create_result = aster_forge_db::transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
@@ -409,6 +410,7 @@ async fn publish_chunked_upload(
             let publication_source = transaction_source.clone();
             let actor_username = transaction_actor_username.clone();
             let now = transaction_now;
+            let clock = transaction_clock.clone();
             Box::pin(async move {
                 crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
@@ -427,7 +429,7 @@ async fn publish_chunked_upload(
                         policy_id,
                     } => {
                         let Some(blob) = storage::try_adopt_existing_dedup_blob_on(
-                            txn, *blob_id, hash, *size, *policy_id,
+                            txn, &clock, *blob_id, hash, *size, *policy_id,
                         )
                         .await?
                         else {
@@ -444,12 +446,13 @@ async fn publish_chunked_upload(
                                 verified.size(),
                                 verified.policy_id(),
                                 verified.storage_path(),
+                                now,
                             )
                             .await?
                             .model
                         }
                         VerifiedUploadSource::PreuploadedNonDedup { prepared } => {
-                            storage::persist_preuploaded_blob(txn, prepared).await?
+                            storage::persist_preuploaded_blob(txn, prepared, now).await?
                         }
                     },
                 };

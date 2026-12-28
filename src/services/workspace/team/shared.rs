@@ -8,7 +8,6 @@
 use aster_forge_db::transaction;
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
 use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -478,10 +477,6 @@ pub(super) async fn resolve_required_policy_group_id(
 }
 
 /// Commit team ownership and membership, then publish its local assignment before notifying peers.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn create_team_record(
     state: &impl SharedRuntimeState,
     created_by_user_id: i64,
@@ -497,7 +492,9 @@ pub(super) async fn create_team_record(
         Some(storage_quota) => validate_storage_quota(storage_quota)?,
         None => default_team_storage_quota(state),
     };
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     let created_team = transaction::with_transaction_effects(
         state.writer_db(),
@@ -554,10 +551,6 @@ pub(super) async fn create_team_record(
     Ok(created_team)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn update_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,
@@ -580,7 +573,9 @@ pub(super) async fn update_team_record(
     if let Some(storage_quota) = storage_quota {
         active.storage_quota = Set(validate_storage_quota(storage_quota)?);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
 
     let updated = team_repo::update(state.writer_db(), active).await?;
     crate::services::workspace::storage::invalidate_team_access_cache_for_team(state, updated.id)
@@ -608,10 +603,6 @@ pub(super) async fn update_team_record(
     Ok(updated)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn archive_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,
@@ -619,7 +610,9 @@ pub(super) async fn archive_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     active.archived_at = Set(Some(now));
     active.updated_at = Set(now);
     team_repo::update(state.writer_db(), active).await?;
@@ -640,10 +633,6 @@ pub(super) async fn archive_team_record(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn restore_team_record(
     state: &impl SharedRuntimeState,
     team: team::Model,
@@ -651,7 +640,9 @@ pub(super) async fn restore_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     active.archived_at = Set(None);
     active.updated_at = Set(now);
     let restored = team_repo::update(state.writer_db(), active).await?;

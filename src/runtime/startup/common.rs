@@ -319,6 +319,7 @@ async fn initialize_database_state_with(
         crate::services::storage_policy::policy::ensure_policy_groups_seeded(
             system_config,
             database,
+            &aster_drive_migration::system_clock(),
         )
         .await?;
     }
@@ -334,6 +335,7 @@ async fn initialize_database_state_with(
             crate::services::remote::node_enrollment::bootstrap_from_env_if_configured(
                 database,
                 &|name| std::env::var(name).ok(),
+                &aster_drive_migration::system_clock(),
             )
             .await,
         );

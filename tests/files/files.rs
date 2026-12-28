@@ -14,7 +14,6 @@ use aster_drive::services::events::storage_change::StorageChangeKind;
 use aster_drive_model::entities::{file, file_blob, workspace_activity};
 use aster_drive_model::types::AuditAction;
 use aster_forge_file_classification::FileCategory;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 use std::time::Duration;
@@ -1590,10 +1589,6 @@ async fn test_folder_detail_storage_used_is_recursive_and_excludes_trashed_files
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_folder_detail_storage_used_handles_paginated_file_batches() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1618,7 +1613,7 @@ async fn test_folder_detail_storage_used_handles_paginated_file_batches() {
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_blob::ActiveModel {
         hash: Set("storage-used-pagination-blob".to_string()),
         size: Set(3),

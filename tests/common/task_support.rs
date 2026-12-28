@@ -140,10 +140,10 @@ pub(crate) async fn find(state: &PrimaryAppState, id: i64) -> Option<TaskView> {
 /// status: terminal rows need `finished_at`, held rows a lease, failed rows a retry class.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn set_status(state: &PrimaryAppState, id: i64, status: BackgroundTaskStatus) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let mut update = Query::update();
     update
         .table(Alias::new("aster_forge_tasks"))
@@ -188,14 +188,14 @@ pub(crate) async fn set_status(state: &PrimaryAppState, id: i64, status: Backgro
 /// Moves a task's creation time back so a handler's startup grace has already elapsed.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn backdate_created_at(
     state: &PrimaryAppState,
     id: i64,
     earlier: chrono::Duration,
 ) {
-    let at = Utc::now() - earlier;
+    let at = aster_drive::runtime::test_support::test_now() - earlier;
     let update = Query::update()
         .table(Alias::new("aster_forge_tasks"))
         .value(Alias::new("created_at"), at)

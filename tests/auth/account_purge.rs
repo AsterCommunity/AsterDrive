@@ -13,7 +13,6 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::events::storage_change::{StorageChangeEvent, StorageChangeKind};
 use aster_drive::services::user::account;
 use aster_drive_model::entities::{file, file_blob, folder};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, Statement};
 use serde_json::Value;
 
@@ -76,10 +75,6 @@ fn drain_events(
     events
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps a purge blob row with the current wall clock"
-)]
 async fn insert_purge_file(
     state: &PrimaryAppState,
     policy: &aster_drive_model::entities::storage_policy::Model,
@@ -87,7 +82,7 @@ async fn insert_purge_file(
     index: usize,
 ) -> (i64, i64, String) {
     let db = state.writer_db();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let simple = uuid::Uuid::new_v4().simple().to_string();
     let path = format!("purge-test/{simple}");
     let blob = file_blob::ActiveModel {
@@ -214,10 +209,6 @@ async fn deletion_closes_access_and_queues_exactly_one_purge_before_content_remo
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps the purged folder row with the current wall clock while exercising Forge account purge batches"
-)]
 async fn purge_batches_advance_storage_usage_events_and_release_objects_after_commit() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -239,7 +230,7 @@ async fn purge_batches_advance_storage_usage_events_and_release_objects_after_co
     for index in 0..101 {
         files.push(insert_purge_file(&state, &policy, victim_id, index).await);
     }
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let folder = folder::ActiveModel {
         name: Set("purge-folder".to_string()),
         parent_id: Set(None),

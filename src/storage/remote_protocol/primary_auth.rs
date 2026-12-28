@@ -2,6 +2,7 @@ use crate::db::repository::managed_follower_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::managed_follower;
+use aster_forge_db::clock::WaitBound;
 
 use super::{
     INTERNAL_AUTH_ACCESS_KEY_HEADER, INTERNAL_AUTH_NONCE_HEADER, INTERNAL_AUTH_NONCE_TTL_SECS,
@@ -19,10 +20,6 @@ fn declared_body_sha256(headers: &actix_web::http::header::HeaderMap) -> Result<
         .to_owned())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     state: &S,
     method: &actix_web::http::Method,
@@ -37,8 +34,10 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     let nonce = header_value(headers, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(headers, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = chrono::Utc::now().timestamp();
-    if now.saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a remote request nonce reservation"))?;
+    if now.timestamp().saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "remote node auth timestamp is outside allowed skew",
         ));
@@ -63,14 +62,16 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     }
 
     let nonce_state_key = format!("remote_node_nonce:{access_key}:{nonce}");
+    let expires_at = now
+        .checked_add_signed(chrono::Duration::seconds(
+            INTERNAL_AUTH_NONCE_TTL_SECS as i64,
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
-        chrono::Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(
-                INTERNAL_AUTH_NONCE_TTL_SECS as i64,
-            ))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+        expires_at,
+        now,
     )
     .await?
     {

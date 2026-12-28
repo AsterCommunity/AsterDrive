@@ -369,10 +369,6 @@ async fn entries_for_action<S: SharedRuntimeState>(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     let state = crate::runtime::tasks::test_support::setup_primary_state().await;
     let state = state.get_ref();
@@ -430,7 +426,7 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
                 outage_generation: 0,
                 active_lanes: 1,
                 lane_count: 1,
-                observed_at: chrono::Utc::now(),
+                observed_at: crate::test_support::test_now(),
                 first_lane_id: Some("lane-0"),
             })
         },

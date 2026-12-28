@@ -13,6 +13,7 @@ use crate::services::ops::audit::{self, AuditContext};
 use crate::services::workspace::models::FileInfo;
 use crate::services::workspace::storage::{self, WorkspaceStorageScope};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
+use aster_forge_db::clock::WaitBound;
 
 #[cfg(debug_assertions)]
 pub use chunk::test_support;
@@ -22,10 +23,6 @@ pub use chunk::{
 };
 
 /// Authorize and claim a live stream session before consuming bytes or publishing its file.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn ingest_stream(
     state: &PrimaryAppState,
     upload_id: &str,
@@ -41,7 +38,9 @@ pub(crate) async fn ingest_stream(
             "upload session does not accept a stream body",
         ));
     }
-    let claim_time = chrono::Utc::now();
+    let claim_time = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a stream upload claim"))?;
     if session.expires_at <= claim_time {
         return Err(AsterError::upload_session_expired("upload session expired"));
     }
@@ -67,7 +66,8 @@ pub(crate) async fn ingest_stream(
         let latest =
             crate::db::repository::upload_session_repo::find_by_id(state.writer_db(), upload_id)
                 .await?;
-        if latest.expires_at <= chrono::Utc::now() {
+        let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+        if latest.expires_at <= now {
             return Err(AsterError::upload_session_expired("upload session expired"));
         }
         return Err(
@@ -109,13 +109,18 @@ pub(crate) async fn ingest_stream(
         Ok(file) => file,
         Err(error) => {
             phase.finish(aster_drive_metrics::TransferOutcome::Failure);
+            let now = state
+                .clock()
+                .now_unlocked(WaitBound::RowLocksOf("a stream upload claim"))?;
+            let expires_at = now
+                .checked_add_signed(chrono::Duration::seconds(15))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
             let transition = crate::db::repository::upload_session_repo::try_fail_with_expiration(
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                chrono::Utc::now()
-                    .checked_add_signed(chrono::Duration::seconds(15))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+                expires_at,
+                now,
             )
             .await;
             record_stream_completion_metric(state, false);

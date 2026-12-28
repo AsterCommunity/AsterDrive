@@ -295,10 +295,6 @@ async fn activity_pages_validate_bounds_and_do_not_cross_personal_workspaces() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn historical_unknown_attribution_and_retention_do_not_fabricate_an_author() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -325,7 +321,7 @@ async fn historical_unknown_attribution_and_retention_do_not_fabricate_an_author
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
     workspace_activity_repo::delete_before(
         state.writer_db(),
-        chrono::Utc::now() + chrono::Duration::days(1),
+        aster_drive::runtime::test_support::test_now() + chrono::Duration::days(1),
     )
     .await
     .unwrap();
@@ -916,10 +912,6 @@ async fn cross_workspace_copy_correlates_both_sides_without_leaking_foreign_reso
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn retention_config_is_independent_bounded_and_keeps_current_attribution() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -927,7 +919,8 @@ async fn retention_config_is_independent_bounded_and_keeps_current_attribution()
     let id = common::create_empty_file_via_api(&app, &token, "retention-657.txt", None).await;
     let first = events(&state, "file", id).await.remove(0);
     let mut old: workspace_activity::ActiveModel = first.into();
-    old.created_at = Set(chrono::Utc::now() - chrono::Duration::days(2));
+    old.created_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::days(2));
     old.update(state.writer_db()).await.unwrap();
     request!(
         app,
@@ -1082,10 +1075,6 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_copy_activity() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn overview_counts_one_deletion_operation_for_a_batch_tree() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1136,7 +1125,7 @@ async fn overview_counts_one_deletion_operation_for_a_batch_tree() {
         overview["data"]["daily_reports"][0]["deletions"], 1,
         "{overview}"
     );
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let counts = workspace_activity_repo::action_counts_in_windows(
         state.writer_db(),
         &[(

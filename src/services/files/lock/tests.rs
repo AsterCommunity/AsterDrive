@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{ActiveModelTrait, ConnectOptions, EntityTrait, Set, SqlxSqliteConnector};
 
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
@@ -129,10 +129,6 @@ struct LockTestFixture {
     _temp_dir_guard: aster_forge_utils::raii::TempDirGuard,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn sample_lock(owner_info: Option<StoredLockOwnerInfo>) -> resource_lock::Model {
     resource_lock::Model {
         id: 42,
@@ -148,7 +144,7 @@ fn sample_lock(owner_info: Option<StoredLockOwnerInfo>) -> resource_lock::Model 
         owner_info,
         timeout_at: None,
         lockroot_path: Some("/docs/report.txt".to_string()),
-        created_at: Utc::now(),
+        created_at: crate::test_support::test_now(),
     }
 }
 
@@ -156,10 +152,6 @@ async fn build_lock_test_fixture() -> LockTestFixture {
     build_lock_test_fixture_with_pool_size(1).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixture {
     let temp_root =
         std::env::temp_dir().join(format!("asterdrive-lock-service-{}", uuid::Uuid::new_v4()));
@@ -249,7 +241,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         db
     };
 
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("uploads").to_string_lossy().into_owned(),
     );
@@ -442,10 +434,6 @@ async fn projected_file_state(fixture: &LockTestFixture) -> ResourceLockState {
     state_for(&states, EntityType::File, fixture.file.id)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
@@ -462,7 +450,7 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_WEBDAV.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         });
 }
@@ -577,6 +565,7 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         &orphan_txn,
         LockWorkspaceType::Personal,
         fixture.user.id + 500_000,
+        &aster_drive_migration::system_clock(),
     )
     .await
     .unwrap();
@@ -634,10 +623,6 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
     let fixture = build_lock_test_fixture_with_pool_size(4).await;
     let acquired = lock(
@@ -650,7 +635,7 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
     )
     .await
     .unwrap();
-    let cutoff = Utc::now();
+    let cutoff = crate::test_support::test_now();
     let mut expired: resource_lock::ActiveModel = acquired.clone().into();
     expired.timeout_at = Set(Some(cutoff - Duration::seconds(1)));
     let snapshot = expired.update(fixture.state.writer_db()).await.unwrap();
@@ -661,6 +646,7 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
         fixture.state.writer_db(),
         &acquired.token,
         Some(cutoff + Duration::minutes(10)),
+        &aster_drive_migration::system_clock(),
     )
     .await
     .unwrap();
@@ -687,10 +673,6 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn active_entity_lock_projection_stays_one_query() {
     let mut fixture = build_lock_test_fixture().await;
     lock(
@@ -712,7 +694,7 @@ async fn active_entity_lock_projection_stays_one_query() {
         &fixture.state,
         EntityType::File,
         fixture.file.id,
-        Utc::now(),
+        crate::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -764,7 +746,13 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         .await
         .unwrap();
     assert_eq!(
-        delete_all_held_by_on(&txn, fixture.user.id).await.unwrap(),
+        delete_all_held_by_on(
+            &txn,
+            fixture.user.id,
+            &aster_drive_migration::system_clock()
+        )
+        .await
+        .unwrap(),
         1
     );
     aster_forge_db::transaction::commit(txn).await.unwrap();
@@ -782,9 +770,13 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         .await
         .unwrap();
     assert_eq!(
-        delete_all_held_by_on(&txn, fixture.user.id + 200_000)
-            .await
-            .unwrap(),
+        delete_all_held_by_on(
+            &txn,
+            fixture.user.id + 200_000,
+            &aster_drive_migration::system_clock()
+        )
+        .await
+        .unwrap(),
         0
     );
     aster_forge_db::transaction::commit(txn).await.unwrap();
@@ -1012,10 +1004,6 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
     let fixture = build_lock_test_fixture_with_pool_size(4).await;
     apply_webdav_lock_limit(&fixture, "1");
@@ -1099,23 +1087,24 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         1
     );
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now())
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            crate::test_support::test_now()
+        )
+        .await
+        .unwrap(),
         1
     );
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         fixture.state.system_config(),
         fixture.state.writer_db(),
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect("policy groups should be seeded for lock-null storage");
@@ -1207,9 +1196,13 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
         "quota rejection must not create the lock-null file"
     );
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now(),)
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            crate::test_support::test_now(),
+        )
+        .await
+        .unwrap(),
         1
     );
     assert_eq!(
@@ -1220,10 +1213,6 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn expired_webdav_lock_does_not_consume_owner_quota() {
     let fixture = build_lock_test_fixture().await;
     apply_webdav_lock_limit(&fixture, "1");
@@ -1288,9 +1277,13 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
 
     assert_ne!(active.lock.token, expired.token);
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now())
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            crate::test_support::test_now()
+        )
+        .await
+        .unwrap(),
         1
     );
     assert!(
@@ -1386,6 +1379,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         fixture.state.writer_db(),
         &fixture.file,
         &LockMutationCredentials::HolderUser(fixture.user.id).submitted(),
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect_err("matching holder must not authorize a WebDAV lock");
@@ -1398,6 +1392,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         fixture.state.writer_db(),
         &fixture.file,
         &LockMutationCredentials::SubmittedTokens(vec![webdav_lock.token]).submitted(),
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect("the internal WebDAV lock token should authorize the mutation");
@@ -1444,10 +1439,6 @@ async fn folder_infinity_lock_conflicts_with_descendant_file_lock() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     let fixture = build_lock_test_fixture().await;
     let first = lock(
@@ -1460,13 +1451,17 @@ async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     )
     .await
     .expect("file lock should acquire");
-    let refreshed_at = Utc::now() + Duration::minutes(5);
-    let refreshed =
-        refresh_by_token_on(fixture.state.writer_db(), &first.token, Some(refreshed_at))
-            .await
-            .expect("lock should refresh");
+    let refreshed_at = crate::test_support::test_now() + Duration::minutes(5);
+    let refreshed = refresh_by_token_on(
+        fixture.state.writer_db(),
+        &first.token,
+        Some(refreshed_at),
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("lock should refresh");
     assert_eq!(refreshed.timeout_at, Some(refreshed_at));
-    let replaced_at = Utc::now() + Duration::minutes(10);
+    let replaced_at = crate::test_support::test_now() + Duration::minutes(10);
     let replacement_owner = ResourceLockOwnerInfo::Wopi(WopiLockOwnerInfo {
         app_key: "onlyoffice".to_string(),
         lock: "replacement-lock".to_string(),
@@ -1476,6 +1471,7 @@ async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
         &first.token,
         replacement_owner.clone(),
         Some(replaced_at),
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect("lock owner payload should replace");
@@ -1590,10 +1586,6 @@ async fn malformed_or_unavailable_lock_projection_cache_falls_back_to_database()
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn lock_projection_generation_change_ignores_stale_cached_timeout() {
     let fixture = build_lock_test_fixture().await;
     let lock = lock(
@@ -1607,10 +1599,15 @@ async fn lock_projection_generation_change_ignores_stale_cached_timeout() {
     .await
     .expect("file lock should acquire");
     let first_state = projected_file_state(&fixture).await;
-    let refreshed_at = Utc::now() + Duration::minutes(10);
-    refresh_by_token_on(fixture.state.writer_db(), &lock.token, Some(refreshed_at))
-        .await
-        .expect("lock should refresh");
+    let refreshed_at = crate::test_support::test_now() + Duration::minutes(10);
+    refresh_by_token_on(
+        fixture.state.writer_db(),
+        &lock.token,
+        Some(refreshed_at),
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("lock should refresh");
 
     let refreshed_state = projected_file_state(&fixture).await;
     assert_ne!(first_state, refreshed_state);

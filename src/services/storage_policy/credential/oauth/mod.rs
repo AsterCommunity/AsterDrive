@@ -1,6 +1,5 @@
 pub(crate) mod audit;
 
-use chrono::Utc;
 use sea_orm::ActiveValue::Set;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -85,15 +84,17 @@ impl fmt::Display for StorageAuthorizationCallbackError {
 
 impl std::error::Error for StorageAuthorizationCallbackError {}
 
+impl From<aster_forge_utils::time::TimestampProblem> for StorageAuthorizationCallbackError {
+    fn from(problem: aster_forge_utils::time::TimestampProblem) -> Self {
+        storage_authorization_callback_server_error(AsterError::from(problem))
+    }
+}
+
 /// Starts an OAuth authorization flow for a policy's storage credential.
 ///
 /// Asks the connector for a consent URL and PKCE material, cancels any pending
 /// flow for the policy, and persists the new flow so exactly one callback with
 /// the matching state can consume it. Audits a successful start.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn start_authorization(
     state: &(impl SharedRuntimeState + Sync),
     req: &actix_web::HttpRequest,
@@ -117,7 +118,9 @@ pub async fn start_authorization(
         )));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let ttl =
         aster_forge_utils::numbers::u64_to_i64(start.expires_in, "storage authorization flow ttl")?;
     let state_hash = super::crypto::token_hash(&start.state);
@@ -176,10 +179,6 @@ pub async fn start_authorization(
 /// outside the transaction so a failed exchange still leaves the flow spent.
 /// On success the credential is encrypted, reloaded into the driver registry,
 /// a storage topology reload is published, and the flow is audited.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn finish_authorization_callback(
     state: &(impl SharedRuntimeState + Sync),
     query: &StorageAuthorizationCallbackQuery,
@@ -226,7 +225,9 @@ pub(crate) async fn finish_authorization_callback(
     let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let flow = storage_policy_authorization_flow_repo::consume_by_state_hash(
         &txn,
         &super::crypto::token_hash(state_value),
@@ -278,7 +279,15 @@ pub(crate) async fn finish_authorization_callback(
         .map_err(storage_authorization_callback_server_error)?;
     let connector_context = crate::storage::connectors::shared_connector_context(state);
     let callback = connector
-        .finish_authorization(&connector_context, &policy, &flow, code, Utc::now())
+        .finish_authorization(
+            &connector_context,
+            &policy,
+            &flow,
+            code,
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+        )
         .await
         .map_err(|error| {
             StorageAuthorizationCallbackError::new(error.reason(), error.into_source())

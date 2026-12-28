@@ -264,17 +264,15 @@ impl AdminOverviewCore {
 /// Builds the administrator overview report for the requested window,
 /// time zone and event limit, serving the recent-event slice and the cached
 /// counter core independently.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn get_overview(
     state: &impl TaskRuntimeState,
     days: u32,
     timezone_name: &str,
     event_limit: u64,
 ) -> Result<AdminOverview> {
-    let generated_at = Utc::now();
+    let generated_at = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let timezone = parse_timezone(timezone_name)?;
     let (recent_events, recent_background_tasks) =
         load_recent_overview_events(state, event_limit).await?;
@@ -703,17 +701,13 @@ mod tests {
     use std::num::NonZeroU32;
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn scheduled_health_maps_to_admin_status() {
         assert_eq!(
             admin_health_status_from_scheduled(ScheduledHealth::Healthy),
             AdminSystemHealthStatus::Healthy
         );
         let failing = |severity| ScheduledHealth::Failing {
-            since: chrono::Utc::now(),
+            since: crate::test_support::test_now(),
             consecutive: NonZeroU32::MIN,
             severity,
         };

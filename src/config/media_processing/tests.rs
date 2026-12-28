@@ -13,7 +13,6 @@ use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_config::system::{
     ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
 };
-use chrono::Utc;
 
 use super::{
     BUILTIN_AUDIO_METADATA_EXTENSIONS, BUILTIN_IMAGE_METADATA_EXTENSIONS,
@@ -36,10 +35,6 @@ use super::{
     public_thumbnail_support, vips_command_from_registry_value,
 };
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn config_model(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -53,7 +48,7 @@ fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_MEDIA.to_string(),
         description: "test".to_string(),
-        updated_at: Utc::now(),
+        updated_at: crate::test_support::test_now(),
         updated_by: None,
     }
 }

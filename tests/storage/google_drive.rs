@@ -434,10 +434,6 @@ async fn google_drive_browser_completion_cannot_publish_missing_or_wrong_sized_o
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn google_drive_location_changes_cannot_hide_blobs_or_unfinished_cleanup() {
     use aster_drive::services::{files::upload, storage_policy::policy};
     use sea_orm::{ActiveModelTrait, Set};
@@ -464,7 +460,8 @@ async fn google_drive_location_changes_cannot_hide_blobs_or_unfinished_cleanup()
             if kind == "failed" {
                 active.status = Set(aster_drive_model::types::UploadSessionStatus::Failed);
             }
-            active.expires_at = Set(chrono::Utc::now() - chrono::Duration::minutes(1));
+            active.expires_at =
+                Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(1));
             active.update(state.writer_db()).await.unwrap();
         }
         let original =
@@ -827,10 +824,6 @@ async fn browser_coordination_supports_a_third_protocol_partial_progress_restore
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn browser_coordination_checks_owner_scope_expiry_terminal_status_and_report_bounds() {
     use aster_drive::services::files::upload::{self, BrowserUploadReport};
     use sea_orm::{ActiveModelTrait, Set};
@@ -859,7 +852,8 @@ async fn browser_coordination_checks_owner_scope_expiry_terminal_status_and_repo
             .await
             .unwrap()
             .into();
-    row.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    row.expires_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::seconds(1));
     row.update(state.writer_db()).await.unwrap();
     let error = upload::coordinate_browser_upload(&state, &id, user, report())
         .await

@@ -1779,10 +1779,6 @@ pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
         .0
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
@@ -1877,9 +1873,8 @@ async fn setup_with_database_url_and_pool_size(
         ConnectorConfigEnvelope, ConnectorId, StoragePolicyBehaviorConfig,
         encode_storage_policy_config,
     };
-    use chrono::Utc;
     use sea_orm::Set;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let storage_config = encode_storage_policy_config(
         ConnectorConfigEnvelope::new(
             ConnectorId::new("asterdrive.storage.local"),
@@ -1913,6 +1908,7 @@ async fn setup_with_database_url_and_pool_size(
     aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
         &forge.system_config,
         &db,
+        &aster_drive_migration::system_clock(),
     )
     .await
     .unwrap();
@@ -2267,10 +2263,6 @@ pub fn clear_test_public_site_url(state: &PrimaryAppState) {
     ));
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub fn system_config_model(
     key: &str,
     value: &str,
@@ -2287,7 +2279,7 @@ pub fn system_config_model(
         namespace: String::new(),
         category: aster_drive::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
         description: "test".to_string(),
-        updated_at: chrono::Utc::now(),
+        updated_at: aster_drive::runtime::test_support::test_now(),
         updated_by: None,
     }
 }

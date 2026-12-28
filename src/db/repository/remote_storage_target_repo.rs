@@ -2,6 +2,7 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target::{self, Entity as RemoteStorageTarget};
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
@@ -79,7 +80,7 @@ pub async fn update<C: ConnectionTrait>(
 /// is returned without touching connector configuration.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
     db: &C,
@@ -87,6 +88,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
     desired_revision: i64,
     applied_revision: Option<i64>,
     last_error: &str,
+    now: DateTime<Utc>,
 ) -> Result<remote_storage_target::Model> {
     let mut query = RemoteStorageTarget::update_many()
         .filter(remote_storage_target::Column::Id.eq(target_id))
@@ -95,10 +97,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
             remote_storage_target::Column::LastError,
             Expr::value(last_error.to_string()),
         )
-        .col_expr(
-            remote_storage_target::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
-        );
+        .col_expr(remote_storage_target::Column::UpdatedAt, Expr::value(now));
     if let Some(applied_revision) = applied_revision {
         query = query.col_expr(
             remote_storage_target::Column::AppliedRevision,

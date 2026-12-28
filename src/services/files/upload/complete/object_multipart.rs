@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::upload_session_part_repo;
 use crate::errors::{AsterError, Result, upload_assembly_error_with_code};
@@ -90,6 +88,7 @@ pub(super) async fn complete_presigned_upload(
             }
             Ok(file)
         },
+        state.clock(),
     )
     .await
 }
@@ -205,10 +204,6 @@ pub(super) async fn ensure_uploaded_object_size(
     Ok(actual_size)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn finalize_verified_opaque_upload_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -232,7 +227,11 @@ pub(super) async fn finalize_verified_opaque_upload_session(
             size: verified.size(),
             policy_id: verified.policy_id(),
             storage_path: verified.storage_path(),
-            now: Utc::now(),
+            now: state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "an upload finalize transaction",
+                ))?,
             actor_username,
         },
     )
@@ -500,6 +499,7 @@ async fn complete_object_multipart_upload_session(
             )
             .await
         },
+        state.clock(),
     )
     .await
 }
@@ -1053,10 +1053,6 @@ mod tests {
     }
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn test_session(total_size: i64, total_chunks: i32) -> upload_session::Model {
         upload_session::Model {
             id: "session".to_string(),
@@ -1081,9 +1077,9 @@ mod tests {
             object_multipart_id: Some("multipart".to_string()),
             provider_session_ciphertext: None,
             file_id: None,
-            created_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            expires_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
         }
     }
 

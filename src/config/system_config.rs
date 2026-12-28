@@ -28,12 +28,7 @@ mod tests {
     use aster_forge_config::system::{
         ConfigSource, ConfigValueType, ConfigVisibility, SyncConfigSnapshot, SystemConfigEntry,
     };
-    use chrono::Utc;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn model(key: &str, value: &str, source: ConfigSource) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -47,7 +42,7 @@ mod tests {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         }
     }

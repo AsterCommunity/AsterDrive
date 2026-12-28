@@ -18,7 +18,8 @@ use crate::{
     services::{auth::local::Claims, ops::audit, workspace::scope::WorkspaceResourceScope},
 };
 use aster_drive_model::entities::admin_content_access;
-use chrono::{Duration, Utc};
+use aster_forge_db::clock::WaitBound;
+use chrono::Duration;
 use sea_orm::Set;
 
 use crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY;
@@ -30,7 +31,10 @@ fn denied(code: ApiErrorCode) -> crate::errors::AsterError {
 
 /// Deletes expired administrator content-access grants and returns how many were removed.
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    admin_content_access_repo::delete_expired(state.writer_db()).await
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an admin content access transaction"))?;
+    admin_content_access_repo::delete_expired(state.writer_db(), now).await
 }
 
 /// Read the authority, not a potentially stale per-instance configuration projection.
@@ -162,11 +166,15 @@ pub async fn create(
     require_target(state, &payload.scope).await?;
     let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an admin content access transaction"))?;
     let info = persist(
         &txn,
         claims,
         &AccessPayload::Workspace(payload.clone()),
         &id,
+        now,
     )
     .await?;
     record(
@@ -184,17 +192,14 @@ pub async fn create(
     Ok(info)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn persist<C: sea_orm::ConnectionTrait>(
     db: &C,
     claims: &Claims,
     payload: &AccessPayload,
     id: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<AdminContentAccessInfo> {
-    let expires_at = Utc::now()
+    let expires_at = now
         .checked_add_signed(Duration::seconds(ACCESS_TTL_SECONDS))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let id = id.to_owned();

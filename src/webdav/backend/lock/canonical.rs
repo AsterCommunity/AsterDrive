@@ -84,15 +84,12 @@ fn project_relative_path(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn projected_locks_on<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> crate::errors::Result<Vec<resource_lock::Model>> {
     use aster_drive_model::types::LockRootKind;
     let locks = lock_repo::find_all_by_namespace(db, namespace_id).await?;
@@ -134,9 +131,10 @@ pub(super) async fn projected_locks_on<C: ConnectionTrait>(
         }
         None => team_prefix.clone(),
     };
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let mut projected = Vec::new();
     for lock in locks {
-        if lock.timeout_at.is_some_and(|expires| expires <= Utc::now()) {
+        if lock.timeout_at.is_some_and(|expires| expires <= now) {
             continue;
         }
         let path = match lock.root_kind {

@@ -6,6 +6,7 @@
 //! resumable-upload behavior live under `storage::drivers::google_drive`.
 use crate::db::repository::storage_policy_connector_credential_repo as repo;
 use crate::services::storage_policy::credential::crypto;
+use aster_forge_db::clock::WaitBound;
 use async_trait::async_trait;
 use base64::Engine as _;
 use chrono::Utc;
@@ -637,10 +638,6 @@ impl StorageConnector for GoogleDriveConnector {
         encode(&payload).map(Some)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn validate_credential(
         &self,
         persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
@@ -716,7 +713,10 @@ impl StorageConnector for GoogleDriveConnector {
         }
         auth.status = StorageCredentialStatus::Authorized;
         auth.status_reason = None;
-        auth.last_validated_at = Some(Utc::now());
+        auth.last_validated_at = Some(
+            aster_drive_migration::system_clock()
+                .now_unlocked(WaitBound::RowLocksOf("a storage credential validation"))?,
+        );
         Ok(StorageCredentialValidationOutcome {
             credential: current,
             credential_payload: encode(&payload)?,

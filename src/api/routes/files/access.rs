@@ -1123,7 +1123,6 @@ mod tests {
     use aster_forge_cache::CacheConfig;
     use aster_forge_middleware::client_ip::actix::ClientAddressMiddleware;
     use aster_forge_utils::net::TrustedProxies;
-    use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
     use sea_orm::{ActiveModelTrait, Set};
@@ -1178,10 +1177,6 @@ mod tests {
         aster_forge_crypto::sha256_hex(&tiny_png())
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn build_image_preview_route_state() -> (PrimaryAppState, user::Model, file::Model) {
         let temp_root = std::env::temp_dir().join(format!(
             "asterdrive-image-preview-route-{}",
@@ -1203,7 +1198,7 @@ mod tests {
         .expect("image preview route database should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let storage_root = temp_root.join("storage");
         tokio::fs::create_dir_all(&storage_root)
             .await
@@ -1249,6 +1244,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            crate::test_support::test_now(),
         )
         .await
         .expect("image preview route blob should insert");
@@ -1361,16 +1357,12 @@ mod tests {
             .0
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_team_scoped_file(
         state: &PrimaryAppState,
         owner: &user::Model,
         original_file: &file::Model,
     ) -> (team::Model, file::Model) {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let team = team::ActiveModel {
             name: Set("Resource Handle Route Team".to_string()),
             description: Set(String::new()),

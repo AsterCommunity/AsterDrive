@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{
     AsterError, Result, upload_assembly_error_with_code, validation_error_with_code,
@@ -17,14 +15,11 @@ pub(super) enum CompletionPlan {
     CompleteChunked,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) fn determine_completion_plan(
     session: &upload_session::Model,
     kind: UploadSessionKind,
     parts: Option<Vec<(i32, String)>>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<CompletionPlan> {
     if session.status == UploadSessionStatus::Completed {
         return Ok(CompletionPlan::ReturnCompleted);
@@ -36,7 +31,7 @@ pub(super) fn determine_completion_plan(
         ));
     }
 
-    if session.expires_at <= Utc::now() {
+    if session.expires_at <= now {
         return Err(AsterError::upload_session_expired("session expired"));
     }
 

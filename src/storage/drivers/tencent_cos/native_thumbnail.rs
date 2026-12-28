@@ -1,5 +1,4 @@
 use async_trait::async_trait;
-use chrono::Utc;
 use url::Url;
 
 use crate::errors::{AsterError, MapAsterErr};
@@ -12,10 +11,6 @@ use aster_drive_storage::traits::extensions::{
 use super::{COS_NATIVE_PROCESSING_PROVIDER, MAX_COS_THUMBNAIL_TTL, TencentCosDriver};
 
 impl TencentCosDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn signed_ci_thumbnail_url(
         &self,
         path: &str,
@@ -24,7 +19,8 @@ impl TencentCosDriver {
     ) -> Result<String> {
         let width = max_width.max(1);
         let height = max_height.max(1);
-        let now = Utc::now();
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         let start = now.timestamp();
         let thumbnail_ttl = chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
             .map_aster_err_ctx("COS thumbnail expiry", AsterError::storage_driver_error)?;

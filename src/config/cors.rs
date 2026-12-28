@@ -366,12 +366,7 @@ mod tests {
     use aster_forge_config::system::SyncConfigSnapshot;
     use aster_forge_config::system::SystemConfigEntry;
     use aster_forge_middleware::cors::{CorsAllowedOrigins, CorsGrant};
-    use chrono::Utc;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn snapshot(entries: &[(&str, &str)]) -> SyncConfigSnapshot<super::Product> {
         SyncConfigSnapshot::from_configs(
             entries
@@ -389,7 +384,7 @@ mod tests {
                     namespace: String::new(),
                     category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
                     description: "test".to_string(),
-                    updated_at: Utc::now(),
+                    updated_at: crate::test_support::test_now(),
                     updated_by: None,
                 })
                 .collect(),
@@ -448,10 +443,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn reject_wildcard_with_credentials_at_write_path() {
         let lookup =
             aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(vec![
@@ -467,7 +458,7 @@ mod tests {
                     namespace: String::new(),
                     category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
                     description: "test".to_string(),
-                    updated_at: Utc::now(),
+                    updated_at: crate::test_support::test_now(),
                     updated_by: None,
                 },
             ]);

@@ -395,7 +395,6 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, Set};
     use tokio::io::AsyncRead;
 
@@ -535,6 +534,7 @@ mod tests {
             Ok(Some(DirectDownloadRequest::temporary_url(
                 url.to_string(),
                 expires,
+                crate::test_support::test_now(),
             )))
         }
     }
@@ -561,10 +561,6 @@ mod tests {
         )
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn build_resource_handle_state<D>(
         driver: D,
         policy: Option<storage_policy::Model>,
@@ -592,7 +588,7 @@ mod tests {
         .expect("resource handle database should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let mut policy = policy.unwrap_or_else(|| {
             crate::storage::connectors::test_support::local_policy(
                 temp_root.to_string_lossy().into_owned(),
@@ -607,9 +603,13 @@ mod tests {
             .expect("resource handle policy should be inserted");
 
         let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
-        policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
-            .await
-            .expect("resource handle policy groups should be seeded");
+        policy::ensure_policy_groups_seeded(
+            &forge_stores.system_config,
+            &db,
+            &aster_drive_migration::system_clock(),
+        )
+        .await
+        .expect("resource handle policy groups should be seeded");
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -701,6 +701,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            crate::test_support::test_now(),
         )
         .await
         .expect("resource handle blob should be inserted");
@@ -1290,10 +1291,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn browser_renderable_image_detection_handles_extensions_and_mime_edges() {
         let mut image = file::Model {
             id: 1,
@@ -1313,8 +1310,8 @@ mod tests {
             extension: "jpg".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Image,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         };
 
@@ -1396,10 +1393,6 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn original_handle_uses_presigned_url_without_credentials_or_conditional_headers() {
         let (state, file, blob) = build_resource_handle_state(
             PresignedTestDriver,
@@ -1453,7 +1446,7 @@ mod tests {
             handle
                 .lifecycle
                 .as_ref()
-                .is_some_and(|value| value.expires_at > chrono::Utc::now())
+                .is_some_and(|value| value.expires_at > crate::test_support::test_now())
         );
 
         let parsed =

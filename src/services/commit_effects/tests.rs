@@ -11,7 +11,6 @@ use aster_drive_model::entities::folder as folder_entity;
 use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
 use aster_forge_db::transaction::{InTransaction, with_transaction_effects};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -80,12 +79,8 @@ impl Ending {
 
 /// Inserts the folder row directly: the REST create path publishes an event
 /// whose asynchronous cache invalidation would race the cached entry below.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_folder(state: &PrimaryAppState, user_id: i64, name: &str) -> folder_entity::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(None),
@@ -169,6 +164,7 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
                     ActivitySource::Rest,
                     &WorkspaceAccessConstraints::default(),
                     state.task_queue(),
+                    &aster_drive_migration::system_clock(),
                 )
                 .await?;
                 ending.apply(txn).await
@@ -214,6 +210,7 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
                     NullablePatch::Absent,
                     NullablePatch::Absent,
                     ActivitySource::Rest,
+                    &aster_drive_migration::system_clock(),
                 )
                 .await?;
                 ending.apply(txn).await

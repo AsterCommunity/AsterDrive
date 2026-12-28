@@ -10,7 +10,7 @@
 use crate::common;
 use aster_forge_db::ExecuteSql as _;
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -103,10 +103,6 @@ impl<'a> UploadSessionSpec<'a> {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_upload_session(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
@@ -115,7 +111,7 @@ async fn create_upload_session(
     use aster_drive::db::repository::upload_session_repo;
 
     let policy = default_policy(state).await;
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -206,10 +202,6 @@ fn current_thumb_path(blob_hash: &str) -> String {
     )
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_blob(
     state: &aster_drive::runtime::PrimaryAppState,
     hash: &str,
@@ -223,7 +215,7 @@ async fn create_blob(
     let driver = state.driver_registry.get_driver(&policy).unwrap();
     driver.put(storage_path, bytes).await.unwrap();
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     file_repo::create_blob(
         state.writer_db(),
         aster_drive_model::entities::file_blob::ActiveModel {
@@ -236,15 +228,12 @@ async fn create_blob(
             updated_at: Set(now),
             ..Default::default()
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_wopi_session(
     state: &aster_drive::runtime::PrimaryAppState,
     actor_user_id: i64,
@@ -264,7 +253,7 @@ async fn create_wopi_session(
             file_id: Set(file_id),
             app_key: Set("onlyoffice".to_string()),
             expires_at: Set(expires_at),
-            created_at: Set(Utc::now()),
+            created_at: Set(aster_drive::runtime::test_support::test_now()),
             ..Default::default()
         },
     )
@@ -273,10 +262,6 @@ async fn create_wopi_session(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_removes_broken_temp_object() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::ops::maintenance;
@@ -296,7 +281,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_temp_obje
         UploadSessionSpec::new(
             "broken-completed",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None),
     )
@@ -317,10 +302,6 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_temp_obje
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_removes_broken_completed_multipart_object()
 {
     use aster_drive::db::repository::upload_session_repo;
@@ -345,7 +326,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_completed
         UploadSessionSpec::new(
             "broken-completed-multipart",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), Some("already-completed-upload")),
     )
@@ -367,10 +348,6 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_completed
 
 #[cfg(unix)]
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_keeps_session_when_temp_delete_fails() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::ops::maintenance;
@@ -391,7 +368,7 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_session_when_temp_
         UploadSessionSpec::new(
             "broken-completed-delete-fails",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None),
     )
@@ -435,10 +412,6 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_session_when_temp_
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_keeps_live_blob() {
     use aster_drive::db::repository::{file_repo, upload_session_repo};
     use aster_drive::services::ops::maintenance;
@@ -460,7 +433,7 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_live_blob() {
         UploadSessionSpec::new(
             "completed-with-file",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .object_upload(
             Some(blob.storage_path_for_connector().expect("stored blob path")),
@@ -500,10 +473,6 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_live_blob() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_removes_stale_temp_for_completed_file() {
     use aster_drive::db::repository::{file_repo, upload_session_repo};
     use aster_drive::services::ops::maintenance;
@@ -528,7 +497,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_stale_temp_for_c
         UploadSessionSpec::new(
             "completed-file-stale-temp",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None)
         .file_id(file.id),
@@ -561,10 +530,6 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_stale_temp_for_c
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
     use aster_drive::db::repository::wopi_session_repo;
     use aster_drive::services::preview::wopi;
@@ -582,7 +547,7 @@ async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
         user.id,
         file.id,
         "expired-wopi-token",
-        Utc::now() - Duration::minutes(10),
+        aster_drive::runtime::test_support::test_now() - Duration::minutes(10),
     )
     .await;
     create_wopi_session(
@@ -590,7 +555,7 @@ async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
         user.id,
         file.id,
         "live-wopi-token",
-        Utc::now() + Duration::minutes(10),
+        aster_drive::runtime::test_support::test_now() + Duration::minutes(10),
     )
     .await;
 
@@ -626,10 +591,6 @@ async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_processes_all_batches() {
     use aster_drive::services::ops::maintenance;
     use aster_drive_model::entities::upload_session::Entity as UploadSession;
@@ -651,14 +612,14 @@ async fn test_cleanup_expired_completed_upload_sessions_processes_all_batches() 
                     UploadSessionSpec::new(
                         &upload_id,
                         aster_drive_model::types::UploadSessionStatus::Completed,
-                        Utc::now() - Duration::hours(1),
+                        aster_drive::runtime::test_support::test_now() - Duration::hours(1),
                     )
                 },
                 |file_id| {
                     UploadSessionSpec::new(
                         &upload_id,
                         aster_drive_model::types::UploadSessionStatus::Completed,
-                        Utc::now() - Duration::hours(1),
+                        aster_drive::runtime::test_support::test_now() - Duration::hours(1),
                     )
                     .file_id(file_id)
                 },
@@ -683,10 +644,6 @@ async fn test_cleanup_expired_completed_upload_sessions_processes_all_batches() 
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_completed_upload_maintenance_prunes_only_expired_file_create_idempotencies() {
     use aster_drive::services::ops::maintenance;
     use aster_drive_model::entities::file_create_idempotency;
@@ -700,7 +657,7 @@ async fn test_completed_upload_maintenance_prunes_only_expired_file_create_idemp
     )
     .await
     .unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     for index in 0..=1_001 {
         let (key_hash, expires_at) = if index == 1_001 {
             ("retained-key".to_string(), now + Duration::hours(1))
@@ -737,10 +694,6 @@ async fn test_completed_upload_maintenance_prunes_only_expired_file_create_idemp
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_completed_upload_sessions_cleans_team_sessions() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::{ops::maintenance, workspace::team};
@@ -771,7 +724,7 @@ async fn test_cleanup_expired_completed_upload_sessions_cleans_team_sessions() {
         UploadSessionSpec::new(
             "team-broken-completed",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() - Duration::hours(1),
         )
         .team(team.id)
         .object_upload(Some(temp_key), None),
@@ -793,10 +746,6 @@ async fn test_cleanup_expired_completed_upload_sessions_cleans_team_sessions() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     use aster_drive::db::repository::{file_repo, revision_repo};
     use aster_drive::services::ops::maintenance;
@@ -815,7 +764,7 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     let mut live_blob_active: aster_drive_model::entities::file_blob::ActiveModel =
         live_blob.clone().into();
     live_blob_active.ref_count = Set(7);
-    live_blob_active.updated_at = Set(Utc::now());
+    live_blob_active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     live_blob_active.update(state.writer_db()).await.unwrap();
 
     let version_hash = "b".repeat(64);
@@ -846,7 +795,7 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
             creator_display_name: &user.username,
             comment: None,
             reason: revision_repo::RevisionReason::Overwrite,
-            created_at: Utc::now(),
+            created_at: aster_drive::runtime::test_support::test_now(),
             etag: None,
         },
     )
@@ -949,10 +898,6 @@ async fn test_reconcile_blob_state_skips_fresh_cleanup_claim() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_reconcile_blob_state_recovers_stale_cleanup_claim() {
     use aster_drive::db::repository::file_repo;
     use aster_drive::services::ops::maintenance;
@@ -970,7 +915,7 @@ async fn test_reconcile_blob_state_recovers_stale_cleanup_claim() {
     )
     .await;
     let mut active: aster_drive_model::entities::file_blob::ActiveModel = blob.clone().into();
-    active.updated_at = Set(Utc::now() - Duration::minutes(11));
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now() - Duration::minutes(11));
     active.update(state.writer_db()).await.unwrap();
 
     let stats = maintenance::reconcile_blob_state(&state).await.unwrap();
@@ -990,10 +935,6 @@ async fn test_reconcile_blob_state_recovers_stale_cleanup_claim() {
 
 #[cfg(unix)]
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_purge_keeps_blob_row_when_storage_delete_fails_then_maintenance_retries() {
     use aster_drive::db::repository::file_repo;
     use aster_drive::services::{files::file, ops::maintenance};
@@ -1040,7 +981,8 @@ async fn test_purge_keeps_blob_row_when_storage_delete_fails_then_maintenance_re
 
     let age_claim = |blob: aster_drive_model::entities::file_blob::Model| {
         let mut retry: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
-        retry.updated_at = Set(Utc::now() - Duration::minutes(11));
+        retry.updated_at =
+            Set(aster_drive::runtime::test_support::test_now() - Duration::minutes(11));
         retry
     };
     age_claim(blob_after_purge)
@@ -1235,10 +1177,6 @@ async fn test_batch_purge_releases_all_versioned_storage_used() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
     use aster_drive::db::repository::{file_repo, folder_repo, revision_repo};
     use aster_drive::services::ops::integrity;
@@ -1313,7 +1251,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
 
     let mut blob_active: file_blob::ActiveModel = live_blob.clone().into();
     blob_active.ref_count = Set(7);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     blob_active.update(state.writer_db()).await.unwrap();
 
     driver
@@ -1340,6 +1278,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         &virtual_empty_txn,
         file_blob::Model::EMPTY_SHA256,
         policy.id,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap()
@@ -1353,7 +1292,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         .await
         .unwrap();
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     common::set_foreign_key_checks(state.writer_db(), false)
         .await
         .unwrap();
@@ -1416,7 +1355,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
 
     let mut cycle_a_active: folder::ActiveModel = cycle_a.clone().into();
     cycle_a_active.parent_id = Set(Some(cycle_b.id));
-    cycle_a_active.updated_at = Set(Utc::now());
+    cycle_a_active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     cycle_a_active.update(state.writer_db()).await.unwrap();
 
     let usage_drifts = integrity::audit_storage_usage(state.writer_db())
@@ -1556,8 +1495,8 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
             created_by_user_id: Set(Some(other_user.id)),
             created_by_username: Set(other_user.username.clone()),
             policy_id: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(aster_drive::runtime::test_support::test_now()),
+            updated_at: Set(aster_drive::runtime::test_support::test_now()),
             ..Default::default()
         },
     )
@@ -1573,8 +1512,8 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
             created_by_user_id: Set(Some(user.id)),
             created_by_username: Set(user.username.clone()),
             policy_id: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(aster_drive::runtime::test_support::test_now()),
+            updated_at: Set(aster_drive::runtime::test_support::test_now()),
             ..Default::default()
         },
     )
@@ -1591,10 +1530,6 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
     use aster_drive::db::repository::file_repo;
     use aster_drive::services::ops::integrity;
@@ -1613,7 +1548,7 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
 
     let mut blob_active: file_blob::ActiveModel = blob.clone().into();
     blob_active.ref_count = Set(0);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     blob_active.update(state.writer_db()).await.unwrap();
 
     let usage_drifts = integrity::audit_storage_usage(state.writer_db())
@@ -1634,9 +1569,13 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
         .await
         .unwrap();
     assert_eq!(blob_drifts.len(), 1);
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
-        .await
-        .unwrap();
+    integrity::repair_blob_ref_counts(
+        state.writer_db(),
+        None,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
     assert!(
         integrity::audit_blob_ref_counts(state.writer_db(), None)
             .await
@@ -1849,9 +1788,14 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
             .await
             .unwrap();
     let first = store_test_file(&state, user.id, "first.txt", b"fresh reference truth").await;
-    file_repo::set_blob_ref_count(state.writer_db(), first.blob_id, 0)
-        .await
-        .unwrap();
+    file_repo::set_blob_ref_count(
+        state.writer_db(),
+        first.blob_id,
+        0,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .await
+    .unwrap();
     let snapshot = integrity::audit_blob_ref_counts(state.writer_db(), None)
         .await
         .unwrap();
@@ -1860,9 +1804,13 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
     // A later successful publication changes the truth after doctor produced its report.
     let second = store_test_file(&state, user.id, "second.txt", b"fresh reference truth").await;
     assert_eq!(first.blob_id, second.blob_id);
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
-        .await
-        .unwrap();
+    integrity::repair_blob_ref_counts(
+        state.writer_db(),
+        None,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
     let current = file_repo::find_blob_by_id(state.writer_db(), first.blob_id)
         .await
         .unwrap();
@@ -1879,16 +1827,12 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
     use aster_drive::db::repository::file_repo;
     use aster_drive::services::ops::integrity;
     let state = common::setup().await;
     let policy = default_policy(&state).await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = aster_drive_model::entities::file_blob::ActiveModel {
         hash: Set("repair-cleanup-claim".to_string()),
         size: Set(1),
@@ -1902,17 +1846,30 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
     .insert(state.writer_db())
     .await
     .unwrap();
-    file_repo::set_blob_ref_count(state.writer_db(), blob.id, 0)
-        .await
-        .unwrap();
+    file_repo::set_blob_ref_count(
+        state.writer_db(),
+        blob.id,
+        0,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .await
+    .unwrap();
     assert!(
-        file_repo::claim_blob_cleanup(state.writer_db(), blob.id)
-            .await
-            .unwrap()
-    );
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
+        file_repo::claim_blob_cleanup(
+            state.writer_db(),
+            blob.id,
+            aster_drive::runtime::test_support::test_now()
+        )
         .await
-        .unwrap();
+        .unwrap()
+    );
+    integrity::repair_blob_ref_counts(
+        state.writer_db(),
+        None,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         file_repo::find_blob_by_id(state.writer_db(), blob.id)
             .await
@@ -1921,9 +1878,13 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
         file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT
     );
     assert_eq!(
-        integrity::repair_blob_ref_counts(state.writer_db(), None)
-            .await
-            .unwrap(),
+        integrity::repair_blob_ref_counts(
+            state.writer_db(),
+            None,
+            &aster_drive_migration::system_clock()
+        )
+        .await
+        .unwrap(),
         0
     );
     assert_eq!(
@@ -2044,10 +2005,6 @@ async fn test_reconcile_blob_state_continues_past_a_failing_blob() {
 /// #787 gap 4: the expired upload-session sweep keeps going when moving one
 /// stale assembling session to failed hits a database error.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_expired_upload_sweep_continues_past_a_failing_session() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive_model::types::UploadSessionStatus;
@@ -2064,7 +2021,7 @@ async fn test_expired_upload_sweep_continues_past_a_failing_session() {
             UploadSessionSpec::new(
                 upload_id,
                 UploadSessionStatus::Assembling,
-                Utc::now() - Duration::hours(expired_hours),
+                aster_drive::runtime::test_support::test_now() - Duration::hours(expired_hours),
             ),
         )
         .await;

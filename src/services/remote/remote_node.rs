@@ -226,10 +226,6 @@ pub async fn get<S: RemoteProtocolRuntimeState>(state: &S, id: i64) -> Result<Re
 /// server-generated internal credentials, refreshes the driver registry,
 /// and publishes a topology reload. No probe runs here; capabilities stay
 /// empty until the first connection test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create<S: RemoteProtocolRuntimeState>(
     state: &S,
     input: CreateRemoteNodeInput,
@@ -242,7 +238,9 @@ pub async fn create<S: RemoteProtocolRuntimeState>(
         normalized.is_enabled,
     )?;
     let (access_key, secret_key) = generate_managed_credentials();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let created = managed_follower::ActiveModel {
         name: Set(normalized.name),
         base_url: Set(normalized.base_url),
@@ -281,10 +279,6 @@ pub async fn create<S: RemoteProtocolRuntimeState>(
 /// push protocol additionally receive the new binding state over their
 /// previous transport; newer followers pull the state themselves, so a
 /// sync failure here only logs a warning and never fails the update.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update<S: RemoteProtocolRuntimeState>(
     state: &S,
     id: i64,
@@ -337,7 +331,9 @@ pub async fn update<S: RemoteProtocolRuntimeState>(
             .checked_add(1)
             .ok_or_else(|| AsterError::internal_error("remote node binding_revision overflow"))?);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
 
     let updated = active
         .update(state.writer_db())
@@ -465,10 +461,6 @@ async fn remote_node_info<S: RemoteProtocolRuntimeState>(
     Ok(RemoteNodeInfo::from_model(state, model, enrollment_status))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
     state: &S,
     node_ids: &[i64],
@@ -491,7 +483,9 @@ async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
             .or_insert(session);
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     Ok(node_ids
         .iter()
         .copied()
@@ -506,10 +500,6 @@ async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
         .collect())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn enrollment_status_for_node<S: RemoteProtocolRuntimeState>(
     state: &S,
     node_id: i64,
@@ -528,7 +518,12 @@ async fn enrollment_status_for_node<S: RemoteProtocolRuntimeState>(
         node_id,
     )
     .await?;
-    Ok(enrollment_status_from_latest(latest.as_ref(), Utc::now()))
+    Ok(enrollment_status_from_latest(
+        latest.as_ref(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    ))
 }
 
 fn enrollment_status_from_latest(
@@ -701,10 +696,6 @@ async fn ensure_transport_change_keeps_referencing_policies_valid<S: RemoteProto
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn probe_and_persist_node<S: RemoteProtocolRuntimeState>(
     state: &S,
     node: &managed_follower::Model,
@@ -754,7 +745,11 @@ async fn probe_and_persist_node<S: RemoteProtocolRuntimeState>(
         node.id,
         last_capabilities,
         last_probe_error,
-        Some(Utc::now()),
+        Some(
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+        ),
     )
     .await?;
     state

@@ -1,6 +1,6 @@
 //! 仓储模块：`upload_session_part_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
     TryInsertResult, sea_query::Expr,
@@ -20,16 +20,12 @@ pub struct UpsertPartResult {
 /// Atomically reserves a part slot with an empty etag. Returns `true` when this
 /// call created the claim and `false` when the slot is already claimed; the
 /// claim row is left untouched on conflict.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn try_claim_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     part_number: i32,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
-    let now = Utc::now();
     match UploadSessionPart::insert(upload_session_part::ActiveModel {
         upload_id: Set(upload_id.to_string()),
         part_number: Set(part_number),
@@ -61,7 +57,7 @@ pub async fn try_claim_part<C: ConnectionTrait>(
 /// be updated or reloaded afterwards.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn upsert_part<C: ConnectionTrait>(
     db: &C,
@@ -69,8 +65,8 @@ pub async fn upsert_part<C: ConnectionTrait>(
     part_number: i32,
     etag: &str,
     size: i64,
+    now: DateTime<Utc>,
 ) -> Result<UpsertPartResult> {
-    let now = Utc::now();
     let upload_id_owned = upload_id.to_string();
     let etag_owned = etag.to_string();
 
@@ -153,7 +149,7 @@ pub async fn find_by_upload_and_part<C: ConnectionTrait>(
 /// or already finalized; the row is never overwritten twice.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn finalize_claimed_part<C: ConnectionTrait>(
     db: &C,
@@ -161,6 +157,7 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
     part_number: i32,
     etag: &str,
     size: i64,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = UploadSessionPart::update_many()
         .col_expr(
@@ -168,10 +165,7 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
             Expr::value(etag.to_string()),
         )
         .col_expr(upload_session_part::Column::Size, Expr::value(size))
-        .col_expr(
-            upload_session_part::Column::UpdatedAt,
-            Expr::value(Utc::now()),
-        )
+        .col_expr(upload_session_part::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
         .filter(upload_session_part::Column::PartNumber.eq(part_number))
         .filter(upload_session_part::Column::Etag.eq(""))
@@ -186,12 +180,13 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
 /// exists, leaving the row untouched.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn touch_claimed_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     part_number: i32,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let claim_exists = UploadSessionPart::find()
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
@@ -206,10 +201,7 @@ pub async fn touch_claimed_part<C: ConnectionTrait>(
     }
 
     UploadSessionPart::update_many()
-        .col_expr(
-            upload_session_part::Column::UpdatedAt,
-            Expr::value(Utc::now()),
-        )
+        .col_expr(upload_session_part::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
         .filter(upload_session_part::Column::PartNumber.eq(part_number))
         .filter(upload_session_part::Column::Etag.eq(""))
@@ -290,18 +282,14 @@ pub async fn list_part_numbers<C: ConnectionTrait>(db: &C, upload_id: &str) -> R
 /// A local receipt is the durable completion index for the staging range. Keeping this
 /// operation insert-only prevents a retry from changing a provider multipart ETag or
 /// accidentally turning a corrupted local row into a valid one.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn insert_part_if_missing<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     part_number: i32,
     etag: &str,
     size: i64,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
-    let now = Utc::now();
     match UploadSessionPart::insert(upload_session_part::ActiveModel {
         upload_id: Set(upload_id.to_string()),
         part_number: Set(part_number),

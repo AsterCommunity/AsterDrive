@@ -16,7 +16,6 @@ use std::sync::Arc;
 use aster_forge_http::read_reqwest_body_limited;
 use aster_forge_xml::{ElementRef, NodeRef, OwnedDocument, ParseOptions, XmlStreamWriter};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use chrono::Utc;
 use md5::{Digest as _, Md5};
 use reqwest::StatusCode;
 use url::Url;
@@ -200,10 +199,6 @@ impl OssCorsClient {
         ))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn request(&self, method: &str, xml: Option<String>) -> Result<reqwest::Response> {
         let md5 = xml
             .as_ref()
@@ -215,7 +210,8 @@ impl OssCorsClient {
                 region: &self.region,
                 access_key: &self.access_key,
                 secret_key: &self.secret_key,
-                now: Utc::now(),
+                now: aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             },
             xml.as_ref().map(|_| "application/xml"),
             md5.as_deref(),
@@ -638,7 +634,7 @@ mod tests {
     use crate::storage::drivers::alibaba_oss::tests::{
         sample_config as sample_driver_config, sample_credentials,
     };
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Utc};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]

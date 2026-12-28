@@ -1,3 +1,4 @@
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::transaction;
 use aster_forge_db::transaction::InTransaction;
 use chrono::{Duration, Utc};
@@ -41,7 +42,7 @@ pub async fn lock(
 ) -> Result<resource_lock::Model> {
     let txn = transaction::begin_write(state.writer_db()).await?;
     let target = resolve_entity_target(&txn, entity_type, entity_id).await?;
-    let namespace = lock_target_namespace(&txn, target.workspace).await?;
+    let namespace = lock_target_namespace(&txn, target.workspace, state.clock()).await?;
     lock_and_revalidate_target(&txn, target).await?;
     let path = resolve_entity_path(&txn, entity_type, entity_id).await?;
     let lock = acquire_after_namespace_lock_on(
@@ -56,6 +57,7 @@ pub async fn lock(
             timeout,
             presentation_path: Some(path),
         },
+        state.clock(),
     )
     .await?;
     transaction::commit(txn).await?;
@@ -90,6 +92,7 @@ pub async fn acquire(
         owner_info,
         timeout,
         presentation_path,
+        state.clock(),
     )
     .await
 }
@@ -110,9 +113,10 @@ pub async fn acquire_on(
     owner_info: Option<ResourceLockOwnerInfo>,
     timeout: Option<Duration>,
     presentation_path: Option<String>,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let txn = transaction::begin_write(db).await?;
-    let namespace = lock_target_namespace(&txn, target.workspace).await?;
+    let namespace = lock_target_namespace(&txn, target.workspace, clock).await?;
     let result = acquire_after_namespace_lock_on(
         &txn,
         namespace,
@@ -125,6 +129,7 @@ pub async fn acquire_on(
             timeout,
             presentation_path,
         },
+        clock,
     )
     .await;
 
@@ -145,14 +150,11 @@ pub async fn acquire_on(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
     db: &C,
     namespace: resource_lock_namespace::Model,
     command: LockAcquireCommand,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let LockAcquireCommand {
         target,
@@ -163,7 +165,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
         timeout,
         presentation_path,
     } = command;
-    let now = Utc::now();
+    let now = clock.now_unlocked(WaitBound::RowLocksOf("a resource lock transaction"))?;
     let timeout_at = timeout.map(|duration| {
         now.checked_add_signed(duration)
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
@@ -218,7 +220,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
         },
     )
     .await?;
-    increment_generation(db, namespace).await?;
+    increment_generation(db, namespace, clock).await?;
     if projection_changed {
         tracing::debug!(
             namespace_id = lock.namespace_id,
@@ -229,10 +231,6 @@ pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
 }
 
 /// Unlock all direct locks the actor may release from one file or folder.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn unlock(
     state: &impl SharedRuntimeState,
     entity_type: EntityType,
@@ -240,11 +238,12 @@ pub async fn unlock(
     user_id: i64,
 ) -> Result<()> {
     let target = resolve_entity_target(state.writer_db(), entity_type, entity_id).await?;
+    let clock = state.clock().clone();
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let namespace = lock_target_namespace(txn, target.workspace).await?;
+        let namespace = lock_target_namespace(txn, target.workspace, &clock).await?;
         lock_and_revalidate_target(txn, target).await?;
 
-        let now = Utc::now();
+        let now = clock.now_unlocked(WaitBound::RowLocksOf("a resource lock transaction"))?;
         let expired =
             lock_repo::delete_expired_by_entity_before(txn, entity_type, entity_id, now).await?;
         let locks = lock_repo::find_all_by_entity_for_update(txn, entity_type, entity_id).await?;
@@ -270,7 +269,7 @@ pub async fn unlock(
             }
         }
         if removed != 0 {
-            increment_generation(txn, namespace).await?;
+            increment_generation(txn, namespace, &clock).await?;
         }
         Ok(())
     })
@@ -282,7 +281,7 @@ pub async fn unlock(
 
 /// Releases the lock identified by `token` on the writer database.
 pub async fn unlock_by_token(state: &impl SharedRuntimeState, token: &str) -> Result<()> {
-    unlock_by_token_on(state.writer_db(), token).await?;
+    unlock_by_token_on(state.writer_db(), token, state.clock()).await?;
     Ok(())
 }
 
@@ -292,11 +291,12 @@ pub async fn unlock_by_token(state: &impl SharedRuntimeState, token: &str) -> Re
 pub async fn unlock_by_token_on(
     db: &DatabaseConnection,
     token: &str,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let snapshot = lock_repo::find_by_token(db, token)
         .await?
         .ok_or_else(|| AsterError::record_not_found("lock not found"))?;
-    let lock = release_snapshot_on(db, snapshot, LockSelector::Token(token)).await?;
+    let lock = release_snapshot_on(db, snapshot, LockSelector::Token(token), clock).await?;
     tracing::debug!(
         lock_id = lock.id,
         namespace_id = lock.namespace_id,
@@ -312,7 +312,13 @@ pub async fn force_unlock(state: &impl SharedRuntimeState, lock_id: i64) -> Resu
     let snapshot = lock_repo::find_by_id(state.writer_db(), lock_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found("lock not found"))?;
-    let lock = release_snapshot_on(state.writer_db(), snapshot, LockSelector::Id(lock_id)).await?;
+    let lock = release_snapshot_on(
+        state.writer_db(),
+        snapshot,
+        LockSelector::Id(lock_id),
+        state.clock(),
+    )
+    .await?;
     tracing::debug!(
         lock_id,
         namespace_id = lock.namespace_id,
@@ -373,6 +379,7 @@ pub(crate) enum AuthorizedLockMutation {
 pub(crate) async fn mutate_authorized_lock_on<C: InTransaction>(
     grant: crate::services::workspace::scope::AuthorizedResourceLock<'_, C>,
     mutation: AuthorizedLockMutation,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let db = grant.db();
     let expected = grant.snapshot();
@@ -413,7 +420,7 @@ pub(crate) async fn mutate_authorized_lock_on<C: InTransaction>(
             active.update(db).await?
         }
     };
-    increment_generation(db, namespace).await?;
+    increment_generation(db, namespace, clock).await?;
     Ok(updated)
 }
 
@@ -421,6 +428,7 @@ async fn release_snapshot_on(
     db: &DatabaseConnection,
     snapshot: resource_lock::Model,
     selector: LockSelector<'_>,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     transaction::with_transaction(db, async |txn| {
         let namespace = lock_namespace_repo::lock_by_id(txn, snapshot.namespace_id).await?;
@@ -440,7 +448,7 @@ async fn release_snapshot_on(
             ));
         }
         lock_repo::delete_by_id(txn, current.id).await?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, namespace, clock).await?;
         Ok(current)
     })
     .await
@@ -453,6 +461,7 @@ pub async fn refresh_by_token_on(
     db: &DatabaseConnection,
     token: &str,
     new_timeout_at: Option<chrono::DateTime<Utc>>,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let snapshot = lock_repo::find_by_token(db, token)
         .await?
@@ -475,7 +484,7 @@ pub async fn refresh_by_token_on(
         let mut active = current.into_active_model();
         active.timeout_at = Set(new_timeout_at);
         let updated = active.update(txn).await.map_err(AsterError::from)?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, namespace, clock).await?;
         Ok(updated)
     })
     .await
@@ -488,6 +497,7 @@ pub async fn replace_owner_info_and_timeout_by_token_on(
     token: &str,
     owner_info: ResourceLockOwnerInfo,
     new_timeout_at: Option<chrono::DateTime<Utc>>,
+    clock: &Clock,
 ) -> Result<resource_lock::Model> {
     let serialized_owner_info = serialize_resource_lock_owner_info(Some(&owner_info))?;
     let snapshot = lock_repo::find_by_token(db, token)
@@ -512,7 +522,7 @@ pub async fn replace_owner_info_and_timeout_by_token_on(
         active.owner_info = Set(serialized_owner_info);
         active.timeout_at = Set(new_timeout_at);
         let updated = active.update(txn).await.map_err(AsterError::from)?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, namespace, clock).await?;
         Ok(updated)
     })
     .await
@@ -551,6 +561,7 @@ async fn resolve_entity_target<C: sea_orm::ConnectionTrait>(
 async fn lock_target_namespace<C: InTransaction>(
     db: &C,
     workspace: LockWorkspace,
+    clock: &Clock,
 ) -> Result<resource_lock_namespace::Model> {
     let (workspace_type, workspace_id) = workspace.persistence_key();
     match workspace_type {
@@ -561,7 +572,7 @@ async fn lock_target_namespace<C: InTransaction>(
             team_repo::find_by_id(db, workspace_id).await?;
         }
     }
-    lock_namespace_repo::ensure_and_lock(db, workspace_type, workspace_id).await
+    lock_namespace_repo::ensure_and_lock(db, workspace_type, workspace_id, clock).await
 }
 
 async fn lock_and_revalidate_target<C: InTransaction>(db: &C, target: LockTarget) -> Result<()> {
@@ -621,8 +632,10 @@ async fn lock_snapshot_target<C: InTransaction>(
 async fn increment_generation<C: sea_orm::ConnectionTrait>(
     db: &C,
     namespace: resource_lock_namespace::Model,
+    clock: &Clock,
 ) -> Result<()> {
-    lock_namespace_repo::increment_generation(db, namespace).await?;
+    let now = clock.now_unlocked(WaitBound::RowLocksOf("a resource lock namespace update"))?;
+    lock_namespace_repo::increment_generation(db, namespace, now).await?;
     Ok(())
 }
 

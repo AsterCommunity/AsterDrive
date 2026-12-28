@@ -80,10 +80,6 @@ impl AuthorizedResourceRead {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(crate) async fn file_on<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -98,7 +94,10 @@ impl AuthorizedResourceRead {
                 let grant = admin_content_access_repo::find(db, access_id)
                     .await?
                     .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-                match grant.actor_user_id == *actor_user_id && grant.expires_at > chrono::Utc::now()
+                match grant.actor_user_id == *actor_user_id
+                    && grant.expires_at
+                        > aster_drive_migration::system_clock()
+                            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
                 {
                     true => {}
                     false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
@@ -278,10 +277,6 @@ pub(crate) async fn authorize_admin_actor(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn authorize_admin_content_access(
     state: &impl SharedRuntimeState,
     claims: &Claims,
@@ -297,9 +292,12 @@ pub(crate) async fn authorize_admin_content_access(
     let grant = admin_content_access_repo::find(state.writer_db(), id)
         .await?
         .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     match grant.actor_user_id == claims.user_id
         && grant.session_id == claims.sid
-        && grant.expires_at > chrono::Utc::now()
+        && grant.expires_at > now
     {
         true => {}
         false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
@@ -410,10 +408,6 @@ pub(crate) async fn authorize_resource_lifecycle_on<C: ConnectionTrait>(
 
 /// 分享 adapter 在验证密码/公开能力后调用。该凭证只允许读取 share 指定的文件或
 /// 当前目录子树，不继承分享创建者的其他权限，也不要求匿名访问者伪造一个 actor。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
     db: &C,
     share: &aster_drive_model::entities::share::Model,
@@ -433,10 +427,9 @@ pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
             ));
         }
     }
-    if current
-        .expires_at
-        .is_some_and(|expiry| expiry < chrono::Utc::now())
-    {
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+    if current.expires_at.is_some_and(|expiry| expiry < now) {
         return Err(AsterError::share_expired("share has expired"));
     }
     let scope = match share.team_id {

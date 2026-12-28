@@ -307,6 +307,7 @@ impl<'db, C: InTransaction> AuthorizedWorkspaceAccess<'db, C> {
             workspace,
             folder_id,
             credentials,
+            &aster_drive_migration::system_clock(),
         )
         .await?;
         Ok(())
@@ -553,7 +554,12 @@ pub(crate) async fn authorize_workspace_mutation_on<'db, C: InTransaction>(
     // in the cancellation service before acquiring these authority rows.
     if operation != WorkspaceOperation::CancelTask {
         let workspace = lock_workspace(scope);
-        crate::services::files::lock::lock_workspace_for_mutation_on(db, workspace).await?;
+        crate::services::files::lock::lock_workspace_for_mutation_on(
+            db,
+            workspace,
+            &aster_drive_migration::system_clock(),
+        )
+        .await?;
     }
     match scope {
         WorkspaceStorageScope::Personal { .. } => {}
@@ -691,10 +697,6 @@ fn ensure_webdav_account(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn ensure_wopi_session(
     session: Option<wopi_session::Model>,
     scope: WorkspaceStorageScope,
@@ -707,7 +709,9 @@ fn ensure_wopi_session(
         && session.team_id == scope.team_id()
         && session.file_id == binding.file_id
         && session.session_version == binding.session_version
-        && session.expires_at > chrono::Utc::now()
+        && session.expires_at
+            > aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
     {
         true => Ok(()),
         false => Err(scope_denied("WOPI session changed or expired")),

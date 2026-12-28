@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use base64::Engine as _;
-use chrono::Utc;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, MapAsterErr, Result};
@@ -84,10 +83,6 @@ pub(crate) async fn scan_manifest_from_storage_range(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn scan_manifest_with_reader<R, F>(
     source_file_id: i64,
     source_blob_id: i64,
@@ -104,7 +99,9 @@ where
     let raw_signature = limits.raw_signature.clone();
     let deadline =
         Instant::now().checked_add(std::time::Duration::from_secs(limits.max_duration_secs));
-    let generated_at = Utc::now().to_rfc3339();
+    let generated_at = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .to_rfc3339();
     let manifest_source_hash = source_hash.clone();
 
     let manifest = tokio::task::spawn_blocking(move || {

@@ -31,7 +31,6 @@ use aster_drive_storage::{
 };
 use aster_forge_auth::accounts::AccountStore;
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use std::fs;
 use std::sync::Arc;
@@ -301,12 +300,8 @@ impl MultipartStorageDriver for CapabilityMultipartDriver {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_binding(state: &TestFollowerState, access_key: &str) -> master_binding::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     master_binding_repo::create(
         state.writer_db(),
         master_binding::ActiveModel {
@@ -372,12 +367,8 @@ fn s3_create(
 }
 
 /// Build a connector-owned S3 target fixture without retired flat configuration fields.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn s3_model() -> remote_storage_target::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     remote_storage_target::Model {
         id: 1,
         master_binding_id: 1,
@@ -748,6 +739,7 @@ async fn reconciliation_does_not_apply_stale_desired_revision_result() {
         existing.desired_revision,
         Some(existing.desired_revision),
         "stale validation result",
+        crate::test_support::test_now(),
     )
     .await
     .unwrap();

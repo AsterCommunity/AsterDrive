@@ -69,10 +69,6 @@ pub(crate) async fn resource_is_inside_folder<C: ConnectionTrait>(
 impl AsterDavFs {
     /// Executes a whole-tree MOVE of a collection in one writer commit, keeping the source
     /// folder's row (and therefore every reference to its id) at the destination.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn transfer_tree_with_locks(
         &self,
         transfer: DavTreeTransfer<'_>,
@@ -92,7 +88,7 @@ impl AsterDavFs {
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
-                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
+                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope, self.state.clock())
                     .await
                     .map_err(super::super::map_ancestor_lock_error)?;
                 crate::services::workspace::scope::authorize_workspace_mutation_on(
@@ -263,6 +259,7 @@ impl AsterDavFs {
                         deep: source_depth,
                     },
                     &conditions,
+                    self.state.clock(),
                 )
                 .await
                 {
@@ -288,6 +285,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        self.state.clock(),
                     )
                     .await
                     {
@@ -314,6 +312,7 @@ impl AsterDavFs {
                             deep: matches!(destination_node, Some(ResolvedNode::Folder(_))),
                         },
                         &conditions,
+                        self.state.clock(),
                     )
                     .await
                     {
@@ -340,6 +339,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        self.state.clock(),
                     )
                     .await
                     {
@@ -366,6 +366,7 @@ impl AsterDavFs {
                                 &destination,
                                 &lock_credentials,
                                 self.state.task_queue(),
+                                self.state.clock(),
                             )
                             .await?;
                             Some(DeletedResource::File(file.clone()))
@@ -379,6 +380,7 @@ impl AsterDavFs {
                                 &lock_credentials.submitted(),
                                 &self.access_constraints,
                                 self.state.task_queue(),
+                                self.state.clock(),
                             )
                             .await
                             .map_err(|error| {
@@ -388,7 +390,9 @@ impl AsterDavFs {
                                 txn,
                                 self.state.account_store(),
                                 locked,
-                                chrono::Utc::now(),
+                                self.state
+                                    .clock()
+                                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
@@ -434,7 +438,7 @@ impl AsterDavFs {
                     source_folder.clone().into();
                 active.name = Set(destination_name);
                 active.parent_id = Set(destination_parent_id);
-                active.updated_at = Set(chrono::Utc::now());
+                active.updated_at = Set(self.state.clock().now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
                 let mut moved = active
                     .update(txn)
                     .await
@@ -519,6 +523,10 @@ impl AsterDavFs {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tree file deletion carries the transaction, accounts, scope, target, credentials, task queue and clock"
+)]
 async fn file_ops_delete<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     accounts: &aster_forge_auth::accounts::AccountStore,
@@ -527,9 +535,11 @@ async fn file_ops_delete<C: aster_forge_db::transaction::InTransaction>(
     path: &DavPath,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
     task_queue: &aster_forge_tasks::TaskQueue,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<(), AsterDavMutationError> {
     crate::services::files::file::delete_in_scope_on(
         txn,
+        clock,
         accounts,
         scope,
         file_id,

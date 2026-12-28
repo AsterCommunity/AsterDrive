@@ -97,17 +97,19 @@ pub struct DirectDownloadRequest {
 impl DirectDownloadRequest {
     /// Builds a request for a temporary URL that expires after `expires_in`.
     ///
+    /// `now` is the clock reading the expiry window starts from.
+    ///
     /// If the duration cannot be represented as a `chrono::Duration` or the
     /// resulting timestamp overflows, `expires_at` stays `None` rather than
     /// failing the constructor.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "presigned URL expiry starts at the process wall clock; the driver extension traits carry no Clock handle yet"
-    )]
-    pub fn temporary_url(url: impl Into<String>, expires_in: std::time::Duration) -> Self {
+    pub fn temporary_url(
+        url: impl Into<String>,
+        expires_in: std::time::Duration,
+        now: DateTime<Utc>,
+    ) -> Self {
         let expires_at = chrono::Duration::from_std(expires_in)
             .ok()
-            .and_then(|duration| Utc::now().checked_add_signed(duration));
+            .and_then(|duration| now.checked_add_signed(duration));
         Self {
             url: url.into(),
             credentials: DirectDownloadCredentials::Omit,

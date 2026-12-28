@@ -6,18 +6,22 @@ use crate::{
     runtime::{PrimaryAppState, SharedRuntimeState},
 };
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use chrono::Utc;
 use sea_orm::Iterable;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     if !state.metrics().enabled() {
         return;
     }
-    let now = Utc::now();
+    let now = match state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+    {
+        Ok(now) => now,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read clock for metrics sampling");
+            return;
+        }
+    };
     state.db_handles.record_pool_metrics("main");
     let result: Result<()> = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let uploads = observability_repo::upload_backlog(state.writer_db(), now).await?;
@@ -122,10 +126,6 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     sample_capacity(state).await;
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
     if !state.metrics().enabled() {
         return;
@@ -166,9 +166,17 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
             false
         }
     };
+    let timestamp = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .map(|now| now.timestamp() as f64)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "failed to read clock for staging capacity status");
+            0.0
+        });
     state
         .metrics()
-        .snapshot_status("staging_filesystem", success, Utc::now().timestamp() as f64);
+        .snapshot_status("staging_filesystem", success, timestamp);
     if !success {
         tracing::warn!("metrics staging capacity sampling failed");
     }

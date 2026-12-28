@@ -12,7 +12,6 @@ use aster_drive_model::entities::storage_policy;
 use aster_drive_storage::{ConnectorConfigEnvelope, StoragePolicyConfigEnvelope};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use super::models::{
@@ -176,8 +175,11 @@ pub async fn capacity_info(
     let policy = policy_repo::find_by_id(state.reader_db(), id).await?;
     let driver = state.driver_registry().get_driver(&policy)?;
     let blob_summary = file_repo::summarize_blobs_by_policy(state.reader_db(), policy.id).await?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let (capacity, diagnostic) =
-        capacity_info_or_status(driver.as_ref(), &policy.connector_id).await;
+        capacity_info_or_status(driver.as_ref(), &policy.connector_id, now).await;
     Ok(StoragePolicyCapacityInfo {
         policy_id: policy.id,
         connector_id: policy.connector_id,
@@ -196,6 +198,7 @@ pub async fn capacity_info(
 pub(crate) async fn capacity_info_or_status(
     driver: &dyn aster_drive_storage::StorageDriver,
     connector_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> (
     aster_drive_storage::StorageCapacityInfo,
     Option<StoragePolicyDiagnostic>,
@@ -205,10 +208,10 @@ pub(crate) async fn capacity_info_or_status(
         Err(error) if error.kind() == aster_drive_storage::StorageErrorKind::Unsupported => {
             let error = AsterError::from(error);
             (
-                aster_drive_storage::StorageCapacityInfo::unsupported(format!(
-                    "{}_driver",
-                    connector_id
-                )),
+                aster_drive_storage::StorageCapacityInfo::unsupported(
+                    format!("{}_driver", connector_id),
+                    now,
+                ),
                 StoragePolicyDiagnostic::from_error(&error),
             )
         }
@@ -226,10 +229,10 @@ pub(crate) async fn capacity_info_or_status(
                 "storage capacity observability failed"
             );
             (
-                aster_drive_storage::StorageCapacityInfo::unavailable(format!(
-                    "{}_driver",
-                    connector_id
-                )),
+                aster_drive_storage::StorageCapacityInfo::unavailable(
+                    format!("{}_driver", connector_id),
+                    now,
+                ),
                 StoragePolicyDiagnostic::from_error(&error),
             )
         }
@@ -244,10 +247,6 @@ pub(crate) async fn capacity_info_or_status(
 /// Remote bindings additionally verify enrollment and target readiness inside
 /// that transaction. After commit the credential registry, policy snapshot and
 /// public support caches are refreshed and a topology reload is published.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create(
     state: &(impl RemoteProtocolRuntimeState + Sync),
     input: CreateStoragePolicyInput,
@@ -342,7 +341,9 @@ pub async fn create(
                 system_initialization_repo::acquire_setup_lock(state.system_config(), txn).await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
-            let now = Utc::now();
+            let now = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
             let model = storage_policy::ActiveModel {
                 name: Set(name),
                 max_file_size: Set(max_file_size),
@@ -530,10 +531,6 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
 /// locations stay immutable. After commit the driver is invalidated before the
 /// snapshot reload to avoid a window where writes hit stale endpoints or
 /// credentials.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update(
     state: &(impl RemoteProtocolRuntimeState + Sync),
     id: i64,
@@ -728,7 +725,9 @@ pub async fn update(
                 active.allowed_types = Set(serialize_allowed_types(&v)?);
             }
             active.storage_config = Set(storage_config);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
             let result = active
                 .update(txn)
                 .await
@@ -860,6 +859,7 @@ pub async fn execute_draft_action<S: RemoteProtocolRuntimeState + Sync>(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_now;
     use std::sync::Arc;
 
     use async_trait::async_trait;
@@ -1012,7 +1012,7 @@ mod tests {
             "capacity is not exposed",
         ));
         let (capacity, diagnostic) =
-            capacity_info_or_status(&unsupported, "asterdrive.storage.s3").await;
+            capacity_info_or_status(&unsupported, "asterdrive.storage.s3", test_now()).await;
         assert_eq!(capacity.status, StorageCapacityStatus::Unsupported);
         assert_eq!(capacity.source, "asterdrive.storage.s3_driver");
         assert!(!diagnostic.unwrap().retryable);
@@ -1022,7 +1022,7 @@ mod tests {
             "capacity probe timed out",
         ));
         let (capacity, diagnostic) =
-            capacity_info_or_status(&transient, "asterdrive.storage.local").await;
+            capacity_info_or_status(&transient, "asterdrive.storage.local", test_now()).await;
         assert_eq!(capacity.status, StorageCapacityStatus::Unavailable);
         assert!(diagnostic.unwrap().retryable);
     }
@@ -1075,13 +1075,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn remote_policy_descriptor_requires_explicit_target_key() {
         let state = setup_state().await;
-        let now = Utc::now();
+        let now = test_now();
         let remote_node = crate::db::repository::managed_follower_repo::create(
             state.writer_db(),
             aster_drive_model::entities::managed_follower::ActiveModel {
