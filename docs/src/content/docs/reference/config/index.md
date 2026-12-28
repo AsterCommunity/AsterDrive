@@ -78,6 +78,10 @@ ASTER__WEBDAV__PREFIX=/dav
 
 AsterDrive 只读取 `config.toml` 和 `ASTER__*` 环境变量，不会加载 `.env` 文件。原来放在 `.env` 里的条目请移入 `config.toml`，或写进服务实际运行的环境（systemd 的 `Environment=`、Docker 的 `environment:`）。设置废弃键（例如旧的 `[logging]` 顶层键、`[config_sync].topic`）的环境变量会被拒绝启动，而不是被忽略。
 
+## 配置文件与构建能力
+
+同一份 `config.toml` 可以由不同 feature 集的构建共用，也可能在升级前提前写入尚未启用的配置段。对当前构建没有编译进来的可选观测能力，运行时会把它当作省略处理：例如未编译进二进制的 Prometheus / OTLP exporter 会被跳过，其专属设置不参与运行校验，也不会因此拒绝启动；部署文档需要写明当前构建的 feature 面与限制（见[监控](/ops/monitoring/)与[升级说明](/ops/upgrade/)）。这不等于静默接受一切：格式错误、自相矛盾的配置，以及缺少必需运行时能力（未编译的日志输出、数据库驱动或 TLS 后端）仍会明确报错并拒绝启动。
+
 ## 常见环境变量分几类
 
 | 类型 | 示例 | 什么时候用 |

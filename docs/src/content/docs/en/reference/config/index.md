@@ -78,6 +78,10 @@ ASTER__WEBDAV__PREFIX=/dav
 
 AsterDrive reads only `config.toml` and `ASTER__*` environment variables; it does not load `.env` files. Move entries that were in `.env` into `config.toml` or into the service's real environment (systemd `Environment=`, Docker `environment:`). Environment variables that set removed keys (such as the old top-level `[logging]` keys or `[config_sync].topic`) refuse the startup instead of being ignored.
 
+## Config Files and Build Capabilities
+
+The same `config.toml` may be shared by builds with different feature sets or contain sections written ahead of an upgrade. For optional observability capabilities not compiled into the running build, the runtime treats the declaration as omitted: for example, Prometheus / OTLP exporters absent from the binary are skipped, their exporter-specific settings do not participate in runtime validation, and they do not cause startup to be refused; deployment docs state the feature surface and limits of the build (see [Monitoring](/en/ops/monitoring/) and [Upgrade Notes](/en/ops/upgrade/)). This is not blanket acceptance: malformed or contradictory configuration, and missing required runtime capabilities (uncompiled logging outputs, database drivers, or TLS backends), still fail fast with an explicit error and refuse startup.
+
 ## Common Environment Variable Categories
 
 | Type | Example | When to use |

@@ -329,6 +329,12 @@ GitHub 相关边界要覆盖 `/user/emails` 成功、无已验证主邮箱、`/u
 Google 相关边界要覆盖 descriptor 默认值、固定 discovery / issuer、`sub` 作为稳定身份、邮箱变化不新建身份、`email_verified=false`、缺失、非布尔值不能绕过验证。
 Microsoft 相关边界要覆盖 descriptor 默认值、tenant / issuer 规范化、多租户 issuer 校验、具体 tenant issuer 精确匹配、邮箱缺失进入本地邮箱补验流程，以及默认不要求已验证邮箱。
 
+## 安全边界
+
+- 外部登录统一回调（`/api/v1/auth/external-auth/callback`）不检查 RFC 9207 的 `iss` 回调参数，也不根据回调本身推断是哪个 provider 应答。统一回调只接受服务端创建、由 state 哈希与浏览器绑定原子消费的登录 flow，provider 从该 flow 读取；仅迁移期保留的 legacy 回调额外要求 URL 中的 kind/provider 与 flow 一致。
+- provider 只能由管理员配置，因此“回调由另一个已配置 provider 应答”按部署配置问题处理，不在每次回调上做跨 provider 的 `iss` 交叉校验。若未来允许非管理员添加 provider，需要重新评估这个边界。
+- 这与 provider 自身的 token 校验不是同一层：OIDC / Microsoft driver 仍在 code exchange 时校验 ID Token 的 issuer、audience、nonce 等声明；generic OAuth2 只消费 access token + UserInfo（见已知限制）。
+
 ## 已知限制
 
 - Generic OAuth2 当前没有显式 client auth method 配置，只支持 public client 和 `client_secret_post`。

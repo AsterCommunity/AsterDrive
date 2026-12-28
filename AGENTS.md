@@ -25,6 +25,14 @@ AsterDrive 是面向小团队的 Rust 自托管文件基础设施项目。代码
 - 当前任务、代码、契约或权威规范存在实质冲突时，继续调查并向 1547 确认，不凭感觉选一个方向。
 - 能从当前 issue、代码、测试和文档确定的路径、命名、实现方式与验证入口自行决定，不把低风险工程选择交还给用户。
 
+## 评审基线（有意设计）
+
+以下取舍是有意设计，评审或安全扫描不要按缺陷重复报告：
+
+- **外部登录回调不做 provider 间 `iss` 交叉校验**：统一回调只消费服务端保存且由 state 与浏览器绑定保护的登录 flow，provider 从 flow 读取；管理员配置的 provider 集是信任边界，provider 配置错配按部署问题处理。OIDC / Microsoft driver 仍校验 ID Token 的 issuer、audience 和 nonce；详见 `developer-docs/zh-CN/design/external-auth.md`。
+- **限流档位默认值**：只有 `auth` 档默认开启，`public` / `api` / `write` 默认关闭是有意取舍，不是遗漏的安全控制；严格全局限流应放在 Ingress/LB。详见 `docs/src/content/docs/reference/config/rate-limit.md`。
+- **配置声明的构建能力**：配置文件可以由不同 feature 集的构建共用或提前写入；未编译进当前构建的可选观测 exporter（如 metrics）按省略处理，不因其专属设置拒绝启动；日志输出、数据库驱动、TLS 等必需运行时能力缺失，以及格式错误或自相矛盾的配置，仍 fail-fast。详见 `docs/src/content/docs/reference/config/index.md`。
+
 ## 硬约束
 
 - 仓库可能有大量未提交改动。不要回滚、覆盖或格式化掉用户的无关改动。
