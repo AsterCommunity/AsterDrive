@@ -14,7 +14,6 @@ clusterDomain: cluster.local
 existingSecret: asterdrive-cluster
 
 config:
-  configSyncTopic: aster_drive.config_reload
   extra: {}
 
 service:
