@@ -46,11 +46,14 @@ System-created or system-recorded kinds include:
 - `thumbnail_generate`
 - `image_preview_generate`
 - `media_metadata_extract`
+- `folder_tree_mutation`
 - `storage_policy_migration`
+- `storage_policy_forced_purge`
 - `storage_policy_temp_cleanup`
 - `blob_maintenance`
 - `offline_download`
-- `system_runtime`
+
+`system_runtime` is a retired historical kind kept only as an API filter value; it is no longer created or executed.
 
 Thumbnail, image preview, and media metadata tasks are blob-level cache tasks. They often have no creator, so the API returns `creator = null`, and ordinary `/tasks` lists usually do not show them. Admins can see all tasks through `/api/v1/admin/tasks`.
 
@@ -85,22 +88,22 @@ Opaque keys are not content hashes and are never merged across policies. If the 
 }
 ```
 
-`filename`, `target_folder_id`, and `expected_sha256` are optional. The server stores a redacted source URL in `payload.source_display_url`. On success, `result` includes the imported `file_id`, `file_name`, `folder_id`, `file_path`, `source_display_url`, `content_length`, actual `sha256`, and `download_engine`. `result.source_display_url` matches `payload.source_display_url`; sensitive URL parameters and credentials have been removed, so it is safe to display in the UI. Internal runtime metadata such as aria2 GIDs is still written to `background_tasks.runtime_json` for diagnostics, but is not returned as a public field.
+`filename`, `target_folder_id`, and `expected_sha256` are optional. The server stores a redacted source URL in `payload.source_display_url`. On success, `result` includes the imported `file_id`, `file_name`, `folder_id`, `file_path`, `source_display_url`, `content_length`, actual `sha256`, and `download_engine`. `result.source_display_url` matches `payload.source_display_url`; sensitive URL parameters and credentials have been removed, so it is safe to display in the UI. Internal runtime metadata such as aria2 GIDs is written to the Forge task row's `aster_forge_tasks.state_json` for diagnostics and is not returned as a public field.
 
-The link-import engines are selected by the administrator runtime registry, not by the task request body. The registry can enable the built-in downloader, aria2, or both in fallback order; if all engines are disabled, create requests are rejected before a background task is inserted. Switching engines does not change the task kind, create request, or `payload` shape. The selected engine is persisted in internal runtime metadata while the task is running and in `result.download_engine` after success, so task presentation can show the actual downloader used. When aria2 is used, the execution GID is also persisted in `background_tasks.runtime_json` for diagnostics and recovery boundaries; runtime metadata is not exposed as a public API field.
+The link-import engines are selected by the administrator runtime registry, not by the task request body. The registry can enable the built-in downloader, aria2, or both in fallback order; if all engines are disabled, create requests are rejected before a background task is inserted. Switching engines does not change the task kind, create request, or `payload` shape. The selected engine is persisted in internal runtime state while the task is running and in `result.download_engine` after success, so task presentation can show the actual downloader used. When aria2 is used, the execution GID is also persisted in `aster_forge_tasks.state_json` for diagnostics and recovery boundaries; runtime state is not exposed as a public API field.
 
 ## Pagination
 
-List endpoints use offset pagination:
+`GET /tasks` and the team task list use cursor pagination:
 
-- `limit`
-- `offset`
+- `limit`: default `20`, capped by runtime config `task_list_max_limit` (default `100`)
+- `after_id`: id of the previous page's last task
+
+The response is a `CursorPage`: `items`, `total`, `limit`, and `next_cursor` (`{ "id": <id> }` or `null`). Normal entries in `items` are `{ "entry": "task", ...TaskInfo fields }`; a row whose kind or payload cannot be decoded is kept as `{ "entry": "undecodable", "id": <id> }`.
 
 Current defaults:
 
-- default `limit = 20`
-- the max is controlled by runtime config `task_list_max_limit`, default `100`
-- personal endpoints return tasks created by the current user with `team_id = null`
+- personal endpoints return the current user's workspace tasks
 - team endpoints return tasks for the specified `team_id`
 
 ## `TaskInfo`
@@ -118,6 +121,7 @@ Lists and details return `TaskInfo`, with fields such as:
 - `progress_total`
 - `progress_percent`
 - `status_text`
+- `presentation`
 - `attempt_count`
 - `max_attempts`
 - `last_error`
@@ -129,15 +133,14 @@ Lists and details return `TaskInfo`, with fields such as:
 - `lease_expires_at`
 - `started_at`
 - `finished_at`
-- `expires_at`
 - `created_at`
 - `updated_at`
 
-`payload` and `result` are structured objects, not the old `payload_json` / `result_json` fields. Internal execution state is not exposed through `TaskInfo`; for example, the aria2 engine persists its GID in `background_tasks.runtime_json`, not in `payload` or `result`. The public offline-download result may include `download_engine`, but this is the selected engine name, not aria2 internal state. `steps` gives per-stage state and progress. `can_cancel` indicates whether a cancellation request is permitted. `can_retry = true` applies to failed tasks that allow manual retry and acknowledged canceled tasks.
+`payload` and `result` are structured objects, not the old `payload_json` / `result_json` fields. `presentation` carries localizable title and status metadata; `status_text` is the legacy plain-text status. Internal execution state is not exposed through `TaskInfo`; for example, the aria2 engine persists its GID in `aster_forge_tasks.state_json`, not in `payload` or `result`. The public offline-download result may include `download_engine`, but this is the selected engine name, not aria2 internal state. `steps` gives per-stage state and progress. `can_cancel` indicates whether a cancellation request is permitted. `can_retry = true` applies to failed tasks that allow manual retry and acknowledged canceled tasks.
 
 ## Current task kinds and statuses
 
-`BackgroundTaskKind` currently includes:
+`BackgroundTaskKind` currently has fourteen variants:
 
 - `archive_extract`
 - `archive_compress`
@@ -146,11 +149,13 @@ Lists and details return `TaskInfo`, with fields such as:
 - `image_preview_generate`
 - `media_metadata_extract`
 - `trash_purge_all`
+- `folder_tree_mutation`
 - `storage_policy_temp_cleanup`
 - `storage_policy_migration`
+- `storage_policy_forced_purge`
 - `blob_maintenance`
 - `offline_download`
-- `system_runtime`
+- `system_runtime` (retired; kept only as an API filter value)
 
 `BackgroundTaskStatus` currently includes:
 
@@ -166,15 +171,14 @@ Lists and details return `TaskInfo`, with fields such as:
 
 Retry accepts failed or canceled tasks:
 
-- only `status = failed` or `status = canceled` can be retried
-- successful retry resets the task to a pending state
-- the implementation clears the task's old temp directory before reset
+- only `status = failed` tasks whose retry policy allows manual retry, or `status = canceled` tasks, can be retried
+- successful retry resets the task to a pending state (progress, result, and failure details are cleared)
 
 Tasks in other states are rejected with `400`; a concurrent state change during retry is rejected with `409`.
 
 ## Notes
 
-- `/batch/archive-download` uses a short-lived stream ticket and direct ZIP streaming; it does not create a `background_tasks` row
+- `/batch/archive-download` uses a short-lived stream ticket and direct ZIP streaming; it does not create a background task row
 - `/batch/archive-compress` and `/files/{id}/extract` do create visible background tasks
 - archive preview endpoints return `202` while generation is queued; clients should retry the original endpoint
 - image preview endpoints return `202` while `image_preview_generate` is queued; clients should retry the original endpoint

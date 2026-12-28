@@ -13,6 +13,7 @@ The following paths are relative to `/api/v1` and require authentication.
 | `PUT` | `/files/upload/{upload_id}/{chunk_number}` | Upload one chunk |
 | `POST` | `/files/upload/{upload_id}/presign-parts` | Request object-storage / remote multipart part URLs |
 | `POST` | `/files/upload/{upload_id}/complete` | Assemble chunks or confirm presigned upload |
+| `POST` | `/files/upload/{upload_id}/provider-step` | Report a browser-upload observation and get the next provider instruction |
 | `GET` | `/files/upload/{upload_id}` | Read upload progress |
 | `DELETE` | `/files/upload/{upload_id}` | Cancel upload |
 | `GET` | `/files/{id}` | Read file metadata |
@@ -34,6 +35,7 @@ The following paths are relative to `/api/v1` and require authentication.
 | `GET` | `/files/{id}/versions` | List versions |
 | `POST` | `/files/{id}/versions/{version_id}/restore` | Restore a version |
 | `DELETE` | `/files/{id}/versions/{version_id}` | Delete a version |
+| `GET` | `/files/{id}/activities` | Read file activity history |
 
 ## Uploads
 
@@ -91,6 +93,7 @@ Presigned browser uploads require usable CORS on the object storage or follower 
 - `POST /files/upload/{upload_id}/presign-parts`: used only for `presigned_multipart`
 - `GET /files/upload/{upload_id}`: returns upload progress used by resumable upload
 - `POST /files/upload/{upload_id}/complete`: completes `chunked`, `presigned`, `presigned_multipart`, or `provider_resumable`
+- `POST /files/upload/{upload_id}/provider-step` (team path `/teams/{team_id}/files/upload/{upload_id}/provider-step`): coordination endpoint for the `FrontendDirect` provider-resumable data path. Init returns the first `BrowserUploadStep` under `provider_resumable.browser_upload` (`executor_version = 1`, driver protocol snapshot, `confirmed_offset`, `progress_revision`, `provider_completed`, and optional `instruction`) and exposes no provider `upload_url` or `next_expected_ranges`. The browser executes the `instruction` (a restricted cross-origin HTTP request without AsterDrive credentials or cookies) and POSTs its paired `request_id` and `observation` back to get the next step; starting or resuming sends an empty report without either field to obtain authoritative provider progress. Each instruction has a 60-second timeout and a 64 KiB response-body budget.
 
 Recoverable session fields include:
 
@@ -105,6 +108,7 @@ Recoverable session fields include:
 - `folder_id`
 - `chunks_on_disk`
 - `completed_parts`
+- `provider_resumable`: the `BrowserUploadStep` coordination state, present only for provider-resumable sessions
 - `expires_at`
 - `updated_at`
 
@@ -122,6 +126,10 @@ The browser persists one key per zero-byte upload task for 23 hours. Retries, to
 WebDAV PUT/LOCK staging, storage migration, internal-storage ingress, remote-follower writes, and prepared-blob restore/copy paths continue using zero-length object primitives when their protocols explicitly require a real object.
 
 `presigned_multipart` completion must include object-storage returned `parts`; other modes may omit the body.
+
+## File activities
+
+`GET /files/{id}/activities` returns the file's activity history with `before_id` keyset pagination (1–200 entries per page). Entries cover only resources readable in the current workspace; successful mutations such as copy, move, delete, and restore produce activity records. The workspace activity contract is documented in Chinese under `developer-docs/zh-CN/architecture/workspace-activities.md`.
 
 ## File operations
 
@@ -158,7 +166,7 @@ Every file has a canonical revision from creation. Successful overwrites through
 - `POST /files/{id}/versions/{version_id}/restore` appends a new current head whose content and user dead-property snapshot come from the target. Existing revisions remain intact.
 - `DELETE /files/{id}/versions/{version_id}` applies only to a historical revision. It purges the content reference while preserving the public identity and sequence as a tombstone, and repairs the successor's predecessor link.
 
-Revision sequences increase monotonically and are never reused, so gaps are expected. COPY creates an independent history; MOVE/rename, trash, and trash restore retain the existing history. `files` is the current materialized projection and is counted once for logical quota and blob references.
+Revision sequences increase monotonically and are never reused, so gaps are expected. COPY to a new target creates an independent history; COPY over an existing target appends to that target file's history; MOVE/rename, trash, and trash restore retain the existing history. `files` is the current materialized projection and is counted once for logical quota and blob references.
 
 ## `POST /files/{id}/resource-handle`
 

@@ -41,11 +41,11 @@ Deletes the specified property.
 
 ## Read-only namespace
 
-The REST API does not allow modifying the `DAV:` namespace.
+The REST API does not allow modifying the `DAV:` namespace or any system namespace starting with `system.`.
 
 In practice:
 
-- `namespace = "DAV:"` cannot be `PUT`
-- `namespace = "DAV:"` cannot be `DELETE`
+- `namespace = "DAV:"` or a `system.` prefix cannot be `PUT`
+- `namespace = "DAV:"` or a `system.` prefix cannot be `DELETE`
 
-This keeps the REST API from breaking WebDAV protocol properties.
+This keeps the REST API from breaking WebDAV protocol properties and internal system properties; list endpoints also filter these namespaces.

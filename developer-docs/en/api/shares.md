@@ -36,7 +36,7 @@ Notes:
 - `max_downloads = 0` means unlimited; the limit applies to downloads and archive exports (video streaming counts once per first playback session), online previews are not counted
 - Previews remain uncounted and available after the download allowance is exhausted by product design. This is not copy protection and cannot prevent saving content already delivered for preview.
 - an empty password is treated as no password
-- `GET /shares` is paginated with `limit` and `offset`
+- `GET /shares` is paginated with `limit` (default `50`, max `100`) and a `(created_at, id)` cursor: send `after_created_at` and `after_id`; the response carries `items` / `total` / `limit` / `next_cursor` (the cursor is `{ "value": "<created_at>", "id": <id> }` or `null`)
 - Create/update responses include `ShareInfo.target_name` for an available file or folder. As in the admin list, deleted or missing targets produce `null`; public token responses use their existing `name` field.
 
 Edit request:
@@ -123,7 +123,7 @@ Stream session response:
 }
 ```
 
-Stream sessions default to a 3-hour lifetime, controlled by `share_stream_session_ttl_secs`. They support `Range` and return raw file streams. A stream session consumes the share download counter only once; response-build failures attempt to roll that counter back.
+Stream sessions default to a 3-hour lifetime, controlled by `share_stream_session_ttl_secs`. They support `Range` and return raw file streams. A stream session consumes the share download counter once when initialization succeeds; later failure, cancellation, or disconnect does not refund it.
 
 Shared archive download request:
 
@@ -137,11 +137,12 @@ Shared archive download request:
 
 Both ticket creation and consumption enforce the password cookie, share subtree, download counter, and `archive_download_share_enabled`; disabling the feature returns `archive_download.share_disabled`. A ticket is bound to the share token that created it and cannot be consumed under another share. Password-protected shares must complete `/verify` before using archive-download or ancestors endpoints.
 
-Folder-share content listing supports the same directory-list parameters:
+Folder-share content listing supports the same directory-list pagination parameters:
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
+- `folder_limit` / `folder_after_value` / `folder_after_id`
+- `file_limit` / `file_after_value` / `file_after_id`
 - `sort_by` / `sort_order`
-- `file_after_value` / `file_after_id`
+
+The response includes `next_folder_cursor` and `next_file_cursor`; both folders and files use cursor pagination. See [Folders](./folders.md) for the full parameter semantics.
 
 Public share archive preview uses the same manifest structure as authenticated archive preview, but requires `archive_preview_share_enabled = true` and uses public cache-control semantics.

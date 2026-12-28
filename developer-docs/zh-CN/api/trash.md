@@ -13,11 +13,12 @@
 
 其中 `entity_type` 只能是 `file` 或 `folder`。
 
-`GET /trash` 当前支持这些分页参数：
+`GET /trash` 支持这些分页参数：
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
-- `file_after_expires_at` / `file_after_id`
+- `folder_limit`：默认 `200`，最大 `1000`
+- `folder_after_expires_at` / `folder_after_id`：文件夹 cursor
+- `file_limit`：默认 `100`，最大 `1000`
+- `file_after_expires_at` / `file_after_id`：文件 cursor
 
 返回体会带：
 
@@ -25,9 +26,10 @@
 - `files`
 - `folders_total`
 - `files_total`
+- `next_folder_cursor`
 - `next_file_cursor`
 
-也就是说，回收站和普通目录列表一样，文件夹用 offset 分页，文件用 cursor 分页。回收站条目返回 `expires_at`，表示该条目按当前 `trash_retention_days` 计算出的自动清理时间。
+文件夹和文件都使用 `(expires_at, id)` cursor 分页，不再支持 offset；每个 cursor 是 `{ "expires_at": "...", "id": ... }`，非空时把其中两个字段作为对应 `*_after_expires_at` / `*_after_id` 传回即可继续翻页。回收站条目返回 `expires_at`，表示该条目按当前 `trash_retention_days` 计算出的自动清理时间。
 
 ## 恢复与清理规则
 

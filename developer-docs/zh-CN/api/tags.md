@@ -45,13 +45,13 @@
 
 ## 标签库
 
-`GET /tags` 和 `GET /teams/{team_id}/tags` 使用 offset 分页：
+`GET /tags` 和 `GET /teams/{team_id}/tags` 使用 cursor 分页：
 
-- `limit`：默认 `50`，受全局 API 最大页大小限制
-- `offset`：默认 `0`
+- `limit`：默认 `50`，最大 `1000`
+- `after_sort_order` / `after_name` / `after_id`：上一页最后一条标签的 `(sort_order, name, id)` cursor
 - `q`：可选，按标签名大小写不敏感搜索，最长 64 字符
 
-返回结构是 `OffsetPage<TagInfo>`：
+返回结构是 `CursorPage<TagInfo>`：
 
 ```json
 {
@@ -75,10 +75,16 @@
     ],
     "total": 1,
     "limit": 50,
-    "offset": 0
+    "next_cursor": {
+      "sort_order": 0,
+      "name": "Invoice",
+      "id": 7
+    }
   }
 }
 ```
+
+`next_cursor` 为 `null` 表示已经是最后一页；否则把其中三个字段原样作为下一页的 `after_sort_order` / `after_name` / `after_id` 传回。
 
 创建请求：
 
