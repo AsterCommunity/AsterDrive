@@ -6,12 +6,12 @@ This document records the current development contract for AsterDrive storage po
 
 AsterDrive currently has two related but distinct descriptor surfaces:
 
-- `src/storage/connector_descriptor.rs` and `src/storage/connectors/`: storage policy management forms, connection tests, authorization, policy actions, upload workflows, and connector capabilities.
+- `crates/aster_drive_storage/src/connector_descriptor.rs` and `src/storage/connectors/`: storage policy management forms, connection tests, authorization, policy actions, upload workflows, and connector capabilities.
 - `src/services/remote/storage_target/driver.rs`: follower-side remote storage target drivers, fields, and local normalization rules.
 
 Do not collapse these into one universal descriptor. Storage policy descriptors describe primary-side policy behavior and upload/download workflows. Remote storage target descriptors describe follower-side ingress target configuration.
 
-Shared field meanings and pure normalization helpers live in `src/storage/field_contract.rs`. Product-specific descriptor DTOs remain separate.
+Shared field meanings and pure normalization helpers live in `crates/aster_drive_storage/src/field_contract.rs`. Product-specific descriptor DTOs remain separate.
 
 ## Descriptor Rules
 
@@ -40,7 +40,7 @@ OSS, COS, and OBS share the same meaning for `oss_use_cname`, `cos_use_cname`, a
 
 Field normalization belongs in backend use cases or connector/driver-specific pure helpers. It must not be scattered in handlers or frontend components.
 
-- Shared field semantics and normalization helpers live in `src/storage/field_contract.rs`.
+- Shared field semantics and normalization helpers live in `crates/aster_drive_storage/src/field_contract.rs`.
 - Local remote storage target `base_path` uses `normalize_relative_local_target_path` through the remote target service wrapper: trim whitespace, collapse `.` segments, reject blanks, absolute paths, `..`, Windows prefixes, and backslash escapes, then resolve within `server.follower.remote_storage_target_local_root`.
 - Object-storage remote storage target `base_path` is a prefix: trim whitespace and outer `/`; an empty prefix means bucket/container root.
 - Storage policy object-storage endpoint/bucket normalization uses `normalize_s3_endpoint_and_bucket` plus connector-specific API error mapping. Non-empty endpoints must be `http://` or `https://` and include a hostname; bucket/container is required.

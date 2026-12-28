@@ -6,12 +6,12 @@
 
 当前有两类相近但不等价的 descriptor：
 
-- `src/storage/connector_descriptor.rs` 与 `src/storage/connectors/`：描述 storage policy 管理表单、连接测试、授权、policy action、上传工作流和 connector 能力。
+- `crates/aster_drive_storage/src/connector_descriptor.rs` 与 `src/storage/connectors/`：描述 storage policy 管理表单、连接测试、授权、policy action、上传工作流和 connector 能力。
 - `src/services/remote/storage_target/driver.rs`：描述 follower remote storage target 可用的 driver、字段和本地归一化规则。
 
 这两类 descriptor 可以共享命名和字段语义，但不要强行合成一个万能 descriptor。storage policy 描述的是主控侧策略和上传/下载工作流；remote storage target 描述的是 follower 接收远端写入时的落点配置。
 
-共享字段语义和纯规范化 helper 放在 `src/storage/field_contract.rs`。产品侧 descriptor DTO 继续保持独立。
+共享字段语义和纯规范化 helper 放在 `crates/aster_drive_storage/src/field_contract.rs`。产品侧 descriptor DTO 继续保持独立。
 
 ## Descriptor 规则
 
