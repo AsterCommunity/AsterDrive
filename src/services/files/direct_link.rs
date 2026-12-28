@@ -348,6 +348,7 @@ mod tests {
         aster_drive_model::entities::file::Model {
             id: 1,
             name: "test.txt".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("test.txt").key(),
             folder_id: None,
             team_id: None,
             blob_id: 1,
@@ -532,6 +533,7 @@ mod tests {
     fn validate_public_file_name_url_encoded_match() {
         let file = file::Model {
             name: "hello world.txt".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("hello world.txt").key(),
             ..test_file()
         };
         // URL encoded space as %20

@@ -1,6 +1,7 @@
 //! 批量操作服务子模块：`movement`。
 
 use aster_forge_db::transaction;
+use aster_forge_validation::name_key::{FoldedName, NameKey};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::Utc;
@@ -24,7 +25,7 @@ async fn load_target_file_name_map(
     scope: WorkspaceStorageScope,
     target_folder_id: Option<i64>,
     names: &[String],
-) -> Result<HashMap<String, i64>> {
+) -> Result<HashMap<NameKey, i64>> {
     let files = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
             file_repo::find_by_names_in_folder(state.reader_db(), user_id, target_folder_id, names)
@@ -42,12 +43,7 @@ async fn load_target_file_name_map(
     };
     Ok(files
         .into_iter()
-        .map(|file| {
-            (
-                aster_forge_validation::filename::normalize_name(&file.name),
-                file.id,
-            )
-        })
+        .map(|file| (FoldedName::new(&file.name).key(), file.id))
         .collect())
 }
 
@@ -56,7 +52,7 @@ async fn load_target_folder_name_map(
     scope: WorkspaceStorageScope,
     target_folder_id: Option<i64>,
     names: &[String],
-) -> Result<HashMap<String, i64>> {
+) -> Result<HashMap<NameKey, i64>> {
     let folders = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
             folder_repo::find_by_names_in_parent(
@@ -79,12 +75,7 @@ async fn load_target_folder_name_map(
     };
     Ok(folders
         .into_iter()
-        .map(|folder| {
-            (
-                aster_forge_validation::filename::normalize_name(&folder.name),
-                folder.id,
-            )
-        })
+        .map(|folder| (FoldedName::new(&folder.name).key(), folder.id))
         .collect())
 }
 
@@ -175,8 +166,8 @@ pub(crate) async fn batch_move_in_scope(
             result.record_failure("file", id, error.clone());
             continue;
         }
-        let normalized_name = aster_forge_validation::filename::normalize_name(&file.name);
-        if matches!(target_file_names.get(&normalized_name), Some(existing_id) if *existing_id != file.id)
+        let name_key = FoldedName::new(&file.name).key();
+        if matches!(target_file_names.get(&name_key), Some(existing_id) if *existing_id != file.id)
         {
             result.record_failure(
                 "file",
@@ -194,7 +185,7 @@ pub(crate) async fn batch_move_in_scope(
         if file.folder_id != target_folder_id {
             file_ids_to_move.insert(file.id);
         }
-        target_file_names.insert(normalized_name, file.id);
+        target_file_names.insert(name_key, file.id);
     }
 
     for &id in &normalized_folder_ids {
@@ -242,8 +233,8 @@ pub(crate) async fn batch_move_in_scope(
             );
             continue;
         }
-        let normalized_name = aster_forge_validation::filename::normalize_name(&folder.name);
-        if matches!(target_folder_names.get(&normalized_name), Some(existing_id) if *existing_id != folder.id)
+        let name_key = FoldedName::new(&folder.name).key();
+        if matches!(target_folder_names.get(&name_key), Some(existing_id) if *existing_id != folder.id)
         {
             result.record_failure(
                 "folder",
@@ -274,7 +265,7 @@ pub(crate) async fn batch_move_in_scope(
         if folder.parent_id != target_folder_id {
             folder_ids_to_move.insert(folder.id);
         }
-        target_folder_names.insert(normalized_name, folder.id);
+        target_folder_names.insert(name_key, folder.id);
     }
 
     if !file_ids_to_move.is_empty() || !folder_ids_to_move.is_empty() {

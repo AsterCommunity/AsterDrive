@@ -306,7 +306,7 @@ aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }
 aster_forge_utils = { workspace = true, features = ["serde"] }
-aster_forge_validation = { workspace = true }
+aster_forge_validation = { workspace = true, features = ["name-key"] }
 aster_forge_webdav = { workspace = true, features = ["actix"] }
 aster_forge_xml = { workspace = true }
 aster_forge_http = { workspace = true, features = ["json", "form", "query", "multipart", "stream"] }

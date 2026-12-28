@@ -17,7 +17,7 @@ use aster_forge_auth::mfa::{
     ImportedTotp, TotpImport, TotpImportCheck, TotpImportSecret, TotpStep,
 };
 use aster_forge_db_migration::{
-    PendingProductMigrations, PreflightConnection, PreflightFuture, PreflightRefusal,
+    PendingProductMigrations, PreflightConnection, PreflightError, PreflightRefusal,
     ProductContext, RefusalReport, RefusedCheck,
 };
 use sea_orm_migration::prelude::*;
@@ -112,38 +112,37 @@ impl LegacyTotpRefusals {
     }
 }
 
-/// The product's upgrade preflight for the TOTP import: while the import migration is pending on
-/// a database that already has the legacy MFA table, every active legacy factor is decrypted and
-/// judged by Forge's `TotpImport::check`; refused factors stop the upgrade before anything runs.
-pub(crate) fn preflight<'a>(
-    db: PreflightConnection<'a>,
-    pending: &'a PendingProductMigrations,
-    context: &'a ProductContext,
-) -> PreflightFuture<'a> {
-    Box::pin(async move {
-        let mut refusal = PreflightRefusal::new();
-        if pending.contains(IMPORT_TOTP_MIGRATION) && !pending.contains(ADD_MFA_MIGRATION) {
-            let context = context.get::<MigrationContext>();
-            let LegacyTotpLoad { records, refusals } = load_legacy_totp(&db, context).await?;
-            if !refusals.is_empty() {
-                refusal.push(LegacyTotpRefusals { refused: refusals });
-            }
-            if !records.is_empty()
-                && let Some(context) = context
-                && let Some(keys) = context.mfa_keys()
+/// Collects the TOTP-import refusals into the upgrade preflight: while the import migration is
+/// pending on a database that already has the legacy MFA table, every active legacy factor is
+/// decrypted and judged by Forge's `TotpImport::check`; refused factors stop the upgrade before
+/// anything runs.
+pub(crate) async fn check_preflight(
+    db: &PreflightConnection<'_>,
+    pending: &PendingProductMigrations,
+    context: &ProductContext,
+    refusal: &mut PreflightRefusal,
+) -> Result<(), PreflightError> {
+    if pending.contains(IMPORT_TOTP_MIGRATION) && !pending.contains(ADD_MFA_MIGRATION) {
+        let context = context.get::<MigrationContext>();
+        let LegacyTotpLoad { records, refusals } = load_legacy_totp(db, context).await?;
+        if !refusals.is_empty() {
+            refusal.push(LegacyTotpRefusals { refused: refusals });
+        }
+        if !records.is_empty()
+            && let Some(context) = context
+            && let Some(keys) = context.mfa_keys()
+        {
+            let import = TotpImport::new(keys, context.clock());
+            match import
+                .check(db, &drive_accounts::import(), &records)
+                .await?
             {
-                let import = TotpImport::new(keys, context.clock());
-                match import
-                    .check(&db, &drive_accounts::import(), &records)
-                    .await?
-                {
-                    TotpImportCheck::Refused(refused) => refusal.push(refused),
-                    TotpImportCheck::AlreadyImported | TotpImportCheck::Importable => {}
-                }
+                TotpImportCheck::Refused(refused) => refusal.push(refused),
+                TotpImportCheck::AlreadyImported | TotpImportCheck::Importable => {}
             }
         }
-        refusal.finish()
-    })
+    }
+    Ok(())
 }
 
 /// The import migration's `up`: decrypts every active legacy factor, refuses the migration when

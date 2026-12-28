@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **所有数据库统一名称规则** — 文件和目录名称在同一工作空间的同一目录（含根目录）的未删除记录中，忽略大小写和 Unicode 形式后必须唯一（`name_key`，按 AsterForge #474 生成的 16 字节折叠键），用户输入的拼写保留在 `name` 中并在 MySQL 上变为字节精确比较。live-name 唯一索引切换到 `name_key`；创建、重命名、移动、复制、回收站恢复及 WebDAV 路径查找都按 key 匹配并确认折叠后的名称。升级前 preflight 会在任何结构变更前拒绝已有冲突，并列出每组共享 key 的记录及其 id 与保存的名称供管理员重命名，不会自动改名。其他需要比较的 token、key、public id、hash 列在 MySQL 上改为字节精确（`utf8mb4_0900_bin`），`entity_properties` 不再使用会补尾随空格的 `utf8mb4_bin`，名称搜索保持大小写不敏感。仅改变大小写或 Unicode 形式的重命名现在原地重命名，不再移入回收站。WebDAV 文件夹路径在 MySQL 上也使用单条递归查询解析，语句数与路径深度无关，查找未命中不再扫描同级目录。（#857、#867、#856）
+
 - **移除 WebDAV 账号窄端点 toggle 与 access-mode** — `POST /api/v1/webdav-accounts/{id}/toggle`、`POST /api/v1/webdav-accounts/{id}/access-mode` 及团队对应端点已移除，改用 `PATCH` 的 `is_active` 或 `access_mode` 字段；面板行内与弹窗操作统一走更新接口。历史 `webdav_account_toggle`、`webdav_account_access_mode_update`、`team_webdav_account_toggle`、`team_webdav_account_access_mode_update` 审计记录仍可读取。（#777）
 
 - **Cookie 安全策略** — 公开分享密码验证 Cookie 的 `Secure` 属性改与 Forge 的会话和流程 Cookie 使用同一套请求来源和公开站点地址规则自动决定。移除 `auth_cookie_secure` 运行时设置与 `auth.bootstrap_insecure_cookies` 静态设置：旧配置文件中的键会在启动时删除并保留备份，`ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES` 环境变量会拒绝启动，HTTPS setup 不再写入 `auth_cookie_secure`，数据库中已有的 `auth_cookie_secure` 行会在启动时清理。

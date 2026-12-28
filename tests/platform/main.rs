@@ -14,6 +14,7 @@ mod errors;
 mod health;
 mod middleware;
 mod migrations;
+mod name_key_migration;
 mod nullable_cursor;
 mod observability;
 mod refactor_contracts;

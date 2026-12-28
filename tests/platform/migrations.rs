@@ -5001,16 +5001,24 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
         .iter()
         .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
         .expect("drop user_invitations migration should be registered");
+    let last_adoption_position = names
+        .iter()
+        .rposition(|name| name.starts_with("m20261226_") || name.starts_with("m20261227_"))
+        .expect("adoption migrations should be registered");
+    assert_eq!(
+        last_adoption_position, drop_position,
+        "the legacy invitation drop must follow every adoption migration"
+    );
+    let discard_position = names
+        .iter()
+        .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
+        .expect("legacy auth state cleanup should be registered");
     let claims_position = names
         .iter()
         .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
         .expect("drop user_email_claims migration should be registered");
     assert!(
-        drop_position
-            > names
-                .iter()
-                .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
-                .expect("legacy auth state cleanup should be registered"),
+        drop_position > discard_position,
         "the invitation drop must run after the pending-invitation cleanup"
     );
     assert!(

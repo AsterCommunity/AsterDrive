@@ -65,6 +65,7 @@ mod tests {
         file::Model {
             id: 1,
             name: name.to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new(name).key(),
             folder_id: None,
             team_id: None,
             blob_id: 1,

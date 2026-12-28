@@ -12,8 +12,7 @@ use aster_drive_model::entities::{
 use aster_drive_model::types::EntityType;
 use aster_forge_api::SortOrder;
 use aster_forge_db::search_query::{
-    escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
-    sqlite_match_query,
+    escape_like_query, lower_like_condition, sqlite_fts_match_condition, sqlite_match_query,
 };
 use aster_forge_db::sort::order_by_column_with_id;
 use aster_forge_file_classification::FileCategory;
@@ -181,14 +180,8 @@ fn name_search_condition(
 ) -> sea_orm::sea_query::SimpleExpr {
     match backend {
         DbBackend::Postgres => Expr::col(column).ilike(format!("%{}%", escape_like_query(query))),
-        DbBackend::MySql => mysql_boolean_mode_query(query)
-            .map(|boolean_query| {
-                Expr::cust_with_exprs(
-                    "MATCH(?) AGAINST (? IN BOOLEAN MODE)",
-                    [Expr::col(column), Expr::val(boolean_query)],
-                )
-            })
-            .unwrap_or_else(|| lower_like_condition(column, query)),
+        // `name` is byte-exact on MySQL, so the FULLTEXT index and MATCH are case-sensitive;
+        // LOWER keeps substring search case-insensitive on every backend.
         _ => lower_like_condition(column, query),
     }
 }
@@ -536,7 +529,7 @@ mod tests {
     };
 
     #[test]
-    fn mysql_match_against_sql_is_valid() {
+    fn mysql_name_search_is_case_insensitive_over_byte_exact_names() {
         let sql: String = Query::select()
             .expr(super::name_search_condition(
                 DbBackend::MySql,
@@ -548,10 +541,10 @@ mod tests {
 
         assert!(
             sql.as_str()
-                .contains(r#"MATCH(`name`) AGAINST ('\"report\"' IN BOOLEAN MODE)"#),
+                .contains("LOWER(`name`) LIKE '%report%' ESCAPE"),
             "{sql}"
         );
-        assert!(!sql.as_str().contains("$1"), "{sql}");
+        assert!(!sql.as_str().contains("MATCH("), "{sql}");
     }
 
     #[test]

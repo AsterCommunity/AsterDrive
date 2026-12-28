@@ -1,7 +1,7 @@
 //! SeaORM 实体定义：`folder`。
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ConnectionTrait, Set};
+use sea_orm::{ActiveValue, ConnectionTrait, Set};
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -18,6 +18,9 @@ pub struct Model {
     pub id: i64,
     /// Folder display name; unique among non-deleted siblings of `parent_id`.
     pub name: String,
+    /// Case- and Unicode-form-independent key of `name`: `FoldedName::new(&name).key()`.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(ignore))]
+    pub name_key: aster_forge_validation::name_key::NameKey,
     /// Parent folder; `None` for a workspace root folder directly under the
     /// user or team root.
     pub parent_id: Option<i64>,
@@ -129,11 +132,19 @@ impl ActiveModelBehavior for ActiveModel {
         if insert {
             self.initialize_attribution();
         }
+        self.sync_name_key();
         Ok(self)
     }
 }
 
 impl ActiveModel {
+    /// Keep `name_key` in step with a set `name`; direct entity inserts bypass `before_save`.
+    pub fn sync_name_key(&mut self) {
+        if let ActiveValue::Set(name) = &self.name {
+            self.name_key = Set(aster_forge_validation::name_key::FoldedName::new(name).key());
+        }
+    }
+
     /// Initialize attribution only for genuinely new resources, never for
     /// migrated rows: copies the creator identity and creation time into the
     /// `modified_by_*` / `modified_at` columns.

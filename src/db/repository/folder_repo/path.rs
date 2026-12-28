@@ -9,14 +9,16 @@ use sea_orm::{
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::folder::{self, Entity as Folder};
 use aster_forge_utils::numbers::usize_to_i64;
+use aster_forge_validation::name_key::{FoldedName, NameKey};
 
-use super::query::{find_by_id, find_by_name_in_parent};
+use super::query::find_by_id;
 
 #[derive(Debug, Clone, FromQueryResult)]
 struct ResolvedPathFolderRow {
     segment_index: i64,
     id: i64,
     name: String,
+    name_key: NameKey,
     parent_id: Option<i64>,
     team_id: Option<i64>,
     owner_user_id: Option<i64>,
@@ -39,6 +41,7 @@ impl From<ResolvedPathFolderRow> for folder::Model {
         Self {
             id: row.id,
             name: row.name,
+            name_key: row.name_key,
             parent_id: row.parent_id,
             team_id: row.team_id,
             owner_user_id: row.owner_user_id,
@@ -62,6 +65,7 @@ struct AncestorFolderRow {
     depth: i64,
     id: i64,
     name: String,
+    name_key: NameKey,
     parent_id: Option<i64>,
     team_id: Option<i64>,
     owner_user_id: Option<i64>,
@@ -84,6 +88,7 @@ impl From<AncestorFolderRow> for folder::Model {
         Self {
             id: row.id,
             name: row.name,
+            name_key: row.name_key,
             parent_id: row.parent_id,
             team_id: row.team_id,
             owner_user_id: row.owner_user_id,
@@ -105,8 +110,8 @@ impl From<AncestorFolderRow> for folder::Model {
 #[derive(DeriveIden)]
 enum RequestedSegments {
     Table,
-    Column1,
-    Column2,
+    SegmentIndex,
+    NameKey,
 }
 
 #[derive(DeriveIden)]
@@ -120,6 +125,7 @@ enum FolderChain {
     SegmentIndex,
     Id,
     Name,
+    NameKey,
     ParentId,
     TeamId,
     OwnerUserId,
@@ -166,12 +172,13 @@ fn build_find_ancestors_statement(
         (DbBackend::Postgres, AncestorScope::Owner { user_id }) => (
             format!(
                 "WITH RECURSIVE folder_ancestors ( \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              ) AS ( \
                  SELECT \
                      {root_depth_expr} AS depth, \
                      f.id, \
                      f.name, \
+                     f.name_key, \
                      f.parent_id, \
                      f.team_id, \
                      f.owner_user_id, \
@@ -191,6 +198,7 @@ fn build_find_ancestors_statement(
                      fa.depth + 1, \
                      parent.id, \
                      parent.name, \
+                     parent.name_key, \
                      parent.parent_id, \
                      parent.team_id, \
                      parent.owner_user_id, \
@@ -208,7 +216,7 @@ fn build_find_ancestors_statement(
                    AND fa.depth < {maximum_depth} \
              ) \
              SELECT {recursion_hint} \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              FROM folder_ancestors \
              ORDER BY depth DESC"
             ),
@@ -217,12 +225,13 @@ fn build_find_ancestors_statement(
         (DbBackend::Postgres, AncestorScope::Team { team_id }) => (
             format!(
                 "WITH RECURSIVE folder_ancestors ( \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              ) AS ( \
                  SELECT \
                      {root_depth_expr} AS depth, \
                      f.id, \
                      f.name, \
+                     f.name_key, \
                      f.parent_id, \
                      f.team_id, \
                      f.owner_user_id, \
@@ -242,6 +251,7 @@ fn build_find_ancestors_statement(
                      fa.depth + 1, \
                      parent.id, \
                      parent.name, \
+                     parent.name_key, \
                      parent.parent_id, \
                      parent.team_id, \
                      parent.owner_user_id, \
@@ -259,7 +269,7 @@ fn build_find_ancestors_statement(
                    AND fa.depth < {maximum_depth} \
              ) \
              SELECT {recursion_hint} \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              FROM folder_ancestors \
              ORDER BY depth DESC"
             ),
@@ -268,12 +278,13 @@ fn build_find_ancestors_statement(
         (_, AncestorScope::Owner { user_id }) => (
             format!(
                 "WITH RECURSIVE folder_ancestors ( \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              ) AS ( \
                  SELECT \
                      {root_depth_expr} AS depth, \
                      f.id, \
                      f.name, \
+                     f.name_key, \
                      f.parent_id, \
                      f.team_id, \
                      f.owner_user_id, \
@@ -293,6 +304,7 @@ fn build_find_ancestors_statement(
                      fa.depth + 1, \
                      parent.id, \
                      parent.name, \
+                     parent.name_key, \
                      parent.parent_id, \
                      parent.team_id, \
                      parent.owner_user_id, \
@@ -310,7 +322,7 @@ fn build_find_ancestors_statement(
                    AND fa.depth < {maximum_depth} \
              ) \
              SELECT {recursion_hint} \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              FROM folder_ancestors \
              ORDER BY depth DESC"
             ),
@@ -319,12 +331,13 @@ fn build_find_ancestors_statement(
         (_, AncestorScope::Team { team_id }) => (
             format!(
                 "WITH RECURSIVE folder_ancestors ( \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              ) AS ( \
                  SELECT \
                      {root_depth_expr} AS depth, \
                      f.id, \
                      f.name, \
+                     f.name_key, \
                      f.parent_id, \
                      f.team_id, \
                      f.owner_user_id, \
@@ -344,6 +357,7 @@ fn build_find_ancestors_statement(
                      fa.depth + 1, \
                      parent.id, \
                      parent.name, \
+                     parent.name_key, \
                      parent.parent_id, \
                      parent.team_id, \
                      parent.owner_user_id, \
@@ -361,7 +375,7 @@ fn build_find_ancestors_statement(
                    AND fa.depth < {maximum_depth} \
              ) \
              SELECT {recursion_hint} \
-                 depth, id, name, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
+                 depth, id, name, name_key, parent_id, team_id, owner_user_id, created_by_user_id, created_by_username, modified_by_user_id, modified_by_username, modified_at, policy_id, icon_kind, icon_value, created_at, updated_at, deleted_at \
              FROM folder_ancestors \
              ORDER BY depth DESC"
             ),
@@ -483,38 +497,43 @@ pub(crate) async fn find_subtree_height<C: ConnectionTrait>(
     Ok(depth + 1)
 }
 
-fn requested_segments_subquery(segments: &[String]) -> Result<sea_orm::sea_query::SelectStatement> {
-    Ok(Query::select()
+fn requested_segments_subquery(
+    segments: &[FoldedName],
+) -> Result<sea_orm::sea_query::CommonTableExpression> {
+    let rows = segments
+        .iter()
+        .enumerate()
+        .map(|(idx, segment)| {
+            Ok((
+                usize_to_i64(idx.saturating_add(1), "requested path segment index")?,
+                segment.key(),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let values = Query::select()
         .column(Asterisk)
-        .from_values(
-            segments
-                .iter()
-                .enumerate()
-                .map(|(idx, segment)| {
-                    Ok((
-                        usize_to_i64(idx.saturating_add(1), "requested path segment index")?,
-                        segment.clone(),
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?,
-            RequestedValues::Table,
-        )
+        .from_values(rows, RequestedValues::Table)
+        .to_owned();
+    Ok(CommonTableExpression::new()
+        .table_name(RequestedSegments::Table)
+        .columns([RequestedSegments::SegmentIndex, RequestedSegments::NameKey])
+        .query(values)
         .to_owned())
 }
 
 fn build_resolve_path_chain_query(
     user_id: i64,
     root_parent_id: Option<i64>,
-    segments: &[String],
+    segments: &[FoldedName],
 ) -> Result<sea_orm::sea_query::WithQuery> {
-    let base_requested = requested_segments_subquery(segments)?;
-    let recursive_requested = requested_segments_subquery(segments)?;
+    let requested_cte = requested_segments_subquery(segments)?;
 
     let mut base_select = Query::select();
     base_select
-        .column((RequestedSegments::Table, RequestedSegments::Column1))
+        .column((RequestedSegments::Table, RequestedSegments::SegmentIndex))
         .column((folder::Entity, folder::Column::Id))
         .column((folder::Entity, folder::Column::Name))
+        .column((folder::Entity, folder::Column::NameKey))
         .column((folder::Entity, folder::Column::ParentId))
         .column((folder::Entity, folder::Column::TeamId))
         .column((folder::Entity, folder::Column::OwnerUserId))
@@ -530,15 +549,14 @@ fn build_resolve_path_chain_query(
         .column((folder::Entity, folder::Column::UpdatedAt))
         .column((folder::Entity, folder::Column::DeletedAt))
         .from(folder::Entity)
-        .join_subquery(
+        .join(
             sea_orm::JoinType::InnerJoin,
-            base_requested,
             RequestedSegments::Table,
             Condition::all()
-                .add(Expr::col((RequestedSegments::Table, RequestedSegments::Column1)).eq(1))
+                .add(Expr::col((RequestedSegments::Table, RequestedSegments::SegmentIndex)).eq(1))
                 .add(
-                    Expr::col((folder::Entity, folder::Column::Name))
-                        .equals((RequestedSegments::Table, RequestedSegments::Column2)),
+                    Expr::col((folder::Entity, folder::Column::NameKey))
+                        .equals((RequestedSegments::Table, RequestedSegments::NameKey)),
                 ),
         )
         .and_where(Expr::col((folder::Entity, folder::Column::OwnerUserId)).eq(user_id))
@@ -555,9 +573,10 @@ fn build_resolve_path_chain_query(
     };
 
     let recursive_select = Query::select()
-        .column((RequestedSegments::Table, RequestedSegments::Column1))
+        .column((RequestedSegments::Table, RequestedSegments::SegmentIndex))
         .column((folder::Entity, folder::Column::Id))
         .column((folder::Entity, folder::Column::Name))
+        .column((folder::Entity, folder::Column::NameKey))
         .column((folder::Entity, folder::Column::ParentId))
         .column((folder::Entity, folder::Column::TeamId))
         .column((folder::Entity, folder::Column::OwnerUserId))
@@ -579,18 +598,17 @@ fn build_resolve_path_chain_query(
             Expr::col((folder::Entity, folder::Column::ParentId))
                 .equals((FolderChain::Table, FolderChain::Id)),
         )
-        .join_subquery(
+        .join(
             sea_orm::JoinType::InnerJoin,
-            recursive_requested,
             RequestedSegments::Table,
             Condition::all()
                 .add(
-                    Expr::col((RequestedSegments::Table, RequestedSegments::Column1))
+                    Expr::col((RequestedSegments::Table, RequestedSegments::SegmentIndex))
                         .eq(Expr::col((FolderChain::Table, FolderChain::SegmentIndex)).add(1)),
                 )
                 .add(
-                    Expr::col((folder::Entity, folder::Column::Name))
-                        .equals((RequestedSegments::Table, RequestedSegments::Column2)),
+                    Expr::col((folder::Entity, folder::Column::NameKey))
+                        .equals((RequestedSegments::Table, RequestedSegments::NameKey)),
                 ),
         )
         .and_where(Expr::col((folder::Entity, folder::Column::OwnerUserId)).eq(user_id))
@@ -604,6 +622,7 @@ fn build_resolve_path_chain_query(
             FolderChain::SegmentIndex,
             FolderChain::Id,
             FolderChain::Name,
+            FolderChain::NameKey,
             FolderChain::ParentId,
             FolderChain::TeamId,
             FolderChain::OwnerUserId,
@@ -630,6 +649,7 @@ fn build_resolve_path_chain_query(
         .column((FolderChain::Table, FolderChain::SegmentIndex))
         .column((FolderChain::Table, FolderChain::Id))
         .column((FolderChain::Table, FolderChain::Name))
+        .column((FolderChain::Table, FolderChain::NameKey))
         .column((FolderChain::Table, FolderChain::ParentId))
         .column((FolderChain::Table, FolderChain::TeamId))
         .column((FolderChain::Table, FolderChain::OwnerUserId))
@@ -650,31 +670,11 @@ fn build_resolve_path_chain_query(
 
     let with_clause = WithClause::new()
         .recursive(true)
+        .cte(requested_cte)
         .cte(folder_chain_cte)
         .to_owned();
 
     Ok(with_clause.query(final_select))
-}
-
-async fn resolve_path_chain_iteratively<C: ConnectionTrait>(
-    db: &C,
-    user_id: i64,
-    root_parent_id: Option<i64>,
-    segments: &[String],
-) -> Result<Vec<folder::Model>> {
-    let mut resolved = Vec::with_capacity(segments.len());
-    let mut current_parent = root_parent_id;
-
-    for segment in segments {
-        let Some(folder) = find_by_name_in_parent(db, user_id, current_parent, segment).await?
-        else {
-            break;
-        };
-        current_parent = Some(folder.id);
-        resolved.push(folder);
-    }
-
-    Ok(resolved)
 }
 
 /// 批量解析路径前缀中的文件夹链，避免逐段 round-trip。
@@ -695,13 +695,10 @@ pub async fn resolve_path_chain<C: ConnectionTrait>(
         return Ok(vec![]);
     }
 
-    if matches!(db.get_database_backend(), sea_orm::DbBackend::MySql) {
-        // SeaQuery builds this walk with a recursive CTE over an inline VALUES list.
-        // PostgreSQL / SQLite accept that shape, but MySQL does not reliably support it.
-        // WebDAV only needs path resolution here, so fall back to indexed per-segment lookups.
-        return resolve_path_chain_iteratively(db, user_id, root_parent_id, segments).await;
-    }
-
+    let wanted: Vec<FoldedName> = segments
+        .iter()
+        .map(|segment| FoldedName::new(segment))
+        .collect();
     // The recursive walk keeps hitting idx_folders_owner_deleted_parent_name instead of issuing
     // one query per path segment.
     let rows = Folder::find()
@@ -710,7 +707,7 @@ pub async fn resolve_path_chain<C: ConnectionTrait>(
                 .build(&build_resolve_path_chain_query(
                     user_id,
                     root_parent_id,
-                    segments,
+                    &wanted,
                 )?),
         )
         .into_model::<ResolvedPathFolderRow>()
@@ -718,7 +715,21 @@ pub async fn resolve_path_chain<C: ConnectionTrait>(
         .await
         .map_err(AsterError::from)?;
 
-    Ok(rows.into_iter().map(Into::into).collect())
+    let mut chain = Vec::with_capacity(rows.len());
+    for row in rows {
+        let expected_index = usize_to_i64(chain.len().saturating_add(1), "resolved path index")?;
+        if row.segment_index != expected_index {
+            break;
+        }
+        let Some(segment) = wanted.get(chain.len()) else {
+            break;
+        };
+        if !segment.matches(&row.name) {
+            break;
+        }
+        chain.push(row.into());
+    }
+    Ok(chain)
 }
 
 pub(crate) async fn find_ancestor_models<C: ConnectionTrait>(
@@ -763,3 +774,6 @@ pub async fn find_ancestors<C: ConnectionTrait>(
         .map(|folder| (folder.id, folder.name))
         .collect())
 }
+
+#[cfg(test)]
+mod tests;
