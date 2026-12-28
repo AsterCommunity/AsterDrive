@@ -106,8 +106,8 @@ impl QiniuDriver {
                     )
                     .await?;
                 parts.push((number, etag));
-                number += 1;
-                remaining -= current_size;
+                number = number.saturating_add(1);
+                remaining = remaining.saturating_sub(current_size);
             }
             self.complete_multipart_upload(path, &id, parts).await?;
             Ok(path.to_string())
@@ -141,7 +141,7 @@ impl QiniuDriver {
         let key = self.key(path)?;
         let token = self.upload_token(
             &key,
-            chrono::Utc::now().timestamp() + 3600,
+            chrono::Utc::now().timestamp().saturating_add(3600),
             Some(size),
             false,
         )?;

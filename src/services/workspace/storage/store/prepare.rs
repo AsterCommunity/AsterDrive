@@ -287,6 +287,10 @@ async fn compute_dedup_target(
                 if n == 0 {
                     break;
                 }
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "AsyncRead::read returns at most buf.len() bytes"
+                )]
                 hasher.update(&buf[..n]);
             }
             operation_context.checkpoint()?;

@@ -101,9 +101,15 @@ impl<R: Read> Read for ZipMetadataReader<R> {
         // The parser seeks to every EOCD64 candidate before reading this
         // fixed block. Inspect it before returning to its allocation site.
         // Variable-length names/comments are not interpreted as records.
-        if self.metadata && after_seek && output.len() == 56 && output[..4] == *b"PK\x06\x06" {
+        if self.metadata
+            && after_seek
+            && output.len() == 56
+            && let Some((signature, rest)) = output.split_at_checked(4)
+            && signature == b"PK\x06\x06"
+            && let Some(size_bytes) = rest.get(..8)
+        {
             let mut size = [0; 8];
-            size.copy_from_slice(&output[4..12]);
+            size.copy_from_slice(size_bytes);
             if u64::from_le_bytes(size) > MAX_ZIP64_END_RECORD_BYTES {
                 // ZIP tries other candidates after parse errors. Latch the
                 // failure so fallback cannot resume an exhausted budget.

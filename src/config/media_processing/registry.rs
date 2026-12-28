@@ -648,7 +648,7 @@ pub fn default_processor_config_for_kind(
                 .iter()
                 .map(|extension| (*extension).to_string())
                 .collect(),
-            _ => Vec::new(),
+            MediaProcessorKind::Images | MediaProcessorKind::StorageNative => Vec::new(),
         },
         config: match kind {
             MediaProcessorKind::VipsCli => MediaProcessingProcessorRuntimeConfig {
@@ -660,7 +660,9 @@ pub fn default_processor_config_for_kind(
             MediaProcessorKind::FfprobeCli => MediaProcessingProcessorRuntimeConfig {
                 command: Some(DEFAULT_FFPROBE_COMMAND.to_string()),
             },
-            _ => MediaProcessingProcessorRuntimeConfig::default(),
+            MediaProcessorKind::Images
+            | MediaProcessorKind::Lofty
+            | MediaProcessorKind::StorageNative => MediaProcessingProcessorRuntimeConfig::default(),
         },
     }
 }

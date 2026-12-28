@@ -1,4 +1,5 @@
 //! Replacements retain their placement but obey the current profile admission.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, policy_group_repo, user_repo};

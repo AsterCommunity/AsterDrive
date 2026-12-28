@@ -1,4 +1,5 @@
 //! CLI audit reconcile integration contracts.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 
 fn recovery_file(directory: &aster_forge_utils::raii::TempDirGuard) -> std::path::PathBuf {

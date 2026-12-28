@@ -1,4 +1,8 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#onedrive
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use async_trait::async_trait;
 use sea_orm::ConnectionTrait;
 use secrecy::{ExposeSecret, SecretString};
@@ -598,7 +602,10 @@ impl OneDriveConnector {
                     "OneDrive group_drive configuration requires group_id",
                 ));
             }
-            _ => {}
+            OneDriveAccountMode::Personal
+            | OneDriveAccountMode::WorkOrSchool
+            | OneDriveAccountMode::SharepointSite
+            | OneDriveAccountMode::GroupDrive => {}
         }
         if config.account_mode != OneDriveAccountMode::SharepointSite
             && non_empty(config.site_id.as_ref())
@@ -1352,9 +1359,12 @@ impl StorageConnector for OneDriveConnector {
                     error,
                 )
             })?;
-        let expires_at = token
-            .expires_in
-            .and_then(|seconds| (seconds > 0).then(|| now + chrono::Duration::seconds(seconds)));
+        let expires_at = token.expires_in.and_then(|seconds| {
+            (seconds > 0).then(|| {
+                now.checked_add_signed(chrono::Duration::seconds(seconds))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            })
+        });
         let granted_scopes = token
             .scope
             .as_deref()

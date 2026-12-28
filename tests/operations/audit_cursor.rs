@@ -1,5 +1,6 @@
 //! 集成测试：审计日志游标与排序契约。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

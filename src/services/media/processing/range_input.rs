@@ -92,7 +92,7 @@ async fn serve(listener: TcpListener, source: Arc<Source>, stop: CancellationTok
             Some(_) = connections.join_next(), if !connections.is_empty() => {},
             incoming = listener.accept(), if requests < MAX_REQUESTS && connections.len() < MAX_CONNECTIONS => {
                 let Ok((socket, _)) = incoming else { break; };
-                requests += 1;
+                requests = requests.saturating_add(1);
                 let source = source.clone();
                 let stop = stop.clone();
                 connections.spawn(async move {
@@ -175,22 +175,34 @@ async fn serve_connection(mut socket: TcpStream, source: Arc<Source>) -> io::Res
             return Err(io::Error::other("object range header limit"));
         }
         let mut buffer = [0u8; 1024];
-        let remaining = (MAX_HEADER_BYTES - header.len()).min(buffer.len());
+        let remaining = MAX_HEADER_BYTES
+            .saturating_sub(header.len())
+            .min(buffer.len());
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "remaining is capped at buffer.len()"
+        )]
         let read = tokio::time::timeout(CONNECTION_TIMEOUT, socket.read(&mut buffer[..remaining]))
             .await??;
         if read == 0 {
             return Ok(());
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "Socket read returns at most buffer.len() bytes"
+        )]
         header.extend_from_slice(&buffer[..read]);
         match parse_request(&header, &source) {
             Ok(Some(request)) => break request,
             Ok(None) => continue,
             Err(error) => {
-                let _ = socket
-                    .write_all(
-                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    )
-                    .await;
+                drop(
+                    socket
+                        .write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await,
+                );
                 return Err(error);
             }
         }
@@ -203,7 +215,10 @@ async fn serve_connection(mut socket: TcpStream, source: Arc<Source>) -> io::Res
         true => format!(
             "Content-Range: bytes {}-{}/{}\r\n",
             request.start,
-            request.start + request.length - 1,
+            request
+                .start
+                .saturating_add(request.length)
+                .saturating_sub(1),
             source.size
         ),
         false => String::new(),
@@ -216,13 +231,13 @@ async fn serve_connection(mut socket: TcpStream, source: Arc<Source>) -> io::Res
     if request.head {
         return Ok(());
     }
-    let end = request.start + request.length;
+    let end = request.start.saturating_add(request.length);
     let mut position = request.start;
     while position < end {
         // Do not read ahead after FFmpeg has closed a previous seek connection.
         socket.writable().await?;
-        let length =
-            usize::try_from((end - position).min(CHUNK_BYTES as u64)).map_err(io::Error::other)?;
+        let length = usize::try_from(end.saturating_sub(position).min(CHUNK_BYTES as u64))
+            .map_err(io::Error::other)?;
         let source = source.clone();
         let chunk = tokio::task::spawn_blocking(move || {
             let mut reader = source
@@ -237,7 +252,7 @@ async fn serve_connection(mut socket: TcpStream, source: Arc<Source>) -> io::Res
         .await
         .map_err(io::Error::other)??;
         tokio::time::timeout(CONNECTION_TIMEOUT, socket.write_all(&chunk)).await??;
-        position += u64::try_from(chunk.len()).map_err(io::Error::other)?;
+        position = position.saturating_add(u64::try_from(chunk.len()).map_err(io::Error::other)?);
     }
     Ok(())
 }

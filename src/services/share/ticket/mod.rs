@@ -1,5 +1,9 @@
 //! 服务模块：`share::ticket`。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 mod cache;
 
 use chrono::{DateTime, Duration, Utc};
@@ -66,7 +70,9 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     params: &task::types::CreateArchiveTaskParams,
 ) -> Result<StreamTicketInfo> {
     let prepared = task::archive::prepare_archive_download_in_scope(state, scope, params).await?;
-    let expires_at = Utc::now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let expires_at = Utc::now()
+        .checked_add_signed(Duration::seconds(STREAM_TICKET_TTL_SECS))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: scope.actor_user_id(),
@@ -99,7 +105,9 @@ pub(crate) async fn create_shared_archive_download_ticket(
 ) -> Result<StreamTicketInfo> {
     let prepared =
         task::archive::prepare_shared_archive_download(state, share_token, params).await?;
-    let expires_at = Utc::now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let expires_at = Utc::now()
+        .checked_add_signed(Duration::seconds(STREAM_TICKET_TTL_SECS))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: 0,
@@ -210,7 +218,10 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 fn ttl_secs_until(expires_at: DateTime<Utc>) -> Result<u64> {
-    let ttl_secs = (expires_at - Utc::now()).num_seconds().max(1);
+    let ttl_secs = expires_at
+        .signed_duration_since(Utc::now())
+        .num_seconds()
+        .max(1);
     u64::try_from(ttl_secs)
         .map_aster_err_with(|| AsterError::internal_error("stream ticket ttl overflow"))
 }

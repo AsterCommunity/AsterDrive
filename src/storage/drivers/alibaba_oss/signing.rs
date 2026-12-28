@@ -453,8 +453,10 @@ fn oss_percent_encode(value: &str, encode_slash: bool) -> String {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+            let high = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let low = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            encoded.push(char::from(high));
+            encoded.push(char::from(low));
         }
     }
     encoded

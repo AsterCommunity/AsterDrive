@@ -1,5 +1,12 @@
 //! Streaming avatar upload staging.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::path::{Path, PathBuf};
 
 use actix_multipart::Multipart;

@@ -77,6 +77,10 @@ impl AsyncRead for AzureChunkReader {
             Ok(value) => value.min(output.remaining()),
             Err(error) => return Poll::Ready(Err(error)),
         };
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "max_read is capped at output.remaining(), the unfilled buffer length"
+        )]
         let mut limited = ReadBuf::new(&mut output.initialize_unfilled()[..max_read]);
         let poll_result = {
             let mut state = match self.reader.lock() {
@@ -98,7 +102,7 @@ impl AsyncRead for AzureChunkReader {
                     return Poll::Ready(Ok(()));
                 }
                 output.advance(read);
-                self.remaining -= match u64::try_from(read) {
+                let read = match u64::try_from(read) {
                     Ok(read) => read,
                     Err(error) => {
                         return Poll::Ready(Err(std::io::Error::new(
@@ -107,6 +111,7 @@ impl AsyncRead for AzureChunkReader {
                         )));
                     }
                 };
+                self.remaining = self.remaining.saturating_sub(read);
                 Poll::Ready(Ok(()))
             }
             Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
@@ -168,6 +173,10 @@ impl FuturesAsyncRead for AzureSizedReaderStream {
                 "Azure Blob upload stream was already consumed",
             )));
         };
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "remaining is capped at output.len()"
+        )]
         let mut read_buf = ReadBuf::new(&mut output[..remaining]);
         match Pin::new(reader).poll_read(cx, &mut read_buf) {
             Poll::Pending => Poll::Pending,
@@ -191,7 +200,7 @@ impl FuturesAsyncRead for AzureSizedReaderStream {
                     "Azure Blob upload stream read length",
                 )
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-                state.remaining -= read_u64;
+                state.remaining = state.remaining.saturating_sub(read_u64);
                 Poll::Ready(Ok(read))
             }
             Poll::Ready(Err(error)) => {
@@ -530,12 +539,13 @@ impl StreamUploadDriver for AzureBlobDriver {
                 }
             };
             parts.push((part_number, marker));
-            remaining -= u64::try_from(read_limit).map_err(|error| {
+            let read_limit = u64::try_from(read_limit).map_err(|error| {
                 storage_driver_error(
                     StorageErrorKind::Misconfigured,
                     format!("Azure Blob uploaded chunk size conversion failed: {error}"),
                 )
             })?;
+            remaining = remaining.saturating_sub(read_limit);
             part_number = part_number.checked_add(1).ok_or_else(|| {
                 storage_driver_error(
                     StorageErrorKind::Misconfigured,

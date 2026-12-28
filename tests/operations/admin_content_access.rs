@@ -1,4 +1,9 @@
 //! Administrator inspection exercises real authentication, persistence and transport boundaries.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{config_repo, revision_repo, user_repo};

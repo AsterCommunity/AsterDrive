@@ -1,5 +1,6 @@
 //! Explicitly opted-in provider acceptance. Local HTTP mocks cannot establish
 //! Google permissions, indexing behavior, session cancellation or OAuth consent.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use aster_drive_storage::StreamUploadAttempt;
 use futures::FutureExt;

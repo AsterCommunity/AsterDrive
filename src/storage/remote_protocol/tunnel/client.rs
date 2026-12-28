@@ -1,5 +1,12 @@
 //! Follower-side reverse tunnel client.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use super::{
     is_allowed_tunnel_target,
     server::{
@@ -641,7 +648,7 @@ async fn connect_stream_lane_once(
                     StreamLaneExit::Reconnect
                 });
             }
-            _ => continue,
+            WsMessage::Text(_) | WsMessage::Frame(_) => continue,
         };
         if frame.kind != RemoteTunnelStreamFrameKind::RequestStart {
             return Err(crate::errors::storage_driver_error(
@@ -768,7 +775,7 @@ where
             acknowledge_stream_lane_close(write).await?;
             Ok(false)
         }
-        _ => Ok(true),
+        WsMessage::Text(_) | WsMessage::Binary(_) | WsMessage::Frame(_) => Ok(true),
     }
 }
 
@@ -914,7 +921,7 @@ where
                             RemoteTunnelStreamFrameKind::Error => {
                                 return Ok(RequestBodyReadOutcome::RemoteCancelled);
                             }
-                            _ => {
+                            RemoteTunnelStreamFrameKind::RequestStart | RemoteTunnelStreamFrameKind::ResponseStart | RemoteTunnelStreamFrameKind::ResponseBody | RemoteTunnelStreamFrameKind::ResponseEnd => {
                                 return Err(AsterError::validation_error(
                                     "unexpected reverse tunnel streaming request body frame",
                                 ));
@@ -925,7 +932,7 @@ where
                         acknowledge_stream_lane_close(write).await?;
                         return Ok(RequestBodyReadOutcome::PeerClosed);
                     }
-                    message => {
+                    message @ WsMessage::Text(_) | message @ WsMessage::Ping(_) | message @ WsMessage::Pong(_) | message @ WsMessage::Frame(_) => {
                         if !handle_stream_control_message(message, write).await? {
                             return Ok(RequestBodyReadOutcome::PeerClosed);
                         }
@@ -937,19 +944,19 @@ where
     let remote_cancelled = match body_result {
         None => {
             response_task.abort();
-            let _ = response_task.await;
+            drop(response_task.await);
             return Ok(StreamRequestOutcome::Shutdown);
         }
         Some(Ok(RequestBodyReadOutcome::End)) => false,
         Some(Ok(RequestBodyReadOutcome::RemoteCancelled)) => true,
         Some(Ok(RequestBodyReadOutcome::PeerClosed)) => {
             response_task.abort();
-            let _ = response_task.await;
+            drop(response_task.await);
             return Ok(StreamRequestOutcome::PeerClosed);
         }
         Some(Err(error)) => {
             response_task.abort();
-            let _ = response_task.await;
+            drop(response_task.await);
             return Err(error);
         }
     };
@@ -959,7 +966,7 @@ where
             aster_drive_metrics::RemoteReason::Cancelled,
         );
         response_task.abort();
-        let _ = response_task.await;
+        drop(response_task.await);
         return Ok(StreamRequestOutcome::Completed);
     }
     drop(body_tx);
@@ -970,7 +977,7 @@ where
             biased;
             _ = shutdown_token.cancelled() => {
                 response_task.abort();
-                let _ = response_task.await;
+                drop(response_task.await);
                 return Ok(StreamRequestOutcome::Shutdown);
             }
             result = &mut response_task => break result,
@@ -987,14 +994,14 @@ where
                 })?;
                 if let WsMessage::Binary(_) = message {
                     response_task.abort();
-                    let _ = response_task.await;
+                    drop(response_task.await);
                     return Err(AsterError::validation_error(
                         "reverse tunnel streaming lane received interleaved request while waiting for local response",
                     ));
                 }
                 if !handle_stream_control_message(message, write).await? {
                     response_task.abort();
-                    let _ = response_task.await;
+                    drop(response_task.await);
                     return Ok(StreamRequestOutcome::PeerClosed);
                 }
             }
@@ -1013,14 +1020,16 @@ where
                     aster_drive_metrics::RemoteReason::Error
                 },
             );
-            let _ = send_stream_frame(
-                write,
-                RemoteTunnelStreamFrame::error(
-                    request_id,
-                    format!("execute reverse tunnel streaming local request: {error}"),
-                ),
-            )
-            .await;
+            drop(
+                send_stream_frame(
+                    write,
+                    RemoteTunnelStreamFrame::error(
+                        request_id,
+                        format!("execute reverse tunnel streaming local request: {error}"),
+                    ),
+                )
+                .await,
+            );
             return Ok(StreamRequestOutcome::Completed);
         }
         Err(error) => {
@@ -1028,14 +1037,16 @@ where
                 aster_drive_metrics::TransferOutcome::Failure,
                 aster_drive_metrics::RemoteReason::Error,
             );
-            let _ = send_stream_frame(
-                write,
-                RemoteTunnelStreamFrame::error(
-                    request_id,
-                    format!("reverse tunnel local request task failed: {error}"),
-                ),
-            )
-            .await;
+            drop(
+                send_stream_frame(
+                    write,
+                    RemoteTunnelStreamFrame::error(
+                        request_id,
+                        format!("reverse tunnel local request task failed: {error}"),
+                    ),
+                )
+                .await,
+            );
             return Ok(StreamRequestOutcome::Completed);
         }
     };
@@ -1092,7 +1103,10 @@ where
                 return Ok(StreamRequestOutcome::Completed);
             }
             RemoteTunnelStreamFrameKind::RequestBody => {}
-            _ => {
+            RemoteTunnelStreamFrameKind::RequestStart
+            | RemoteTunnelStreamFrameKind::ResponseStart
+            | RemoteTunnelStreamFrameKind::ResponseBody
+            | RemoteTunnelStreamFrameKind::ResponseEnd => {
                 return Err(AsterError::validation_error(
                     "unexpected reverse tunnel streaming frame while draining request",
                 ));

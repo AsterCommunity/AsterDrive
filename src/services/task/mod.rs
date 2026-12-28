@@ -305,7 +305,18 @@ pub(crate) async fn retry_task_in_scope(
                 )
                 .await?;
             }
-            _ => {}
+            BackgroundTaskKind::ArchiveExtract
+            | BackgroundTaskKind::ArchiveCompress
+            | BackgroundTaskKind::ArchivePreviewGenerate
+            | BackgroundTaskKind::ThumbnailGenerate
+            | BackgroundTaskKind::ImagePreviewGenerate
+            | BackgroundTaskKind::MediaMetadataExtract
+            | BackgroundTaskKind::StoragePolicyTempCleanup
+            | BackgroundTaskKind::StoragePolicyMigration
+            | BackgroundTaskKind::StoragePolicyForcedPurge
+            | BackgroundTaskKind::BlobMaintenance
+            | BackgroundTaskKind::OfflineDownload
+            | BackgroundTaskKind::SystemRuntime => {}
         }
         Ok::<_, AsterError>(state.task_queue().retry_in(txn, task_id).await?)
     })

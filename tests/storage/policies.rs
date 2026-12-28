@@ -1,5 +1,11 @@
 //! 存储策略管理测试
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::site_url;

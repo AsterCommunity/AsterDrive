@@ -1,3 +1,8 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicU64, Ordering};

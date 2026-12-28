@@ -271,7 +271,7 @@ impl RemoteTunnelOwnerDirectory {
         let mut claim_count = claim_counter.lock().await;
         match self.try_claim(remote_node_id).await? {
             RemoteTunnelOwnerClaim::Owned(_) => {
-                *claim_count += 1;
+                *claim_count = (*claim_count).saturating_add(1);
                 Ok(RemoteTunnelStreamOwnerClaim::Owned(
                     RemoteTunnelOwnerReleaseGuard::new(self.clone(), remote_node_id),
                 ))
@@ -370,7 +370,7 @@ impl RemoteTunnelOwnerDirectory {
             return Ok(());
         }
         if *claim_count > 1 {
-            *claim_count -= 1;
+            *claim_count = (*claim_count).saturating_sub(1);
             return Ok(());
         }
         self.release(remote_node_id).await?;

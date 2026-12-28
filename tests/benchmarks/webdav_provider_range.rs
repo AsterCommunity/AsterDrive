@@ -1,6 +1,11 @@
 //! Range-read benchmarks for the storage drivers (local, S3, SFTP, OneDrive,
 //! and remote followers), with artifact output and baseline regression gates.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};

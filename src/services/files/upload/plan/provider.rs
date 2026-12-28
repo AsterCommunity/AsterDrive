@@ -37,7 +37,10 @@ pub(super) async fn init_provider_resumable_upload(
         )?;
     let strategy = match transport {
         PolicyUploadTransport::ProviderResumable(strategy) => strategy,
-        _ => return Ok(None),
+        PolicyUploadTransport::Local
+        | PolicyUploadTransport::ObjectStorage(_)
+        | PolicyUploadTransport::Remote(_)
+        | PolicyUploadTransport::Sftp => return Ok(None),
     };
     let driver = state.driver_registry().get_driver(&ctx.policy)?;
     let mode = match strategy {
@@ -159,7 +162,7 @@ pub(super) async fn init_provider_resumable_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(24),
+                expires_at: Utc::now().checked_add_signed(Duration::hours(24)).unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
         )
         .await;
@@ -213,7 +216,7 @@ pub(super) async fn init_provider_resumable_upload(
                 return Err(error);
             }
         };
-        let default_expires_at = Utc::now() + Duration::hours(24);
+        let default_expires_at = Utc::now().checked_add_signed(Duration::hours(24)).unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
         let expires_at = provider_session
             .expires_at
             .map(|value| value.min(default_expires_at))

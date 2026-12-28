@@ -632,7 +632,7 @@ mod tests {
     fn revision_override_retains_unknown_provenance_in_archives_and_unrelated_revisions() {
         let root = directory("archive");
         let head = repository(root.path());
-        let short = &head[..12];
+        let short = head.get(..12).unwrap_or(&head);
         assert_eq!(
             source_identity(root.path(), Some(short)).unwrap().dirty,
             Some(false)

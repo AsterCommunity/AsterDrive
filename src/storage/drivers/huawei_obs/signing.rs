@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use aws_credential_types::Credentials;
 use aws_runtime::auth::{HttpSignatureType, SigV4OperationSigningConfig};
 use aws_smithy_runtime_api::box_error::BoxError;
@@ -380,7 +387,10 @@ pub(super) fn signed_cors_request_headers(
         headers.push(("content-type", "application/xml".to_string()));
     }
     let resource = canonical_resource(url, bucket, use_cname);
-    let to_sign = obs_string_to_sign(method, &request, &resource, &headers[0].1);
+    let Some((_, date_header)) = headers.first() else {
+        return Err(BoxError::from("OBS request is missing the date header"));
+    };
+    let to_sign = obs_string_to_sign(method, &request, &resource, date_header);
     let signature = obs_signature(&credentials.secret_key, &to_sign)?;
     headers.push((
         "authorization",

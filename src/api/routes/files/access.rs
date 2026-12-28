@@ -1,5 +1,13 @@
 //! 文件 API 路由：`access`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::indexing_slicing,
+        clippy::wildcard_enum_match_arm,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::api::dto::files::{
     ArchivePreviewQuery, DownloadQuery, FileResourceHandleRequest, OpenWopiRequest,
 };

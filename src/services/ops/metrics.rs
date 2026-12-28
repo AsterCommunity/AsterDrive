@@ -42,9 +42,9 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
             };
             let count = u64::try_from(row.count)
                 .map_err(|_| crate::errors::AsterError::internal_error("negative upload count"))?;
-            let age = row
-                .oldest
-                .map_or(0.0, |created| (now - created).num_seconds().max(0) as f64);
+            let age = row.oldest.map_or(0.0, |created| {
+                now.signed_duration_since(created).num_seconds().max(0) as f64
+            });
             let group = grouped
                 .entry((row.session_kind.as_str(), status))
                 .or_default();
@@ -92,9 +92,9 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
         metrics.staging_snapshot("staged_reservations", staged);
         metrics.blob_cleanup_backlog(
             blob_count,
-            blobs
-                .oldest
-                .map_or(0.0, |updated| (now - updated).num_seconds().max(0) as f64),
+            blobs.oldest.map_or(0.0, |updated| {
+                now.signed_duration_since(updated).num_seconds().max(0) as f64
+            }),
         );
         for status in ["disabled", "unknown", "probe_failed", "probe_ok"] {
             metrics.remote_nodes(status, 0);

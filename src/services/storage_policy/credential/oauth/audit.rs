@@ -37,21 +37,32 @@ pub(crate) fn storage_credential_oauth_audit_details(
         "oauth_event": input.event,
         "result": input.result,
     });
-    if let Some(policy_id) = input.policy_id {
-        details["policy_id"] = serde_json::Value::from(policy_id);
-    }
-    if let Some(connector_id) = input.connector_id {
-        details["connector_id"] = serde_json::Value::String(connector_id.to_string());
-    }
-    if let Some(provider) = input.provider {
-        details["provider"] = serde_json::Value::String(provider.as_str().to_string());
-    }
-    if let Some(reason) = input.reason {
-        details["reason"] = serde_json::Value::String(reason.to_string());
-    }
-    if let Some(fields) = input.fields {
-        for (key, value) in fields {
-            details[key] = value.clone();
+    if let Some(object) = details.as_object_mut() {
+        if let Some(policy_id) = input.policy_id {
+            object.insert("policy_id".to_string(), serde_json::Value::from(policy_id));
+        }
+        if let Some(connector_id) = input.connector_id {
+            object.insert(
+                "connector_id".to_string(),
+                serde_json::Value::String(connector_id.to_string()),
+            );
+        }
+        if let Some(provider) = input.provider {
+            object.insert(
+                "provider".to_string(),
+                serde_json::Value::String(provider.as_str().to_string()),
+            );
+        }
+        if let Some(reason) = input.reason {
+            object.insert(
+                "reason".to_string(),
+                serde_json::Value::String(reason.to_string()),
+            );
+        }
+        if let Some(fields) = input.fields {
+            for (key, value) in fields {
+                object.insert(key.to_string(), value.clone());
+            }
         }
     }
     details

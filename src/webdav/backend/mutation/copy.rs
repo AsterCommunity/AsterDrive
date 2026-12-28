@@ -99,7 +99,7 @@ impl AsterDavFs {
                                     ResolvedNode::File(file) => file_repo::lock_by_id(txn, file.id)
                                         .await
                                         .map_err(super::super::map_product_mutation_error)?,
-                                    _ => {
+                                    ResolvedNode::Root | ResolvedNode::Folder(_) => {
                                         return Err(AsterDavMutationError::FileSystem(
                                             DavBackendError::new(DavBackendErrorKind::Forbidden),
                                         ));

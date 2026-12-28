@@ -640,7 +640,19 @@ pub fn map_flow_error(error: aster_forge_auth::flows::FlowError<AsterError>) -> 
             crate::api::api_error_code::ApiErrorCode::AuthInvitationInvalid,
             "invitation token is invalid",
         ),
-        other => AsterError::database_operation(format!("account flow failed: {other}")),
+        other @ E::Tokens(_)
+        | other @ E::Cooldowns(_)
+        | other @ E::Outbox(_)
+        | other @ E::Audit(_)
+        | other @ E::Tasks(_)
+        | other @ E::DeliveryKey(_)
+        | other @ E::KeyTaken
+        | other @ E::PasswordWork(_)
+        | other @ E::ConflictingChanges
+        | other @ E::AddressTakenMeanwhile
+        | other @ E::LifecycleMismatch => {
+            AsterError::database_operation(format!("account flow failed: {other}"))
+        }
     }
 }
 
@@ -660,6 +672,8 @@ pub fn map_external_flow_error(
             AsterError::from(error)
         }
         E::Flow(error) => map_flow_error(error),
-        other => AsterError::database_operation(format!("external auth flow failed: {other}")),
+        other @ E::Store(_) | other @ E::Tokens(_) | other @ E::Cooldowns(_) => {
+            AsterError::database_operation(format!("external auth flow failed: {other}"))
+        }
     }
 }

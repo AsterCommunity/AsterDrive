@@ -202,7 +202,7 @@ fn hook_error(error: impl std::fmt::Display) -> AsterError {
 
 /// Formats a remaining lifetime like the existing mail templates expect.
 fn format_duration(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    format_mail_duration((expires_at - now).num_seconds().max(1))
+    format_mail_duration(expires_at.signed_duration_since(now).num_seconds().max(1))
 }
 
 /// Formats a whole number of seconds as the mails' human-readable lifetime.
@@ -213,7 +213,7 @@ fn format_mail_duration(total_secs: i64) -> String {
     } else if total_secs >= 3_600 && total_secs % 3_600 == 0 {
         (total_secs / 3_600, "hour")
     } else if total_secs >= 60 {
-        ((total_secs + 59) / 60, "minute")
+        (total_secs.saturating_add(59) / 60, "minute")
     } else {
         (total_secs, "second")
     };

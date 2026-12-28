@@ -140,7 +140,9 @@ pub async fn start_authorization(
             context: Set(start.context),
             status: Set(StorageAuthorizationFlowStatus::Pending),
             created_at: Set(now),
-            expires_at: Set(now + chrono::Duration::seconds(ttl)),
+            expires_at: Set(now
+                .checked_add_signed(chrono::Duration::seconds(ttl))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)),
             consumed_at: Set(None),
             ..Default::default()
         },

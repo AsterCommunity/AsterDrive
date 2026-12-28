@@ -1,4 +1,5 @@
 //! Registration identity conflicts on Forge's account table.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

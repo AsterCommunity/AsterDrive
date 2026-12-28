@@ -25,7 +25,7 @@ async fn read_limited_body(
     while let Some(chunk) = payload.next().await {
         let chunk = chunk
             .map_err(|error| AsterError::validation_error(format!("read {subject}: {error}")))?;
-        if body.len() + chunk.len() > limit {
+        if body.len().saturating_add(chunk.len()) > limit {
             return Err(AsterError::payload_too_large(format!(
                 "{subject} body exceeds the {limit} byte limit"
             )));

@@ -1,4 +1,11 @@
 //! Real fragment transport with scaled deadlines; control calls keep a separate total deadline.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

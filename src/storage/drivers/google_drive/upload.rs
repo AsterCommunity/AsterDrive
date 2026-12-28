@@ -22,7 +22,9 @@ impl GoogleDriveDriver {
             self.control_client
                 .patch(format!("{}/{}", self.upload, urlencoding::encode(&info.id)))
         } else {
-            metadata["parents"] = serde_json::json!([parent]);
+            if let Some(object) = metadata.as_object_mut() {
+                object.insert("parents".to_string(), serde_json::json!([parent]));
+            }
             self.control_client.post(&self.upload)
         };
         request = request
@@ -107,7 +109,7 @@ impl GoogleDriveDriver {
         let range = if total == 0 {
             "bytes */0".into()
         } else {
-            format!("bytes {start}-{}/{total}", end - 1)
+            format!("bytes {start}-{}/{total}", end.saturating_sub(1))
         };
         let request = self
             .upload_client
@@ -180,7 +182,7 @@ impl GoogleDriveDriver {
         let result = async {
             let mut offset = 0;
             loop {
-                let count = usize::try_from((size - offset).min(CHUNK as u64))
+                let count = usize::try_from(size.saturating_sub(offset).min(CHUNK as u64))
                     .map_err(|_| invalid("Google Drive chunk size is not representable"))?;
                 let mut data = vec![0; count];
                 reader
@@ -192,7 +194,7 @@ impl GoogleDriveDriver {
                     reader.read(&mut extra).await.map_err(map_reader_error)?;
                 }
                 let outcome = self.upload_bytes(&url, offset, size, data).await?;
-                offset += count as u64;
+                offset = offset.saturating_add(count as u64);
                 if outcome.completed {
                     return Ok(path.to_owned());
                 }

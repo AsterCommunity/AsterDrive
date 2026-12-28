@@ -139,7 +139,12 @@ fn parse_token(token: &str) -> Result<ParsedDirectLinkToken<'_>> {
         return Err(AsterError::share_not_found("invalid direct link token"));
     }
 
-    let (file_part, signature) = token.split_at(token.len() - DIRECT_LINK_SIG_LEN);
+    let Some(split_at) = token.len().checked_sub(DIRECT_LINK_SIG_LEN) else {
+        return Err(AsterError::share_not_found("invalid direct link token"));
+    };
+    let Some((file_part, signature)) = token.split_at_checked(split_at) else {
+        return Err(AsterError::share_not_found("invalid direct link token"));
+    };
     let file_id = decode_base62_file_id(file_part)?;
 
     Ok(ParsedDirectLinkToken::Legacy { file_id, signature })
@@ -272,17 +277,24 @@ fn encode_base62(mut value: u64) -> String {
     let mut encoded = Vec::new();
     while value > 0 {
         let digit_index = u64_to_usize(value % 62, "base62 digit index").unwrap_or(0);
-        encoded.push(char::from(BASE62[digit_index]));
+        encoded.push(char::from(BASE62.get(digit_index).copied().unwrap_or(b'a')));
         value /= 62;
     }
     encoded.iter().rev().collect()
 }
 
 fn encode_base62_fixed(mut value: u64, width: usize) -> Result<String> {
-    let mut encoded = vec![char::from(BASE62[0]); width];
+    let default_digit = char::from(BASE62.first().copied().unwrap_or(b'a'));
+    let mut encoded = vec![default_digit; width];
     for index in (0..width).rev() {
         let digit_index = u64_to_usize(value % 62, "base62 digit index")?;
-        encoded[index] = char::from(BASE62[digit_index]);
+        let digit = char::from(BASE62.get(digit_index).copied().unwrap_or(b'a'));
+        let Some(slot) = encoded.get_mut(index) else {
+            return Err(AsterError::internal_error(
+                "direct link signature index out of range",
+            ));
+        };
+        *slot = digit;
         value /= 62;
     }
 

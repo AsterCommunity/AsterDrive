@@ -2,6 +2,10 @@
 //! relay multipart upload on rustfs, whose published blob uses the session's
 //! temp key as its `storage_path`, rewrites the session to `failed` the way
 //! #897 did, and then runs the repair migration again.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use aster_drive::db::repository::{file_repo, policy_repo, upload_session_repo};

@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::Config;
 use super::RateLimitConfig;
 use std::sync::{Arc, Mutex};

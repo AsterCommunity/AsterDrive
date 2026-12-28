@@ -406,7 +406,8 @@ async fn create_empty_transactional(
                         key_hash,
                         fingerprint,
                         now,
-                        now + FILE_CREATE_IDEMPOTENCY_RETENTION,
+                        now.checked_add_signed(FILE_CREATE_IDEMPOTENCY_RETENTION)
+                            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
                     )
                     .await?,
                 );

@@ -91,7 +91,54 @@ impl super::retry::TaskRetryPolicy for OfflineDownloadRetryPolicy {
     fn retry_class(error: &AsterError) -> TaskRetryClass {
         match error {
             AsterError::ValidationError(_) | AsterError::FileTooLarge(_) => TaskRetryClass::Never,
-            _ => super::retry::default_retry_class(error),
+            AsterError::DatabaseConnection(_)
+            | AsterError::DatabaseOperation(_)
+            | AsterError::ConfigError(_)
+            | AsterError::InternalError(_)
+            | AsterError::RecordNotFound(_)
+            | AsterError::RateLimited(_)
+            | AsterError::MailNotConfigured(_)
+            | AsterError::MailDeliveryFailed(_)
+            | AsterError::AuthInvalidCredentials(_)
+            | AsterError::AuthTokenExpired(_)
+            | AsterError::AuthTokenInvalid(_)
+            | AsterError::AuthForbidden(_)
+            | AsterError::AuthPendingActivation(_)
+            | AsterError::ContactVerificationInvalid(_)
+            | AsterError::ContactVerificationExpired(_)
+            | AsterError::AuthTokenMissing(_)
+            | AsterError::AuthMfaFailed(_)
+            | AsterError::AuthRefreshTokenStale(_)
+            | AsterError::FileNotFound(_)
+            | AsterError::FileTypeNotAllowed(_)
+            | AsterError::FileUploadFailed(_)
+            | AsterError::PayloadTooLarge(_)
+            | AsterError::StoragePolicyNotFound(_)
+            | AsterError::StorageDriverError(_)
+            | AsterError::StorageQuotaExceeded(_)
+            | AsterError::UnsupportedDriver(_)
+            | AsterError::FolderNotFound(_)
+            | AsterError::ShareNotFound(_)
+            | AsterError::ShareExpired(_)
+            | AsterError::SharePasswordRequired(_)
+            | AsterError::ShareDownloadLimit(_)
+            | AsterError::UploadSessionNotFound(_)
+            | AsterError::UploadSessionExpired(_)
+            | AsterError::ChunkUploadFailed(_)
+            | AsterError::UploadAssemblyFailed(_)
+            | AsterError::ThumbnailGenerationFailed(_)
+            | AsterError::ResourceLocked(_)
+            | AsterError::PreconditionFailed(_)
+            | AsterError::UploadAssembling(_)
+            | AsterError::AuthRefreshTokenReuseDetected(_)
+            | AsterError::OperationResourceLimitExceeded(_)
+            | AsterError::Conflict(_)
+            | AsterError::UploadTargetCapacityInsufficient(_)
+            | AsterError::UploadStagingCapacityInsufficient(_)
+            | AsterError::ExternalAuthProviderUnavailable(_)
+            | AsterError::ExternalAuthProviderInvalid(_)
+            | AsterError::TaskInterrupted(_)
+            | AsterError::ServiceUnavailable(_) => super::retry::default_retry_class(error),
         }
     }
 }
@@ -506,7 +553,7 @@ async fn cleanup_task_scratch_roots(roots: &[&str], task_id: i64, processing_tok
         let attempt_root = task_root.join(processing_token.to_string());
         aster_forge_utils::fs::cleanup_temp_dir(&attempt_root).await;
         // Only an empty task parent may go: a newer claim's token directory must survive.
-        let _ = tokio::fs::remove_dir(&task_root).await;
+        drop(tokio::fs::remove_dir(&task_root).await);
     }
 }
 

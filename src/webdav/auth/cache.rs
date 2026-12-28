@@ -30,7 +30,10 @@ fn credential_cache_component(
     let username_digest = Sha256::digest(username.as_bytes());
     let password_digest = Sha256::digest(password.as_bytes());
     let mut credential_material = Vec::with_capacity(
-        b"asterdrive:webdav-auth-cache:v1\0".len() + username_digest.len() + password_digest.len(),
+        b"asterdrive:webdav-auth-cache:v1\0"
+            .len()
+            .saturating_add(username_digest.len())
+            .saturating_add(password_digest.len()),
     );
     credential_material.extend_from_slice(b"asterdrive:webdav-auth-cache:v1\0");
     credential_material.extend_from_slice(&username_digest);

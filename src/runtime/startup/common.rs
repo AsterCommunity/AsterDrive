@@ -149,7 +149,9 @@ async fn migrate_and_attach(
                     );
                     eprintln!("{}", failed.operator_detail());
                 }
-                _ => tracing::error!(
+                aster_forge_db_migration::ForgeMigrationsErrorKind::RefusedHistory
+                | aster_forge_db_migration::ForgeMigrationsErrorKind::Misconfigured
+                | aster_forge_db_migration::ForgeMigrationsErrorKind::Failed => tracing::error!(
                     kind = failed.kind().as_str(),
                     detail = %failed.operator_detail(),
                     "startup migrations failed"

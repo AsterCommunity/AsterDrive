@@ -32,11 +32,13 @@ impl QiniuDriver {
     ) -> Result<String> {
         let mut policy =
             json!({"scope":format!("{}:{key}", self.config.bucket),"deadline":deadline});
-        if let Some(size) = max_size {
-            policy["fsizeLimit"] = json!(size);
-        }
-        if insert_only {
-            policy["insertOnly"] = json!(1);
+        if let Some(object) = policy.as_object_mut() {
+            if let Some(size) = max_size {
+                object.insert("fsizeLimit".to_string(), json!(size));
+            }
+            if insert_only {
+                object.insert("insertOnly".to_string(), json!(1));
+            }
         }
         let encoded =
             encode(serde_json::to_vec(&policy).map_err(|_| invalid("invalid upload policy"))?);

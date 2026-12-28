@@ -666,8 +666,9 @@ pub async fn batch_duplicate_file_records(
     batch_duplicate_file_records_in_scope(
         state,
         WorkspaceStorageScope::Personal {
-            user_id: src_files[0]
-                .owner_user_id
+            user_id: src_files
+                .first()
+                .and_then(|file| file.owner_user_id)
                 .ok_or_else(|| AsterError::auth_forbidden("source file has no personal owner"))?,
         },
         src_files,

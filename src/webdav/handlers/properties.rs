@@ -69,7 +69,9 @@ impl PropfindDeadline {
         }
         Self {
             cancellation,
-            deadline: tokio::time::Instant::now() + maximum_duration,
+            deadline: tokio::time::Instant::now()
+                .checked_add(maximum_duration)
+                .unwrap_or_else(tokio::time::Instant::now),
         }
     }
 

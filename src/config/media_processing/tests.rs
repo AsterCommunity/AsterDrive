@@ -1,3 +1,8 @@
+#![expect(
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use crate::config::RuntimeConfig;
 use crate::config::definitions::CONFIG_CATEGORY_FILE_PROCESSING_MEDIA;
 use crate::config::operations::{

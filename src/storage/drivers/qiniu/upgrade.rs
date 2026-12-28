@@ -1,5 +1,9 @@
 //! Migration-only S3 identity verification. Runtime Kodo never falls back to S3.
 //! Native discovery follows pinned Go SDK /buckets and /v4/query io_src contracts.
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use super::{
     QiniuDownloadDelivery, QiniuDriver, QiniuDriverConfig, QiniuStaticCredentials, http, invalid,
 };
@@ -377,7 +381,7 @@ impl QiniuDriver {
         let url = self.private_url(
             &self.config.download_origin,
             path,
-            chrono::Utc::now().timestamp() + 60,
+            chrono::Utc::now().timestamp().saturating_add(60),
             &[],
         )?;
         let response = http::checked(

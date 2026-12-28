@@ -4,6 +4,10 @@
 //! `ingest` accepts bytes; `complete` publishes the file; `cleanup` handles all
 //! terminal and recovery paths.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 mod cleanup;
 mod complete;
 mod ingest;

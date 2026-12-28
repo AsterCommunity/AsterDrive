@@ -1,4 +1,5 @@
 //! Real native Kodo acceptance. No S3 mock can establish provider acceptance.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use aster_drive::storage::drivers::qiniu::{
     QiniuDownloadDelivery, QiniuDriver, QiniuDriverConfig, QiniuStaticCredentials,
 };

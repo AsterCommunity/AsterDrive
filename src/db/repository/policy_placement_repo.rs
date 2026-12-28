@@ -1,5 +1,9 @@
 //! Repository for storage placement profile rules and targets.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::{storage_policy_group_rule, storage_policy_group_rule_target};
 use sea_orm::PaginatorTrait;

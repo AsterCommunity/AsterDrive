@@ -551,7 +551,9 @@ pub async fn send_pending_email_code<S: MailRuntimeState>(
                 .clock()
                 .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
                 .map_err(|error| AsterError::internal_error(error.to_string()))?;
-            let expires_in = u64::try_from((expires_at - now).num_seconds().max(0)).unwrap_or(0);
+            let expires_in =
+                u64::try_from(expires_at.signed_duration_since(now).num_seconds().max(0))
+                    .unwrap_or(0);
             Ok(EmailCodeOutcome::Sent {
                 expires_in,
                 resend_after: policy.resend_cooldown_secs,

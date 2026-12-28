@@ -3,6 +3,10 @@
 //! Microsoft 365 for the web 会用 discovery 暴露的 proof-key 对每个 WOPI 请求签名。
 //! 这里把 proof 组包、时间戳窗口校验和 RSA 验签集中起来，避免这些协议细节散在路由里。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Duration, Utc};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -105,7 +109,7 @@ fn parse_wopi_key_component(encoded: &str, name: &str) -> Result<Vec<u8>> {
         .iter()
         .position(|value| *value != 0)
         .unwrap_or(decoded.len());
-    let trimmed = decoded[first_nonzero..].to_vec();
+    let trimmed = decoded.get(first_nonzero..).unwrap_or_default().to_vec();
     if trimmed.is_empty() {
         return Err(AsterError::validation_error(format!(
             "WOPI proof-key {name} must not be zero"
@@ -159,7 +163,11 @@ fn bit_len(bytes: &[u8]) -> usize {
     let Some(first) = bytes.first() else {
         return 0;
     };
-    (bytes.len() - 1) * 8 + (u8::BITS as usize - first.leading_zeros() as usize)
+    bytes
+        .len()
+        .saturating_sub(1)
+        .saturating_mul(8)
+        .saturating_add((u8::BITS as usize).saturating_sub(first.leading_zeros() as usize))
 }
 
 fn parse_wopi_timestamp(timestamp: Option<&str>) -> Result<i64> {
@@ -173,8 +181,14 @@ fn parse_wopi_timestamp(timestamp: Option<&str>) -> Result<i64> {
 }
 
 fn ensure_wopi_timestamp_is_fresh(timestamp: i64, now: DateTime<Utc>) -> Result<()> {
-    let min_allowed = dotnet_ticks(now - Duration::minutes(MAX_PROOF_AGE_MINUTES));
-    let max_allowed = dotnet_ticks(now + Duration::minutes(MAX_PROOF_AGE_MINUTES));
+    let min_allowed = dotnet_ticks(
+        now.checked_sub_signed(Duration::minutes(MAX_PROOF_AGE_MINUTES))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC),
+    );
+    let max_allowed = dotnet_ticks(
+        now.checked_add_signed(Duration::minutes(MAX_PROOF_AGE_MINUTES))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+    );
     if timestamp < min_allowed {
         return Err(AsterError::internal_error(
             "WOPI proof timestamp is older than the allowed replay window",
@@ -229,7 +243,10 @@ fn verify_wopi_signature(
 }
 
 fn dotnet_ticks(value: DateTime<Utc>) -> i64 {
-    value.timestamp_millis() * 10_000 + DOTNET_TICKS_AT_UNIX_EPOCH
+    value
+        .timestamp_millis()
+        .saturating_mul(10_000)
+        .saturating_add(DOTNET_TICKS_AT_UNIX_EPOCH)
 }
 
 #[cfg(test)]
@@ -459,7 +476,10 @@ mod tests {
     fn validate_wopi_proof_rejects_stale_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();
-        let timestamp = dotnet_ticks(now - Duration::minutes(21));
+        let timestamp = dotnet_ticks(
+            now.checked_sub_signed(Duration::minutes(21))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC),
+        );
         let payload = build_reference_payload(
             "wopi_token",
             "https://drive.example.com/api/v1/wopi/files/7?access_token=wopi_token",
@@ -491,7 +511,10 @@ mod tests {
     fn validate_wopi_proof_rejects_future_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
         let now = Utc::now();
-        let timestamp = dotnet_ticks(now + Duration::minutes(21));
+        let timestamp = dotnet_ticks(
+            now.checked_add_signed(Duration::minutes(21))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+        );
         let payload = build_reference_payload(
             "wopi_token",
             "https://drive.example.com/api/v1/wopi/files/7?access_token=wopi_token",

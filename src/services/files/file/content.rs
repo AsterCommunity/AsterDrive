@@ -531,7 +531,11 @@ pub(crate) async fn update_content_stream_in_scope(
                     aster_drive_metrics::TransferSource::Webdav => {
                         crate::services::workspace::activity::ActivitySource::Webdav
                     }
-                    _ => crate::services::workspace::activity::ActivitySource::Rest,
+                    aster_drive_metrics::TransferSource::File
+                    | aster_drive_metrics::TransferSource::Share
+                    | aster_drive_metrics::TransferSource::Remote => {
+                        crate::services::workspace::activity::ActivitySource::Rest
+                    }
                 }),
             resolved_policy,
             precomputed_hash: precomputed_hash.as_deref(),

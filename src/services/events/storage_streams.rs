@@ -29,7 +29,8 @@ impl StorageEventStreams {
                 "storage event stream limit reached",
             ));
         }
-        *counts.entry(user_id).or_default() += 1;
+        let count = counts.entry(user_id).or_default();
+        *count = count.saturating_add(1);
         Ok(StorageEventStreamPermit {
             registry: self.clone(),
             user_id,
@@ -45,7 +46,7 @@ impl Drop for StorageEventStreamPermit {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if let Some(count) = counts.get_mut(&self.user_id) {
-            *count -= 1;
+            *count = (*count).saturating_sub(1);
             if *count == 0 {
                 counts.remove(&self.user_id);
             }

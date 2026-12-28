@@ -612,10 +612,11 @@ pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
             match administered.outcome() {
                 AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, Some(account))),
                 AdminOutcome::Refused => Ok((true, None)),
-                other => Err(AsterError::validation_error(format!(
-                    "session revocation refused: {}",
-                    other.as_str()
-                ))),
+                other @ AdminOutcome::UsernameTaken
+                | other @ AdminOutcome::EmailTaken
+                | other @ AdminOutcome::AwaitsActivation => Err(AsterError::validation_error(
+                    format!("session revocation refused: {}", other.as_str()),
+                )),
             }
         },
     )

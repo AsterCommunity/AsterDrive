@@ -496,8 +496,13 @@ async fn refresh_lock_model(
     resolved: &super::session::ResolvedWopiAccess,
     lock: resource_lock::Model,
 ) -> Result<()> {
-    let timeout_at =
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())));
+    let timeout_at = Some(
+        Utc::now()
+            .checked_add_signed(Duration::seconds(wopi::lock_ttl_secs(
+                state.runtime_config(),
+            )))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+    );
     mutate_authorized_wopi_lock(
         state,
         resolved,
@@ -523,8 +528,13 @@ async fn replace_wopi_lock_model(
         app_key: resolved.payload.app_key.clone(),
         lock: requested_lock.to_string(),
     });
-    let timeout_at =
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())));
+    let timeout_at = Some(
+        Utc::now()
+            .checked_add_signed(Duration::seconds(wopi::lock_ttl_secs(
+                state.runtime_config(),
+            )))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+    );
     mutate_authorized_wopi_lock(
         state,
         resolved,

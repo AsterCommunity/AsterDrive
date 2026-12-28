@@ -1,5 +1,10 @@
 //! 集成测试：`batch`。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::db::repository::folder_repo;

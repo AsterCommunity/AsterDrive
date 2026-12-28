@@ -3,7 +3,13 @@
     dead_code,
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
-
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use aster_drive::runtime::PrimaryAppState;
 use aster_forge_db::ExecuteSql as _;
 use aster_forge_test::{

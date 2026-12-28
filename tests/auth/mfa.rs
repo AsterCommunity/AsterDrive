@@ -1,4 +1,9 @@
 //! MFA regressions on Forge's MFA store and pending-sign-in cookies.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use aster_drive::runtime::PrimaryAppState;

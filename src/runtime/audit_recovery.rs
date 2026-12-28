@@ -1,5 +1,13 @@
 //! Preserve unconfirmed audit requests for operator reconciliation on failed drain.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::{io, path::Path};
 
 use aster_forge_audit::{AuditFinishError, AuditWriter};
@@ -20,7 +28,9 @@ pub(super) async fn finish_audit(
             // The service's own failure comes back as it was.
             AuditFinishError::Service(error) => error,
             // Preserved or lost records, with the service error as a source when there was one.
-            other => io::Error::other(other),
+            other @ AuditFinishError::Preserved { .. }
+            | other @ AuditFinishError::PreserveFailed { .. }
+            | other @ AuditFinishError::DrainTimeoutOutOfRange => io::Error::other(other),
         })
 }
 

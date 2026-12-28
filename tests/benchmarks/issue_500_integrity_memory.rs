@@ -1,5 +1,9 @@
 //! Opt-in memory benchmark for issue #500 storage-object auditing.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 #[macro_use]
 #[path = "../common/mod.rs"]
 mod common;

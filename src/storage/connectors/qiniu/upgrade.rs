@@ -1,5 +1,9 @@
 //! One-time online V1 -> V2 conversion, before listeners or credential reload.
 //! Network discovery finishes before one atomic database compare-and-swap commit.
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use crate::storage::drivers::qiniu::{
     QiniuStaticCredentials,
     upgrade::{LegacyConfig, NativeLocation, NativeUpgradeResolver, OfficialResolver},
@@ -299,12 +303,21 @@ async fn convert_with(
                         value
                     }
                 };
-                envelope["schema_version"] = json!(2);
-                envelope["values"] = json!({"bucket":location.bucket,"base_path":old.base_path,"download_origin":location.download_origin,"download_delivery":"origin","download_base_url":null,"download_auth_validity_seconds":180,
+                if let Some(envelope) = envelope.as_object_mut() {
+                    envelope.insert("schema_version".to_string(), json!(2));
+                    envelope.insert(
+                        "values".to_string(),
+                        json!({"bucket":location.bucket,"base_path":old.base_path,"download_origin":location.download_origin,"download_delivery":"origin","download_base_url":null,"download_auth_validity_seconds":180,
                     "provider_resumable_upload_strategy":match old.object_storage_upload_strategy {aster_drive_model::types::ObjectStorageUploadStrategy::Presigned=>"frontend_direct",aster_drive_model::types::ObjectStorageUploadStrategy::RelayStream=>"server_relay"},
-                    "object_storage_download_strategy":old.object_storage_download_strategy});
+                    "object_storage_download_strategy":old.object_storage_download_strategy}),
+                    );
+                }
                 match table {
-                    "storage_policies" => value["connector"] = envelope,
+                    "storage_policies" => {
+                        if let Some(object) = value.as_object_mut() {
+                            object.insert("connector".to_string(), envelope);
+                        }
+                    }
                     "remote_storage_targets" => value = envelope,
                     "background_tasks" => {
                         let mut policy: Value = serde_json::from_str(
@@ -314,8 +327,17 @@ async fn convert_with(
                                 .ok_or_else(|| failure(table, id, "invalid cleanup policy"))?,
                         )
                         .map_err(|_| failure(table, id, "invalid cleanup policy"))?;
-                        policy["connector"] = envelope;
-                        value["policy"]["storage_config"] = json!(policy.to_string());
+                        if let Some(object) = policy.as_object_mut() {
+                            object.insert("connector".to_string(), envelope);
+                        }
+                        if let Some(policy_slot) = value
+                            .as_object_mut()
+                            .and_then(|object| object.get_mut("policy"))
+                            .and_then(Value::as_object_mut)
+                        {
+                            policy_slot
+                                .insert("storage_config".to_string(), json!(policy.to_string()));
+                        }
                     }
                     _ => return Err(failure(table, id, "unknown upgrade owner")),
                 }

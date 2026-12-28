@@ -1,5 +1,13 @@
 //! 归档任务子模块：`selection`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -896,7 +904,7 @@ fn archive_relative_dir(folder_path: &str, root_path: &str) -> Result<String> {
                 parts.push(part);
             }
             Component::CurDir => {}
-            _ => {
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
                 return Err(AsterError::internal_error(format!(
                     "folder path '{folder_path}' resolved to invalid relative path"
                 )));
@@ -946,14 +954,16 @@ fn normalize_archive_zip_name(base: &str) -> Result<String> {
 fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
     if selection.folder_ids.len() == 1
         && selection.file_ids.is_empty()
-        && let Some(folder) = selection.folder_map.get(&selection.folder_ids[0])
+        && let Some(folder_id) = selection.folder_ids.first()
+        && let Some(folder) = selection.folder_map.get(folder_id)
     {
         return folder.name.clone();
     }
 
     if selection.file_ids.len() == 1
         && selection.folder_ids.is_empty()
-        && let Some(file) = selection.file_map.get(&selection.file_ids[0])
+        && let Some(file_id) = selection.file_ids.first()
+        && let Some(file) = selection.file_map.get(file_id)
     {
         return file.name.clone();
     }

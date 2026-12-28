@@ -1,5 +1,12 @@
 //! Follower-side reconciliation of binding state owned by the primary.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use futures::StreamExt;
 use reqwest::Method;
 use sea_orm::Set;

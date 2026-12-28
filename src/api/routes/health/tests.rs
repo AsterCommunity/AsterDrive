@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::{READY_STORAGE_UNAVAILABLE_MESSAGE, follower_ready, ready};
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
 use crate::runtime::PrimaryAppState;

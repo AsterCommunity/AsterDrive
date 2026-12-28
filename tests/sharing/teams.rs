@@ -1,5 +1,6 @@
 //! Team and membership management tests
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use aster_forge_db::ExecuteSql as _;
 

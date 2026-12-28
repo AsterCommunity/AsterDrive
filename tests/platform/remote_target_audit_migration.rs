@@ -1,4 +1,9 @@
 //! Remote-target audit names migrate logs and action selection as one DML transaction.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use aster_forge_db::ExecuteSql as _;

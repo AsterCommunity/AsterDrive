@@ -1,5 +1,12 @@
 //! API 路由：`share_public`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::api::api_error_code::ApiErrorCode;
 use crate::api::dto::batch::ArchiveDownloadReq;
 use crate::api::dto::files::{ArchivePreviewQuery, DownloadQuery};

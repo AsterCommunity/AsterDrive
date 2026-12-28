@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::{HashMap, HashSet};
 
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};

@@ -475,7 +475,6 @@ pub mod test_support {
         state: &S,
         user_id: i64,
     ) -> Result<(String, String)> {
-        use aster_forge_auth::accounts::AccountLock;
         use aster_forge_auth::sign_in::PasskeyVerification;
         use aster_forge_auth::sign_in::{
             FirstFactor, SecondFactorInput, SignInDecision, SignInLock,
@@ -496,7 +495,6 @@ pub mod test_support {
         let tokens = with_transaction(
             &AuthConnection::new(state.writer_db()),
             async |auth| -> Result<aster_forge_auth::tokens::AuthTokenPair> {
-                let _ = AccountLock::NotFound;
                 let pending = match kernel
                     .accounts()
                     .lock_first_factor(auth, &factor)
@@ -504,7 +502,9 @@ pub mod test_support {
                     .map_err(AsterError::from)?
                 {
                     SignInLock::Pending(pending) => pending,
-                    _ => return Err(AsterError::auth_token_invalid("sign-in refused")),
+                    SignInLock::Refused | SignInLock::AccessReviewInProgress => {
+                        return Err(AsterError::auth_token_invalid("sign-in refused"));
+                    }
                 };
                 let email_codes = kernel
                     .flows()
@@ -523,7 +523,12 @@ pub mod test_support {
                     .map_err(|error| AsterError::internal_error(error.to_string()))?
                 {
                     SignInDecision::Completed(signed_in) => signed_in,
-                    _ => return Err(AsterError::auth_token_invalid("sign-in refused")),
+                    SignInDecision::SecondFactorNeeded(_)
+                    | SignInDecision::Rejected
+                    | SignInDecision::Limited { .. }
+                    | SignInDecision::SignInAgain(_) => {
+                        return Err(AsterError::auth_token_invalid("sign-in refused"));
+                    }
                 };
                 let (_held, issued) = kernel
                     .sessions()

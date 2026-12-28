@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    expect(clippy::string_slice, reason = "test code: a panic fails the test")
+)]
 use crate::config::TrustedClientNetworks;
 use crate::services::auth::local::Claims;
 use actix_web::HttpRequest;
@@ -80,10 +84,10 @@ pub(super) fn bounded_audit_value(value: &str, max_len: usize) -> String {
     }
 
     let mut end = max_len;
-    while !value.is_char_boundary(end) {
-        end -= 1;
+    while end > 0 && !value.is_char_boundary(end) {
+        end = end.saturating_sub(1);
     }
-    value[..end].to_string()
+    value.get(..end).unwrap_or_default().to_string()
 }
 
 #[cfg(test)]

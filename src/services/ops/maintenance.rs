@@ -110,9 +110,11 @@ pub async fn cleanup_expired_completed_upload_sessions(
 
             match upload_session_repo::delete(state.writer_db(), &session.id).await {
                 Ok(()) => {
-                    stats.completed_sessions_deleted += 1;
+                    stats.completed_sessions_deleted =
+                        stats.completed_sessions_deleted.saturating_add(1);
                     if broken_completed {
-                        stats.broken_completed_sessions_deleted += 1;
+                        stats.broken_completed_sessions_deleted =
+                            stats.broken_completed_sessions_deleted.saturating_add(1);
                     }
                 }
                 Err(e) => {
@@ -175,10 +177,12 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
                         blob_count = blob_ids.len(),
                         "failed to count blob references for a reconcile page; skipping it: {error}"
                     );
-                    stats.failed_blobs += aster_forge_utils::numbers::usize_to_u64(
-                        blob_ids.len(),
-                        "failed reconcile page size",
-                    )?;
+                    stats.failed_blobs = stats.failed_blobs.saturating_add(
+                        aster_forge_utils::numbers::usize_to_u64(
+                            blob_ids.len(),
+                            "failed reconcile page size",
+                        )?,
+                    );
                     continue;
                 }
             };
@@ -211,12 +215,12 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
                         blob_id = blob.id,
                         "failed to reconcile blob reference count; continuing the sweep: {error}"
                     );
-                    stats.failed_blobs += 1;
+                    stats.failed_blobs = stats.failed_blobs.saturating_add(1);
                     continue;
                 }
             };
             if reconciled.ref_count_fixed {
-                stats.ref_count_fixed += 1;
+                stats.ref_count_fixed = stats.ref_count_fixed.saturating_add(1);
             }
             if reconciled.actual_refs == 0 {
                 tally_blob_cleanup(
@@ -236,9 +240,11 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
 
 fn tally_blob_cleanup(stats: &mut BlobMaintenanceStats, outcome: BlobCleanupOutcome) {
     match outcome {
-        BlobCleanupOutcome::Cleaned => stats.orphan_blobs_deleted += 1,
+        BlobCleanupOutcome::Cleaned => {
+            stats.orphan_blobs_deleted = stats.orphan_blobs_deleted.saturating_add(1)
+        }
         BlobCleanupOutcome::Skipped => {}
-        BlobCleanupOutcome::Failed => stats.failed_blobs += 1,
+        BlobCleanupOutcome::Failed => stats.failed_blobs = stats.failed_blobs.saturating_add(1),
     }
 }
 
@@ -297,7 +303,8 @@ async fn cleanup_completed_session_stale_temp_object(
                         // enough to guarantee incomplete multipart parts were released.
                         return false;
                     }
-                    let backoff_ms = MULTIPART_ABORT_INITIAL_BACKOFF_MS * (1_u64 << (attempt - 1));
+                    let backoff_ms = MULTIPART_ABORT_INITIAL_BACKOFF_MS
+                        .saturating_mul(1_u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(0));
                     tracing::warn!(
                         session_id = %session.id,
                         temp_key = %temp_key,

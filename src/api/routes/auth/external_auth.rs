@@ -138,11 +138,11 @@ pub async fn start_login(
     path: web::Path<(String, String)>,
     body: web::Json<ExternalAuthStartLoginRequest>,
 ) -> Result<HttpResponse> {
-    let _ = check_source(
+    drop(check_source(
         state.get_ref(),
         &req,
         aster_forge_auth::browser::RequestSourceMode::Required,
-    )?;
+    )?);
     let origin = ExternalAuthRequestOrigin::from_request(state.get_ref().runtime_config(), &req)?;
     let (kind, provider) = path.into_inner();
     let provider_kind = parse_provider_kind(&kind)?;
@@ -396,11 +396,11 @@ pub async fn start_email_verification(
     req: HttpRequest,
     body: web::Json<ExternalAuthEmailVerificationStartRequest>,
 ) -> Result<HttpResponse> {
-    let _ = check_source(
+    drop(check_source(
         state.get_ref(),
         &req,
         aster_forge_auth::browser::RequestSourceMode::Required,
-    )?;
+    )?);
     let audit_info = AuditRequestInfo::from_request(&req);
     let transport = flow_transport(state.get_ref(), &req)?;
     let request_origin = site_url::request_origin(&req)?;
@@ -626,11 +626,11 @@ pub async fn complete_link(
     req: HttpRequest,
     body: web::Json<ExternalAuthPendingSignInRequest>,
 ) -> Result<HttpResponse> {
-    let _ = check_source(
+    drop(check_source(
         state.get_ref(),
         &req,
         aster_forge_auth::browser::RequestSourceMode::OptionalWhenPresent,
-    )?;
+    )?);
     let live = local::current_live(state.get_ref(), &req).await?;
     let proof = aster_forge_auth::sessions::SessionProof::new(&live).map_err(|error| {
         local::session_proof_error(error, "a restricted session cannot link external accounts")
@@ -651,11 +651,11 @@ pub async fn decline_link(
     req: HttpRequest,
     body: web::Json<ExternalAuthPendingSignInRequest>,
 ) -> Result<HttpResponse> {
-    let _ = check_source(
+    drop(check_source(
         state.get_ref(),
         &req,
         aster_forge_auth::browser::RequestSourceMode::OptionalWhenPresent,
-    )?;
+    )?);
     let transport = flow_transport(state.get_ref(), &req)?;
     let cookie_values = cookie_header_values(&req);
     let cookies = CookieHeaders::new(&cookie_values, transport);

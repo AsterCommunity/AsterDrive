@@ -97,7 +97,9 @@ pub(super) fn build_trash_file_item(
         mime_type: file.mime_type,
         created_at: file.created_at,
         updated_at: file.updated_at,
-        expires_at: deleted_at + chrono::Duration::days(retention_days),
+        expires_at: deleted_at
+            .checked_add_signed(chrono::Duration::days(retention_days))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         lock_state,
         original_path: resolve_folder_path(folder_paths, file.folder_id)?,
     })
@@ -118,7 +120,9 @@ pub(super) fn build_trash_folder_item(
         icon: folder_ops::FolderIcon::from_model(&folder),
         created_at: folder.created_at,
         updated_at: folder.updated_at,
-        expires_at: deleted_at + chrono::Duration::days(retention_days),
+        expires_at: deleted_at
+            .checked_add_signed(chrono::Duration::days(retention_days))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         lock_state,
         original_path: resolve_folder_path(folder_paths, folder.parent_id)?,
     })
@@ -277,7 +281,7 @@ fn build_folder_purged_storage_event(
         folder_ids,
         parent_ids,
     )
-    .with_storage_delta(-freed_bytes)
+    .with_storage_delta(freed_bytes.saturating_neg())
 }
 
 pub(super) async fn purge_folder_forest_in_resource_scope(

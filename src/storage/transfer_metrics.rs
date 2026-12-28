@@ -1,5 +1,13 @@
 //! Data-plane observation without buffering or timers on the noop path.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::wildcard_enum_match_arm,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use aster_drive_metrics::{SharedMetricsRecorder, TransferGuard, TransferLabels, TransferOutcome};
 use bytes::Bytes;
 use futures::Stream;

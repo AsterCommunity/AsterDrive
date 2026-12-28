@@ -1,5 +1,11 @@
 //! 工作空间存储服务测试。
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::significant_drop_in_scrutinee,
+    reason = "test code: a panic fails the test"
+)]
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
 use crate::db::repository::{file_create_idempotency_repo, file_repo, folder_repo};

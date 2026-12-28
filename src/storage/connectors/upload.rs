@@ -40,7 +40,11 @@ impl StorageConnectorUploadTransport {
             Self::ProviderResumable(ProviderResumableUploadStrategy::FrontendDirect) => {
                 Self::ProviderResumable(ProviderResumableUploadStrategy::ServerRelay)
             }
-            transport => transport,
+            transport @ Self::Local
+            | transport @ Self::ObjectStorage(_)
+            | transport @ Self::Remote(_)
+            | transport @ Self::ProviderResumable(_)
+            | transport @ Self::Sftp => transport,
         }
     }
 

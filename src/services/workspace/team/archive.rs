@@ -68,7 +68,7 @@ async fn cleanup_team_upload_sessions(
             )
             .await?
         {
-            incomplete_cleanups += 1;
+            incomplete_cleanups = incomplete_cleanups.saturating_add(1);
             continue;
         }
         let Some(temp_key) = session.object_temp_key.as_deref() else {
@@ -81,7 +81,7 @@ async fn cleanup_team_upload_sessions(
                 temp_key,
                 "failed to load storage policy while cleaning team upload session"
             );
-            incomplete_cleanups += 1;
+            incomplete_cleanups = incomplete_cleanups.saturating_add(1);
             continue;
         };
         let Ok(driver) = state.driver_registry().get_driver(&policy) else {
@@ -91,7 +91,7 @@ async fn cleanup_team_upload_sessions(
                 temp_key,
                 "failed to resolve storage driver while cleaning team upload session"
             );
-            incomplete_cleanups += 1;
+            incomplete_cleanups = incomplete_cleanups.saturating_add(1);
             continue;
         };
 
@@ -106,24 +106,24 @@ async fn cleanup_team_upload_sessions(
                             upload_id = %session.id,
                             "failed to abort team multipart upload during cleanup: {err}"
                         );
-                        incomplete_cleanups += 1;
+                        incomplete_cleanups = incomplete_cleanups.saturating_add(1);
                     } else if cleanup_team_temp_object(state, driver.as_ref(), session, temp_key)
                         .await
                     {
-                        aborted_multipart_uploads += 1;
+                        aborted_multipart_uploads = aborted_multipart_uploads.saturating_add(1);
                     } else {
-                        incomplete_cleanups += 1;
+                        incomplete_cleanups = incomplete_cleanups.saturating_add(1);
                     }
                 } else if cleanup_team_temp_object(state, driver.as_ref(), session, temp_key).await
                 {
-                    cleaned_temp_objects += 1;
+                    cleaned_temp_objects = cleaned_temp_objects.saturating_add(1);
                 } else {
-                    incomplete_cleanups += 1;
+                    incomplete_cleanups = incomplete_cleanups.saturating_add(1);
                 }
             } else if cleanup_team_temp_object(state, driver.as_ref(), session, temp_key).await {
-                cleaned_temp_objects += 1;
+                cleaned_temp_objects = cleaned_temp_objects.saturating_add(1);
             } else {
-                incomplete_cleanups += 1;
+                incomplete_cleanups = incomplete_cleanups.saturating_add(1);
             }
         }
 
@@ -312,7 +312,9 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
 )]
 pub async fn cleanup_expired_archived_teams(state: &PrimaryAppState) -> Result<u64> {
     let retention_days = load_team_archive_retention_days(state);
-    let cutoff = Utc::now() - chrono::Duration::days(retention_days);
+    let cutoff = Utc::now()
+        .checked_sub_signed(chrono::Duration::days(retention_days))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
     let expired = team_repo::find_archived_before(state.writer_db(), cutoff).await?;
 
     let mut deleted = 0u64;
@@ -340,7 +342,7 @@ pub async fn cleanup_expired_archived_teams(state: &PrimaryAppState) -> Result<u
             },
         )
         .await;
-        deleted += 1;
+        deleted = deleted.saturating_add(1);
     }
 
     Ok(deleted)

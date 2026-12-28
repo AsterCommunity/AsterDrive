@@ -36,10 +36,12 @@ impl TencentCosDriver {
     pub(super) fn signed_ci_media_info_url(&self, path: &str) -> Result<String> {
         let now = Utc::now();
         let start = now.timestamp();
-        let end = (now
-            + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
-                .map_aster_err_ctx("COS media info expiry", AsterError::storage_driver_error)?)
-        .timestamp();
+        let thumbnail_ttl = chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
+            .map_aster_err_ctx("COS media info expiry", AsterError::storage_driver_error)?;
+        let end = now
+            .checked_add_signed(thumbnail_ttl)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            .timestamp();
         let key_time = format!("{start};{end}");
         let params = [("ci-process", "videoinfo")];
         let (url, _) = self.signed_cos_query_url(path, &params, &key_time)?;
@@ -238,7 +240,10 @@ fn first_descendant<'a>(
         .children()
         .filter_map(|child| match child {
             NodeRef::Element(e) => Some(e),
-            _ => None,
+            NodeRef::Text(_)
+            | NodeRef::CData(_)
+            | NodeRef::Comment(_)
+            | NodeRef::ProcessingInstruction(_) => None,
         })
         .find_map(|child| first_descendant(&child, name))
 }

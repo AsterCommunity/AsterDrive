@@ -158,7 +158,7 @@ where
     let mut blob_decrements = BTreeMap::<i64, (i64, i64)>::new();
     for &(blob_id, logical_size) in &revision_refs {
         let (count, bytes) = blob_decrements.entry(blob_id).or_default();
-        *count += 1;
+        *count = (*count).saturating_add(1);
         *bytes = bytes.checked_add(logical_size).ok_or_else(|| {
             AsterError::internal_error(format!(
                 "freed byte count overflow for blob {blob_id} during batch purge"
@@ -190,10 +190,20 @@ where
 
     match (usage_account, scope) {
         (PurgeUsageAccount::Live, scope) => {
-            storage::update_storage_used_for_resource_scope(txn, scope, -total_freed_bytes).await?;
+            storage::update_storage_used_for_resource_scope(
+                txn,
+                scope,
+                total_freed_bytes.saturating_neg(),
+            )
+            .await?;
         }
         (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Personal { user_id }) => {
-            storage::update_deleted_account_storage_used(txn, user_id, -total_freed_bytes).await?;
+            storage::update_deleted_account_storage_used(
+                txn,
+                user_id,
+                total_freed_bytes.saturating_neg(),
+            )
+            .await?;
         }
         (PurgeUsageAccount::Deleted, WorkspaceResourceScope::Team { .. }) => {
             return Err(AsterError::internal_error(
@@ -240,7 +250,7 @@ async fn batch_purge_in_resource_scope_internal(
                         vec![],
                         parent_ids,
                     )
-                    .with_storage_delta(-summary.freed_bytes),
+                    .with_storage_delta(summary.freed_bytes.saturating_neg()),
                 );
             }
             Ok::<_, AsterError>(summary)

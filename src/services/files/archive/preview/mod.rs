@@ -342,6 +342,10 @@ where
             )));
         }
 
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buffer.len() bytes"
+        )]
         writer.write_all(&buffer[..read]).await.map_aster_err_ctx(
             "write archive preview source stream chunk",
             AsterError::storage_driver_error,

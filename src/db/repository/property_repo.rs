@@ -38,7 +38,7 @@ fn case_sensitive_column_eq(
             Expr::cust_with_exprs("? COLLATE BINARY = ? COLLATE BINARY", [column(), value()])
         }
         DbBackend::MySql => Expr::cust_with_exprs("BINARY ? = BINARY ?", [column(), value()]),
-        _ => column().eq(value()),
+        DbBackend::Postgres | _ => column().eq(value()),
     }
 }
 

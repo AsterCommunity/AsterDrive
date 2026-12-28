@@ -275,8 +275,8 @@ fn apply_preflight_headers(headers: &mut HeaderMap) {
         header::ACCESS_CONTROL_MAX_AGE,
         HeaderValue::from_static("3600"),
     );
-    let _ = ensure_vary(headers, "Access-Control-Request-Method");
-    let _ = ensure_vary(headers, "Access-Control-Request-Headers");
+    drop(ensure_vary(headers, "Access-Control-Request-Method"));
+    drop(ensure_vary(headers, "Access-Control-Request-Headers"));
 }
 
 fn apply_actual_headers(headers: &mut HeaderMap, method: &Method) {
@@ -318,9 +318,15 @@ fn ensure_vary(headers: &mut HeaderMap, value: &str) -> AsterResult<()> {
 
 fn forbidden(req: ServiceRequest) -> ServiceResponse {
     let mut response = HttpResponse::Forbidden().finish();
-    let _ = ensure_vary(response.headers_mut(), "Origin");
-    let _ = ensure_vary(response.headers_mut(), "Access-Control-Request-Method");
-    let _ = ensure_vary(response.headers_mut(), "Access-Control-Request-Headers");
+    drop(ensure_vary(response.headers_mut(), "Origin"));
+    drop(ensure_vary(
+        response.headers_mut(),
+        "Access-Control-Request-Method",
+    ));
+    drop(ensure_vary(
+        response.headers_mut(),
+        "Access-Control-Request-Headers",
+    ));
     req.into_response(response)
 }
 

@@ -1,5 +1,6 @@
 //! 集成测试：`generic_oauth2` 外部认证 provider。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::{common, external_auth};
 
 use actix_web::test;

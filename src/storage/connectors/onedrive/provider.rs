@@ -388,9 +388,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 }
                 let kind = error.storage_error_kind().unwrap_or(StorageErrorKind::Auth);
                 if matches!(kind, StorageErrorKind::Auth | StorageErrorKind::Permission) {
-                    let _ = self
-                        .mark_reauth_required_locked(&mut cache, error.message())
-                        .await;
+                    drop(
+                        self.mark_reauth_required_locked(&mut cache, error.message())
+                            .await,
+                    );
                 }
                 return Err(storage_driver_error(
                     kind,
@@ -399,9 +400,12 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
             }
         };
         let now = Utc::now();
-        let expires_at = token
-            .expires_in
-            .and_then(|seconds| (seconds > 0).then(|| now + Duration::seconds(seconds)));
+        let expires_at = token.expires_in.and_then(|seconds| {
+            (seconds > 0).then(|| {
+                now.checked_add_signed(Duration::seconds(seconds))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            })
+        });
         let refreshed_scopes = token.scope.as_deref().map(|scope| {
             normalize_microsoft_graph_scopes(
                 Some(scope.split_whitespace().map(ToOwned::to_owned).collect()),
@@ -559,9 +563,12 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
             })?;
         let now = Utc::now();
         cache.access_token = token.access_token;
-        cache.expires_at = token
-            .expires_in
-            .and_then(|seconds| (seconds > 0).then(|| now + Duration::seconds(seconds)));
+        cache.expires_at = token.expires_in.and_then(|seconds| {
+            (seconds > 0).then(|| {
+                now.checked_add_signed(Duration::seconds(seconds))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            })
+        });
         if let Some(refresh_token) = token
             .refresh_token
             .as_deref()
@@ -704,7 +711,12 @@ impl MicrosoftGraphCredentialTokenProvider {
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 fn cached_access_token_is_fresh(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
-    expires_at.is_some_and(|expires_at| expires_at > Utc::now() + Duration::seconds(60))
+    expires_at.is_some_and(|expires_at| {
+        expires_at
+            > Utc::now()
+                .checked_add_signed(Duration::seconds(60))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+    })
 }
 
 fn microsoft_graph_audit_fields(

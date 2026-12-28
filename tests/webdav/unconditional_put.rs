@@ -7,6 +7,10 @@
 //! `webdav.put.before_final_transaction`, change the target through the service layer, then
 //! release it and assert what the write did.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_drive::db::repository::file_repo;
 use aster_drive::runtime::PrimaryAppState;

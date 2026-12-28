@@ -1,6 +1,6 @@
 //! OpenAPI 生成测试。
 #![cfg(all(debug_assertions, feature = "openapi"))]
-
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::api::openapi::ApiDoc;
 use std::fs;

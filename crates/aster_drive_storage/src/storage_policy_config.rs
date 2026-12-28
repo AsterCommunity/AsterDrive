@@ -141,7 +141,12 @@ impl std::error::Error for StoragePolicyConfigCodecError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidJson(error) => Some(error),
-            _ => None,
+            Self::FormatVersionMismatch { .. }
+            | Self::ConnectorFormatVersionMismatch { .. }
+            | Self::ConnectorIdMismatch { .. }
+            | Self::ConnectorSchemaVersionMismatch { .. }
+            | Self::BehaviorFormatVersionMismatch { .. }
+            | Self::BehaviorSchemaVersionMismatch { .. } => None,
         }
     }
 }

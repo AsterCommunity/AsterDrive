@@ -144,7 +144,7 @@ async fn list_records(
             entity,
             before_id: query.before_id,
             at_most_id: None,
-            limit: limit + 1,
+            limit: limit.saturating_add(1),
         },
     )
     .await?;

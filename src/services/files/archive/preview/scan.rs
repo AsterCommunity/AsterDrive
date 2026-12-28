@@ -337,9 +337,9 @@ fn fit_manifest_to_limit(
     let mut best_entry_count = None;
 
     while low <= high {
-        let mid = low + (high - low) / 2;
+        let mid = low.saturating_add(high.saturating_sub(low) / 2);
         let mut candidate = base.clone();
-        candidate.entries = original_entries[..mid].to_vec();
+        candidate.entries = original_entries.get(..mid).unwrap_or_default().to_vec();
 
         if manifest_fits_limits(&candidate, max_manifest_bytes)? {
             best_entry_count = Some(mid);
@@ -347,12 +347,15 @@ fn fit_manifest_to_limit(
         } else if mid == 0 {
             break;
         } else {
-            high = mid - 1;
+            high = mid.saturating_sub(1);
         }
     }
 
     if let Some(entry_count) = best_entry_count {
-        base.entries = original_entries[..entry_count].to_vec();
+        base.entries = original_entries
+            .get(..entry_count)
+            .unwrap_or_default()
+            .to_vec();
         return Ok(base);
     }
 

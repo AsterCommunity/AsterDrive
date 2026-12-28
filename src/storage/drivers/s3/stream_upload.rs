@@ -75,7 +75,7 @@ where
                     ))));
                 }
 
-                self.remaining -= chunk_len;
+                self.remaining = self.remaining.saturating_sub(chunk_len);
                 Poll::Ready(Some(Ok(Frame::data(chunk))))
             }
             Poll::Ready(Some(Err(err))) => {

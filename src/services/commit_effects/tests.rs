@@ -380,7 +380,7 @@ async fn mail_outbox_wake_notifies_only_when_the_outcome_may_have_committed() {
                     payload_json: aster_forge_mail::StoredMailPayload::cleared(),
                     supersede: aster_forge_mail::MailSupersede::Never,
                 };
-                let _ = state
+                let _outcome = state
                     .mail_outbox_store()
                     .create_in(txn, request, effects.mail_wake())
                     .await

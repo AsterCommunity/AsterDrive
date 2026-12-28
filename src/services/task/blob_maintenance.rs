@@ -305,7 +305,7 @@ async fn run_integrity_check(
         .await?;
 
     let mut cursor = target_scope.cursor();
-    let mut progress = 0;
+    let mut progress = 0_i64;
 
     loop {
         let blobs = load_target_blob_batch(state, target_scope.blob_ids, &mut cursor).await?;
@@ -315,18 +315,18 @@ async fn run_integrity_check(
 
         for blob in blobs {
             context.ensure_active()?;
-            progress += 1;
+            progress = progress.saturating_add(1);
             match check_blob_object(state, driver_cache, &blob).await {
                 Ok(BlobObjectCheck::Present) => {
-                    result.checked_objects += 1;
+                    result.checked_objects = result.checked_objects.saturating_add(1);
                 }
                 Ok(BlobObjectCheck::Missing) => {
-                    result.checked_objects += 1;
-                    result.missing_objects += 1;
+                    result.checked_objects = result.checked_objects.saturating_add(1);
+                    result.missing_objects = result.missing_objects.saturating_add(1);
                 }
                 Ok(BlobObjectCheck::SizeMismatch) => {
-                    result.checked_objects += 1;
-                    result.size_mismatches += 1;
+                    result.checked_objects = result.checked_objects.saturating_add(1);
+                    result.size_mismatches = result.size_mismatches.saturating_add(1);
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -335,7 +335,7 @@ async fn run_integrity_check(
                         path = ?blob.storage_path,
                         "blob integrity check failed: {error}"
                     );
-                    result.skipped_blobs += 1;
+                    result.skipped_blobs = result.skipped_blobs.saturating_add(1);
                 }
             }
             if should_mark_blob_maintenance_progress(progress, total) {
@@ -392,7 +392,7 @@ async fn run_ref_count_reconcile(
         .await?;
 
     let mut cursor = target_scope.cursor();
-    let mut progress = 0;
+    let mut progress = 0_i64;
 
     loop {
         let blobs = load_target_blob_batch(state, target_scope.blob_ids, &mut cursor).await?;
@@ -415,7 +415,7 @@ async fn run_ref_count_reconcile(
                 );
                 let page = usize_to_i64(batch_blob_ids.len(), "failed maintenance page size")?;
                 tally.record_failed(batch_blob_ids.iter().copied())?;
-                progress += page;
+                progress = progress.saturating_add(page);
                 context.ensure_active()?;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
@@ -433,7 +433,7 @@ async fn run_ref_count_reconcile(
 
         for blob in blobs {
             context.ensure_active()?;
-            progress += 1;
+            progress = progress.saturating_add(1);
             let actual_refs = actual_ref_counts.get(&blob.id).copied().unwrap_or(0);
             if i64::from(blob.ref_count) == actual_refs
                 || blob.ref_count == file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT
@@ -467,7 +467,7 @@ async fn run_ref_count_reconcile(
                 if reconciled.is_err() {
                     tally.record_failed([blob.id])?;
                 } else {
-                    tally.result.skipped_blobs += 1;
+                    tally.result.skipped_blobs = tally.result.skipped_blobs.saturating_add(1);
                 }
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
@@ -482,7 +482,7 @@ async fn run_ref_count_reconcile(
                 continue;
             };
             if reconciled.ref_count_fixed {
-                tally.result.ref_counts_fixed += 1;
+                tally.result.ref_counts_fixed = tally.result.ref_counts_fixed.saturating_add(1);
             }
             if should_mark_blob_maintenance_progress(progress, total) {
                 context
@@ -538,7 +538,7 @@ async fn run_orphan_cleanup(
         .await?;
 
     let mut cursor = target_scope.cursor();
-    let mut progress = 0;
+    let mut progress = 0_i64;
 
     loop {
         let blobs = load_target_blob_batch(state, target_scope.blob_ids, &mut cursor).await?;
@@ -561,7 +561,7 @@ async fn run_orphan_cleanup(
                 );
                 let page = usize_to_i64(batch_blob_ids.len(), "failed maintenance page size")?;
                 tally.record_failed(batch_blob_ids.iter().copied())?;
-                progress += page;
+                progress = progress.saturating_add(page);
                 context.ensure_active()?;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
@@ -579,10 +579,10 @@ async fn run_orphan_cleanup(
 
         for blob in blobs {
             context.ensure_active()?;
-            progress += 1;
+            progress = progress.saturating_add(1);
             let actual_refs = actual_ref_counts.get(&blob.id).copied().unwrap_or(0);
             if actual_refs != 0 {
-                tally.result.skipped_blobs += 1;
+                tally.result.skipped_blobs = tally.result.skipped_blobs.saturating_add(1);
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
                         .progress(TaskProgress {
@@ -614,7 +614,8 @@ async fn run_orphan_cleanup(
                     if reconciled.actual_refs == 0 && reconciled.blob.ref_count == 0 =>
                 {
                     if reconciled.ref_count_fixed {
-                        tally.result.ref_counts_fixed += 1;
+                        tally.result.ref_counts_fixed =
+                            tally.result.ref_counts_fixed.saturating_add(1);
                     }
                     match crate::services::files::file::cleanup_unreferenced_blob_with_driver(
                         state,
@@ -623,19 +624,26 @@ async fn run_orphan_cleanup(
                     )
                     .await
                     {
-                        BlobCleanupOutcome::Cleaned => tally.result.orphan_blobs_deleted += 1,
-                        BlobCleanupOutcome::Skipped => tally.result.skipped_blobs += 1,
+                        BlobCleanupOutcome::Cleaned => {
+                            tally.result.orphan_blobs_deleted =
+                                tally.result.orphan_blobs_deleted.saturating_add(1)
+                        }
+                        BlobCleanupOutcome::Skipped => {
+                            tally.result.skipped_blobs =
+                                tally.result.skipped_blobs.saturating_add(1)
+                        }
                         BlobCleanupOutcome::Failed => tally.record_failed([blob.id])?,
                     }
                 }
                 Ok(Some(reconciled)) => {
-                    tally.result.skipped_blobs += 1;
+                    tally.result.skipped_blobs = tally.result.skipped_blobs.saturating_add(1);
                     if reconciled.ref_count_fixed {
-                        tally.result.ref_counts_fixed += 1;
+                        tally.result.ref_counts_fixed =
+                            tally.result.ref_counts_fixed.saturating_add(1);
                     }
                 }
                 Ok(None) => {
-                    tally.result.skipped_blobs += 1;
+                    tally.result.skipped_blobs = tally.result.skipped_blobs.saturating_add(1);
                 }
             }
 
@@ -857,7 +865,10 @@ async fn load_target_blob_batch(
                 "blob maintenance batch size",
             )?;
             let end = next_index.saturating_add(batch_size).min(blob_ids.len());
-            let blobs = load_target_blobs(state, &blob_ids[*next_index..end]).await?;
+            let Some(batch_ids) = blob_ids.get(*next_index..end) else {
+                return Ok(Vec::new());
+            };
+            let blobs = load_target_blobs(state, batch_ids).await?;
             *next_index = end;
             Ok(blobs)
         }

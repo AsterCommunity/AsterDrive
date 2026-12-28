@@ -356,14 +356,20 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
             continue;
         }
         let group_rules = policy_placement_repo::find_rules_by_group_id(db, group.id).await?;
-        let matching_targets = if group_rules.len() == 1 {
-            policy_placement_repo::find_targets_by_rule_id(db, group_rules[0].id).await?
+        let singleton_rule = if group_rules.len() == 1 {
+            group_rules.first()
         } else {
-            Vec::new()
+            None
         };
-        if group_rules.len() == 1
+        let matching_targets = match singleton_rule {
+            Some(rule) => policy_placement_repo::find_targets_by_rule_id(db, rule.id).await?,
+            None => Vec::new(),
+        };
+        if singleton_rule.is_some()
             && matching_targets.len() == 1
-            && matching_targets[0].policy_id == policy_id
+            && matching_targets
+                .first()
+                .is_some_and(|target| target.policy_id == policy_id)
         {
             return Ok(group.id);
         }

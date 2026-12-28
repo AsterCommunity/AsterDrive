@@ -120,7 +120,7 @@ async fn compute_folder_storage_used(
         frontier.sort_unstable();
         frontier.dedup();
         super::hierarchy::ensure_result_depth(depth, 1)?;
-        depth += 1;
+        depth = depth.saturating_add(1);
         if frontier.iter().any(|id| !seen.insert(*id)) {
             return Err(AsterError::validation_error(
                 "folder hierarchy contains a cycle",

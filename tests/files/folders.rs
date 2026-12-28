@@ -1,5 +1,10 @@
 //! 集成测试：`folders`。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use crate::common::task_support;

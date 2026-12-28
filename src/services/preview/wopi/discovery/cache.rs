@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::sync::LazyLock;
 use std::time::Duration as StdDuration;
 
@@ -42,7 +50,10 @@ async fn load_discovery_with_runtime_config(
 ) -> Result<WopiDiscovery> {
     let cached = DISCOVERY_CACHE.get(discovery_url).await;
     if let Some(cached) = cached.as_ref()
-        && cached.cached_at + discovery_cache_ttl(runtime_config) > Utc::now()
+        && cached
+            .cached_at
+            .checked_add_signed(discovery_cache_ttl(runtime_config))
+            .is_some_and(|expires_at| expires_at > Utc::now())
     {
         return Ok(cached.discovery.clone());
     }

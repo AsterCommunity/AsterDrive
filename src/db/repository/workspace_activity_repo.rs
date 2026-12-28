@@ -141,11 +141,13 @@ pub async fn delete_before<C: ConnectionTrait>(db: &C, cutoff: DateTime<Utc>) ->
         if ids.is_empty() {
             return Ok(deleted);
         }
-        deleted += Entity::delete_many()
-            .filter(workspace_activity::Column::Id.is_in(ids))
-            .exec(db)
-            .await?
-            .rows_affected;
+        deleted = deleted.saturating_add(
+            Entity::delete_many()
+                .filter(workspace_activity::Column::Id.is_in(ids))
+                .exec(db)
+                .await?
+                .rows_affected,
+        );
         tokio::task::yield_now().await;
     }
 }

@@ -78,7 +78,11 @@ pub(super) async fn doctor_storage_scan_checks(
     .await;
     let report = scan;
     let stop = audit_writer
-        .stop(tokio::time::Instant::now() + DOCTOR_AUDIT_DRAIN_TIMEOUT)
+        .stop(
+            tokio::time::Instant::now()
+                .checked_add(DOCTOR_AUDIT_DRAIN_TIMEOUT)
+                .unwrap_or_else(tokio::time::Instant::now),
+        )
         .await;
     let remaining = stop
         .snapshot

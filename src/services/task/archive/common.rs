@@ -1,5 +1,9 @@
 //! 归档任务子模块：`common`。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::io::{Read, Write};
 use std::time::Instant;
 
@@ -109,7 +113,7 @@ pub(super) async fn create_unique_folder_in_scope(
         {
             Ok(folder) => return Ok(folder),
             Err(err) if folder_repo::is_duplicate_name_error(&err, &final_name) => {
-                if attempt + 1 == MAX_AUTO_FOLDER_NAME_RETRIES {
+                if attempt.saturating_add(1) == MAX_AUTO_FOLDER_NAME_RETRIES {
                     return Err(AsterError::validation_error(format!(
                         "failed to allocate a unique folder name for '{}'",
                         normalized_base_name
@@ -496,6 +500,10 @@ fn copy_reader_to_writer_internal<R: Read, W: Write>(
                 "{context} expands beyond declared size: declared {expected_bytes} bytes"
             )));
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buffer.len() bytes"
+        )]
         writer.write_all(&buffer[..read]).map_aster_err_ctx(
             "write archive stream chunk",
             AsterError::storage_driver_error,

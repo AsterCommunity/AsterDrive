@@ -752,7 +752,9 @@ impl StorageConnectorActionOutputFieldDescriptor {
                     self.name
                 )));
             }
-            _ => {}
+            StorageConnectorActionOutputValueKind::Text
+            | StorageConnectorActionOutputValueKind::Number
+            | StorageConnectorActionOutputValueKind::StringList => {}
         }
         Ok(())
     }
@@ -3411,6 +3413,7 @@ pub fn storage_connector_ui_descriptor(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
     use std::collections::BTreeMap;
 
     use super::{

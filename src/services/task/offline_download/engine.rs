@@ -182,6 +182,10 @@ pub(super) async fn download_with_enabled_engines(
                         if read == 0 {
                             break;
                         }
+                        #[expect(
+                            clippy::indexing_slicing,
+                            reason = "read returns at most buffer.len() bytes"
+                        )]
                         hasher.update(&buffer[..read]);
                     }
                     downloaded.sha256 = hasher.finalize_hex();
@@ -195,7 +199,7 @@ pub(super) async fn download_with_enabled_engines(
             }
             Err(error) => {
                 if !should_try_next_offline_download_engine(&error)
-                    || index + 1 >= selection.engine_kinds.len()
+                    || index.saturating_add(1) >= selection.engine_kinds.len()
                 {
                     return Err(error);
                 }
@@ -216,7 +220,10 @@ pub(super) async fn download_with_enabled_engines(
                         );
                     }
                 }
-                let next_engine = selection.engine_kinds[index + 1].as_str();
+                let Some(next_engine) = selection.engine_kinds.get(index.saturating_add(1)) else {
+                    return Err(error);
+                };
+                let next_engine = next_engine.as_str();
                 let status_text = format!("{} failed; trying {next_engine}", engine_kind.as_str());
                 set_task_step_active(
                     steps,

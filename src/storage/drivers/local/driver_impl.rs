@@ -244,7 +244,44 @@ fn map_local_object_io_error(error: std::io::Error) -> StorageError {
     let kind = match error.kind() {
         std::io::ErrorKind::NotFound => StorageErrorKind::NotFound,
         std::io::ErrorKind::PermissionDenied => StorageErrorKind::Permission,
-        _ => StorageErrorKind::Transient,
+        std::io::ErrorKind::ConnectionRefused
+        | std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::HostUnreachable
+        | std::io::ErrorKind::NetworkUnreachable
+        | std::io::ErrorKind::ConnectionAborted
+        | std::io::ErrorKind::NotConnected
+        | std::io::ErrorKind::AddrInUse
+        | std::io::ErrorKind::AddrNotAvailable
+        | std::io::ErrorKind::NetworkDown
+        | std::io::ErrorKind::BrokenPipe
+        | std::io::ErrorKind::AlreadyExists
+        | std::io::ErrorKind::WouldBlock
+        | std::io::ErrorKind::NotADirectory
+        | std::io::ErrorKind::IsADirectory
+        | std::io::ErrorKind::DirectoryNotEmpty
+        | std::io::ErrorKind::ReadOnlyFilesystem
+        | std::io::ErrorKind::StaleNetworkFileHandle
+        | std::io::ErrorKind::InvalidInput
+        | std::io::ErrorKind::InvalidData
+        | std::io::ErrorKind::TimedOut
+        | std::io::ErrorKind::WriteZero
+        | std::io::ErrorKind::StorageFull
+        | std::io::ErrorKind::NotSeekable
+        | std::io::ErrorKind::QuotaExceeded
+        | std::io::ErrorKind::FileTooLarge
+        | std::io::ErrorKind::ResourceBusy
+        | std::io::ErrorKind::ExecutableFileBusy
+        | std::io::ErrorKind::Deadlock
+        | std::io::ErrorKind::CrossesDevices
+        | std::io::ErrorKind::TooManyLinks
+        | std::io::ErrorKind::InvalidFilename
+        | std::io::ErrorKind::ArgumentListTooLong
+        | std::io::ErrorKind::Interrupted
+        | std::io::ErrorKind::Unsupported
+        | std::io::ErrorKind::UnexpectedEof
+        | std::io::ErrorKind::OutOfMemory
+        | std::io::ErrorKind::Other
+        | _ => StorageErrorKind::Transient,
     };
     StorageError::new(kind, error.to_string())
 }

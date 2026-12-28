@@ -84,7 +84,11 @@ pub fn verify_code_matching_step(
 /// 重放记录的保留下界：早于该步的记录不会再被任何可接受窗口匹配，
 /// 可以安全清理。边界额外留 2 步缓冲，吸收验证与清理之间的时钟推进。
 pub fn replay_guard_min_step(now: chrono::DateTime<chrono::Utc>) -> i64 {
-    now.timestamp() / (TOTP_STEP_SECS as i64) - TOTP_WINDOW_STEPS - 2
+    now.timestamp()
+        .checked_div(TOTP_STEP_SECS as i64)
+        .unwrap_or(0)
+        .saturating_sub(TOTP_WINDOW_STEPS)
+        .saturating_sub(2)
 }
 
 /// 廉价形状检查（去除空白后须为 6 位 ASCII 数字），用于判断提交的字符串是否按 TOTP 尝试处理。
@@ -120,13 +124,20 @@ fn totp_code(secret: &[u8], step: u64) -> Result<String> {
     )
     .map_aster_err_ctx("invalid TOTP secret", AsterError::internal_error)?;
     let digest = tag.as_bytes();
-    let offset = usize::from(digest[19] & 0x0f);
-    let binary = ((u32::from(digest[offset]) & 0x7f) << 24)
-        | (u32::from(digest[offset + 1]) << 16)
-        | (u32::from(digest[offset + 2]) << 8)
-        | u32::from(digest[offset + 3]);
+    let offset = digest
+        .get(19)
+        .map(|byte| usize::from(byte & 0x0f))
+        .ok_or_else(|| AsterError::internal_error("TOTP digest is shorter than 20 bytes"))?;
+    let chunk = offset
+        .checked_add(4)
+        .and_then(|end| digest.get(offset..end))
+        .and_then(|bytes| bytes.first_chunk::<4>())
+        .ok_or_else(|| AsterError::internal_error("TOTP digest truncation out of range"))?;
+    let binary = u32::from_be_bytes(*chunk) & 0x7fff_ffff;
     let modulus = 10_u32.pow(TOTP_DIGITS);
-    let code = binary % modulus;
+    let code = binary
+        .checked_rem(modulus)
+        .ok_or_else(|| AsterError::internal_error("TOTP modulus must be nonzero"))?;
     let width = u64_to_usize(u64::from(TOTP_DIGITS), "totp digits")?;
     Ok(format!("{code:0width$}"))
 }

@@ -1,4 +1,9 @@
 //! Keep diagnostic capture isolated from unrelated concurrent integration tests.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 #[macro_use]
 #[path = "common/mod.rs"]
 mod common;

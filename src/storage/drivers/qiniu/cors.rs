@@ -188,7 +188,7 @@ fn wildcard_matches(pattern: &str, value: &str) -> bool {
     match pattern.split_once('*') {
         Some((prefix, suffix)) => {
             !suffix.contains('*')
-                && value.len() >= prefix.len() + suffix.len()
+                && value.len() >= prefix.len().saturating_add(suffix.len())
                 && value.starts_with(prefix)
                 && value.ends_with(suffix)
         }

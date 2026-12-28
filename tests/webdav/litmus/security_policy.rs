@@ -10,6 +10,7 @@
 //! ordinary user path; by themselves they do not indicate exposure of the
 //! internal property records.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::{LitmusEvaluationMode, LitmusGroup, run_group};
 use std::time::Duration;
 

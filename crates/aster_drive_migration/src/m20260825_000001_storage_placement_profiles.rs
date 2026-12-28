@@ -113,7 +113,7 @@ async fn restore_remote_storage_target_default(manager: &SchemaManager<'_>) -> R
                ON first_target.id = target.id \
              SET target.is_default = TRUE"
         }
-        _ => {
+        DbBackend::Postgres | DbBackend::Sqlite | _ => {
             "UPDATE remote_storage_targets SET is_default = TRUE \
              WHERE id IN (SELECT MIN(id) FROM remote_storage_targets \
                           GROUP BY master_binding_id)"

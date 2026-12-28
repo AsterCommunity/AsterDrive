@@ -204,7 +204,20 @@ impl<'db, C: InTransaction> AuthorizedWorkspaceAccess<'db, C> {
     ) -> Result<AuthorizedResourceLock<'db, C>> {
         match self.operation {
             WorkspaceOperation::ManageLock => {}
-            _ => {
+            WorkspaceOperation::ReadMetadata
+            | WorkspaceOperation::ReadContent
+            | WorkspaceOperation::CreateFile
+            | WorkspaceOperation::CreateFolder
+            | WorkspaceOperation::UpdateMetadata
+            | WorkspaceOperation::UpdateContent
+            | WorkspaceOperation::Copy
+            | WorkspaceOperation::Move
+            | WorkspaceOperation::Delete
+            | WorkspaceOperation::Restore
+            | WorkspaceOperation::ManageWorkspace
+            | WorkspaceOperation::CreateShare
+            | WorkspaceOperation::RetryTask
+            | WorkspaceOperation::CancelTask => {
                 return Err(scope_denied(
                     "operation does not permit lock lifecycle mutation",
                 ));
@@ -249,7 +262,20 @@ impl<'db, C: InTransaction> AuthorizedWorkspaceAccess<'db, C> {
             WorkspaceOperation::CreateFile
             | WorkspaceOperation::Copy
             | WorkspaceOperation::UpdateContent => {}
-            _ => return Err(scope_denied("operation does not permit file creation")),
+            WorkspaceOperation::ReadMetadata
+            | WorkspaceOperation::ReadContent
+            | WorkspaceOperation::CreateFolder
+            | WorkspaceOperation::UpdateMetadata
+            | WorkspaceOperation::Move
+            | WorkspaceOperation::Delete
+            | WorkspaceOperation::Restore
+            | WorkspaceOperation::ManageLock
+            | WorkspaceOperation::ManageWorkspace
+            | WorkspaceOperation::CreateShare
+            | WorkspaceOperation::RetryTask
+            | WorkspaceOperation::CancelTask => {
+                return Err(scope_denied("operation does not permit file creation"));
+            }
         }
         self.collection(folder_id, credentials).await?;
         Ok(AuthorizedFileCreation {

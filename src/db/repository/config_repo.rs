@@ -434,7 +434,7 @@ where
     )
     .await?;
 
-    Ok(report.inserted + usize::from(media_inserted))
+    Ok(report.inserted.saturating_add(usize::from(media_inserted)))
 }
 
 async fn rewrite_registered_value<F>(

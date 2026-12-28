@@ -1,4 +1,5 @@
 //! Exercise observation SQL and the cleanup interval on the selected real backend.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, observability_repo, policy_repo};

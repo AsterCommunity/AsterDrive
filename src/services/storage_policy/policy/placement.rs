@@ -4,6 +4,10 @@
 //! reload. Upload hot paths consume only the compiled structures in this
 //! module; they do not query placement tables.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::HashSet;
 
 use aster_forge_file_classification::{FileCategory, classify_file, normalize_extension_filter};
@@ -559,10 +563,10 @@ pub(crate) fn maximum_admitted_file_size(
     }
     for rule in &profile.rules {
         if rule.matcher.min_file_size > 0 {
-            endpoints.push(rule.matcher.min_file_size - 1);
+            endpoints.push(rule.matcher.min_file_size.saturating_sub(1));
         }
         if rule.matcher.max_file_size > 0 {
-            endpoints.push(rule.matcher.max_file_size - 1);
+            endpoints.push(rule.matcher.max_file_size.saturating_sub(1));
         }
         for target in &rule.targets {
             if target.policy_max_file_size > 0 {
@@ -758,16 +762,21 @@ fn resolve_placement_internal(
             }
             PlacementSelectionMode::WeightedRandom => {
                 let total_weight: u64 = eligible.iter().map(|target| target.weight as u64).sum();
+                if total_weight == 0 {
+                    return rejected(PlacementRejection::NoEligibleTarget);
+                }
                 let draw = random_draw.unwrap_or_else(|| rand::rng().random_range(0..total_weight));
-                let mut cursor = draw % total_weight;
-                let mut selected = eligible[eligible.len() - 1];
+                let mut cursor = draw.checked_rem(total_weight).unwrap_or(0);
+                let Some(mut selected) = eligible.last().copied() else {
+                    return rejected(PlacementRejection::NoEligibleTarget);
+                };
                 for target in eligible {
                     let weight = target.weight as u64;
                     if cursor < weight {
                         selected = target;
                         break;
                     }
-                    cursor -= weight;
+                    cursor = cursor.saturating_sub(weight);
                 }
                 selected
             }

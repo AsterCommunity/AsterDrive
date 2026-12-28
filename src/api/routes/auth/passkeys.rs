@@ -216,7 +216,11 @@ pub async fn start_login(
     body: web::Json<PasskeyLoginStartReq>,
 ) -> Result<HttpResponse> {
     passkey::validate_login_start(state.get_ref())?;
-    let _ = check_source(state.get_ref(), &req, RequestSourceMode::Required)?;
+    drop(check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::Required,
+    )?);
     let resp = passkey::start_login(state.get_ref(), body.conditional.unwrap_or(false)).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(resp)))
 }

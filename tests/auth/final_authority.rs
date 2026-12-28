@@ -1,4 +1,9 @@
 //! Final authorization boundaries for credentials and streaming responses on Forge sessions.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::body::MessageBody as _;
 use actix_web::test;

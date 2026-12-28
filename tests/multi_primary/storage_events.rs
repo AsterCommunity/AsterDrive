@@ -4,6 +4,10 @@
 //! PostgreSQL/Redis services and two real AsterDrive processes. Run it explicitly with
 //! `cargo nextest run --profile external --features multi-primary-e2e --test multi_primary storage_events:: -- --ignored --nocapture`.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use std::process::Command;
 use std::time::Duration;
 

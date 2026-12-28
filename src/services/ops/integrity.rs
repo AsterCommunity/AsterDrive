@@ -264,7 +264,7 @@ impl<T> AuditFindingSummary<T> {
     }
 
     fn record(&mut self, value: T, limit: usize) {
-        self.total += 1;
+        self.total = self.total.saturating_add(1);
         if self.samples.len() < limit {
             self.samples.push(value);
         }
@@ -298,7 +298,7 @@ struct StorageAuditVisitor<'db, 'report, 'sink, C: ConnectionTrait> {
 }
 
 fn record_finding<T>(items: &mut Vec<T>, total: &mut usize, value: T, limit: Option<usize>) {
-    *total += 1;
+    *total = (*total).saturating_add(1);
     if limit.is_none_or(|limit| items.len() < limit) {
         items.push(value);
     }
@@ -510,7 +510,7 @@ async fn load_actual_storage_usage_for_owners<C: ConnectionTrait>(
     let sum_type = match db.get_database_backend() {
         sea_orm::DbBackend::Postgres => "bigint",
         sea_orm::DbBackend::MySql => "signed",
-        _ => "integer",
+        sea_orm::DbBackend::Sqlite | _ => "integer",
     };
     let mut totals = HashMap::with_capacity(owners.len());
 
@@ -702,7 +702,7 @@ pub async fn audit_storage_usage_with_limit<C: ConnectionTrait>(
                         owner_id: id,
                         recorded_bytes,
                         actual_bytes,
-                        delta_bytes: actual_bytes - recorded_bytes,
+                        delta_bytes: actual_bytes.saturating_sub(recorded_bytes),
                     },
                     sample_limit,
                 );
@@ -747,7 +747,7 @@ pub async fn audit_storage_usage_with_limit<C: ConnectionTrait>(
                         owner_id: id,
                         recorded_bytes,
                         actual_bytes,
-                        delta_bytes: actual_bytes - recorded_bytes,
+                        delta_bytes: actual_bytes.saturating_sub(recorded_bytes),
                     },
                     sample_limit,
                 );
@@ -830,7 +830,9 @@ pub async fn audit_revision_ledger_with_limit<C: ConnectionTrait>(
                 );
                 continue;
             };
-            let history = &matching_histories[0];
+            let Some(history) = matching_histories.first() else {
+                continue;
+            };
             if matching_histories.len() != 1 {
                 issues.record(
                     RevisionLedgerIssue {
@@ -957,7 +959,9 @@ pub async fn audit_revision_ledger_with_limit<C: ConnectionTrait>(
                 .map(|revision| (revision.id, revision))
                 .collect::<HashMap<_, _>>();
             for revision in revisions {
-                let history = &histories_by_id[&revision.history_id];
+                let Some(history) = histories_by_id.get(&revision.history_id) else {
+                    continue;
+                };
                 if let Some(predecessor_id) = revision.predecessor_revision_id {
                     match predecessors.get(&predecessor_id) {
                         Some(predecessor) if predecessor.history_id == history.id => {}
@@ -1023,7 +1027,7 @@ async fn reconcile_storage_owner(db: &DatabaseConnection, owner: StorageOwner) -
 /// drift is re-counted under the same owner row lock used by charges, so only
 /// real drift is written back; returns how many owners were corrected.
 pub async fn repair_storage_usage(db: &DatabaseConnection) -> Result<usize> {
-    let mut fixed = 0;
+    let mut fixed = 0_usize;
     let mut last_user_id = None;
     loop {
         let mut query = AccountProfile::find()
@@ -1054,7 +1058,7 @@ pub async fn repair_storage_usage(db: &DatabaseConnection) -> Result<usize> {
             if recorded != actual_bytes
                 && reconcile_storage_owner(db, StorageOwner::User(id)).await?
             {
-                fixed += 1;
+                fixed = fixed.saturating_add(1);
             }
         }
     }
@@ -1089,7 +1093,7 @@ pub async fn repair_storage_usage(db: &DatabaseConnection) -> Result<usize> {
             if recorded != actual_bytes
                 && reconcile_storage_owner(db, StorageOwner::Team(id)).await?
             {
-                fixed += 1;
+                fixed = fixed.saturating_add(1);
             }
         }
     }
@@ -1290,7 +1294,7 @@ pub async fn repair_blob_ref_counts(
     db: &DatabaseConnection,
     policy_id: Option<i64>,
 ) -> Result<usize> {
-    let mut fixed = 0;
+    let mut fixed = 0_usize;
     let mut last_blob_id = None;
     loop {
         let mut query = FileBlob::find()
@@ -1327,7 +1331,7 @@ pub async fn repair_blob_ref_counts(
                 .await?
                 .is_some_and(|result| result.ref_count_fixed)
             {
-                fixed += 1;
+                fixed = fixed.saturating_add(1);
             }
         }
     }
@@ -1459,7 +1463,10 @@ async fn find_folder_cycle_representative<C: ConnectionTrait>(
             return Ok(outcome);
         }
         if let Some(&cycle_start) = index.get(&id) {
-            let Some(representative) = path[cycle_start..].iter().copied().min() else {
+            let Some(representative) = path
+                .get(cycle_start..)
+                .and_then(|slice| slice.iter().copied().min())
+            else {
                 return Ok(None);
             };
             for path_id in path {
@@ -1634,7 +1641,7 @@ pub async fn audit_folder_tree_with_limit<C: ConnectionTrait>(
                 sample_limit,
             )
             .await?;
-            issues.total += partition.total;
+            issues.total = issues.total.saturating_add(partition.total);
             issues.samples.extend(
                 partition
                     .samples
@@ -1672,7 +1679,7 @@ pub async fn audit_folder_tree_with_limit<C: ConnectionTrait>(
                 sample_limit,
             )
             .await?;
-            issues.total += partition.total;
+            issues.total = issues.total.saturating_add(partition.total);
             issues.samples.extend(
                 partition
                     .samples
@@ -1684,7 +1691,7 @@ pub async fn audit_folder_tree_with_limit<C: ConnectionTrait>(
 
     let partition =
         audit_folder_tree_partition_bounded(db, FolderAuditScope::Unowned, sample_limit).await?;
-    issues.total += partition.total;
+    issues.total = issues.total.saturating_add(partition.total);
     issues.samples.extend(
         partition
             .samples
@@ -1719,7 +1726,7 @@ async fn audit_missing_blob_objects<C: ConnectionTrait>(
             break;
         }
         last_blob_id = blobs.last().map(|blob| blob.id);
-        report.scanned_blob_records += blobs.len();
+        report.scanned_blob_records = report.scanned_blob_records.saturating_add(blobs.len());
         let missing = stream::iter(blobs.into_iter().filter_map(|blob| {
             blob.storage_path_for_connector()
                 .map(|path| (blob.id, path.to_string()))
@@ -1855,7 +1862,7 @@ async fn audit_storage_objects_impl<C: ConnectionTrait>(
         )
         .await
         {
-            Ok(()) => report.completed_policies += 1,
+            Ok(()) => report.completed_policies = report.completed_policies.saturating_add(1),
             Err(failure) => {
                 if let Some(error) = sink.error.take() {
                     return Err(error);

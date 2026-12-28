@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use reqwest::StatusCode;
 
 use crate::api::api_error_code::ApiErrorCode;

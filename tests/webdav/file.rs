@@ -1,5 +1,6 @@
 //! 集成测试：`webdav_file`。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use aster_forge_webdav::path::DavPath;

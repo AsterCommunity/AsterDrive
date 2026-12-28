@@ -4,6 +4,13 @@
 //! WebDAV compatibility workflow installs the pinned Litmus build and runs
 //! them explicitly while preserving per-suite artifacts.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use actix_web::dev::Service;

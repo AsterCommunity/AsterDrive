@@ -73,7 +73,9 @@ pub(super) async fn store_registration_challenge(
 ) -> Result<()> {
     let flow = PersistedPasskeyRegistrationFlow {
         flow_id: flow_id.to_string(),
-        expires_at: Utc::now() + Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64),
+        expires_at: Utc::now()
+            .checked_add_signed(Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         challenge: challenge.clone(),
     };
     let payload = serde_json::to_string(&flow)
@@ -126,7 +128,9 @@ pub(super) async fn store_login_challenge(
 ) -> Result<()> {
     let flow = PersistedPasskeyLoginFlow {
         flow_id: flow_id.to_string(),
-        expires_at: Utc::now() + Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64),
+        expires_at: Utc::now()
+            .checked_add_signed(Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         challenge: challenge.clone(),
     };
     let payload = serde_json::to_string(&flow)

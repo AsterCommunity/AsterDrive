@@ -398,7 +398,12 @@ pub fn metadata_kind_for_file(f: &file::Model) -> Option<MediaMetadataKind> {
         FileCategory::Image => Some(MediaMetadataKind::Image),
         FileCategory::Audio => Some(MediaMetadataKind::Audio),
         FileCategory::Video => Some(MediaMetadataKind::Video),
-        _ => match f.mime_type.split_once('/') {
+        FileCategory::Document
+        | FileCategory::Spreadsheet
+        | FileCategory::Presentation
+        | FileCategory::Archive
+        | FileCategory::Code
+        | FileCategory::Other => match f.mime_type.split_once('/') {
             Some(("image", _)) => Some(MediaMetadataKind::Image),
             Some(("audio", _)) => Some(MediaMetadataKind::Audio),
             Some(("video", _)) => Some(MediaMetadataKind::Video),

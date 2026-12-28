@@ -55,7 +55,7 @@ impl ProgressReporter {
         }
 
         eprint!("\r\x1b[2K");
-        let _ = io::stderr().flush();
+        drop(io::stderr().flush());
         state.active_line = false;
     }
 
@@ -67,7 +67,7 @@ impl ProgressReporter {
 
         let mut state = self.state.lock();
         eprint!("\r\x1b[2K{line}");
-        let _ = io::stderr().flush();
+        drop(io::stderr().flush());
         state.active_line = true;
     }
 
@@ -90,7 +90,7 @@ impl ProgressReporter {
             palette.accent("data_copy"),
             bar,
             palette.good(&overall_pct),
-            table_index + 1,
+            table_index.saturating_add(1),
             table_count,
             palette.accent(&plan.name),
             palette.accent(&table_pct)
@@ -159,11 +159,12 @@ fn progress_bar(current: i64, total: i64, width: usize, palette: &CliTerminalPal
         let scaled = u128::from(current_u64)
             .saturating_mul(u128::from(width_u64))
             .saturating_add(u128::from(total_u64 / 2))
-            / u128::from(total_u64);
+            .checked_div(u128::from(total_u64))
+            .unwrap_or(0);
         let filled_u64 = u128_to_u64(scaled, "progress bar filled width").unwrap_or(width_u64);
         u64_to_usize(filled_u64.min(width_u64), "progress bar filled width").unwrap_or(width)
     };
     let filled_bar = "#".repeat(filled);
-    let empty_bar = "-".repeat(width - filled);
+    let empty_bar = "-".repeat(width.saturating_sub(filled));
     format!("{}{}", palette.good(&filled_bar), palette.dim(&empty_bar))
 }

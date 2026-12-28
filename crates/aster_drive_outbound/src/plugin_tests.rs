@@ -1,4 +1,11 @@
 //! Exercise private dispatch with loopback fixtures; public execute must still reject loopback.
+#![expect(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::arithmetic_side_effects,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,4 +1,5 @@
 //! Black-box regressions that also compile against the pre-#657 API implementation.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use serde_json::{Value, json};

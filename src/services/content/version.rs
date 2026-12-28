@@ -253,7 +253,8 @@ async fn delete_version_inner(
                     "revision retirement",
                 );
                 if reclaimed_bytes != 0 {
-                    storage::update_storage_used(txn, scope, -reclaimed_bytes).await?;
+                    storage::update_storage_used(txn, scope, reclaimed_bytes.saturating_neg())
+                        .await?;
                 }
                 Ok((blob_id, reclaimed_bytes))
             }
@@ -267,7 +268,7 @@ async fn delete_version_inner(
                     vec![],
                     vec![file.folder_id],
                 )
-                .with_storage_delta(-reclaimed_bytes),
+                .with_storage_delta(reclaimed_bytes.saturating_neg()),
             );
             effects.cleanup_blobs_after_commit([blob_id]);
             Ok::<_, AsterError>(())
@@ -556,7 +557,12 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                     "revision retirement",
                 );
                 if size != 0 {
-                    storage::update_storage_used_for_resource_scope(txn, scope, -size).await?;
+                    storage::update_storage_used_for_resource_scope(
+                        txn,
+                        scope,
+                        size.saturating_neg(),
+                    )
+                    .await?;
                 }
                 effects.publish_storage_change(
                     storage_change::StorageChangeEvent::new_for_resource_scope(
@@ -566,7 +572,7 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                         vec![],
                         vec![file.folder_id],
                     )
-                    .with_storage_delta(-size),
+                    .with_storage_delta(size.saturating_neg()),
                 );
                 effects.cleanup_blobs_after_commit([blob_id]);
                 Ok::<_, AsterError>(true)

@@ -48,7 +48,7 @@ impl OfflineDownloadRateLimiter {
                     )?;
                 }
             }
-            remaining -= batch.get();
+            remaining = remaining.saturating_sub(batch.get());
         }
         Ok(())
     }

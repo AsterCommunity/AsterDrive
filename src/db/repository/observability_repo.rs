@@ -35,7 +35,7 @@ fn upload_backlog_query(
     let integer_type = match backend {
         sea_orm::DbBackend::Postgres => "bigint",
         sea_orm::DbBackend::MySql => "signed",
-        _ => "integer",
+        sea_orm::DbBackend::Sqlite | _ => "integer",
     };
     let reserved = sea_orm::sea_query::Expr::col(C::TotalSize)
         .sum()

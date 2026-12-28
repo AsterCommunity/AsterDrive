@@ -303,7 +303,11 @@ pub(crate) async fn batch_move_in_scope(
                 locked_file_ids.sort_unstable();
                 let mut before_files = Vec::with_capacity(locked_file_ids.len());
                 for file_id in locked_file_ids {
-                    let snapshot = &file_map[&file_id];
+                    let Some(snapshot) = file_map.get(&file_id) else {
+                        return Err(AsterError::record_not_found(format!(
+                            "file #{file_id} disappeared during move"
+                        )));
+                    };
                     let current = crate::services::files::lock::enforce_file_mutation_on(
                         txn,
                         snapshot,

@@ -1,5 +1,11 @@
 //! 集成测试：`thumbnail`。
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use crate::common::task_support;

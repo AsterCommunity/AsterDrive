@@ -202,8 +202,8 @@ fn partial_content_range(
         Some(length) => start
             .saturating_add(length)
             .saturating_sub(1)
-            .min(total_size - 1),
-        None => total_size - 1,
+            .min(total_size.saturating_sub(1)),
+        None => total_size.saturating_sub(1),
     };
     let length = end.saturating_sub(start).saturating_add(1);
     Ok(Some(PartialContentRange { start, end, length }))

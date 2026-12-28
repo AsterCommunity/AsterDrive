@@ -673,7 +673,13 @@ fn generate_random_password(len: usize) -> String {
     (0..len)
         .map(|_| {
             let idx = rng.random_range(0..CHARSET.len());
-            CHARSET[idx] as char
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "index comes from random_range over CHARSET.len()"
+            )]
+            {
+                CHARSET[idx] as char
+            }
         })
         .collect()
 }

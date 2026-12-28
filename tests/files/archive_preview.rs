@@ -1,5 +1,10 @@
 //! 集成测试：压缩包只读预览。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use std::io::{Cursor, Write};

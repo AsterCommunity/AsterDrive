@@ -581,14 +581,14 @@ pub async fn run_health_tests<S: RemoteProtocolRuntimeState>(
     let mut stats = RemoteNodeHealthTestStats::default();
     for outcome in outcomes {
         match outcome? {
-            RemoteNodeHealthTestOutcome::Skipped => stats.skipped += 1,
+            RemoteNodeHealthTestOutcome::Skipped => stats.skipped = stats.skipped.saturating_add(1),
             RemoteNodeHealthTestOutcome::Healthy => {
-                stats.checked += 1;
-                stats.healthy += 1;
+                stats.checked = stats.checked.saturating_add(1);
+                stats.healthy = stats.healthy.saturating_add(1);
             }
             RemoteNodeHealthTestOutcome::Failed => {
-                stats.checked += 1;
-                stats.failed += 1;
+                stats.checked = stats.checked.saturating_add(1);
+                stats.failed = stats.failed.saturating_add(1);
             }
         }
     }

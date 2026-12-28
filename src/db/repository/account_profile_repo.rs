@@ -297,7 +297,7 @@ pub async fn update_storage_used<C: ConnectionTrait>(
     let expr = if delta >= 0 {
         Expr::col(account_profile::Column::StorageUsed).add(delta)
     } else {
-        let decrement_by = -delta;
+        let decrement_by = delta.saturating_neg();
         Expr::case(
             Expr::col(account_profile::Column::StorageUsed).lt(decrement_by),
             0,

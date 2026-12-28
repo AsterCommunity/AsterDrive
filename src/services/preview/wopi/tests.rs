@@ -1,5 +1,6 @@
 //! WOPI 服务测试。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::collections::BTreeMap;
 
 use aster_forge_xml::{XmlError, XmlSafetyError};

@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::{
     collections::{BTreeMap, HashSet},
     fs::File,
@@ -38,7 +42,9 @@ impl<R> TiffMetadataReader<R> {
             inner,
             bytes_remaining: MAX_TIFF_METADATA_READ_BYTES,
             reads_remaining: MAX_TIFF_METADATA_READ_CALLS,
-            deadline: Instant::now() + Duration::from_secs(10),
+            deadline: Instant::now()
+                .checked_add(Duration::from_secs(10))
+                .unwrap_or_else(Instant::now),
         }
     }
 
@@ -57,12 +63,13 @@ impl<R: Read> Read for TiffMetadataReader<R> {
             return Ok(0);
         }
         self.ensure_active()?;
-        self.reads_remaining -= 1;
+        self.reads_remaining = self.reads_remaining.saturating_sub(1);
         let length = output
             .len()
             .min(usize::try_from(self.bytes_remaining).unwrap_or(usize::MAX));
+        #[expect(clippy::indexing_slicing, reason = "length is capped at output.len()")]
         let read = self.inner.read(&mut output[..length])?;
-        self.bytes_remaining -= read as u64;
+        self.bytes_remaining = self.bytes_remaining.saturating_sub(read as u64);
         Ok(read)
     }
 }
@@ -308,7 +315,7 @@ where
             if directories >= MAX_DIRECTORIES {
                 return Err(tiff::TiffError::LimitsExceeded);
             }
-            directories += 1;
+            directories = directories.saturating_add(1);
             let directory = decoder.read_directory(sub_ifd)?;
             let mut tags = decoder.read_directory_tags(&directory);
             let width = tags.find_tag_unsigned::<u32>(TiffTag::ImageWidth)?;
@@ -323,7 +330,7 @@ where
         if directories >= MAX_DIRECTORIES {
             return Err(tiff::TiffError::LimitsExceeded);
         }
-        directories += 1;
+        directories = directories.saturating_add(1);
         decoder.next_image()?;
         best = Some(larger_dimensions(best, decoder.dimensions()?));
     }
@@ -347,7 +354,131 @@ fn exif_dimensions(exif: &Exif) -> Option<(u32, u32)> {
             ExifTag::ExifImageHeight | ExifTag::ImageHeight => {
                 by_ifd.entry(entry.ifd()).or_default().1 = Some(value);
             }
-            _ => {}
+            ExifTag::Make
+            | ExifTag::Model
+            | ExifTag::Orientation
+            | ExifTag::ISOSpeedRatings
+            | ExifTag::ShutterSpeedValue
+            | ExifTag::ExposureTime
+            | ExifTag::FNumber
+            | ExifTag::DateTimeOriginal
+            | ExifTag::CreateDate
+            | ExifTag::ModifyDate
+            | ExifTag::OffsetTime
+            | ExifTag::OffsetTimeOriginal
+            | ExifTag::OffsetTimeDigitized
+            | ExifTag::GPSLatitudeRef
+            | ExifTag::GPSLatitude
+            | ExifTag::GPSLongitudeRef
+            | ExifTag::GPSLongitude
+            | ExifTag::GPSAltitudeRef
+            | ExifTag::GPSAltitude
+            | ExifTag::GPSVersionID
+            | ExifTag::ExifOffset
+            | ExifTag::GPSInfo
+            | ExifTag::ImageDescription
+            | ExifTag::XResolution
+            | ExifTag::YResolution
+            | ExifTag::ResolutionUnit
+            | ExifTag::Software
+            | ExifTag::HostComputer
+            | ExifTag::WhitePoint
+            | ExifTag::PrimaryChromaticities
+            | ExifTag::YCbCrCoefficients
+            | ExifTag::ReferenceBlackWhite
+            | ExifTag::Copyright
+            | ExifTag::ExposureProgram
+            | ExifTag::SpectralSensitivity
+            | ExifTag::OECF
+            | ExifTag::SensitivityType
+            | ExifTag::ExifVersion
+            | ExifTag::ApertureValue
+            | ExifTag::BrightnessValue
+            | ExifTag::ExposureBiasValue
+            | ExifTag::MaxApertureValue
+            | ExifTag::SubjectDistance
+            | ExifTag::MeteringMode
+            | ExifTag::LightSource
+            | ExifTag::Flash
+            | ExifTag::FocalLength
+            | ExifTag::SubjectArea
+            | ExifTag::MakerNote
+            | ExifTag::UserComment
+            | ExifTag::FlashPixVersion
+            | ExifTag::ColorSpace
+            | ExifTag::RelatedSoundFile
+            | ExifTag::FlashEnergy
+            | ExifTag::FocalPlaneXResolution
+            | ExifTag::FocalPlaneYResolution
+            | ExifTag::FocalPlaneResolutionUnit
+            | ExifTag::SubjectLocation
+            | ExifTag::ExposureIndex
+            | ExifTag::SensingMethod
+            | ExifTag::FileSource
+            | ExifTag::SceneType
+            | ExifTag::CFAPattern
+            | ExifTag::CustomRendered
+            | ExifTag::ExposureMode
+            | ExifTag::WhiteBalanceMode
+            | ExifTag::DigitalZoomRatio
+            | ExifTag::FocalLengthIn35mmFilm
+            | ExifTag::SceneCaptureType
+            | ExifTag::GainControl
+            | ExifTag::Contrast
+            | ExifTag::Saturation
+            | ExifTag::Sharpness
+            | ExifTag::DeviceSettingDescription
+            | ExifTag::SubjectDistanceRange
+            | ExifTag::ImageUniqueID
+            | ExifTag::CameraSerialNumber
+            | ExifTag::LensSpecification
+            | ExifTag::LensMake
+            | ExifTag::LensModel
+            | ExifTag::LensSerialNumber
+            | ExifTag::Gamma
+            | ExifTag::GPSTimeStamp
+            | ExifTag::GPSSatellites
+            | ExifTag::GPSStatus
+            | ExifTag::GPSMeasureMode
+            | ExifTag::GPSDOP
+            | ExifTag::GPSSpeedRef
+            | ExifTag::GPSSpeed
+            | ExifTag::GPSTrackRef
+            | ExifTag::GPSTrack
+            | ExifTag::GPSImgDirectionRef
+            | ExifTag::GPSImgDirection
+            | ExifTag::GPSMapDatum
+            | ExifTag::GPSDestLatitudeRef
+            | ExifTag::GPSDestLatitude
+            | ExifTag::GPSDestLongitudeRef
+            | ExifTag::GPSDestLongitude
+            | ExifTag::GPSDestBearingRef
+            | ExifTag::GPSDestBearing
+            | ExifTag::GPSDestDistanceRef
+            | ExifTag::GPSDestDistance
+            | ExifTag::GPSProcessingMethod
+            | ExifTag::GPSAreaInformation
+            | ExifTag::GPSDateStamp
+            | ExifTag::GPSDifferential
+            | ExifTag::ProcessingSoftware
+            | ExifTag::InteropIndex
+            | ExifTag::InteropVersion
+            | ExifTag::YCbCrPositioning
+            | ExifTag::RecommendedExposureIndex
+            | ExifTag::SubSecTimeDigitized
+            | ExifTag::SubSecTimeOriginal
+            | ExifTag::SubSecTime
+            | ExifTag::InteropOffset
+            | ExifTag::ComponentsConfiguration
+            | ExifTag::ThumbnailOffset
+            | ExifTag::ThumbnailLength
+            | ExifTag::Compression
+            | ExifTag::BitsPerSample
+            | ExifTag::PhotometricInterpretation
+            | ExifTag::SamplesPerPixel
+            | ExifTag::RowsPerStrip
+            | ExifTag::PlanarConfiguration
+            | _ => {}
         }
     }
 
@@ -355,7 +486,7 @@ fn exif_dimensions(exif: &Exif) -> Option<(u32, u32)> {
         .into_values()
         .filter_map(|(width, height)| Some((width?, height?)))
         .filter(|(width, height)| *width > 0 && *height > 0)
-        .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+        .max_by_key(|(width, height)| u64::from(*width).saturating_mul(u64::from(*height)))
 }
 
 fn larger_dimensions(current: Option<(u32, u32)>, candidate: (u32, u32)) -> (u32, u32) {
@@ -370,7 +501,7 @@ fn larger_dimensions(current: Option<(u32, u32)>, candidate: (u32, u32)) -> (u32
 }
 
 fn dimensions_area(width: u32, height: u32) -> u64 {
-    u64::from(width) * u64::from(height)
+    u64::from(width).saturating_mul(u64::from(height))
 }
 
 fn exif_float(exif: &Exif, tag: ExifTag) -> Option<f64> {

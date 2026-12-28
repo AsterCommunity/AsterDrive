@@ -91,7 +91,7 @@ async fn publish_reload_after_commit<F, Fut>(
             Ok(()) => return,
             Err(error) => last_error = Some(error),
         }
-        if attempt + 1 < RELOAD_PUBLISH_ATTEMPTS {
+        if attempt.saturating_add(1) < RELOAD_PUBLISH_ATTEMPTS {
             let delay = aster_forge_utils::backoff::cap_delay(
                 aster_forge_utils::backoff::exponential_delay(
                     RELOAD_PUBLISH_INITIAL_DELAY,
@@ -289,7 +289,9 @@ where
         .connection_observer(&connection_observer);
     let periodic_reconciliation = async move {
         let mut reconcile_tick = tokio::time::interval_at(
-            tokio::time::Instant::now() + POLICY_SNAPSHOT_RECONCILE_INTERVAL,
+            tokio::time::Instant::now()
+                .checked_add(POLICY_SNAPSHOT_RECONCILE_INTERVAL)
+                .unwrap_or_else(tokio::time::Instant::now),
             POLICY_SNAPSHOT_RECONCILE_INTERVAL,
         );
         reconcile_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

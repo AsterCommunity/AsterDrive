@@ -1,5 +1,9 @@
 //! 存储变更事件广播和缓存失效服务。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::{
     collections::{BTreeSet, HashSet},
     sync::Arc,
