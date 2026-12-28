@@ -121,7 +121,7 @@ On first startup, AsterDrive will automatically:
 - create the default SQLite database when using the default database URL
 - run all database migrations
 - initialize the shared three-stage setup state; after creating the administrator, configure a default storage policy suitable for the deployment
-- initialize built-in runtime configuration items in `system_config`
+- initialize built-in runtime configuration items in `aster_forge_system_config`
 
 ## Production notes
 
@@ -169,10 +169,10 @@ On first startup, AsterDrive will automatically:
 ### Administration and operations
 
 - admin overview, users, teams, storage policies, policy groups, remote nodes, shares, tasks, locks, runtime settings, and audit logs
-- schema-driven runtime configuration stored in `system_config`
+- schema-driven runtime configuration stored in `aster_forge_system_config`
 - health endpoints: `/health`, `/health/ready`, optional `/health/metrics`, and a `/health/memory` heap diagnostic registered only in debug builds with the `openapi` feature
 - storage policy and remote-node connection tests
-- background task records for archive jobs, thumbnail generation, mail dispatch, cleanup, and runtime tasks
+- background task records for archive, thumbnail, media, offline-download, folder-tree, and maintenance tasks, plus Forge scheduled-task status for periodic cleanup and Forge domain upkeep
 - periodic cleanup for uploads, trash, locks, audit logs, teams, WOPI sessions, and orphaned blobs
 - Swagger UI in debug builds with the `openapi` feature, plus static OpenAPI export
 
