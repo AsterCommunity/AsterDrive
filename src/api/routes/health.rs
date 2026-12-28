@@ -35,7 +35,7 @@ static PROCESS_LOGGING_HEALTH: std::sync::OnceLock<LoggingHealth> = std::sync::O
 
 /// Makes `health` the process-wide logging health reader for readiness probes.
 pub fn install_process_logging_health(health: LoggingHealth) {
-    let _ = PROCESS_LOGGING_HEALTH.set(health);
+    drop(PROCESS_LOGGING_HEALTH.set(health));
 }
 
 /// Checks the process log outputs' health: zero dropped lines and zero refused writes is

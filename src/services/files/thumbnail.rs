@@ -1,5 +1,14 @@
 //! 服务模块：`thumbnail`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::io::Cursor;
 use std::path::PathBuf;
 
@@ -126,10 +135,12 @@ where
     // Triangle resizing first allocates a source-width x target-height RGBA32F
     // intermediate. Decoder limits do not include that buffer or WebP's RGBA
     // conversion/output. Conservatively reserve all of them before decoding.
-    let pixels = u64::from(width) * u64::from(height);
-    let target_pixels = pixels.min(u64::from(max_dim) * u64::from(max_dim));
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    let target_pixels = pixels.min(u64::from(max_dim).saturating_mul(u64::from(max_dim)));
     let resize_bytes = if width > max_dim || height > max_dim {
-        u64::from(width) * u64::from(height.min(max_dim)) * 16
+        u64::from(width)
+            .saturating_mul(u64::from(height.min(max_dim)))
+            .saturating_mul(16)
     } else {
         0
     };

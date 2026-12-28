@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::native_thumbnail::is_cos_image_thumbnail_candidate;
 use super::signing::cos_s3_endpoint;
 use super::*;

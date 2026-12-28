@@ -230,7 +230,11 @@ impl StorageConnectorLocalization {
             requested_locale: requested_locale.clone(),
             resolved_locale: resolved_locale.clone(),
             revision: self.revision.clone(),
-            messages: self.resources[&resolved_locale].clone(),
+            messages: self
+                .resources
+                .get(&resolved_locale)
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -243,7 +247,13 @@ impl StorageConnectorLocalization {
         &self,
         message_ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), StorageConnectorLocalizationError> {
-        let default_messages = &self.resources[&self.default_locale];
+        let default_messages = self.resources.get(&self.default_locale).ok_or_else(|| {
+            StorageConnectorLocalizationError(format!(
+                "connector '{}' localization has no default locale '{}'",
+                self.connector_id,
+                self.default_locale.as_str()
+            ))
+        })?;
         for message_id in message_ids {
             if !default_messages.contains_key(message_id) {
                 return Err(StorageConnectorLocalizationError(format!(
@@ -312,7 +322,7 @@ impl StorageConnectorLocalization {
                 )));
             }
             for (key, value) in messages {
-                if interpolation_placeholders(value) != default_placeholders[key] {
+                if default_placeholders.get(key) != Some(&interpolation_placeholders(value)) {
                     return Err(StorageConnectorLocalizationError(format!(
                         "connector '{}' locale '{}' message '{}' uses different interpolation placeholders",
                         self.connector_id,
@@ -432,16 +442,15 @@ fn validate_messages(
 fn interpolation_placeholders(value: &str) -> BTreeSet<&str> {
     let mut placeholders = BTreeSet::new();
     let mut remaining = value;
-    while let Some(start) = remaining.find("{{") {
-        remaining = &remaining[start + 2..];
-        let Some(end) = remaining.find("}}") else {
+    while let Some((_, after_start)) = remaining.split_once("{{") {
+        let Some((placeholder, after_end)) = after_start.split_once("}}") else {
             break;
         };
-        let placeholder = remaining[..end].trim();
+        let placeholder = placeholder.trim();
         if !placeholder.is_empty() {
             placeholders.insert(placeholder);
         }
-        remaining = &remaining[end + 2..];
+        remaining = after_end;
     }
     placeholders
 }

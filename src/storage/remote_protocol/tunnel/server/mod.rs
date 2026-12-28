@@ -293,7 +293,9 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
                         "reverse tunnel primary shutdown draining in-flight streaming request"
                     );
                     drain_deadline.as_mut().reset(
-                        tokio::time::Instant::now() + REMOTE_TUNNEL_SHUTDOWN_DRAIN_TIMEOUT,
+                        tokio::time::Instant::now()
+                            .checked_add(REMOTE_TUNNEL_SHUTDOWN_DRAIN_TIMEOUT)
+                            .unwrap_or_else(tokio::time::Instant::now),
                     );
                 } else {
                     tracing::info!(
@@ -438,7 +440,7 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
                         disconnect_reason = Some(TunnelDisconnectReason::PeerClose);
                         break;
                     }
-                    _ => {}
+                    actix_ws::Message::Text(_) | actix_ws::Message::Continuation(_) | actix_ws::Message::Nop => {}
                 }
             }
             frame = request_rx.recv() => {

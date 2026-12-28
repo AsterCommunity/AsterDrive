@@ -9,7 +9,9 @@ use aster_forge_webdav::ports::backend::{DavEntityTag, DavMetaData};
 pub(crate) fn to_system_time(dt: chrono::DateTime<chrono::Utc>) -> SystemTime {
     let secs = dt.timestamp();
     match u64::try_from(secs) {
-        Ok(secs) => SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs),
+        Ok(secs) => SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(secs))
+            .unwrap_or(SystemTime::UNIX_EPOCH),
         Err(_) => SystemTime::UNIX_EPOCH,
     }
 }

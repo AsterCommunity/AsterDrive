@@ -1,6 +1,7 @@
 //! 集成测试：`refactor_contracts`。
 
 // Issue #37 refactor contract tests — 验证 service 层 API 契约未因重构破坏
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

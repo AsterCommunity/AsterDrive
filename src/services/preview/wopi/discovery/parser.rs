@@ -105,13 +105,13 @@ fn collect_discovery_actions(
         .map(str::len)
         .sum::<usize>();
         if out.len() >= MAX_DISCOVERY_ACTIONS
-            || action_bytes > MAX_DISCOVERY_ACTION_BYTES - *output_bytes
+            || action_bytes > MAX_DISCOVERY_ACTION_BYTES.saturating_sub(*output_bytes)
         {
             return Err(AsterError::validation_error(
                 "WOPI discovery action budget exceeded",
             ));
         }
-        *output_bytes += action_bytes;
+        *output_bytes = (*output_bytes).saturating_add(action_bytes);
         let action =
             element_attribute(element, "name").map(|value| value.trim().to_ascii_lowercase());
         let urlsrc = element_attribute(element, "urlsrc").map(|value| value.trim().to_string());

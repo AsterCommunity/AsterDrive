@@ -626,7 +626,11 @@ impl StorageConnector for GoogleDriveConnector {
                 StorageCredentialStatus::PermissionDenied => {
                     "Google Drive permission is insufficient"
                 }
-                _ => "Check Google Drive application and storage configuration",
+                StorageCredentialStatus::Authorized
+                | StorageCredentialStatus::Revoked
+                | StorageCredentialStatus::Invalid => {
+                    "Check Google Drive application and storage configuration"
+                }
             }
             .into(),
         );

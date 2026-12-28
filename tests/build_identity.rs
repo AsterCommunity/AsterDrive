@@ -1,5 +1,6 @@
 //! Run the identity unit tests embedded beside their build-script implementation, and drive the
 //! production build script through Cargo to prove its frontend change detection.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 #[expect(
     dead_code,
     reason = "the build script is included here only to run its unit tests"

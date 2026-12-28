@@ -1,5 +1,12 @@
 //! Product shutdown audit behavior used by the Forge runtime graph.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit;
 

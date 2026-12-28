@@ -98,7 +98,15 @@ pub(in crate::cli) fn redact_database_url(database_url: &str) -> String {
 
     if let Ok(mut url) = Url::parse(database_url) {
         if !url.username().is_empty() || url.password().is_some() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a URL that refuses userinfo carries none to redact"
+            )]
             let _ = url.set_username("***");
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a URL that refuses userinfo carries none to redact"
+            )]
             let _ = url.set_password(None);
         }
         redact_url_query(&mut url);

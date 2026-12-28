@@ -1,5 +1,9 @@
 //! 邮件发送与投递失败的审计日志记录。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use aster_forge_audit::AuditWriter;
 
 use crate::config::RuntimeConfig;

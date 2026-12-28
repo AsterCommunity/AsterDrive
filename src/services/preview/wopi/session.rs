@@ -119,9 +119,10 @@ pub(crate) async fn create_launch_session_in_scope(
     let wopi_src = build_public_wopi_src(state, file.id, request_origin)?;
     let action_url = resolve_action_url(state, &app_config, &file, &wopi_src).await?;
     let expires_at = Utc::now()
-        + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
-            state.runtime_config(),
-        ));
+        .checked_add_signed(Duration::seconds(
+            crate::config::wopi::access_token_ttl_secs(state.runtime_config()),
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let access_token = create_access_token_session(
         state,
         &WopiAccessTokenPayload {
@@ -200,9 +201,10 @@ pub(crate) async fn create_access_token_for_file(
     file_id: i64,
 ) -> Result<String> {
     let expires_at = Utc::now()
-        + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
-            state.runtime_config(),
-        ));
+        .checked_add_signed(Duration::seconds(
+            crate::config::wopi::access_token_ttl_secs(state.runtime_config()),
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     create_access_token_session(
         state,
         &WopiAccessTokenPayload {

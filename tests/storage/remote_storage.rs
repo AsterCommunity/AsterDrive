@@ -1,5 +1,12 @@
 //! 远端存储集成测试。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use std::io::Cursor;

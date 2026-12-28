@@ -1,4 +1,11 @@
 //! Product migration fixture construction and assertions.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use aster_drive_model::entities::{auth_once_state, mfa_attempt_budget};
 use aster_forge_api::PageLimit;

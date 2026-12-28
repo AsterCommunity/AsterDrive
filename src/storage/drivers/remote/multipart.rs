@@ -37,11 +37,13 @@ impl AsyncRead for HashingReader {
                         .hasher
                         .lock()
                         .unwrap_or_else(|error| error.into_inner());
-                    hasher.update(&filled[before..]);
+                    if let Some(chunk) = filled.get(before..) {
+                        hasher.update(chunk);
+                    }
                 }
                 Poll::Ready(Ok(()))
             }
-            other => other,
+            other @ Poll::Ready(_) | other @ Poll::Pending => other,
         }
     }
 }

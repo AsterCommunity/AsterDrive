@@ -4,6 +4,7 @@
 //! - Fix 3: 分享下载 304 不应增加 download_count
 //! - Fix 4: 恶意查询参数不能触发 SQL 注入或原始排序拼接
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

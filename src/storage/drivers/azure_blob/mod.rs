@@ -1,6 +1,10 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#azure_blob
 //! Azure Blob Storage driver.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 pub mod cdn;
 pub(crate) mod cors;
 mod error;
@@ -423,7 +427,9 @@ impl AzureBlobDriver {
 
     fn block_namespace(upload_id: &str) -> String {
         let digest = Sha256::digest(upload_id.as_bytes());
-        format!("aster-{}", &hex::encode(digest)[..16])
+        let encoded = hex::encode(digest);
+        let prefix = encoded.get(..16).unwrap_or(&encoded);
+        format!("aster-{prefix}")
     }
 
     fn block_id(upload_id: &str, part_number: i32) -> Result<Vec<u8>> {

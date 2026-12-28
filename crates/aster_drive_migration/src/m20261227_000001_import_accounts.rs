@@ -234,6 +234,6 @@ async fn create_display_name_search(manager: &SchemaManager<'_>) -> Result<(), D
             restored?;
             Ok(())
         }
-        _ => Ok(()),
+        DatabaseBackend::Sqlite | _ => Ok(()),
     }
 }

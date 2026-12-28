@@ -340,7 +340,11 @@ async fn find_cursor_profile_sorted(
             filters.sort_order,
             account_profile::Column::Id,
         ),
-        _ => {
+        AdminUserSortBy::Id
+        | AdminUserSortBy::Username
+        | AdminUserSortBy::Email
+        | AdminUserSortBy::Status
+        | AdminUserSortBy::CreatedAt => {
             return Err(AsterError::validation_error(
                 "account-sorted keys do not page account_profiles",
             ));
@@ -431,7 +435,11 @@ fn profile_user_after(
             id,
             order,
         ),
-        _ => {
+        AdminUserSortBy::Id
+        | AdminUserSortBy::Username
+        | AdminUserSortBy::Email
+        | AdminUserSortBy::Status
+        | AdminUserSortBy::CreatedAt => {
             return Err(AsterError::validation_error(
                 "account-sorted keys do not page account_profiles",
             ));

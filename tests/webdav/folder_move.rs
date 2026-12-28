@@ -4,6 +4,11 @@
 //! folder's id — a share, an upload session, a WebDAV account root — must still work after the
 //! move.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, folder_repo};

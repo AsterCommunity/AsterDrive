@@ -1,6 +1,13 @@
 //! Runtime CORS settings: the origin list, the credentials switch and the preflight cache age,
 //! built into Forge's [`RuntimeCorsPolicy`](aster_forge_middleware::cors::RuntimeCorsPolicy).
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;

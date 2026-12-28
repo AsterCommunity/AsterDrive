@@ -205,7 +205,7 @@ impl std::error::Error for StoragePolicyBehaviorConfigCodecError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidJson(error) => Some(error),
-            _ => None,
+            Self::FormatVersionMismatch { .. } | Self::SchemaVersionMismatch { .. } => None,
         }
     }
 }
@@ -254,6 +254,7 @@ pub fn decode_storage_policy_behavior_config(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
     use super::*;
 
     #[test]

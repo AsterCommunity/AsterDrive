@@ -1,3 +1,7 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use super::audit::should_log_upload_completion;
 use super::plan::{CompletionPlan, completion_plan_label, determine_completion_plan};
 

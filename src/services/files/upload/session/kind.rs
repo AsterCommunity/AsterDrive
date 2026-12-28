@@ -1,5 +1,12 @@
 //! Upload session data-plane validation.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{Result, upload_assembly_error_with_code};
 use aster_drive_model::entities::upload_session;
@@ -85,7 +92,11 @@ pub(crate) fn mode_for_kind(kind: UploadSessionKind) -> UploadTransport {
         UploadSessionKind::ProviderPresignedMultipart
         | UploadSessionKind::RemotePresignedMultipart => UploadTransport::PresignedMultipart,
         UploadSessionKind::ProviderDirectResumable => UploadTransport::ProviderResumable,
-        _ => UploadTransport::Chunked,
+        UploadSessionKind::OffsetStaging
+        | UploadSessionKind::StreamStaging
+        | UploadSessionKind::ProviderRelayMultipart
+        | UploadSessionKind::RemoteRelayMultipart
+        | UploadSessionKind::ProviderRelayResumable => UploadTransport::Chunked,
     }
 }
 

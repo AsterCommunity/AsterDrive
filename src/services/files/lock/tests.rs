@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::owner_info::{deserialize_resource_lock_owner_info, serialize_resource_lock_owner_info};
 use super::*;
 use aster_forge_db::ExecuteSql as _;

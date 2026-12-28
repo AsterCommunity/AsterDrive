@@ -241,7 +241,7 @@ fn wildcard_matches(pattern: &str, value: &str) -> bool {
     match pattern.split_once('*') {
         Some((prefix, suffix)) => {
             !suffix.contains('*')
-                && value.len() >= prefix.len() + suffix.len()
+                && value.len() >= prefix.len().saturating_add(suffix.len())
                 && value.starts_with(prefix)
                 && value.ends_with(suffix)
         }
@@ -266,7 +266,7 @@ fn rule_matches(rule: &CosCorsRule, origin: &str, method: &str, headers: &[&str]
 
 fn exposes_required_headers(rule: &CosCorsRule, method: &str) -> bool {
     let required = match method {
-        "PUT" => &COS_REQUIRED_EXPOSE_HEADERS[..1],
+        "PUT" => COS_REQUIRED_EXPOSE_HEADERS.get(..1).unwrap_or_default(),
         "GET" | "HEAD" => COS_REQUIRED_EXPOSE_HEADERS,
         _ => &[],
     };
@@ -312,7 +312,9 @@ fn replace_asterdrive_rule(rules: &mut Vec<CosCorsRule>, origins: &[String]) {
         .iter()
         .position(|rule| rule.id.as_deref() == Some(ASTERDRIVE_COS_CORS_RULE_ID))
     {
-        rules[index] = desired;
+        if let Some(slot) = rules.get_mut(index) {
+            *slot = desired;
+        }
     } else {
         rules.push(desired);
     }
@@ -525,7 +527,7 @@ fn cos_key_time() -> Result<String> {
         .duration_since(UNIX_EPOCH)
         .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?
         .as_secs();
-    Ok(format!("{now};{}", now + 300))
+    Ok(format!("{now};{}", now.saturating_add(300)))
 }
 
 fn content_md5_base64(body: &[u8]) -> String {
@@ -599,7 +601,10 @@ fn find_xml_tag_text(element: &ElementRef<'_, Arc<[u8]>>, tag: &str) -> Option<S
         .children()
         .filter_map(|child| match child {
             NodeRef::Element(e) => Some(e),
-            _ => None,
+            NodeRef::Text(_)
+            | NodeRef::CData(_)
+            | NodeRef::Comment(_)
+            | NodeRef::ProcessingInstruction(_) => None,
         })
         .find_map(|child| find_xml_tag_text(&child, tag))
 }

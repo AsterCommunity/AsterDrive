@@ -80,7 +80,7 @@ impl ArchiveStagingProgressSink<'_, '_> {
                 self.progress.processed_bytes, self.progress.total_bytes
             )));
         }
-        self.progress.file_count += 1;
+        self.progress.file_count = self.progress.file_count.saturating_add(1);
         if self.progress.file_count
             > aster_forge_utils::numbers::u64_to_i64(self.max_files, "archive max file count")?
         {
@@ -261,6 +261,10 @@ where
             )));
         }
 
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buffer.len() bytes"
+        )]
         writer.write_all(&buffer[..read]).await.map_aster_err_ctx(
             "write source archive stream chunk",
             AsterError::storage_driver_error,

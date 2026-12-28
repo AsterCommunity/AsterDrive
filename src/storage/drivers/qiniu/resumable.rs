@@ -60,7 +60,8 @@ impl ProviderResumableUploadDriver for QiniuDriver {
         let mut offset = 0u64;
         for (index, part) in parts.iter().enumerate() {
             if part.part_number
-                != i32::try_from(index + 1).map_err(|_| invalid("Kodo part number overflow"))?
+                != i32::try_from(index.saturating_add(1))
+                    .map_err(|_| invalid("Kodo part number overflow"))?
             {
                 break;
             }
@@ -133,14 +134,14 @@ impl ProviderResumableUploadDriver for QiniuDriver {
             || start
                 .checked_add(size_u64)
                 .is_none_or(|end| end > total_size)
-            || (start + size_u64 < total_size && size_u64 != block)
+            || (start.saturating_add(size_u64) < total_size && size_u64 != block)
         {
             return Err(invalid(
                 "Kodo sequential fragment does not match the negotiated part boundaries",
             ));
         }
-        let number =
-            i32::try_from(start / block + 1).map_err(|_| invalid("Kodo part number overflow"))?;
+        let number = i32::try_from(start.checked_div(block).unwrap_or(0).saturating_add(1))
+            .map_err(|_| invalid("Kodo part number overflow"))?;
         self.upload_multipart_part_reader(&path, id, number, reader, size)
             .await?;
         let status = self.query_upload_session(id).await?;

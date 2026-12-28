@@ -180,15 +180,19 @@ impl GoogleTokenProvider {
                     match auth.status {
                         StorageCredentialStatus::Invalid => StorageErrorKind::Misconfigured,
                         StorageCredentialStatus::PermissionDenied => StorageErrorKind::Permission,
-                        _ => StorageErrorKind::Auth,
+                        StorageCredentialStatus::Authorized
+                        | StorageCredentialStatus::ReauthRequired
+                        | StorageCredentialStatus::Revoked => StorageErrorKind::Auth,
                     },
                     "Google Drive authorization is not usable; check credential status",
                 ));
             }
             if !auth.access_token.is_empty()
-                && auth
-                    .expires_at
-                    .is_some_and(|s| s > Utc::now() + chrono::Duration::seconds(60))
+                && auth.expires_at.is_some_and(|s| {
+                    s > Utc::now()
+                        .checked_add_signed(chrono::Duration::seconds(60))
+                        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+                })
             {
                 return Ok(auth.access_token.clone());
             }
@@ -319,7 +323,11 @@ pub(super) async fn classify_token_failure(response: reqwest::Response) -> Token
         .json::<serde_json::Value>()
         .await
         .ok()
-        .and_then(|body| body["error"].as_str().map(str::to_owned));
+        .and_then(|body| {
+            body.pointer("/error")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        });
     let (kind, next_status, reason) = match (status.as_u16(), code.as_deref()) {
         (429, _) => (
             StorageErrorKind::RateLimited,

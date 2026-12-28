@@ -4,6 +4,7 @@
 //! baseline. `largefile` transfers about 2 GiB in each direction, while the
 //! lockbomb suites execute 20,000 LOCK/UNLOCK iterations per worker.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::{LitmusEvaluationMode, LitmusGroup, run_group};
 use std::time::Duration;
 

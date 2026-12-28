@@ -1,4 +1,8 @@
 //! 运行时子模块：`startup`。
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 mod common;
 mod follower;
 mod primary;

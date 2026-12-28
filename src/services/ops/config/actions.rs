@@ -1,6 +1,10 @@
 //! 运行时系统配置动作服务：执行设置界面触发的内建动作（SMTP 测试、CLI 探测、
 //! WOPI discovery 导入、aria2 RPC 探测）并统一记录审计。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::{media_processing, operations};
 use crate::db::repository::user_repo;
@@ -241,7 +245,11 @@ async fn execute_offline_download_action(
                 value: None,
             })
         }
-        _ => Err(AsterError::validation_error(format!(
+        ConfigActionType::BuildWopiDiscoveryPreviewConfig
+        | ConfigActionType::SendTestEmail
+        | ConfigActionType::TestVipsCli
+        | ConfigActionType::TestFfmpegCli
+        | ConfigActionType::TestFfprobeCli => Err(AsterError::validation_error(format!(
             "action '{}' is not supported for '{}'",
             action.as_str(),
             operations::OFFLINE_DOWNLOAD_ENGINE_REGISTRY_JSON_KEY
@@ -362,7 +370,11 @@ async fn execute_mail_action(
                 value: None,
             })
         }
-        _ => Err(AsterError::validation_error(format!(
+        ConfigActionType::BuildWopiDiscoveryPreviewConfig
+        | ConfigActionType::TestVipsCli
+        | ConfigActionType::TestFfmpegCli
+        | ConfigActionType::TestFfprobeCli
+        | ConfigActionType::TestAria2Rpc => Err(AsterError::validation_error(format!(
             "action '{}' is not supported for '{MAIL_CONFIG_ACTION_KEY}'",
             action.as_str()
         ))),
@@ -423,7 +435,11 @@ async fn execute_preview_app_action(
                 value: Some(serialized),
             })
         }
-        _ => Err(AsterError::validation_error(format!(
+        ConfigActionType::SendTestEmail
+        | ConfigActionType::TestVipsCli
+        | ConfigActionType::TestFfmpegCli
+        | ConfigActionType::TestFfprobeCli
+        | ConfigActionType::TestAria2Rpc => Err(AsterError::validation_error(format!(
             "action '{}' is not supported for '{}'",
             action.as_str(),
             crate::config::preview_apps::PREVIEW_APPS_CONFIG_KEY
@@ -511,7 +527,9 @@ async fn execute_media_processing_action(
                 value: None,
             })
         }
-        _ => Err(AsterError::validation_error(format!(
+        ConfigActionType::BuildWopiDiscoveryPreviewConfig
+        | ConfigActionType::SendTestEmail
+        | ConfigActionType::TestAria2Rpc => Err(AsterError::validation_error(format!(
             "action '{}' is not supported for '{}'",
             action.as_str(),
             media_processing::MEDIA_PROCESSING_REGISTRY_JSON_KEY
@@ -541,7 +559,7 @@ async fn build_wopi_discovery_preview_apps_into_config(
     let imported_apps =
         build_imported_wopi_apps(discovery_url, &existing_generated_apps, discovered_apps)?;
 
-    let mut next_apps = Vec::with_capacity(config.apps.len() + imported_apps.len());
+    let mut next_apps = Vec::with_capacity(config.apps.len().saturating_add(imported_apps.len()));
     for app in &config.apps {
         if is_generated_wopi_discovery_app(app, discovery_url) {
             continue;

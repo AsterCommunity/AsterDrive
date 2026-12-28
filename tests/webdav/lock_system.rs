@@ -1,5 +1,10 @@
 //! 集成测试：`webdav_lock_system`。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_forge_utils::http_validators::Existence;
 use aster_forge_webdav::path::DavPath;

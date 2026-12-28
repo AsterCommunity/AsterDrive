@@ -5,6 +5,14 @@
 //! recovered record is checked against the store and only missing ones are imported when the
 //! operator passes `--apply`. The file is always left in place.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -166,7 +174,7 @@ async fn reconcile(
         skipped: if applied {
             existing
         } else {
-            existing + missing
+            existing.saturating_add(missing)
         },
         applied,
         entries,

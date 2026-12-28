@@ -28,8 +28,9 @@ impl ArchiveFormat {
         let extension = match self {
             Self::Zip => ".zip",
         };
-        if ends_with_ignore_ascii_case(name, extension) && name.len() > extension.len() {
-            Some(&name[..name.len() - extension.len()])
+        let stem_len = name.len().saturating_sub(extension.len());
+        if ends_with_ignore_ascii_case(name, extension) && stem_len > 0 {
+            name.get(..stem_len)
         } else {
             None
         }

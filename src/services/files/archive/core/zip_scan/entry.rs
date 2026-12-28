@@ -110,6 +110,10 @@ pub(super) fn validate_zip_entry_supported(
             entry_name
         )));
     }
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "zip's known catch-all is the deprecated Unsupported variant; the wildcard also covers future methods this reader refuses"
+    )]
     match entry.compression() {
         zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated => Ok(()),
         method => Err(AsterError::validation_error(format!(

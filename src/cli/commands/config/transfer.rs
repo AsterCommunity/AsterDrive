@@ -1,4 +1,8 @@
 //! Versioned portable values, deliberately independent of presentation DTOs.
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::BTreeSet;
 use std::path::Path;
 

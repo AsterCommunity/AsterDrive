@@ -1,6 +1,7 @@
 //! `/auth/me` session hints: the factor that confirms the account in place and a due access
 //! review, plus the restriction-specific errors of refused session proofs.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::{common, external_auth};
 
 use actix_web::body::MessageBody;

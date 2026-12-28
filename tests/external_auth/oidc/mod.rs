@@ -1,3 +1,9 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 pub mod dex;
 pub mod mock;
 

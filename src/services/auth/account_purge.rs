@@ -61,7 +61,7 @@ pub(crate) async fn purge_deleted_in(
                 vec![],
                 parent_ids,
             )
-            .with_storage_delta(-summary.freed_bytes),
+            .with_storage_delta(summary.freed_bytes.saturating_neg()),
         );
         tracing::info!(
             account_id,

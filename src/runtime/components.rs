@@ -348,7 +348,7 @@ mod tests {
         );
         let mut registry = RuntimeComponentRegistry::new();
         registry.register_bundle(audit).register_bundle(database);
-        let _ = &mut tasks;
+        drop(tasks);
     }
 
     #[test]

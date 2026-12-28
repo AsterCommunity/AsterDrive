@@ -262,10 +262,11 @@ pub fn routes(
 async fn apply_auth_mail_response_floor(started_at: tokio::time::Instant) {
     let mut rng = rand::rng();
     let jitter_ms = rng.random_range(0..=AUTH_MAIL_RESPONSE_JITTER_MS);
-    let target = std::time::Duration::from_millis(AUTH_MAIL_RESPONSE_FLOOR_MS + jitter_ms);
+    let target =
+        std::time::Duration::from_millis(AUTH_MAIL_RESPONSE_FLOOR_MS.saturating_add(jitter_ms));
     let elapsed = started_at.elapsed();
     if elapsed < target {
-        tokio::time::sleep(target - elapsed).await;
+        tokio::time::sleep(target.saturating_sub(elapsed)).await;
     }
 }
 

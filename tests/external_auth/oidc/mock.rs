@@ -1,3 +1,8 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
 use base64::Engine as _;
 use chrono::{Duration, Utc};

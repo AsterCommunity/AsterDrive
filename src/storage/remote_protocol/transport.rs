@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -711,6 +718,10 @@ async fn read_async_body_limited(
         if read == 0 {
             break;
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most chunk.len() bytes"
+        )]
         extend_limited_body(&mut data, &chunk[..read], context, max_body_bytes)?;
     }
     Ok(data)

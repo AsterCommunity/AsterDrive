@@ -1,5 +1,6 @@
 //! 集成测试：`public_media_data_support`。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

@@ -54,7 +54,12 @@ where
 pub(in crate::cli) fn terminal_error(error: InquireError) -> CliError {
     match error {
         InquireError::OperationCanceled | InquireError::OperationInterrupted => CliError::Canceled,
-        _ => AsterError::config_error("interactive terminal input failed (values redacted)").into(),
+        InquireError::NotTTY
+        | InquireError::InvalidConfiguration(_)
+        | InquireError::IO(_)
+        | InquireError::Custom(_) => {
+            AsterError::config_error("interactive terminal input failed (values redacted)").into()
+        }
     }
 }
 
@@ -80,7 +85,11 @@ pub fn read_secret(
     stdin: bool,
     file: Option<&Path>,
 ) -> Result<SecretString> {
-    if usize::from(explicit.is_some()) + usize::from(stdin) + usize::from(file.is_some()) > 1 {
+    if usize::from(explicit.is_some())
+        .saturating_add(usize::from(stdin))
+        .saturating_add(usize::from(file.is_some()))
+        > 1
+    {
         return Err(AsterError::validation_error(
             "choose exactly one input source",
         ));

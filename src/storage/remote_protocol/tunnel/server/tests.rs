@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::frame::{REMOTE_TUNNEL_STREAM_FRAME_VERSION, REMOTE_TUNNEL_STREAM_META_LIMIT};
 use super::*;
 use crate::storage::remote_protocol::{

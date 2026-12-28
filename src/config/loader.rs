@@ -1,5 +1,12 @@
 //! 配置子模块：`loader`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::path::{Path, PathBuf};
 
 use aster_forge_config::file::environment::EnvironmentKeys;

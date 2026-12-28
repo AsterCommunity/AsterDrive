@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use aster_drive_metrics::MetricsRecorder;
 use aster_drive_storage::{
     StorageDriver, StreamUploadAttempt, StreamUploadCleanup, StreamUploadDriver,

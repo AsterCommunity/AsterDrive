@@ -5,6 +5,12 @@
 //! manifest and generated documentation blocks. Provider tutorials remain
 //! curated prose and contribute only their route and short use-case summary.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 #[macro_use]
 #[path = "common/mod.rs"]
 mod common;

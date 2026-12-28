@@ -1,6 +1,10 @@
 //! #922: the data repair restores sessions that #897 marked failed after they
 //! completed, and changes nothing else. Runs on the backend selected by
 //! `ASTER_TEST_DATABASE_BACKEND`, like the CI integration matrix.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use aster_drive::db::repository::{file_repo, policy_repo, upload_session_repo};

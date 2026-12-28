@@ -208,7 +208,7 @@ impl PluginTransport {
             || request
                 .headers
                 .iter()
-                .map(|(name, value)| name.as_str().len() + value.len())
+                .map(|(name, value)| name.as_str().len().saturating_add(value.len()))
                 .sum::<usize>()
                 > 16 * 1024
         {
@@ -316,6 +316,10 @@ impl PluginTransport {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )]
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

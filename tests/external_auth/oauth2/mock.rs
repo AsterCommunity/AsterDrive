@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, Responder, web};
 use aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT;
 use base64::Engine as _;

@@ -1,3 +1,10 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use aster_drive_storage::{
@@ -1514,14 +1521,14 @@ async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
         } else {
             50
         };
-        let chunks = stream::unfold(0, move |index| async move {
+        let chunks = stream::unfold(0_usize, move |index| async move {
             if index == 8 {
                 return None;
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
             Some((
                 Ok::<_, std::io::Error>(web::Bytes::from_static(b"x")),
-                index + 1,
+                index.saturating_add(1),
             ))
         });
         if req.headers().contains_key("range") {
@@ -1534,14 +1541,14 @@ async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
     }
 
     fn slow_reader(delay_ms: u64) -> Box<dyn tokio::io::AsyncRead + Unpin + Send + Sync> {
-        let chunks = stream::unfold(0, move |index| async move {
+        let chunks = stream::unfold(0_usize, move |index| async move {
             if index == 8 {
                 return None;
             }
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             Some((
                 Ok::<_, std::io::Error>(web::Bytes::from_static(b"x")),
-                index + 1,
+                index.saturating_add(1),
             ))
         });
         Box::new(tokio_util::io::StreamReader::new(Box::pin(chunks)))

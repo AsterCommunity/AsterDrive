@@ -153,11 +153,14 @@ fn plan_multipart_upload_with_capabilities(
     let count_limited_chunk_size = if total_size == 0 {
         min_part_size
     } else {
-        total_size.checked_add(max_parts - 1).ok_or_else(|| {
-            AsterError::validation_error(format!(
-                "{context} total_size is too large for provider part planning"
-            ))
-        })? / max_parts
+        total_size
+            .checked_add(max_parts.saturating_sub(1))
+            .and_then(|total| total.checked_div(max_parts))
+            .ok_or_else(|| {
+                AsterError::validation_error(format!(
+                    "{context} total_size is too large for provider part planning"
+                ))
+            })?
     };
     let chunk_size = configured_chunk_size.max(count_limited_chunk_size);
     let total_chunks =
@@ -701,7 +704,9 @@ pub(super) async fn init_multipart_session_with_retry(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: Some(&multipart_id),
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + expires_in,
+                expires_at: Utc::now()
+                    .checked_add_signed(expires_in)
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
         )
         .await;
@@ -886,7 +891,9 @@ pub(super) async fn init_stream_session(
                 object_temp_key: None,
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(24),
+                expires_at: Utc::now()
+                    .checked_add_signed(Duration::hours(24))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
         )
         .await?;

@@ -1,5 +1,9 @@
 //! Descriptor-driven in-place storage connector promotion.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -297,7 +301,8 @@ fn promotion_credential_path(
     match mode {
         StorageConnectorCredentialMode::StaticSecret => Ok(PromotionCredentialPath::Static),
         StorageConnectorCredentialMode::None => Ok(PromotionCredentialPath::None),
-        _ => Err(validation_error_with_code(
+        StorageConnectorCredentialMode::RemoteNode
+        | StorageConnectorCredentialMode::OauthDelegated => Err(validation_error_with_code(
             ApiErrorCode::PolicyPromotionTargetUnsupported,
             "connector promotions currently require compatible static credentials or credential-free connectors",
         )),

@@ -18,8 +18,13 @@ pub(crate) const FOLLOWER_MASTER_READINESS_MIN_SECS: u64 =
 pub(crate) const fn follower_master_readiness_min_secs(binding_count: usize) -> u64 {
     let batches = binding_count.div_ceil(FOLLOWER_BINDING_CONTROL_CONCURRENCY);
     let batches = if batches == 0 { 1 } else { batches } as u64;
-    FOLLOWER_BINDING_RECONCILE_INTERVAL.as_secs()
-        + FOLLOWER_BINDING_CONTROL_TIMEOUT.as_secs() * (batches + 1)
+    FOLLOWER_BINDING_RECONCILE_INTERVAL
+        .as_secs()
+        .saturating_add(
+            FOLLOWER_BINDING_CONTROL_TIMEOUT
+                .as_secs()
+                .saturating_mul(batches.saturating_add(1)),
+        )
 }
 
 /// 节点启动后的静态运行角色（config.toml `server.start_mode`）。

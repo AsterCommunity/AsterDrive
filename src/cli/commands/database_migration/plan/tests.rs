@@ -1,5 +1,6 @@
 //! Unit tests for the CLI database migration copy plan.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::collections::BTreeSet;
 
 use super::{PRODUCT_TABLE_ORDER, copy_table_order};

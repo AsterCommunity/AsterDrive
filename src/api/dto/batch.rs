@@ -209,7 +209,7 @@ fn validate_multiple_batch_items(
     folder_ids: &[i64],
     operation: &str,
 ) -> std::result::Result<(), ValidationError> {
-    if file_ids.len() + folder_ids.len() < 2 {
+    if file_ids.len().saturating_add(folder_ids.len()) < 2 {
         return Err(crate::api::dto::validation::message_validation_error(
             format!(
                 "batch {operation} requires at least two selected items; use the single-item endpoint for one item"

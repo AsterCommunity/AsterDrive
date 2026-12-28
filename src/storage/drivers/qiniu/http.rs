@@ -65,7 +65,9 @@ impl QiniuDriver {
                 upload: endpoint(region.up)?,
                 management: endpoint(region.rs)?,
                 list: endpoint(region.rsf)?,
-                expires_at: Instant::now() + Duration::from_secs(region.ttl.clamp(1, 86_400)),
+                expires_at: Instant::now()
+                    .checked_add(Duration::from_secs(region.ttl.clamp(1, 86_400)))
+                    .unwrap_or_else(Instant::now),
             });
         }
         let endpoints = cache

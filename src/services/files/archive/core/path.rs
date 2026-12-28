@@ -253,6 +253,5 @@ fn normalize_preview_entry_name(name: &str) -> Result<String> {
 }
 
 fn has_windows_drive_prefix(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    matches!(path.as_bytes(), [first, b':', ..] if first.is_ascii_alphabetic())
 }

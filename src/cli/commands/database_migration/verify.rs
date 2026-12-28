@@ -59,7 +59,8 @@ where
 
     let unique_indexes = load_unique_indexes(target, target_backend, plans).await?;
     let expression_checks = expression_unique_checks();
-    verification.checked_unique_constraints = unique_indexes.len() + expression_checks.len();
+    verification.checked_unique_constraints =
+        unique_indexes.len().saturating_add(expression_checks.len());
     for index in unique_indexes {
         let violations =
             count_duplicate_groups(target, target_backend, &index.table, &index.columns).await?;

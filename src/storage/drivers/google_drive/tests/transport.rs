@@ -1,4 +1,11 @@
 //! Separate pooled profiles while keeping Google status/Range/session rules in the driver.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -157,14 +164,14 @@ async fn upload_wait_and_error_body_use_shared_progress_and_acknowledgement_dead
 async fn metadata_deadline_does_not_cap_downloads_that_keep_yielding_bytes() {
     async fn handler(req: HttpRequest) -> HttpResponse {
         if req.query_string().contains("alt=media") {
-            let bytes = futures::stream::unfold(0, async |index| {
+            let bytes = futures::stream::unfold(0_usize, async |index| {
                 if index == 12 {
                     return None;
                 }
                 tokio::time::sleep(Duration::from_millis(80)).await;
                 Some((
                     Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"x")),
-                    index + 1,
+                    index.saturating_add(1),
                 ))
             });
             return HttpResponse::Ok().streaming(bytes);

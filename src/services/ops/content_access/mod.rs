@@ -64,7 +64,54 @@ async fn require_target(
             | crate::errors::AsterError::AuthForbidden(_) => {
                 denied(ApiErrorCode::AdminContentTargetUnavailable)
             }
-            error => error,
+            error @ crate::errors::AsterError::DatabaseConnection(_)
+            | error @ crate::errors::AsterError::DatabaseOperation(_)
+            | error @ crate::errors::AsterError::ConfigError(_)
+            | error @ crate::errors::AsterError::InternalError(_)
+            | error @ crate::errors::AsterError::ValidationError(_)
+            | error @ crate::errors::AsterError::RateLimited(_)
+            | error @ crate::errors::AsterError::MailNotConfigured(_)
+            | error @ crate::errors::AsterError::MailDeliveryFailed(_)
+            | error @ crate::errors::AsterError::AuthInvalidCredentials(_)
+            | error @ crate::errors::AsterError::AuthTokenExpired(_)
+            | error @ crate::errors::AsterError::AuthTokenInvalid(_)
+            | error @ crate::errors::AsterError::AuthPendingActivation(_)
+            | error @ crate::errors::AsterError::ContactVerificationInvalid(_)
+            | error @ crate::errors::AsterError::ContactVerificationExpired(_)
+            | error @ crate::errors::AsterError::AuthTokenMissing(_)
+            | error @ crate::errors::AsterError::AuthMfaFailed(_)
+            | error @ crate::errors::AsterError::AuthRefreshTokenStale(_)
+            | error @ crate::errors::AsterError::FileNotFound(_)
+            | error @ crate::errors::AsterError::FileTooLarge(_)
+            | error @ crate::errors::AsterError::FileTypeNotAllowed(_)
+            | error @ crate::errors::AsterError::FileUploadFailed(_)
+            | error @ crate::errors::AsterError::PayloadTooLarge(_)
+            | error @ crate::errors::AsterError::StoragePolicyNotFound(_)
+            | error @ crate::errors::AsterError::StorageDriverError(_)
+            | error @ crate::errors::AsterError::StorageQuotaExceeded(_)
+            | error @ crate::errors::AsterError::UnsupportedDriver(_)
+            | error @ crate::errors::AsterError::FolderNotFound(_)
+            | error @ crate::errors::AsterError::ShareNotFound(_)
+            | error @ crate::errors::AsterError::ShareExpired(_)
+            | error @ crate::errors::AsterError::SharePasswordRequired(_)
+            | error @ crate::errors::AsterError::ShareDownloadLimit(_)
+            | error @ crate::errors::AsterError::UploadSessionNotFound(_)
+            | error @ crate::errors::AsterError::UploadSessionExpired(_)
+            | error @ crate::errors::AsterError::ChunkUploadFailed(_)
+            | error @ crate::errors::AsterError::UploadAssemblyFailed(_)
+            | error @ crate::errors::AsterError::ThumbnailGenerationFailed(_)
+            | error @ crate::errors::AsterError::ResourceLocked(_)
+            | error @ crate::errors::AsterError::PreconditionFailed(_)
+            | error @ crate::errors::AsterError::UploadAssembling(_)
+            | error @ crate::errors::AsterError::AuthRefreshTokenReuseDetected(_)
+            | error @ crate::errors::AsterError::OperationResourceLimitExceeded(_)
+            | error @ crate::errors::AsterError::Conflict(_)
+            | error @ crate::errors::AsterError::UploadTargetCapacityInsufficient(_)
+            | error @ crate::errors::AsterError::UploadStagingCapacityInsufficient(_)
+            | error @ crate::errors::AsterError::ExternalAuthProviderUnavailable(_)
+            | error @ crate::errors::AsterError::ExternalAuthProviderInvalid(_)
+            | error @ crate::errors::AsterError::TaskInterrupted(_)
+            | error @ crate::errors::AsterError::ServiceUnavailable(_) => error,
         })?;
     Ok(resource)
 }
@@ -147,7 +194,9 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     payload: &AccessPayload,
     id: &str,
 ) -> Result<AdminContentAccessInfo> {
-    let expires_at = Utc::now() + Duration::seconds(ACCESS_TTL_SECONDS);
+    let expires_at = Utc::now()
+        .checked_add_signed(Duration::seconds(ACCESS_TTL_SECONDS))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let id = id.to_owned();
     let encoded = serde_json::to_string(payload)
         .map_err(|_| crate::errors::AsterError::internal_error("cannot encode content access"))?;
@@ -197,10 +246,12 @@ pub(super) async fn record<S: SharedRuntimeState>(
         "file_id": target.0, "revision_id": target.1,
         "result": result, "source": "admin",
     });
-    if let Some(inspection) = inspection {
-        details["reason"] = serde_json::json!(inspection.reason);
+    if let Some(inspection) = inspection
+        && let Some(object) = details.as_object_mut()
+    {
+        object.insert("reason".to_string(), serde_json::json!(inspection.reason));
         if let Some(remark) = &inspection.remark {
-            details["remark"] = serde_json::json!(remark);
+            object.insert("remark".to_string(), serde_json::json!(remark));
         }
     }
     audit::log_required(

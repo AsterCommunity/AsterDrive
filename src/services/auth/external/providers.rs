@@ -406,7 +406,11 @@ fn normalize_provider_options(
                 provider_kind.as_str()
             )));
         }
-        _ => {}
+        ExternalAuthProviderKind::Oidc
+        | ExternalAuthProviderKind::GenericOAuth2
+        | ExternalAuthProviderKind::GitHub
+        | ExternalAuthProviderKind::Google
+        | ExternalAuthProviderKind::Qq => {}
     }
     Ok(options)
 }

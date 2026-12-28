@@ -1,5 +1,6 @@
 //! WebDAV 账号访问范围、访问模式与启用状态的 PATCH 更新测试。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::accounts::{
     add_team_member_for_webdav_account_test, seed_active_user_for_webdav_account_test,
     seed_team_for_webdav_account_test, webdav_test_password,

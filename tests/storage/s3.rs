@@ -1,5 +1,9 @@
 //! S3 存储驱动集成测试（使用 testcontainers + rustfs）
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use aster_drive::storage::drivers::s3::{
     S3Driver, S3DriverConfig, S3DriverOptions, S3StaticCredentials,
 };

@@ -1,5 +1,9 @@
 //! 集成测试：`db_indexes`。
 
+#![expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_forge_db::ExecuteSql as _;
 

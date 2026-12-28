@@ -1,4 +1,5 @@
 //! Trash admission uses writer-database state and the same scope lock as purge enqueue.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use crate::common::task_support;
 use actix_web::test;

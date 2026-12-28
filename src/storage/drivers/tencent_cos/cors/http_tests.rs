@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use std::collections::VecDeque;

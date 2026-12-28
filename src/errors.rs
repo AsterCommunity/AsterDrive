@@ -1,5 +1,9 @@
 //! 统一错误类型与映射。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use actix_web::http::StatusCode;
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -401,7 +405,53 @@ impl AsterError {
             ),
             Self::PreconditionFailed(_) => Some(StorageErrorKind::Precondition),
             Self::UnsupportedDriver(_) => Some(StorageErrorKind::Unsupported),
-            _ => None,
+            Self::DatabaseConnection(_)
+            | Self::DatabaseOperation(_)
+            | Self::ConfigError(_)
+            | Self::InternalError(_)
+            | Self::ValidationError(_)
+            | Self::RecordNotFound(_)
+            | Self::RateLimited(_)
+            | Self::MailNotConfigured(_)
+            | Self::MailDeliveryFailed(_)
+            | Self::AuthInvalidCredentials(_)
+            | Self::AuthTokenExpired(_)
+            | Self::AuthTokenInvalid(_)
+            | Self::AuthForbidden(_)
+            | Self::AuthPendingActivation(_)
+            | Self::ContactVerificationInvalid(_)
+            | Self::ContactVerificationExpired(_)
+            | Self::AuthTokenMissing(_)
+            | Self::AuthMfaFailed(_)
+            | Self::AuthRefreshTokenStale(_)
+            | Self::FileNotFound(_)
+            | Self::FileTooLarge(_)
+            | Self::FileTypeNotAllowed(_)
+            | Self::FileUploadFailed(_)
+            | Self::PayloadTooLarge(_)
+            | Self::StoragePolicyNotFound(_)
+            | Self::StorageQuotaExceeded(_)
+            | Self::FolderNotFound(_)
+            | Self::ShareNotFound(_)
+            | Self::ShareExpired(_)
+            | Self::SharePasswordRequired(_)
+            | Self::ShareDownloadLimit(_)
+            | Self::UploadSessionNotFound(_)
+            | Self::UploadSessionExpired(_)
+            | Self::ChunkUploadFailed(_)
+            | Self::UploadAssemblyFailed(_)
+            | Self::ThumbnailGenerationFailed(_)
+            | Self::ResourceLocked(_)
+            | Self::UploadAssembling(_)
+            | Self::AuthRefreshTokenReuseDetected(_)
+            | Self::OperationResourceLimitExceeded(_)
+            | Self::Conflict(_)
+            | Self::UploadTargetCapacityInsufficient(_)
+            | Self::UploadStagingCapacityInsufficient(_)
+            | Self::ExternalAuthProviderUnavailable(_)
+            | Self::ExternalAuthProviderInvalid(_)
+            | Self::TaskInterrupted(_)
+            | Self::ServiceUnavailable(_) => None,
         }
     }
 
@@ -423,7 +473,291 @@ impl AsterError {
             ApiErrorCode::AuthUsernameExists | ApiErrorCode::AuthEmailExists => {
                 ApiErrorCode::AuthIdentifierExists
             }
-            code => code,
+            code @ ApiErrorCode::Success
+            | code @ ApiErrorCode::BadRequest
+            | code @ ApiErrorCode::NotFound
+            | code @ ApiErrorCode::InternalServerError
+            | code @ ApiErrorCode::DatabaseError
+            | code @ ApiErrorCode::ConfigError
+            | code @ ApiErrorCode::EndpointNotFound
+            | code @ ApiErrorCode::RateLimited
+            | code @ ApiErrorCode::OperationResourceLimitExceeded
+            | code @ ApiErrorCode::MailNotConfigured
+            | code @ ApiErrorCode::MailDeliveryFailed
+            | code @ ApiErrorCode::Conflict
+            | code @ ApiErrorCode::ConfigPublicSiteUrlRequired
+            | code @ ApiErrorCode::ConfigPublicSiteUrlInvalid
+            | code @ ApiErrorCode::AdminContentDisabled
+            | code @ ApiErrorCode::AdminContentContextRequired
+            | code @ ApiErrorCode::AdminContentContextInvalid
+            | code @ ApiErrorCode::AdminContentTargetUnavailable
+            | code @ ApiErrorCode::AdminContentReasonRequired
+            | code @ ApiErrorCode::AdminContentAuditUnavailable
+            | code @ ApiErrorCode::AuthFailed
+            | code @ ApiErrorCode::TokenExpired
+            | code @ ApiErrorCode::TokenInvalid
+            | code @ ApiErrorCode::Forbidden
+            | code @ ApiErrorCode::PendingActivation
+            | code @ ApiErrorCode::ContactVerificationInvalid
+            | code @ ApiErrorCode::ContactVerificationExpired
+            | code @ ApiErrorCode::TokenMissing
+            | code @ ApiErrorCode::CredentialsFailed
+            | code @ ApiErrorCode::MfaFailed
+            | code @ ApiErrorCode::RefreshTokenStale
+            | code @ ApiErrorCode::RefreshTokenReuseDetected
+            | code @ ApiErrorCode::FileNotFound
+            | code @ ApiErrorCode::FileTooLarge
+            | code @ ApiErrorCode::FileTypeNotAllowed
+            | code @ ApiErrorCode::FileUploadFailed
+            | code @ ApiErrorCode::UploadSessionNotFound
+            | code @ ApiErrorCode::UploadSessionExpired
+            | code @ ApiErrorCode::ChunkUploadFailed
+            | code @ ApiErrorCode::UploadAssemblyFailed
+            | code @ ApiErrorCode::UploadTargetCapacityInsufficient
+            | code @ ApiErrorCode::UploadCapacityUnavailable
+            | code @ ApiErrorCode::UploadStagingCapacityInsufficient
+            | code @ ApiErrorCode::ThumbnailFailed
+            | code @ ApiErrorCode::ResourceLocked
+            | code @ ApiErrorCode::PreconditionFailed
+            | code @ ApiErrorCode::UploadAssembling
+            | code @ ApiErrorCode::StoragePolicyNotFound
+            | code @ ApiErrorCode::StorageDriverError
+            | code @ ApiErrorCode::StorageQuotaExceeded
+            | code @ ApiErrorCode::UnsupportedDriver
+            | code @ ApiErrorCode::StorageAuthFailed
+            | code @ ApiErrorCode::StoragePermissionDenied
+            | code @ ApiErrorCode::StorageMisconfigured
+            | code @ ApiErrorCode::StorageObjectNotFound
+            | code @ ApiErrorCode::StorageRateLimited
+            | code @ ApiErrorCode::StorageTransientFailure
+            | code @ ApiErrorCode::StoragePreconditionFailed
+            | code @ ApiErrorCode::StorageOperationUnsupported
+            | code @ ApiErrorCode::PolicyBlobReferencesExist
+            | code @ ApiErrorCode::FolderNotFound
+            | code @ ApiErrorCode::ShareNotFound
+            | code @ ApiErrorCode::ShareExpired
+            | code @ ApiErrorCode::SharePasswordRequired
+            | code @ ApiErrorCode::ShareDownloadLimitReached
+            | code @ ApiErrorCode::ArchivePreviewDisabled
+            | code @ ApiErrorCode::ArchivePreviewUserDisabled
+            | code @ ApiErrorCode::ArchivePreviewShareDisabled
+            | code @ ApiErrorCode::ArchivePreviewSourceTooLarge
+            | code @ ApiErrorCode::ArchivePreviewInvalidArchive
+            | code @ ApiErrorCode::ArchivePreviewManifestTooLarge
+            | code @ ApiErrorCode::ArchivePreviewUnsupportedType
+            | code @ ApiErrorCode::ArchivePreviewRejected
+            | code @ ApiErrorCode::ArchivePreviewSourceSizeMismatch
+            | code @ ApiErrorCode::ArchiveCompressDisabled
+            | code @ ApiErrorCode::ArchiveDownloadUserDisabled
+            | code @ ApiErrorCode::ArchiveDownloadShareDisabled
+            | code @ ApiErrorCode::AuthIdentifierExists
+            | code @ ApiErrorCode::AuthAdminRequired
+            | code @ ApiErrorCode::AuthAccountDisabled
+            | code @ ApiErrorCode::AuthRequestSourceUntrusted
+            | code @ ApiErrorCode::AuthRequestOriginUntrusted
+            | code @ ApiErrorCode::AuthRequestRefererUntrusted
+            | code @ ApiErrorCode::AuthRequestSourceMissing
+            | code @ ApiErrorCode::AuthSessionUserMismatch
+            | code @ ApiErrorCode::AuthCsrfCookieMissing
+            | code @ ApiErrorCode::AuthCsrfHeaderMissing
+            | code @ ApiErrorCode::AuthCsrfTokenInvalid
+            | code @ ApiErrorCode::AuthPasskeyLoginDisabled
+            | code @ ApiErrorCode::AuthPasswordLoginDisabled
+            | code @ ApiErrorCode::AuthRegistrationDisabled
+            | code @ ApiErrorCode::AuthEmailBlocked
+            | code @ ApiErrorCode::AuthEmailNotAllowlisted
+            | code @ ApiErrorCode::AuthMfaFlowInvalid
+            | code @ ApiErrorCode::AuthMfaFlowExpired
+            | code @ ApiErrorCode::AuthMfaCodeInvalid
+            | code @ ApiErrorCode::AuthMfaAttemptsExceeded
+            | code @ ApiErrorCode::AuthMfaFactorRequired
+            | code @ ApiErrorCode::AuthMfaFactorAlreadyExists
+            | code @ ApiErrorCode::AuthMfaRecoveryCodeUsed
+            | code @ ApiErrorCode::AuthMfaEmailCodeRequired
+            | code @ ApiErrorCode::AuthMfaEmailCodeExpired
+            | code @ ApiErrorCode::AuthInvitationInvalid
+            | code @ ApiErrorCode::AuthInvitationExpired
+            | code @ ApiErrorCode::AuthInvitationRevoked
+            | code @ ApiErrorCode::AuthInvitationAccepted
+            | code @ ApiErrorCode::AuthPasswordChangeRequired
+            | code @ ApiErrorCode::AuthAccessReviewPending
+            | code @ ApiErrorCode::AuthAccessReviewNotDue
+            | code @ ApiErrorCode::AvatarFileRequired
+            | code @ ApiErrorCode::AvatarUploadReadFailed
+            | code @ ApiErrorCode::AvatarProcessorUnavailable
+            | code @ ApiErrorCode::AvatarEmptyImage
+            | code @ ApiErrorCode::AvatarRenderFailed
+            | code @ ApiErrorCode::AvatarOutputInvalid
+            | code @ ApiErrorCode::FileNameConflict
+            | code @ ApiErrorCode::FileEtagMismatch
+            | code @ ApiErrorCode::FileModifiedDuringWrite
+            | code @ ApiErrorCode::FolderNameConflict
+            | code @ ApiErrorCode::TrashPurgeInProgress
+            | code @ ApiErrorCode::LockNotOwner
+            | code @ ApiErrorCode::ShareScopeDenied
+            | code @ ApiErrorCode::RemoteStorageTargetBindingMismatch
+            | code @ ApiErrorCode::RemoteStorageTargetUnavailable
+            | code @ ApiErrorCode::RemoteStorageTargetNotApplied
+            | code @ ApiErrorCode::RemoteStorageTargetConnectorUnsupported
+            | code @ ApiErrorCode::RemoteStorageTargetLocalPathInvalid
+            | code @ ApiErrorCode::RemoteStorageTargetRequired
+            | code @ ApiErrorCode::RemoteStorageTargetReferenced
+            | code @ ApiErrorCode::RemoteStorageTargetSinglePrimaryRequired
+            | code @ ApiErrorCode::RemoteStorageTargetNotFound
+            | code @ ApiErrorCode::MasterBindingDisabled
+            | code @ ApiErrorCode::PasskeyNameInvalid
+            | code @ ApiErrorCode::PasskeyNameTooLong
+            | code @ ApiErrorCode::PasskeyNotDiscoverable
+            | code @ ApiErrorCode::TeamNotMember
+            | code @ ApiErrorCode::TeamOwnerRequired
+            | code @ ApiErrorCode::TeamAdminOrOwnerRequired
+            | code @ ApiErrorCode::PolicyUploadSessionsExist
+            | code @ ApiErrorCode::PolicyStorageAccessKeyRequired
+            | code @ ApiErrorCode::PolicyStorageSecretKeyRequired
+            | code @ ApiErrorCode::PolicyStorageBucketRequired
+            | code @ ApiErrorCode::PolicyStorageEndpointInvalid
+            | code @ ApiErrorCode::PolicyRemoteNodeRequired
+            | code @ ApiErrorCode::PolicyRemoteNodeUnexpected
+            | code @ ApiErrorCode::PolicyRemoteStorageTargetRequired
+            | code @ ApiErrorCode::PolicyRemoteStorageLocationImmutable
+            | code @ ApiErrorCode::PolicyRemoteNodeDisabled
+            | code @ ApiErrorCode::PolicyRemoteNodeBaseUrlRequired
+            | code @ ApiErrorCode::PolicyRemoteNodeTransferStrategyUnsupported
+            | code @ ApiErrorCode::PolicyOneDriveOptionsUnsupported
+            | code @ ApiErrorCode::PolicySftpOptionsUnsupported
+            | code @ ApiErrorCode::PolicyOneDriveAccountModeRequired
+            | code @ ApiErrorCode::PolicyOneDrivePersonalChinaCloudUnsupported
+            | code @ ApiErrorCode::PolicyOneDriveSharePointSiteRequired
+            | code @ ApiErrorCode::PolicyOneDriveGroupRequired
+            | code @ ApiErrorCode::PolicyNativeThumbnailUnsupported
+            | code @ ApiErrorCode::PolicyNativeMediaMetadataUnsupported
+            | code @ ApiErrorCode::PolicyActionUnsupported
+            | code @ ApiErrorCode::PolicyActionParameterRequired
+            | code @ ApiErrorCode::PolicyActionParameterInvalid
+            | code @ ApiErrorCode::PolicyPromotionSourceUnsupported
+            | code @ ApiErrorCode::PolicyPromotionSourceConfigUnsupported
+            | code @ ApiErrorCode::PolicyPromotionTargetUnsupported
+            | code @ ApiErrorCode::WorkspaceScopeDenied
+            | code @ ApiErrorCode::ExternalAuthProviderDisabled
+            | code @ ApiErrorCode::ExternalAuthPolicyDenied
+            | code @ ApiErrorCode::ExternalAuthCallbackRedirectUriRequired
+            | code @ ApiErrorCode::ExternalAuthProviderUnavailable
+            | code @ ApiErrorCode::ExternalAuthProviderInvalid
+            | code @ ApiErrorCode::OfflineDownloadAria2RpcAuthFailed
+            | code @ ApiErrorCode::OfflineDownloadAria2RpcProbeFailed
+            | code @ ApiErrorCode::RemoteNodeDisabled
+            | code @ ApiErrorCode::RemoteNodeEnrollmentRequired
+            | code @ ApiErrorCode::RemoteNodeUniqueConflict
+            | code @ ApiErrorCode::StorageAuth
+            | code @ ApiErrorCode::StorageNotFound
+            | code @ ApiErrorCode::StoragePermission
+            | code @ ApiErrorCode::StoragePrecondition
+            | code @ ApiErrorCode::StorageTransient
+            | code @ ApiErrorCode::StorageUnsupported
+            | code @ ApiErrorCode::StorageUnknown
+            | code @ ApiErrorCode::TaskCancellationRequested
+            | code @ ApiErrorCode::TaskCancelNotAllowed
+            | code @ ApiErrorCode::TaskLeaseLost
+            | code @ ApiErrorCode::TaskLeaseRenewalTimedOut
+            | code @ ApiErrorCode::TaskWorkerShutdownRequested
+            | code @ ApiErrorCode::TaskRetryStatusConflict
+            | code @ ApiErrorCode::TaskRetryNotAllowed
+            | code @ ApiErrorCode::TeamMemberExists
+            | code @ ApiErrorCode::ThumbnailFormatGuessFailed
+            | code @ ApiErrorCode::ThumbnailDecodeFailed
+            | code @ ApiErrorCode::ThumbnailEncodeFailed
+            | code @ ApiErrorCode::ThumbnailSourceOpenFailed
+            | code @ ApiErrorCode::ThumbnailSourceStreamFailed
+            | code @ ApiErrorCode::ThumbnailTaskPanicked
+            | code @ ApiErrorCode::ThumbnailSourceTooLarge
+            | code @ ApiErrorCode::ThumbnailProcessorUnavailable
+            | code @ ApiErrorCode::ThumbnailRenderFailed
+            | code @ ApiErrorCode::ThumbnailOutputInvalid
+            | code @ ApiErrorCode::ThumbnailSourceTempCreateFailed
+            | code @ ApiErrorCode::ThumbnailSourceTempFlushFailed
+            | code @ ApiErrorCode::ThumbnailSourceTempCopyFailed
+            | code @ ApiErrorCode::WopiPublicSiteUrlRequired
+            | code @ ApiErrorCode::WopiAppDisabled
+            | code @ ApiErrorCode::WopiRequestOriginUntrusted
+            | code @ ApiErrorCode::WopiRequestRefererUntrusted
+            | code @ ApiErrorCode::UploadTempDirCreateFailed
+            | code @ ApiErrorCode::UploadTempFileCreateFailed
+            | code @ ApiErrorCode::UploadTempFileWriteFailed
+            | code @ ApiErrorCode::UploadTempFileFlushFailed
+            | code @ ApiErrorCode::UploadRequestBodyIncomplete
+            | code @ ApiErrorCode::UploadRequestBodyReadFailed
+            | code @ ApiErrorCode::UploadRequestBodySizeOverflow
+            | code @ ApiErrorCode::UploadRequestSizeMismatch
+            | code @ ApiErrorCode::UploadHashTempOpenFailed
+            | code @ ApiErrorCode::UploadHashTempReadFailed
+            | code @ ApiErrorCode::UploadFieldReadFailed
+            | code @ ApiErrorCode::UploadLocalStagingPathResolveFailed
+            | code @ ApiErrorCode::UploadLocalStagingDirCreateFailed
+            | code @ ApiErrorCode::UploadLocalStagingFileCreateFailed
+            | code @ ApiErrorCode::UploadLocalStagingWriteFailed
+            | code @ ApiErrorCode::UploadLocalStagingFlushFailed
+            | code @ ApiErrorCode::UploadDirectRelayWriteFailed
+            | code @ ApiErrorCode::UploadDirectRelayShutdownFailed
+            | code @ ApiErrorCode::UploadDirectRelayTaskFailed
+            | code @ ApiErrorCode::UploadBodySizeOverflow
+            | code @ ApiErrorCode::UploadDeclaredSizeInvalid
+            | code @ ApiErrorCode::UploadEmptyFile
+            | code @ ApiErrorCode::UploadChunkPersistFailed
+            | code @ ApiErrorCode::UploadChunkRelayFailed
+            | code @ ApiErrorCode::UploadChunkPending
+            | code @ ApiErrorCode::UploadChunkTransportMismatch
+            | code @ ApiErrorCode::UploadChunkSessionInvalid
+            | code @ ApiErrorCode::UploadChunkNumberOutOfRange
+            | code @ ApiErrorCode::UploadChunkSizeMismatch
+            | code @ ApiErrorCode::UploadChunkTooLarge
+            | code @ ApiErrorCode::UploadChunkSizeOverflow
+            | code @ ApiErrorCode::UploadStatusConflict
+            | code @ ApiErrorCode::UploadCompletedFileMissing
+            | code @ ApiErrorCode::UploadPreviousFailure
+            | code @ ApiErrorCode::UploadPartsRequired
+            | code @ ApiErrorCode::UploadIncompleteChunks
+            | code @ ApiErrorCode::UploadIncompleteParts
+            | code @ ApiErrorCode::UploadMissingPart
+            | code @ ApiErrorCode::UploadTempObjectMissing
+            | code @ ApiErrorCode::UploadTempObjectSizeMismatch
+            | code @ ApiErrorCode::UploadFinalObjectSizeMismatch
+            | code @ ApiErrorCode::UploadSessionCorrupted
+            | code @ ApiErrorCode::UploadPartNumbersEmpty
+            | code @ ApiErrorCode::UploadPartNumbersTooMany
+            | code @ ApiErrorCode::UploadPartNumberOutOfRange
+            | code @ ApiErrorCode::UploadAssemblyIoFailed
+            | code @ ApiErrorCode::UploadAssemblySizeOverflow
+            | code @ ApiErrorCode::WebdavUsernameExists
+            | code @ ApiErrorCode::WebdavAccessReadOnly
+            | code @ ApiErrorCode::WopiMaxExpectedSizeExceeded
+            | code @ ApiErrorCode::ValidationRequestOriginInvalid
+            | code @ ApiErrorCode::ValidationRequestRefererInvalid
+            | code @ ApiErrorCode::ValidationRequestHostInvalid
+            | code @ ApiErrorCode::ValidationRequestSchemeInvalid
+            | code @ ApiErrorCode::ValidationRequestHeaderValueInvalid
+            | code @ ApiErrorCode::ValidationSystemAlreadyInitialized
+            | code @ ApiErrorCode::ValidationSystemNotInitialized
+            | code @ ApiErrorCode::SearchQueryEmpty
+            | code @ ApiErrorCode::SearchTypeInvalid
+            | code @ ApiErrorCode::SearchTagMatchInvalid
+            | code @ ApiErrorCode::SearchSizeRangeInvalid
+            | code @ ApiErrorCode::SearchFileFilterTypeConflict
+            | code @ ApiErrorCode::SearchMimeTypeEmpty
+            | code @ ApiErrorCode::SearchCategoryInvalid
+            | code @ ApiErrorCode::SearchExtensionsInvalid
+            | code @ ApiErrorCode::SearchTagIdsInvalid
+            | code @ ApiErrorCode::SearchDateInvalid
+            | code @ ApiErrorCode::SearchDateRangeInvalid
+            | code @ ApiErrorCode::InternalStorageRangeLengthInvalid
+            | code @ ApiErrorCode::InternalStorageRangeEmptyObject
+            | code @ ApiErrorCode::InternalStorageRangeOffsetOutOfBounds
+            | code @ ApiErrorCode::InternalStorageRangeHeaderInvalid
+            | code @ ApiErrorCode::InternalStorageRangeMultipleUnsupported
+            | code @ ApiErrorCode::InternalStorageRangeBoundsInvalid
+            | code @ ApiErrorCode::InternalStorageContentLengthRequired
+            | code @ ApiErrorCode::InternalStorageContentLengthInvalid
+            | code @ ApiErrorCode::InternalStorageComposePartsRequired
+            | code @ ApiErrorCode::InternalStorageComposeExpectedSizeInvalid => code,
         }
     }
 
@@ -508,7 +842,51 @@ impl AsterError {
                     Some(StorageErrorKind::Transient | StorageErrorKind::RateLimited)
                 ) || self.api_error_code_override() == Some(ApiErrorCode::UploadCapacityUnavailable)
             }
-            _ => false,
+            Self::DatabaseConnection(_)
+            | Self::DatabaseOperation(_)
+            | Self::ConfigError(_)
+            | Self::InternalError(_)
+            | Self::ValidationError(_)
+            | Self::RecordNotFound(_)
+            | Self::MailNotConfigured(_)
+            | Self::MailDeliveryFailed(_)
+            | Self::AuthInvalidCredentials(_)
+            | Self::AuthTokenExpired(_)
+            | Self::AuthTokenInvalid(_)
+            | Self::AuthForbidden(_)
+            | Self::AuthPendingActivation(_)
+            | Self::ContactVerificationInvalid(_)
+            | Self::ContactVerificationExpired(_)
+            | Self::AuthTokenMissing(_)
+            | Self::AuthMfaFailed(_)
+            | Self::AuthRefreshTokenStale(_)
+            | Self::FileNotFound(_)
+            | Self::FileTooLarge(_)
+            | Self::FileTypeNotAllowed(_)
+            | Self::FileUploadFailed(_)
+            | Self::PayloadTooLarge(_)
+            | Self::StoragePolicyNotFound(_)
+            | Self::StorageQuotaExceeded(_)
+            | Self::UnsupportedDriver(_)
+            | Self::FolderNotFound(_)
+            | Self::ShareNotFound(_)
+            | Self::ShareExpired(_)
+            | Self::SharePasswordRequired(_)
+            | Self::ShareDownloadLimit(_)
+            | Self::UploadSessionNotFound(_)
+            | Self::UploadSessionExpired(_)
+            | Self::ChunkUploadFailed(_)
+            | Self::UploadAssemblyFailed(_)
+            | Self::ThumbnailGenerationFailed(_)
+            | Self::ResourceLocked(_)
+            | Self::PreconditionFailed(_)
+            | Self::AuthRefreshTokenReuseDetected(_)
+            | Self::OperationResourceLimitExceeded(_)
+            | Self::Conflict(_)
+            | Self::UploadTargetCapacityInsufficient(_)
+            | Self::UploadStagingCapacityInsufficient(_)
+            | Self::ExternalAuthProviderInvalid(_)
+            | Self::TaskInterrupted(_) => false,
         }
     }
 
@@ -584,7 +962,16 @@ impl AsterError {
             | Self::ExternalAuthProviderInvalid(_)
             | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
 
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::DatabaseConnection(_)
+            | Self::DatabaseOperation(_)
+            | Self::ConfigError(_)
+            | Self::InternalError(_)
+            | Self::FileUploadFailed(_)
+            | Self::StorageDriverError(_)
+            | Self::ChunkUploadFailed(_)
+            | Self::UploadAssemblyFailed(_)
+            | Self::ThumbnailGenerationFailed(_)
+            | Self::TaskInterrupted(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -926,7 +1313,46 @@ impl AsterError {
             {
                 ResponseLogLevel::Warn
             }
-            _ => {
+            Self::DatabaseConnection(_)
+            | Self::DatabaseOperation(_)
+            | Self::ConfigError(_)
+            | Self::InternalError(_)
+            | Self::ValidationError(_)
+            | Self::RecordNotFound(_)
+            | Self::AuthInvalidCredentials(_)
+            | Self::AuthTokenExpired(_)
+            | Self::AuthTokenInvalid(_)
+            | Self::AuthForbidden(_)
+            | Self::AuthPendingActivation(_)
+            | Self::ContactVerificationInvalid(_)
+            | Self::ContactVerificationExpired(_)
+            | Self::AuthTokenMissing(_)
+            | Self::AuthMfaFailed(_)
+            | Self::AuthRefreshTokenStale(_)
+            | Self::FileNotFound(_)
+            | Self::FileTooLarge(_)
+            | Self::FileTypeNotAllowed(_)
+            | Self::FileUploadFailed(_)
+            | Self::PayloadTooLarge(_)
+            | Self::StoragePolicyNotFound(_)
+            | Self::StorageDriverError(_)
+            | Self::UnsupportedDriver(_)
+            | Self::FolderNotFound(_)
+            | Self::ShareNotFound(_)
+            | Self::ShareExpired(_)
+            | Self::SharePasswordRequired(_)
+            | Self::ShareDownloadLimit(_)
+            | Self::UploadSessionNotFound(_)
+            | Self::UploadSessionExpired(_)
+            | Self::ChunkUploadFailed(_)
+            | Self::UploadAssemblyFailed(_)
+            | Self::ThumbnailGenerationFailed(_)
+            | Self::ResourceLocked(_)
+            | Self::PreconditionFailed(_)
+            | Self::UploadAssembling(_)
+            | Self::AuthRefreshTokenReuseDetected(_)
+            | Self::Conflict(_)
+            | Self::ExternalAuthProviderInvalid(_) => {
                 let status = self.http_status();
                 if status.is_server_error() {
                     ResponseLogLevel::Error
@@ -1010,14 +1436,10 @@ fn connector_validation_field(message: &str) -> Option<(String, &'static str)> {
         } else {
             return None;
         };
-    let start = message.find(marker)? + marker.len();
-    let field = &message[start..];
-    let end = if marker.ends_with('`') {
-        field.find('`')?
-    } else {
-        field.find('\'')?
-    };
-    let field = field[..end].trim();
+    let (_, field) = message.split_once(marker)?;
+    let end_marker = if marker.ends_with('`') { '`' } else { '\'' };
+    let (field, _) = field.split_once(end_marker)?;
+    let field = field.trim();
     (!field.is_empty()).then(|| (field.to_string(), scope))
 }
 
@@ -1067,7 +1489,15 @@ fn sanitize_url_token(token: &str) -> String {
     };
 
     if !url.username().is_empty() || url.password().is_some() {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a URL that refuses userinfo carries none to redact"
+        )]
         let _ = url.set_username("");
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a URL that refuses userinfo carries none to redact"
+        )]
         let _ = url.set_password(None);
     }
 
@@ -1120,8 +1550,7 @@ fn redact_key_value_after_marker(input: &str, marker: &str) -> String {
         output.push_str(marker);
         output.push_str("[redacted]");
 
-        let value_start = marker.len();
-        let value = &after_before[value_start..];
+        let value = after_before.strip_prefix(marker).unwrap_or_default();
         let value_end = value
             .find(|ch: char| {
                 matches!(
@@ -1189,7 +1618,7 @@ fn redact_authorization_bearer(input: &str) -> String {
                 )
             })
             .unwrap_or(value.len());
-        rest = &value[value_end..];
+        rest = value.get(value_end..).unwrap_or_default();
     }
 
     output.push_str(rest);

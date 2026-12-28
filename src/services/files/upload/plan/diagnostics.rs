@@ -88,7 +88,11 @@ pub(super) fn log_upload_decision(
         PolicyUploadTransport::ProviderResumable(
             aster_drive_model::types::ProviderResumableUploadStrategy::FrontendDirect,
         ) => &["provider_resumable"],
-        _ => &["stream", "chunked"],
+        PolicyUploadTransport::Local
+        | PolicyUploadTransport::ObjectStorage(_)
+        | PolicyUploadTransport::Remote(_)
+        | PolicyUploadTransport::ProviderResumable(_)
+        | PolicyUploadTransport::Sftp => &["stream", "chunked"],
     };
     tracing::debug!(
         profile_id = decision.profile_id,

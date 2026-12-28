@@ -1,3 +1,9 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use super::{PUBLISHED_SAMPLES, checked_secrets, is_published_sample, refuse_published_samples};
 use crate::config::loader::process_environment;
 

@@ -613,7 +613,43 @@ fn download_failure_reason(error: &AsterError) -> &'static str {
         AsterError::AuthTokenInvalid(_) => "token_invalid",
         AsterError::ValidationError(_) => "validation",
         AsterError::RateLimited(_) => "rate_limited",
-        _ => "error",
+        AsterError::DatabaseConnection(_)
+        | AsterError::DatabaseOperation(_)
+        | AsterError::ConfigError(_)
+        | AsterError::InternalError(_)
+        | AsterError::MailNotConfigured(_)
+        | AsterError::MailDeliveryFailed(_)
+        | AsterError::AuthInvalidCredentials(_)
+        | AsterError::ContactVerificationInvalid(_)
+        | AsterError::ContactVerificationExpired(_)
+        | AsterError::AuthMfaFailed(_)
+        | AsterError::AuthRefreshTokenStale(_)
+        | AsterError::FileTooLarge(_)
+        | AsterError::FileTypeNotAllowed(_)
+        | AsterError::FileUploadFailed(_)
+        | AsterError::PayloadTooLarge(_)
+        | AsterError::StoragePolicyNotFound(_)
+        | AsterError::StorageDriverError(_)
+        | AsterError::StorageQuotaExceeded(_)
+        | AsterError::UnsupportedDriver(_)
+        | AsterError::FolderNotFound(_)
+        | AsterError::UploadSessionNotFound(_)
+        | AsterError::UploadSessionExpired(_)
+        | AsterError::ChunkUploadFailed(_)
+        | AsterError::UploadAssemblyFailed(_)
+        | AsterError::ThumbnailGenerationFailed(_)
+        | AsterError::ResourceLocked(_)
+        | AsterError::PreconditionFailed(_)
+        | AsterError::UploadAssembling(_)
+        | AsterError::AuthRefreshTokenReuseDetected(_)
+        | AsterError::OperationResourceLimitExceeded(_)
+        | AsterError::Conflict(_)
+        | AsterError::UploadTargetCapacityInsufficient(_)
+        | AsterError::UploadStagingCapacityInsufficient(_)
+        | AsterError::ExternalAuthProviderUnavailable(_)
+        | AsterError::ExternalAuthProviderInvalid(_)
+        | AsterError::TaskInterrupted(_)
+        | AsterError::ServiceUnavailable(_) => "error",
     }
 }
 

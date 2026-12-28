@@ -1,3 +1,9 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use crate::storage::drivers::huawei_obs::tests::{
     config as sample_driver_config, credentials as sample_credentials,

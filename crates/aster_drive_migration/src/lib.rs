@@ -394,7 +394,23 @@ fn refused_history(error: ForgeMigrationsError) -> Result<MigrationHistory, DbEr
         ForgeMigrationsError::BelowUpgradeFloor(_) | ForgeMigrationsError::ProductHistoryGap(_) => {
             (Vec::new(), Some("non-prefix migration history".to_string()))
         }
-        _ => (Vec::new(), Some(error.to_string())),
+        ForgeMigrationsError::Assembly(_)
+        | ForgeMigrationsError::UnknownHistory(_)
+        | ForgeMigrationsError::UnrecordedAfterRun(_)
+        | ForgeMigrationsError::History(_)
+        | ForgeMigrationsError::Lock(_)
+        | ForgeMigrationsError::PreflightRefused(_)
+        | ForgeMigrationsError::Preflight(_)
+        | ForgeMigrationsError::PreflightUnfit(_)
+        | ForgeMigrationsError::ForgeEntries(_)
+        | ForgeMigrationsError::ProductMigrations(_)
+        | ForgeMigrationsError::Schema(_)
+        | ForgeMigrationsError::UnknownUpgradeFloor(_)
+        | ForgeMigrationsError::ProductHistory(_)
+        | ForgeMigrationsError::SqliteWriterPool { .. }
+        | ForgeMigrationsError::SqliteForeignKeys(_)
+        | ForgeMigrationsError::SqliteForeignKeyState { .. }
+        | ForgeMigrationsError::ForeignKeyViolations(_) => (Vec::new(), Some(error.to_string())),
     };
     Ok(MigrationHistory {
         track: MigrationTrack::Unknown,

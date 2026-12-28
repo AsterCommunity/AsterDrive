@@ -1,5 +1,6 @@
 //! Service commands must also work in builds without operational CLI commands.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::process::Command;
 
 fn command() -> Command {

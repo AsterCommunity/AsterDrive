@@ -1,4 +1,5 @@
 //! CORS is available only through the existing administrator connector action.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;

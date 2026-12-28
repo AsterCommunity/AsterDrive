@@ -1,5 +1,6 @@
 //! Publication receipt replay and corruption tests.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use chrono::Utc;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
 use sea_orm::{

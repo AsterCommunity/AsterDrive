@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::PathBuf;
@@ -379,8 +386,8 @@ fn generate_avatar_variants_from_image(img: &DynamicImage) -> Result<ProcessedAv
     validate_avatar_dimensions((width, height))?;
 
     let side = width.min(height);
-    let left = (width - side) / 2;
-    let top = (height - side) / 2;
+    let left = width.saturating_sub(side) / 2;
+    let top = height.saturating_sub(side) / 2;
     let square = img.view(left, top, side, side);
 
     let large_bytes = {

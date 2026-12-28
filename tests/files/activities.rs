@@ -1,4 +1,9 @@
 //! Workspace attribution and durable activity through real authenticated routes.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{file_repo, folder_repo, workspace_activity_repo};

@@ -1,6 +1,10 @@
 //! OIDC `email_verified_claim` overrides: a configured custom claim is read from the verified
 //! ID token as a name, a dotted path or a JSON pointer, and accepts a string boolean.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use crate::{common, external_auth};
 
 use aster_drive_model::entities::forge_external_auth_identities;

@@ -60,7 +60,53 @@ impl TaskRetryPolicy for ThumbnailRetryPolicy {
                 }
                 _ => TaskRetryClass::Never,
             },
-            _ => TaskRetryClass::Never,
+            AsterError::ConfigError(_)
+            | AsterError::InternalError(_)
+            | AsterError::ValidationError(_)
+            | AsterError::RecordNotFound(_)
+            | AsterError::RateLimited(_)
+            | AsterError::MailNotConfigured(_)
+            | AsterError::MailDeliveryFailed(_)
+            | AsterError::AuthInvalidCredentials(_)
+            | AsterError::AuthTokenExpired(_)
+            | AsterError::AuthTokenInvalid(_)
+            | AsterError::AuthForbidden(_)
+            | AsterError::AuthPendingActivation(_)
+            | AsterError::ContactVerificationInvalid(_)
+            | AsterError::ContactVerificationExpired(_)
+            | AsterError::AuthTokenMissing(_)
+            | AsterError::AuthMfaFailed(_)
+            | AsterError::AuthRefreshTokenStale(_)
+            | AsterError::FileNotFound(_)
+            | AsterError::FileTooLarge(_)
+            | AsterError::FileTypeNotAllowed(_)
+            | AsterError::FileUploadFailed(_)
+            | AsterError::PayloadTooLarge(_)
+            | AsterError::StoragePolicyNotFound(_)
+            | AsterError::StorageQuotaExceeded(_)
+            | AsterError::UnsupportedDriver(_)
+            | AsterError::FolderNotFound(_)
+            | AsterError::ShareNotFound(_)
+            | AsterError::ShareExpired(_)
+            | AsterError::SharePasswordRequired(_)
+            | AsterError::ShareDownloadLimit(_)
+            | AsterError::UploadSessionNotFound(_)
+            | AsterError::UploadSessionExpired(_)
+            | AsterError::ChunkUploadFailed(_)
+            | AsterError::UploadAssemblyFailed(_)
+            | AsterError::ThumbnailGenerationFailed(_)
+            | AsterError::ResourceLocked(_)
+            | AsterError::PreconditionFailed(_)
+            | AsterError::UploadAssembling(_)
+            | AsterError::AuthRefreshTokenReuseDetected(_)
+            | AsterError::OperationResourceLimitExceeded(_)
+            | AsterError::Conflict(_)
+            | AsterError::UploadTargetCapacityInsufficient(_)
+            | AsterError::UploadStagingCapacityInsufficient(_)
+            | AsterError::ExternalAuthProviderUnavailable(_)
+            | AsterError::ExternalAuthProviderInvalid(_)
+            | AsterError::TaskInterrupted(_)
+            | AsterError::ServiceUnavailable(_) => TaskRetryClass::Never,
         }
     }
 }
@@ -555,7 +601,10 @@ fn thumbnail_processor_display_name(processor: MediaProcessorKind) -> &'static s
     match processor {
         MediaProcessorKind::Images => "AsterDrive built-in",
         MediaProcessorKind::Lofty => "AsterDrive built-in audio",
-        _ => processor.as_str(),
+        MediaProcessorKind::VipsCli
+        | MediaProcessorKind::FfmpegCli
+        | MediaProcessorKind::FfprobeCli
+        | MediaProcessorKind::StorageNative => processor.as_str(),
     }
 }
 

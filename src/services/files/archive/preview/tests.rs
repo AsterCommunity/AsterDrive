@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use async_trait::async_trait;
 use base64::Engine as _;
 use chrono::Utc;

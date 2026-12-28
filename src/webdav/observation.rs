@@ -166,38 +166,66 @@ pub(crate) fn current() -> Option<Arc<DavObservation>> {
 // an ACTIVE scope intentionally skip these updates.
 pub(crate) fn add_bytes_received(count: usize) {
     if let Ok(count) = u64::try_from(count) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "observation without an ACTIVE scope is intentionally skipped"
+        )]
         let _ = ACTIVE.try_with(|observation| observation.add_bytes_received(count));
     }
 }
 
 pub(crate) fn set_ranges(requested: usize, served: usize) {
     if let (Ok(requested), Ok(served)) = (u64::try_from(requested), u64::try_from(served)) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "observation without an ACTIVE scope is intentionally skipped"
+        )]
         let _ = ACTIVE.try_with(|observation| observation.set_ranges(requested, served));
     }
 }
 
 pub(crate) fn add_resource() {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "observation without an ACTIVE scope is intentionally skipped"
+    )]
     let _ = ACTIVE.try_with(|observation| observation.add_resource());
 }
 
 pub(crate) fn add_resources(count: usize) {
     if let Ok(count) = u64::try_from(count) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "observation without an ACTIVE scope is intentionally skipped"
+        )]
         let _ = ACTIVE.try_with(|observation| observation.add_resources(count));
     }
 }
 
 pub(crate) fn add_backend_calls(count: usize) {
     if let Ok(count) = u64::try_from(count) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "observation without an ACTIVE scope is intentionally skipped"
+        )]
         let _ =
             ACTIVE.try_with(|observation| add_observation(&observation.backend_call_count, count));
     }
 }
 
 pub(crate) fn add_backend_open() {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "observation without an ACTIVE scope is intentionally skipped"
+    )]
     let _ = ACTIVE.try_with(|observation| observation.add_backend_open());
 }
 
 pub(crate) fn add_backend_call() {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "observation without an ACTIVE scope is intentionally skipped"
+    )]
     let _ = ACTIVE.try_with(|observation| observation.add_backend_call());
 }
 

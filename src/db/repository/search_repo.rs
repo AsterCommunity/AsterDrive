@@ -182,7 +182,7 @@ fn name_search_condition(
         DbBackend::Postgres => Expr::col(column).ilike(format!("%{}%", escape_like_query(query))),
         // `name` is byte-exact on MySQL, so the FULLTEXT index and MATCH are case-sensitive;
         // LOWER keeps substring search case-insensitive on every backend.
-        _ => lower_like_condition(column, query),
+        DbBackend::MySql | DbBackend::Sqlite | _ => lower_like_condition(column, query),
     }
 }
 
@@ -267,7 +267,9 @@ where
             sort_order,
             folder::Column::Id,
         ),
-        _ => order_by_column_with_id(query, folder::Column::Name, sort_order, folder::Column::Id),
+        SortBy::Name | SortBy::Size | SortBy::Type => {
+            order_by_column_with_id(query, folder::Column::Name, sort_order, folder::Column::Id)
+        }
     }
 }
 

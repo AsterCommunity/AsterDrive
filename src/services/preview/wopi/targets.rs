@@ -225,8 +225,11 @@ fn rename_target_name(source_file_name: &str, requested_name: &str) -> String {
 }
 
 fn max_requested_rename_len(source_file_name: &str) -> usize {
-    usize::try_from(WOPI_FILE_NAME_MAX_LEN).unwrap_or(255)
-        - file_extension(source_file_name).map_or(0, |ext| ext.len() + 1)
+    usize::try_from(WOPI_FILE_NAME_MAX_LEN)
+        .unwrap_or(255)
+        .saturating_sub(
+            file_extension(source_file_name).map_or(0, |ext| ext.len().saturating_add(1)),
+        )
 }
 
 pub(crate) fn response_name_for_rename<'a>(
@@ -247,7 +250,7 @@ fn truncate_utf8_to_len(value: &mut String, max_len: usize) {
 
     let mut truncate_at = 0;
     for (index, ch) in value.char_indices() {
-        let next = index + ch.len_utf8();
+        let next = index.saturating_add(ch.len_utf8());
         if next > max_len {
             break;
         }
@@ -291,8 +294,8 @@ fn sanitize_suggested_target_name(candidate: &str, fallback: &str) -> String {
 }
 
 fn source_file_stem(value: &str) -> &str {
-    match value.rfind('.') {
-        Some(dot) if dot > 0 => &value[..dot],
+    match value.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
         _ => value,
     }
 }
@@ -609,7 +612,7 @@ pub(crate) fn encode_wopi_filename(value: &str) -> String {
             return;
         }
 
-        let mut utf16 = Vec::with_capacity(shifted.len() * 2);
+        let mut utf16 = Vec::with_capacity(shifted.len().saturating_mul(2));
         for unit in shifted.encode_utf16() {
             utf16.extend_from_slice(&unit.to_be_bytes());
         }

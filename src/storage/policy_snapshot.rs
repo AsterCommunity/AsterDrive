@@ -1,5 +1,12 @@
 //! 存储子模块：`policy_snapshot`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::collections::{HashMap, HashSet};
 
 use parking_lot::RwLock;

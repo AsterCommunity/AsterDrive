@@ -30,7 +30,9 @@ const ASSEMBLY_LEASE_TIMEOUT_SECS: i64 = 60;
     reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
 )]
 fn assembly_cancellation_expiry() -> chrono::DateTime<Utc> {
-    Utc::now() + Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
+    Utc::now()
+        .checked_add_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,7 +372,11 @@ async fn terminate_upload_stage_session(
     }
 
     let upload_id = session.id.as_str();
-    let expires_at = Utc::now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at = Utc::now()
+        .checked_add_signed(Duration::seconds(
+            DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     match upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
@@ -497,7 +503,11 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
         | UploadSessionStatus::Failed => {}
     }
 
-    let expires_at = Utc::now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at = Utc::now()
+        .checked_add_signed(Duration::seconds(
+            DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let claimed = upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
@@ -647,7 +657,7 @@ pub async fn cleanup_before_forced_policy_delete(
     for session in sessions {
         cleanup_upload_temp_dir(state, &session.id).await;
         upload_session_repo::delete(state.writer_db(), &session.id).await?;
-        result.cleaned += 1;
+        result.cleaned = result.cleaned.saturating_add(1);
     }
 
     Ok(result)
@@ -684,7 +694,10 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
-            && session.updated_at > Utc::now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
+            && session.updated_at
+                > Utc::now()
+                    .checked_sub_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)
         {
             tracing::debug!(
                 session_id = %session.id,
@@ -693,7 +706,9 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             continue;
         }
         if session.status == UploadSessionStatus::Assembling {
-            let lease_deadline = Utc::now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS);
+            let lease_deadline = Utc::now()
+                .checked_sub_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
             if session.updated_at > lease_deadline {
                 tracing::debug!(
                     session_id = %session.id,
@@ -706,7 +721,11 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
-                Utc::now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
+                Utc::now()
+                    .checked_add_signed(Duration::seconds(
+                        DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
+                    ))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             )
             .await
             {
@@ -716,7 +735,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                         session_id = %session.id,
                         "failed to move a stale assembling upload session to failed; continuing the sweep: {error}"
                     );
-                    failed += 1;
+                    failed = failed.saturating_add(1);
                     continue;
                 }
             };
@@ -750,10 +769,10 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 "failed to delete expired upload session {}: {error}",
                 session.id
             );
-            failed += 1;
+            failed = failed.saturating_add(1);
             continue;
         }
-        cleaned += 1;
+        cleaned = cleaned.saturating_add(1);
     }
     if failed > 0 {
         // The sweep finished every other session; report the run as failed so

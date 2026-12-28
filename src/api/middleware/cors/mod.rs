@@ -1,5 +1,9 @@
 //! AsterDrive runtime CORS policy adapter.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 mod constants;
 
 use std::sync::Arc;

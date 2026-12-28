@@ -2,6 +2,11 @@
 //! not reserve addresses, the confirmed unique index decides races, and normalization variants
 //! collide.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use std::time::Duration;
 
 use crate::common;

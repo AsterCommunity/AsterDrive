@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::presigned::{MAX_PRESIGN_TTL, clamp_presign_ttl};
 use super::{S3Driver, S3DriverConfig, S3DriverOptions, S3StaticCredentials};
 use aster_drive_storage::error::StorageErrorKind;

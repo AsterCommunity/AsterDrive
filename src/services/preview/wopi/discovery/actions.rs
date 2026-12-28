@@ -127,7 +127,9 @@ pub(crate) fn build_discovered_apps(discovery: &WopiDiscovery) -> Vec<Discovered
             .unwrap_or("WOPI");
 
         if let Some(&index) = group_indices.get(label) {
-            let group = &mut groups[index];
+            let Some(group) = groups.get_mut(index) else {
+                continue;
+            };
             group.actions.push(action);
             if group.icon_url.is_none() {
                 group.icon_url = action.app_icon_url.clone();
@@ -209,7 +211,7 @@ pub(crate) fn build_discovered_apps(discovery: &WopiDiscovery) -> Vec<Discovered
             let index = next_suffixes.entry(base.clone()).or_insert(2);
             loop {
                 let candidate = format!("{base}_{index}");
-                *index += 1;
+                *index = (*index).saturating_add(1);
                 if used_suffixes.insert(candidate.clone()) {
                     key_suffix = candidate;
                     break;

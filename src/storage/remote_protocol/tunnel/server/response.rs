@@ -100,7 +100,7 @@ pub async fn tunnel_response_from_reqwest(
             format!("read reverse tunnel proxied response body: {error}"),
         )
     })? {
-        if chunk.len() > REMOTE_TUNNEL_BODY_LIMIT - body.len() {
+        if chunk.len() > REMOTE_TUNNEL_BODY_LIMIT.saturating_sub(body.len()) {
             return Err(too_large());
         }
         body.extend_from_slice(&chunk);

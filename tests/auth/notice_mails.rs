@@ -1,5 +1,10 @@
 //! Taken-address and address-in-use notice mails on Forge's account flows.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use std::time::Duration;
 
 use crate::common;

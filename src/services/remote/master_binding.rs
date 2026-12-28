@@ -293,7 +293,7 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     let signature = header_value(req, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
     let now = Utc::now().timestamp();
-    if (now - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    if now.saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "internal auth timestamp is outside allowed skew",
         ));
@@ -340,7 +340,11 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
-        chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        chrono::Utc::now()
+            .checked_add_signed(chrono::Duration::seconds(
+                INTERNAL_AUTH_NONCE_TTL_SECS as i64,
+            ))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
     )
     .await?
     {

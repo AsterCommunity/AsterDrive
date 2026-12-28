@@ -833,6 +833,7 @@ enum StoragePolicies {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
     use super::*;
 
     fn policy(driver_type: &str, options: JsonValue) -> LegacyStoragePolicy {

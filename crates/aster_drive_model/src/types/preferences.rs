@@ -80,10 +80,9 @@ impl<'de> Deserialize<'de> for ColorPreset {
 
 fn is_hex_color(value: &str) -> bool {
     value.len() == 7
-        && value.starts_with('#')
-        && value.as_bytes()[1..]
-            .iter()
-            .all(|byte| byte.is_ascii_hexdigit())
+        && value
+            .strip_prefix('#')
+            .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn legacy_color_preset(value: &str) -> Option<&'static str> {

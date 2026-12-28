@@ -137,7 +137,10 @@ pub(crate) fn prepare_non_dedup_blob_upload(
                 policy_id: policy.id,
             })
         }
-        transport => {
+        transport @ StorageConnectorUploadTransport::ObjectStorage(_)
+        | transport @ StorageConnectorUploadTransport::Remote(_)
+        | transport @ StorageConnectorUploadTransport::ProviderResumable(_)
+        | transport @ StorageConnectorUploadTransport::Sftp => {
             let upload_id = aster_forge_utils::id::new_uuid();
             let hash_prefix = transport.opaque_blob_hash_prefix().ok_or_else(|| {
                 AsterError::validation_error(format!(

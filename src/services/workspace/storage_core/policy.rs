@@ -129,7 +129,7 @@ pub(crate) fn ensure_blob_write_admission(
             crate::services::storage_policy::policy::placement::PlacementRejection::AdmissionFileTooLarge => {
                 AsterError::file_too_large(format!("file size {} exceeds profile limit {}", request.file_size, profile.admission.max_file_size))
             }
-            _ => AsterError::validation_error(format!("{}: {profile_id}", rejection.code())),
+            crate::services::storage_policy::policy::placement::PlacementRejection::ProfileDisabled | crate::services::storage_policy::policy::placement::PlacementRejection::AdmissionExtensionDenied | crate::services::storage_policy::policy::placement::PlacementRejection::AdmissionCategoryDenied | crate::services::storage_policy::policy::placement::PlacementRejection::AdmissionExtensionlessDenied | crate::services::storage_policy::policy::placement::PlacementRejection::NoMatchingRule | crate::services::storage_policy::policy::placement::PlacementRejection::NoEligibleTarget | crate::services::storage_policy::policy::placement::PlacementRejection::FolderPolicyUnavailable | crate::services::storage_policy::policy::placement::PlacementRejection::FolderPolicyFileTooLarge => AsterError::validation_error(format!("{}: {profile_id}", rejection.code())),
         })?;
     Ok(match profile.admission.max_file_size {
         1.. => profile.admission.max_file_size,

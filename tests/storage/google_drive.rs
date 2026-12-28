@@ -1,6 +1,11 @@
 //! Exercise Google Drive through REST guards, policy transactions and the real
 //! repository. The common fixture selects SQLite/PostgreSQL/MySQL via the normal
 //! ASTER_TEST_DATABASE_BACKEND matrix; these tests never call Google.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::storage_policy_connector_credential_repo as credentials;

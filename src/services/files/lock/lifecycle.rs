@@ -164,7 +164,10 @@ pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
         presentation_path,
     } = command;
     let now = Utc::now();
-    let timeout_at = timeout.map(|duration| now + duration);
+    let timeout_at = timeout.map(|duration| {
+        now.checked_add_signed(duration)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+    });
     let serialized_owner_info = serialize_resource_lock_owner_info(owner_info.as_ref())?;
     let token = format!("urn:uuid:{}", uuid::Uuid::new_v4());
 

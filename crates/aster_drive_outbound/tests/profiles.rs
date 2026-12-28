@@ -1,4 +1,9 @@
 //! Integration tests exercising `Profile` transport behaviors against a local TCP stub.
+#![expect(
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 
 use aster_drive_outbound::{ClientConfig, Profile};
 use std::time::Duration;

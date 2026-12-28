@@ -60,7 +60,10 @@ pub(super) fn escape_query(value: &str) -> String {
 
 pub(super) fn validate_path(path: &str) -> Result<()> {
     // Drive limits each property key + value to 124 UTF-8 bytes.
-    if path.is_empty() || APP_KEY.len() + path.len() > 124 || path.chars().any(char::is_control) {
+    if path.is_empty()
+        || APP_KEY.len().saturating_add(path.len()) > 124
+        || path.chars().any(char::is_control)
+    {
         return Err(invalid("invalid Google Drive logical object key"));
     }
     Ok(())
@@ -295,8 +298,8 @@ pub(crate) async fn map_http(response: reqwest::Response) -> StorageError {
         .await
         .ok()
         .and_then(|v| {
-            v["error"]["errors"][0]["reason"]
-                .as_str()
+            v.pointer("/error/errors/0/reason")
+                .and_then(|reason| reason.as_str())
                 .map(str::to_owned)
         });
     let kind = match status.as_u16() {

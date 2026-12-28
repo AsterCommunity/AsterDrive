@@ -362,11 +362,11 @@ pub(crate) async fn create_offline_download_response(
                 "task_id": task.id,
                 "target_folder_id": match &task.payload {
                     task::types::TaskPayload::OfflineDownload(payload) => payload.target_folder_id,
-                    _ => None,
+                    task::types::TaskPayload::ArchiveCompress(_) | task::types::TaskPayload::ArchiveExtract(_) | task::types::TaskPayload::ArchivePreviewGenerate(_) | task::types::TaskPayload::ThumbnailGenerate(_) | task::types::TaskPayload::ImagePreviewGenerate(_) | task::types::TaskPayload::MediaMetadataExtract(_) | task::types::TaskPayload::TrashPurgeAll(_) | task::types::TaskPayload::FolderTreeMutation(_) | task::types::TaskPayload::StoragePolicyTempCleanup(_) | task::types::TaskPayload::StoragePolicyMigration(_) | task::types::TaskPayload::StoragePolicyForcedPurge(_) | task::types::TaskPayload::BlobMaintenance(_) => None,
                 },
                 "source": match &task.payload {
                     task::types::TaskPayload::OfflineDownload(payload) => payload.source_display_url.clone(),
-                    _ => "external link".to_string(),
+                    task::types::TaskPayload::ArchiveCompress(_) | task::types::TaskPayload::ArchiveExtract(_) | task::types::TaskPayload::ArchivePreviewGenerate(_) | task::types::TaskPayload::ThumbnailGenerate(_) | task::types::TaskPayload::ImagePreviewGenerate(_) | task::types::TaskPayload::MediaMetadataExtract(_) | task::types::TaskPayload::TrashPurgeAll(_) | task::types::TaskPayload::FolderTreeMutation(_) | task::types::TaskPayload::StoragePolicyTempCleanup(_) | task::types::TaskPayload::StoragePolicyMigration(_) | task::types::TaskPayload::StoragePolicyForcedPurge(_) | task::types::TaskPayload::BlobMaintenance(_) => "external link".to_string(),
                 },
             }))
         },

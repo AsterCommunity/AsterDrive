@@ -113,7 +113,9 @@ fn folder_chain_matches_segments(
         }
     };
 
-    let relative_chain = &chain[relative_start..];
+    let Some(relative_chain) = chain.get(relative_start..) else {
+        return false;
+    };
     relative_chain.len() == segments.len()
         && relative_chain
             .iter()
@@ -294,7 +296,7 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
     }
 
     // Only the last segment may be a file; anything earlier must have resolved as a folder chain.
-    if folders.len() + 1 < segments.len() {
+    if folders.len().saturating_add(1) < segments.len() {
         return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
     }
 
@@ -464,11 +466,9 @@ pub(crate) async fn resolve_parent_in_scope<C: ConnectionTrait>(
 ) -> Result<(Option<i64>, String), DavBackendError> {
     let segments = path_segments(path);
 
-    if segments.is_empty() {
+    let Some((last, parent_segments)) = segments.split_last() else {
         return Err(DavBackendError::new(DavBackendErrorKind::Forbidden)); // 不能操作根目录本身
-    }
-
-    let parent_segments = &segments[..segments.len() - 1];
+    };
     let folders = resolve_folder_chain(db, scope, root_folder_id, parent_segments).await?;
 
     if folders.len() != parent_segments.len() {
@@ -476,8 +476,7 @@ pub(crate) async fn resolve_parent_in_scope<C: ConnectionTrait>(
     }
 
     let current_parent = folders.last().map(|folder| folder.id).or(root_folder_id);
-    let last = segments[segments.len() - 1].clone();
-    Ok((current_parent, last))
+    Ok((current_parent, last.clone()))
 }
 
 async fn validate_cached_parent(
@@ -519,11 +518,9 @@ pub(crate) async fn resolve_parent_cached_in_scope(
     root_folder_id: Option<i64>,
 ) -> Result<(Option<i64>, String), DavBackendError> {
     let segments = path_segments(path);
-    if segments.is_empty() {
+    let Some((last, parent_segments)) = segments.split_last() else {
         return Err(DavBackendError::new(DavBackendErrorKind::Forbidden));
-    }
-
-    let parent_segments = &segments[..segments.len() - 1];
+    };
     let group = cache::parent_cache_group(scope, root_folder_id);
     let leaf = dav_path_leaf(path);
     let lookup = cache::load_resolved_parent(state, &group, &leaf).await;
@@ -539,7 +536,7 @@ pub(crate) async fn resolve_parent_cached_in_scope(
             .await?
             {
                 tracing::debug!(?scope, root_folder_id, "webdav parent path cache hit");
-                return Ok((cached.parent_id, segments[segments.len() - 1].clone()));
+                return Ok((cached.parent_id, last.clone()));
             }
             // The invalid entry was deleted, which voids the old fill: take a fresh one.
             cache::delete_resolved_parent(state, &group, &leaf).await;

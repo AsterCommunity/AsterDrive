@@ -85,13 +85,13 @@ pub(crate) struct PurgeAllSummary {
 
 impl PurgeAllSummary {
     fn add_folder_summary(&mut self, summary: FolderPurgeSummary) {
-        self.purged += summary.purged;
-        self.freed_bytes += summary.freed_bytes;
+        self.purged = self.purged.saturating_add(summary.purged);
+        self.freed_bytes = self.freed_bytes.saturating_add(summary.freed_bytes);
     }
 
     fn add_file_summary(&mut self, summary: file::BatchPurgeSummary) {
-        self.purged += summary.purged;
-        self.freed_bytes += summary.freed_bytes;
+        self.purged = self.purged.saturating_add(summary.purged);
+        self.freed_bytes = self.freed_bytes.saturating_add(summary.freed_bytes);
     }
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn publish_purge_all_storage_change(
             vec![],
             vec![],
         )
-        .with_storage_delta(-summary.freed_bytes),
+        .with_storage_delta(summary.freed_bytes.saturating_neg()),
     );
 }
 

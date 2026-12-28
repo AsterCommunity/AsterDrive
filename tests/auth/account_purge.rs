@@ -1,6 +1,7 @@
 //! Account deletion step 1 closes access and queues Forge's account purge;
 //! the purge drains content in batches and its effects follow each commit.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

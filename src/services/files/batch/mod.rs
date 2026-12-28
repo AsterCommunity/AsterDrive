@@ -60,11 +60,11 @@ impl BatchResult {
     }
 
     pub(super) fn record_success(&mut self) {
-        self.succeeded += 1;
+        self.succeeded = self.succeeded.saturating_add(1);
     }
 
     pub(super) fn record_failure(&mut self, entity_type: &str, entity_id: i64, error: String) {
-        self.failed += 1;
+        self.failed = self.failed.saturating_add(1);
         self.errors.push(BatchItemError {
             entity_type: entity_type.to_string(),
             entity_id,

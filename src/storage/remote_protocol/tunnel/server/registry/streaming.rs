@@ -289,12 +289,14 @@ impl RemoteTunnelRegistry {
             let result =
                 send_stream_request_body(&request_sender, &request_id_for_body, &mut body).await;
             if let Err(error) = result {
-                let _ = request_sender
-                    .send(RemoteTunnelStreamFrame::error(
-                        request_id_for_body,
-                        error.message().to_string(),
-                    ))
-                    .await;
+                drop(
+                    request_sender
+                        .send(RemoteTunnelStreamFrame::error(
+                            request_id_for_body,
+                            error.message().to_string(),
+                        ))
+                        .await,
+                );
             }
         });
 
@@ -514,17 +516,21 @@ impl RemoteTunnelRegistry {
                 let error =
                     crate::errors::storage_driver_error(StorageErrorKind::Transient, message);
                 if let Some(sender) = sender {
-                    let _ = sender.send(Err(error.clone()));
+                    drop(sender.send(Err(error.clone())));
                 } else {
-                    let _ = body_tx
-                        .send(PendingStreamBodyFrame::Chunk(Err(std::io::Error::other(
-                            error.message().to_string(),
-                        ))))
-                        .await;
+                    drop(
+                        body_tx
+                            .send(PendingStreamBodyFrame::Chunk(Err(std::io::Error::other(
+                                error.message().to_string(),
+                            ))))
+                            .await,
+                    );
                 }
                 Err(error)
             }
-            _ => Err(AsterError::validation_error(
+            RemoteTunnelStreamFrameKind::RequestStart
+            | RemoteTunnelStreamFrameKind::RequestBody
+            | RemoteTunnelStreamFrameKind::RequestEnd => Err(AsterError::validation_error(
                 "invalid reverse tunnel streaming response frame",
             )),
         }
@@ -544,12 +550,13 @@ impl RemoteTunnelRegistry {
                         .with_storage_error_context(
                             aster_drive_storage::StorageErrorContext::TransportDisconnected,
                         );
-                if let Some(sender) = pending.start_tx.lock().take() {
-                    let _ = sender.send(Err(error));
+                let value = pending.start_tx.lock().take();
+                if let Some(sender) = value {
+                    drop(sender.send(Err(error)));
                 } else {
-                    let _ = pending.body_tx.try_send(PendingStreamBodyFrame::Chunk(Err(
+                    drop(pending.body_tx.try_send(PendingStreamBodyFrame::Chunk(Err(
                         std::io::Error::other(message.to_owned()),
-                    )));
+                    ))));
                 }
             }
         }
@@ -629,6 +636,13 @@ async fn send_stream_request_body(
         if read == 0 {
             break;
         }
+        let Some(body_chunk) = buffer.get(..read) else {
+            return Err(crate::errors::storage_driver_error(
+                StorageErrorKind::Transient,
+                "reverse tunnel stream read exceeded buffer length",
+            ));
+        };
+        let body = Bytes::copy_from_slice(body_chunk);
         request_tx
             .send(RemoteTunnelStreamFrame {
                 kind: RemoteTunnelStreamFrameKind::RequestBody,
@@ -639,7 +653,7 @@ async fn send_stream_request_body(
                 content_length: None,
                 status: None,
                 message: None,
-                body: Bytes::copy_from_slice(&buffer[..read]),
+                body,
             })
             .await
             .map_err(|error| {

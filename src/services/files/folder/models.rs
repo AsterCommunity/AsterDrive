@@ -1,5 +1,9 @@
 //! 文件夹服务子模块：`models`。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use serde::Serialize;
 use std::collections::HashSet;
 #[cfg(all(debug_assertions, feature = "openapi"))]

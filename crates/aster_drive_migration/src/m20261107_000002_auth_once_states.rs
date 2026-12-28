@@ -18,7 +18,9 @@ impl MigrationTrait for Migration {
             sea_orm_migration::sea_orm::DbBackend::MySql => {
                 payload.custom(Alias::new("MEDIUMTEXT"))
             }
-            _ => payload.text(),
+            sea_orm_migration::sea_orm::DbBackend::Postgres
+            | sea_orm_migration::sea_orm::DbBackend::Sqlite
+            | _ => payload.text(),
         };
         payload.not_null();
         manager

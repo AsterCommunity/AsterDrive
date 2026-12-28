@@ -113,7 +113,9 @@ pub(crate) async fn ingest_stream(
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                chrono::Utc::now() + chrono::Duration::seconds(15),
+                chrono::Utc::now()
+                    .checked_add_signed(chrono::Duration::seconds(15))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             )
             .await;
             record_stream_completion_metric(state, false);

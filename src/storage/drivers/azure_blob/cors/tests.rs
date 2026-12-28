@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use crate::storage::drivers::azure_blob::{
     AZURE_STORAGE_VERSION, AzureBlobDriverConfig, AzureBlobStaticCredentials,

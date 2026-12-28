@@ -140,7 +140,7 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
                 if matches!(name_mode, NewFileNameMode::Exact) {
                     return Err(file_repo::map_name_db_err(err, &final_name));
                 }
-                if attempt + 1 == max_attempts {
+                if attempt.saturating_add(1) == max_attempts {
                     return Err(AsterError::validation_error(format!(
                         "failed to allocate a unique file name for '{}'",
                         normalized_filename

@@ -1,3 +1,9 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use super::errors::{
     build_remote_status_error_from_parts, remote_api_error, remote_api_error_kind,
     remote_status_error_kind,

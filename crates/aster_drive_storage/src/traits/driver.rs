@@ -412,6 +412,7 @@ pub async fn copy_object_via_temp_file<D: StorageDriver + ?Sized>(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
     use super::*;
     use std::pin::Pin;
     use std::sync::{

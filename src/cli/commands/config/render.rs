@@ -1,4 +1,8 @@
 //! Pure human and JSON rendering for config reports.
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use super::model::{
     ConfigCommandKind, ConfigCommandPayload, ConfigCommandReport, ConfigListOutput, DeleteOutput,
 };
@@ -229,7 +233,11 @@ pub(super) fn render_config_entry_human(
             ConfigCommandKind::Preview =>
                 format!("{} planned, not written", palette.status_badge("planned")),
             ConfigCommandKind::Unchanged => format!("{} unchanged", palette.status_badge("ok")),
-            _ => format!("{} loaded", palette.status_badge("ok")),
+            ConfigCommandKind::List
+            | ConfigCommandKind::Get
+            | ConfigCommandKind::Delete
+            | ConfigCommandKind::Export
+            | ConfigCommandKind::Import => format!("{} loaded", palette.status_badge("ok")),
         }
     ));
 
@@ -289,7 +297,9 @@ pub(super) fn config_list_title(kind: ConfigCommandKind) -> &'static str {
         ConfigCommandKind::Validate => "Configuration validation preview",
         ConfigCommandKind::Unchanged => "Configuration unchanged",
         ConfigCommandKind::Preview => "Configuration change preview",
-        _ => "Configurations",
+        ConfigCommandKind::Get | ConfigCommandKind::Set | ConfigCommandKind::Delete => {
+            "Configurations"
+        }
     }
 }
 
@@ -300,7 +310,10 @@ pub(super) fn config_entry_title(kind: ConfigCommandKind) -> &'static str {
         ConfigCommandKind::Unchanged => "Configuration unchanged",
         ConfigCommandKind::Validate => "Configuration validation preview",
         ConfigCommandKind::Preview => "Configuration change preview",
-        _ => "Configuration",
+        ConfigCommandKind::List
+        | ConfigCommandKind::Delete
+        | ConfigCommandKind::Export
+        | ConfigCommandKind::Import => "Configuration",
     }
 }
 

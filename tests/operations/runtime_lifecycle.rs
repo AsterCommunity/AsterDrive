@@ -1,5 +1,6 @@
 //! Exercise the production startup and assembly paths in isolated server processes.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::{process::Command, time::Duration};
 
 use aster_drive_model::types::AuditAction;

@@ -1,5 +1,10 @@
 //! The supported hierarchy depth uses the virtual workspace root as depth zero.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::{folder_repo, user_repo};

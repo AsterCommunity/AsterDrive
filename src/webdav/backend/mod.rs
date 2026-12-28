@@ -1033,7 +1033,14 @@ fn map_resolve_error(error: &DavBackendError) -> DavResolveError {
     match error.kind {
         DavBackendErrorKind::Forbidden => DavResolveError::Forbidden,
         DavBackendErrorKind::InvalidInput => DavResolveError::InvalidInput,
-        _ => DavResolveError::Internal,
+        DavBackendErrorKind::NotFound
+        | DavBackendErrorKind::Conflict
+        | DavBackendErrorKind::AlreadyExists
+        | DavBackendErrorKind::QuotaExceeded
+        | DavBackendErrorKind::StorageLimit
+        | DavBackendErrorKind::PayloadTooLarge
+        | DavBackendErrorKind::Unsupported
+        | DavBackendErrorKind::Internal => DavResolveError::Internal,
     }
 }
 
@@ -1133,7 +1140,57 @@ fn map_create_dir_error(error: crate::errors::AsterError, path: &DavPath) -> Dav
                 checked: Some(path.clone()),
             })
         }
-        _ => DavWriteError::Backend(to_backend_error(error)),
+        crate::errors::AsterError::DatabaseConnection(_)
+        | crate::errors::AsterError::DatabaseOperation(_)
+        | crate::errors::AsterError::ConfigError(_)
+        | crate::errors::AsterError::InternalError(_)
+        | crate::errors::AsterError::ValidationError(_)
+        | crate::errors::AsterError::RecordNotFound(_)
+        | crate::errors::AsterError::RateLimited(_)
+        | crate::errors::AsterError::MailNotConfigured(_)
+        | crate::errors::AsterError::MailDeliveryFailed(_)
+        | crate::errors::AsterError::AuthInvalidCredentials(_)
+        | crate::errors::AsterError::AuthTokenExpired(_)
+        | crate::errors::AsterError::AuthTokenInvalid(_)
+        | crate::errors::AsterError::AuthForbidden(_)
+        | crate::errors::AsterError::AuthPendingActivation(_)
+        | crate::errors::AsterError::ContactVerificationInvalid(_)
+        | crate::errors::AsterError::ContactVerificationExpired(_)
+        | crate::errors::AsterError::AuthTokenMissing(_)
+        | crate::errors::AsterError::AuthMfaFailed(_)
+        | crate::errors::AsterError::AuthRefreshTokenStale(_)
+        | crate::errors::AsterError::FileNotFound(_)
+        | crate::errors::AsterError::FileTooLarge(_)
+        | crate::errors::AsterError::FileTypeNotAllowed(_)
+        | crate::errors::AsterError::FileUploadFailed(_)
+        | crate::errors::AsterError::PayloadTooLarge(_)
+        | crate::errors::AsterError::StoragePolicyNotFound(_)
+        | crate::errors::AsterError::StorageDriverError(_)
+        | crate::errors::AsterError::StorageQuotaExceeded(_)
+        | crate::errors::AsterError::UnsupportedDriver(_)
+        | crate::errors::AsterError::FolderNotFound(_)
+        | crate::errors::AsterError::ShareNotFound(_)
+        | crate::errors::AsterError::ShareExpired(_)
+        | crate::errors::AsterError::SharePasswordRequired(_)
+        | crate::errors::AsterError::ShareDownloadLimit(_)
+        | crate::errors::AsterError::UploadSessionNotFound(_)
+        | crate::errors::AsterError::UploadSessionExpired(_)
+        | crate::errors::AsterError::ChunkUploadFailed(_)
+        | crate::errors::AsterError::UploadAssemblyFailed(_)
+        | crate::errors::AsterError::ThumbnailGenerationFailed(_)
+        | crate::errors::AsterError::PreconditionFailed(_)
+        | crate::errors::AsterError::UploadAssembling(_)
+        | crate::errors::AsterError::AuthRefreshTokenReuseDetected(_)
+        | crate::errors::AsterError::OperationResourceLimitExceeded(_)
+        | crate::errors::AsterError::Conflict(_)
+        | crate::errors::AsterError::UploadTargetCapacityInsufficient(_)
+        | crate::errors::AsterError::UploadStagingCapacityInsufficient(_)
+        | crate::errors::AsterError::ExternalAuthProviderUnavailable(_)
+        | crate::errors::AsterError::ExternalAuthProviderInvalid(_)
+        | crate::errors::AsterError::TaskInterrupted(_)
+        | crate::errors::AsterError::ServiceUnavailable(_) => {
+            DavWriteError::Backend(to_backend_error(error))
+        }
     }
 }
 
@@ -1228,7 +1285,12 @@ pub(crate) fn exact_length_stream(
             let maximum = usize::try_from(remaining)
                 .unwrap_or(usize::MAX)
                 .min(buffer.len());
-            match reader.read(&mut buffer[..maximum]).await {
+            let Some(read_buffer) = buffer.get_mut(..maximum) else {
+                tracing::warn!(expected_length, remaining, "WebDAV download buffer window invalid");
+                yield Err(DavBackendError::new(DavBackendErrorKind::Internal));
+                return;
+            };
+            match reader.read(read_buffer).await {
                 Ok(0) => {
                     tracing::warn!(expected_length, remaining, "WebDAV download stream ended early");
                     yield Err(DavBackendError::new(DavBackendErrorKind::Internal));
@@ -1239,8 +1301,12 @@ pub(crate) fn exact_length_stream(
                         yield Err(DavBackendError::new(DavBackendErrorKind::Internal));
                         return;
                     };
-                    remaining -= read_u64;
-                    yield Ok(bytes::Bytes::copy_from_slice(&buffer[..read]));
+                    remaining = remaining.saturating_sub(read_u64);
+                    let Some(chunk) = buffer.get(..read) else {
+                        yield Err(DavBackendError::new(DavBackendErrorKind::Internal));
+                        return;
+                    };
+                    yield Ok(bytes::Bytes::copy_from_slice(chunk));
                 }
                 Err(error) => {
                     tracing::warn!(error = %error, expected_length, remaining, "WebDAV download stream failed");
@@ -1524,7 +1590,46 @@ pub(crate) fn to_backend_error(error: crate::errors::AsterError) -> DavBackendEr
         {
             DavBackendErrorKind::AlreadyExists
         }
-        _ => DavBackendErrorKind::Internal,
+        crate::errors::AsterError::DatabaseConnection(_)
+        | crate::errors::AsterError::DatabaseOperation(_)
+        | crate::errors::AsterError::ConfigError(_)
+        | crate::errors::AsterError::InternalError(_)
+        | crate::errors::AsterError::RateLimited(_)
+        | crate::errors::AsterError::MailNotConfigured(_)
+        | crate::errors::AsterError::MailDeliveryFailed(_)
+        | crate::errors::AsterError::AuthInvalidCredentials(_)
+        | crate::errors::AsterError::AuthTokenExpired(_)
+        | crate::errors::AsterError::AuthTokenInvalid(_)
+        | crate::errors::AsterError::AuthPendingActivation(_)
+        | crate::errors::AsterError::ContactVerificationInvalid(_)
+        | crate::errors::AsterError::ContactVerificationExpired(_)
+        | crate::errors::AsterError::AuthTokenMissing(_)
+        | crate::errors::AsterError::AuthMfaFailed(_)
+        | crate::errors::AsterError::AuthRefreshTokenStale(_)
+        | crate::errors::AsterError::FileTypeNotAllowed(_)
+        | crate::errors::AsterError::FileUploadFailed(_)
+        | crate::errors::AsterError::PayloadTooLarge(_)
+        | crate::errors::AsterError::StoragePolicyNotFound(_)
+        | crate::errors::AsterError::StorageDriverError(_)
+        | crate::errors::AsterError::UnsupportedDriver(_)
+        | crate::errors::AsterError::ShareNotFound(_)
+        | crate::errors::AsterError::ShareExpired(_)
+        | crate::errors::AsterError::SharePasswordRequired(_)
+        | crate::errors::AsterError::ShareDownloadLimit(_)
+        | crate::errors::AsterError::UploadSessionNotFound(_)
+        | crate::errors::AsterError::UploadSessionExpired(_)
+        | crate::errors::AsterError::ChunkUploadFailed(_)
+        | crate::errors::AsterError::UploadAssemblyFailed(_)
+        | crate::errors::AsterError::ThumbnailGenerationFailed(_)
+        | crate::errors::AsterError::PreconditionFailed(_)
+        | crate::errors::AsterError::UploadAssembling(_)
+        | crate::errors::AsterError::AuthRefreshTokenReuseDetected(_)
+        | crate::errors::AsterError::UploadTargetCapacityInsufficient(_)
+        | crate::errors::AsterError::UploadStagingCapacityInsufficient(_)
+        | crate::errors::AsterError::ExternalAuthProviderUnavailable(_)
+        | crate::errors::AsterError::ExternalAuthProviderInvalid(_)
+        | crate::errors::AsterError::TaskInterrupted(_)
+        | crate::errors::AsterError::ServiceUnavailable(_) => DavBackendErrorKind::Internal,
     };
     tracing::debug!(error = %error, ?kind, "WebDAV backend operation failed");
     DavBackendError::new(kind)
@@ -1549,7 +1654,56 @@ pub(crate) fn map_product_mutation_error(
             crate::errors::AsterError::PreconditionFailed(_) => {
                 AsterDavMutationError::PreconditionFailed
             }
-            error => AsterDavMutationError::FileSystem(to_backend_error(error)),
+            error @ crate::errors::AsterError::DatabaseConnection(_)
+            | error @ crate::errors::AsterError::DatabaseOperation(_)
+            | error @ crate::errors::AsterError::ConfigError(_)
+            | error @ crate::errors::AsterError::InternalError(_)
+            | error @ crate::errors::AsterError::ValidationError(_)
+            | error @ crate::errors::AsterError::RecordNotFound(_)
+            | error @ crate::errors::AsterError::RateLimited(_)
+            | error @ crate::errors::AsterError::MailNotConfigured(_)
+            | error @ crate::errors::AsterError::MailDeliveryFailed(_)
+            | error @ crate::errors::AsterError::AuthInvalidCredentials(_)
+            | error @ crate::errors::AsterError::AuthTokenExpired(_)
+            | error @ crate::errors::AsterError::AuthTokenInvalid(_)
+            | error @ crate::errors::AsterError::AuthForbidden(_)
+            | error @ crate::errors::AsterError::AuthPendingActivation(_)
+            | error @ crate::errors::AsterError::ContactVerificationInvalid(_)
+            | error @ crate::errors::AsterError::ContactVerificationExpired(_)
+            | error @ crate::errors::AsterError::AuthTokenMissing(_)
+            | error @ crate::errors::AsterError::AuthMfaFailed(_)
+            | error @ crate::errors::AsterError::AuthRefreshTokenStale(_)
+            | error @ crate::errors::AsterError::FileNotFound(_)
+            | error @ crate::errors::AsterError::FileTooLarge(_)
+            | error @ crate::errors::AsterError::FileTypeNotAllowed(_)
+            | error @ crate::errors::AsterError::FileUploadFailed(_)
+            | error @ crate::errors::AsterError::PayloadTooLarge(_)
+            | error @ crate::errors::AsterError::StoragePolicyNotFound(_)
+            | error @ crate::errors::AsterError::StorageDriverError(_)
+            | error @ crate::errors::AsterError::StorageQuotaExceeded(_)
+            | error @ crate::errors::AsterError::UnsupportedDriver(_)
+            | error @ crate::errors::AsterError::FolderNotFound(_)
+            | error @ crate::errors::AsterError::ShareNotFound(_)
+            | error @ crate::errors::AsterError::ShareExpired(_)
+            | error @ crate::errors::AsterError::SharePasswordRequired(_)
+            | error @ crate::errors::AsterError::ShareDownloadLimit(_)
+            | error @ crate::errors::AsterError::UploadSessionNotFound(_)
+            | error @ crate::errors::AsterError::UploadSessionExpired(_)
+            | error @ crate::errors::AsterError::ChunkUploadFailed(_)
+            | error @ crate::errors::AsterError::UploadAssemblyFailed(_)
+            | error @ crate::errors::AsterError::ThumbnailGenerationFailed(_)
+            | error @ crate::errors::AsterError::UploadAssembling(_)
+            | error @ crate::errors::AsterError::AuthRefreshTokenReuseDetected(_)
+            | error @ crate::errors::AsterError::OperationResourceLimitExceeded(_)
+            | error @ crate::errors::AsterError::Conflict(_)
+            | error @ crate::errors::AsterError::UploadTargetCapacityInsufficient(_)
+            | error @ crate::errors::AsterError::UploadStagingCapacityInsufficient(_)
+            | error @ crate::errors::AsterError::ExternalAuthProviderUnavailable(_)
+            | error @ crate::errors::AsterError::ExternalAuthProviderInvalid(_)
+            | error @ crate::errors::AsterError::TaskInterrupted(_)
+            | error @ crate::errors::AsterError::ServiceUnavailable(_) => {
+                AsterDavMutationError::FileSystem(to_backend_error(error))
+            }
         }
     }
 }
@@ -1567,7 +1721,57 @@ pub(crate) fn map_product_mutation_error_at(
                 checked: Some(path.clone()),
             })
         }
-        error => map_product_mutation_error(error),
+        error @ crate::errors::AsterError::DatabaseConnection(_)
+        | error @ crate::errors::AsterError::DatabaseOperation(_)
+        | error @ crate::errors::AsterError::ConfigError(_)
+        | error @ crate::errors::AsterError::InternalError(_)
+        | error @ crate::errors::AsterError::ValidationError(_)
+        | error @ crate::errors::AsterError::RecordNotFound(_)
+        | error @ crate::errors::AsterError::RateLimited(_)
+        | error @ crate::errors::AsterError::MailNotConfigured(_)
+        | error @ crate::errors::AsterError::MailDeliveryFailed(_)
+        | error @ crate::errors::AsterError::AuthInvalidCredentials(_)
+        | error @ crate::errors::AsterError::AuthTokenExpired(_)
+        | error @ crate::errors::AsterError::AuthTokenInvalid(_)
+        | error @ crate::errors::AsterError::AuthForbidden(_)
+        | error @ crate::errors::AsterError::AuthPendingActivation(_)
+        | error @ crate::errors::AsterError::ContactVerificationInvalid(_)
+        | error @ crate::errors::AsterError::ContactVerificationExpired(_)
+        | error @ crate::errors::AsterError::AuthTokenMissing(_)
+        | error @ crate::errors::AsterError::AuthMfaFailed(_)
+        | error @ crate::errors::AsterError::AuthRefreshTokenStale(_)
+        | error @ crate::errors::AsterError::FileNotFound(_)
+        | error @ crate::errors::AsterError::FileTooLarge(_)
+        | error @ crate::errors::AsterError::FileTypeNotAllowed(_)
+        | error @ crate::errors::AsterError::FileUploadFailed(_)
+        | error @ crate::errors::AsterError::PayloadTooLarge(_)
+        | error @ crate::errors::AsterError::StoragePolicyNotFound(_)
+        | error @ crate::errors::AsterError::StorageDriverError(_)
+        | error @ crate::errors::AsterError::StorageQuotaExceeded(_)
+        | error @ crate::errors::AsterError::UnsupportedDriver(_)
+        | error @ crate::errors::AsterError::FolderNotFound(_)
+        | error @ crate::errors::AsterError::ShareNotFound(_)
+        | error @ crate::errors::AsterError::ShareExpired(_)
+        | error @ crate::errors::AsterError::SharePasswordRequired(_)
+        | error @ crate::errors::AsterError::ShareDownloadLimit(_)
+        | error @ crate::errors::AsterError::UploadSessionNotFound(_)
+        | error @ crate::errors::AsterError::UploadSessionExpired(_)
+        | error @ crate::errors::AsterError::ChunkUploadFailed(_)
+        | error @ crate::errors::AsterError::UploadAssemblyFailed(_)
+        | error @ crate::errors::AsterError::ThumbnailGenerationFailed(_)
+        | error @ crate::errors::AsterError::PreconditionFailed(_)
+        | error @ crate::errors::AsterError::UploadAssembling(_)
+        | error @ crate::errors::AsterError::AuthRefreshTokenReuseDetected(_)
+        | error @ crate::errors::AsterError::OperationResourceLimitExceeded(_)
+        | error @ crate::errors::AsterError::Conflict(_)
+        | error @ crate::errors::AsterError::UploadTargetCapacityInsufficient(_)
+        | error @ crate::errors::AsterError::UploadStagingCapacityInsufficient(_)
+        | error @ crate::errors::AsterError::ExternalAuthProviderUnavailable(_)
+        | error @ crate::errors::AsterError::ExternalAuthProviderInvalid(_)
+        | error @ crate::errors::AsterError::TaskInterrupted(_)
+        | error @ crate::errors::AsterError::ServiceUnavailable(_) => {
+            map_product_mutation_error(error)
+        }
     }
 }
 

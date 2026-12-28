@@ -1,5 +1,13 @@
 //! Product metrics configuration and exporter identity.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::{AsterError, Result};
 use crate::runtime::role::ServeRole;
@@ -54,7 +62,22 @@ pub fn create_provider(
                 aster_forge_metrics::MetricError::Config(source) => {
                     source.operator_detail().to_string()
                 }
-                _ => error.to_string(),
+                aster_forge_metrics::MetricError::InvalidConfiguration { .. }
+                | aster_forge_metrics::MetricError::InvalidDescriptor
+                | aster_forge_metrics::MetricError::DuplicateRegistration
+                | aster_forge_metrics::MetricError::InstrumentLimit
+                | aster_forge_metrics::MetricError::SeriesLimit
+                | aster_forge_metrics::MetricError::InvalidLabels
+                | aster_forge_metrics::MetricError::WrongKind
+                | aster_forge_metrics::MetricError::InvalidValue
+                | aster_forge_metrics::MetricError::Initialization
+                | aster_forge_metrics::MetricError::Tls(_)
+                | aster_forge_metrics::MetricError::Unavailable
+                | aster_forge_metrics::MetricError::Busy
+                | aster_forge_metrics::MetricError::Timeout
+                | aster_forge_metrics::MetricError::Export
+                | aster_forge_metrics::MetricError::Closed
+                | aster_forge_metrics::MetricError::Shutdown => error.to_string(),
             };
             AsterError::config_error(message)
         })

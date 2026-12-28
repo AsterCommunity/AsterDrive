@@ -26,10 +26,12 @@ impl TencentCosDriver {
         let height = max_height.max(1);
         let now = Utc::now();
         let start = now.timestamp();
-        let end = (now
-            + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
-                .map_aster_err_ctx("COS thumbnail expiry", AsterError::storage_driver_error)?)
-        .timestamp();
+        let thumbnail_ttl = chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)
+            .map_aster_err_ctx("COS thumbnail expiry", AsterError::storage_driver_error)?;
+        let end = now
+            .checked_add_signed(thumbnail_ttl)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            .timestamp();
         let key_time = format!("{start};{end}");
         let process = format!("imageMogr2/thumbnail/{width}x{height}>/format/webp");
         let params = [(process.as_str(), "")];

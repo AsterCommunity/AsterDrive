@@ -92,7 +92,11 @@ impl StorageRangeReader {
             return Ok(());
         }
 
-        let block_start = (self.position / self.block_size) * self.block_size;
+        let block_start = self
+            .position
+            .checked_div(self.block_size)
+            .unwrap_or(0)
+            .saturating_mul(self.block_size);
         if let Some(index) = self
             .cached
             .iter()
@@ -121,15 +125,15 @@ impl StorageRangeReader {
                 .lock()
                 .map_err(|_| io::Error::other("range budget lock poisoned"))?;
             if budget.range_request_count >= MAX_RANGE_REQUESTS
-                || length > MAX_RANGE_BYTES - budget.range_bytes_read
+                || length > MAX_RANGE_BYTES.saturating_sub(budget.range_bytes_read)
             {
                 return Err(io::Error::other("archive metadata range budget exceeded"));
             }
-            budget.range_request_count += 1;
-            budget.range_bytes_read += length;
+            budget.range_request_count = budget.range_request_count.saturating_add(1);
+            budget.range_bytes_read = budget.range_bytes_read.saturating_add(length);
         }
-        self.stats.range_request_count += 1;
-        self.stats.range_bytes_read += length;
+        self.stats.range_request_count = self.stats.range_request_count.saturating_add(1);
+        self.stats.range_bytes_read = self.stats.range_bytes_read.saturating_add(length);
         let driver = self.driver.clone();
         let storage_path = self.storage_path.clone();
         let bytes = self.handle.block_on(async move {
@@ -139,7 +143,7 @@ impl StorageRangeReader {
                 .map_err(storage_error_to_io)?;
             let mut bytes = Vec::new();
             stream
-                .take(length + 1)
+                .take(length.saturating_add(1))
                 .read_to_end(&mut bytes)
                 .await
                 .map_err(|error| {
@@ -188,7 +192,7 @@ impl StorageRangeReader {
         if self.position < self.buffer_start {
             return None;
         }
-        let offset = self.position - self.buffer_start;
+        let offset = self.position.saturating_sub(self.buffer_start);
         let Ok(offset) =
             aster_forge_utils::numbers::u64_to_usize(offset, "archive range buffer offset")
         else {
@@ -220,12 +224,21 @@ impl Read for StorageRangeReader {
             let Some(offset) = self.position_in_buffer() else {
                 break;
             };
-            let available = &self.buffer[offset..];
+            let Some(available) = self.buffer.get(offset..) else {
+                break;
+            };
             if available.is_empty() {
                 break;
             }
             let copy_len = available.len().min(output.len());
-            output[..copy_len].copy_from_slice(&available[..copy_len]);
+            let Some((output_chunk, remaining_output)) = output.split_at_mut_checked(copy_len)
+            else {
+                break;
+            };
+            let Some(available_chunk) = available.get(..copy_len) else {
+                break;
+            };
+            output_chunk.copy_from_slice(available_chunk);
             let copy_len_u64 = aster_forge_utils::numbers::usize_to_u64(
                 copy_len,
                 "archive range reader copy length",
@@ -235,9 +248,8 @@ impl Read for StorageRangeReader {
                 .position
                 .checked_add(copy_len_u64)
                 .ok_or_else(|| io::Error::other("archive range reader position overflow"))?;
-            total_read += copy_len;
-            let (_, remaining) = output.split_at_mut(copy_len);
-            output = remaining;
+            total_read = total_read.saturating_add(copy_len);
+            output = remaining_output;
         }
 
         Ok(total_read)

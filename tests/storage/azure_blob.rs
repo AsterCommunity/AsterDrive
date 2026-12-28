@@ -1,5 +1,11 @@
 //! Azure Blob 存储驱动集成测试（使用 testcontainers + Azurite）
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

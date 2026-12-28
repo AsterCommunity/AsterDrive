@@ -14,7 +14,11 @@ pub const AUDIT_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 pub async fn flush(state: &impl SharedRuntimeState) -> crate::errors::Result<()> {
     state
         .audit_writer()
-        .flush(tokio::time::Instant::now() + AUDIT_FLUSH_TIMEOUT)
+        .flush(
+            tokio::time::Instant::now()
+                .checked_add(AUDIT_FLUSH_TIMEOUT)
+                .unwrap_or_else(tokio::time::Instant::now),
+        )
         .await
         .map_err(|_| {
             tracing::error!("audit flush failed; retained records require reconciliation");

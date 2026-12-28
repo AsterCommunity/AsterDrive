@@ -27,14 +27,18 @@ impl AzureBlobDriver {
         response_headers: AzureBlobResponseHeaders<'_>,
         signed_protocol: &str,
     ) -> Result<String> {
-        let starts_on = Utc::now() - chrono::Duration::minutes(5);
+        let starts_on = Utc::now()
+            .checked_sub_signed(chrono::Duration::minutes(5))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
+        let expires_after = chrono::Duration::from_std(expires).map_err(|error| {
+            storage_driver_error(
+                StorageErrorKind::Misconfigured,
+                format!("invalid Azure Blob SAS expiry: {error}"),
+            )
+        })?;
         let expires_on = Utc::now()
-            + chrono::Duration::from_std(expires).map_err(|error| {
-                storage_driver_error(
-                    StorageErrorKind::Misconfigured,
-                    format!("invalid Azure Blob SAS expiry: {error}"),
-                )
-            })?;
+            .checked_add_signed(expires_after)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
         let signed_start = starts_on.to_rfc3339_opts(SecondsFormat::Secs, true);
         let signed_expiry = expires_on.to_rfc3339_opts(SecondsFormat::Secs, true);
         let canonicalized_resource = match blob_name {

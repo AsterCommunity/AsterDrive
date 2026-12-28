@@ -1,4 +1,5 @@
 //! CLI input and redaction integration contracts.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 
 #[tokio::test]

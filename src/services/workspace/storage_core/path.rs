@@ -45,12 +45,14 @@ pub(crate) async fn parse_relative_upload_path(
     }
 
     let segments: Vec<&str> = relative_path.split('/').collect();
-    let filename = segments
-        .last()
-        .ok_or_else(|| AsterError::validation_error("relative_path cannot be empty"))?;
+    let Some((filename, parent_segments)) = segments.split_last() else {
+        return Err(AsterError::validation_error(
+            "relative_path cannot be empty",
+        ));
+    };
     let filename = aster_forge_validation::filename::normalize_validate_name(filename)?;
 
-    let parent_segments: Vec<String> = segments[..segments.len().saturating_sub(1)]
+    let parent_segments: Vec<String> = parent_segments
         .iter()
         .map(|segment| {
             aster_forge_validation::filename::normalize_validate_name(segment)

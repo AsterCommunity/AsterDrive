@@ -114,7 +114,7 @@ pub(crate) async fn collect_folder_forest_in_resource_scope<C: ConnectionTrait>(
                 limits.maximum_frontier.min(
                     limits
                         .maximum_resources
-                        .saturating_sub(folder_ids.len() + files.len()),
+                        .saturating_sub(folder_ids.len().saturating_add(files.len())),
                 )
             })
             .map(|remaining| usize_to_u64(remaining.saturating_add(1), "folder tree child limit"))

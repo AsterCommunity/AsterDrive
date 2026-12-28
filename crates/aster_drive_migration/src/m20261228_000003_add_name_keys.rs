@@ -189,7 +189,9 @@ async fn enforce_not_null_sqlite(manager: &SchemaManager<'_>, table: &str) -> Re
         ));
     }
     for rows in foreign_keys.values() {
-        let (referenced_table, _, _, on_update, on_delete) = &rows[0];
+        let Some((referenced_table, _, _, on_update, on_delete)) = rows.first() else {
+            continue;
+        };
         let from = rows
             .iter()
             .map(|row| format!("\"{}\"", row.1))

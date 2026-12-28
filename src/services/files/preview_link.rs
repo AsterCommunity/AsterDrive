@@ -181,7 +181,10 @@ pub(crate) async fn download_file(
 fn build_payload(subject: PreviewSubject) -> PreviewTokenPayload {
     PreviewTokenPayload {
         subject,
-        exp: (Utc::now() + Duration::seconds(PREVIEW_LINK_TTL_SECS)).timestamp(),
+        exp: (Utc::now()
+            .checked_add_signed(Duration::seconds(PREVIEW_LINK_TTL_SECS))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC))
+        .timestamp(),
         nonce: Some(aster_forge_utils::id::new_short_token()),
     }
 }
