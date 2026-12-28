@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 
@@ -306,7 +310,10 @@ fn redact_sensitive_details(value: &mut serde_json::Value) {
                 redact_sensitive_details(nested);
             }
         }
-        _ => {}
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
     }
 }
 

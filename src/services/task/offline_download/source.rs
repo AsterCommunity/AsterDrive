@@ -175,7 +175,15 @@ fn validate_sha256_hex(value: &str) -> Result<()> {
 
 pub(in crate::services::task) fn redact_url_for_display(url: &Url) -> String {
     let mut redacted = url.clone();
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a URL that refuses userinfo carries none to redact"
+    )]
     let _ = redacted.set_username("");
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a URL that refuses userinfo carries none to redact"
+    )]
     let _ = redacted.set_password(None);
     redacted.set_query(None);
     redacted.set_fragment(None);

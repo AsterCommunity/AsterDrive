@@ -5,6 +5,13 @@
 //! validation so every adapter applies expiry, cancellation, replay, attempt,
 //! and optimistic-concurrency rules in the same order.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use chrono::{DateTime, Utc};
 
 mod coordinator;

@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::cli::common::database::DatabaseAccess;
 use std::sync::Arc;
 

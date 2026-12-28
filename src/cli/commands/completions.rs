@@ -45,7 +45,7 @@ pub(in crate::cli) fn shell_name(shell: Shell) -> &'static str {
         Shell::Bash => "bash",
         Shell::Zsh => "zsh",
         Shell::Fish => "fish",
-        _ => "unsupported",
+        Shell::Elvish | Shell::PowerShell | _ => "unsupported",
     }
 }
 
@@ -127,7 +127,7 @@ fn completion_path(
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"))
             .join("fish/completions/aster_drive.fish"),
-        _ => home.join(".local/share/unsupported/aster_drive"),
+        Shell::Elvish | Shell::PowerShell | _ => home.join(".local/share/unsupported/aster_drive"),
     }
 }
 

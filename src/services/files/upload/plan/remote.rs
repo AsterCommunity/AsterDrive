@@ -176,7 +176,9 @@ async fn init_remote_presigned_single_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(1),
+                expires_at: Utc::now()
+                    .checked_add_signed(Duration::hours(1))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
         )
         .await?;

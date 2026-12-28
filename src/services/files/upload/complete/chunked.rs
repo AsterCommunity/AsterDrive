@@ -2,6 +2,10 @@
 //!
 //! `.offset-staging-v1` is the explicit format discriminator for current sessions.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use chrono::Utc;
 use sea_orm::DbBackend;
 use std::time::Instant;
@@ -196,7 +200,7 @@ async fn validate_offset_staging_file(
 
     for (chunk_number, receipt) in (0..session.total_chunks).zip(&receipts) {
         let expected_size = expected_chunk_size_for_upload(session, chunk_number)?;
-        if !staging::chunk_receipt_matches(receipt, chunk_number + 1, expected_size) {
+        if !staging::chunk_receipt_matches(receipt, chunk_number.saturating_add(1), expected_size) {
             return Err(upload_assembly_error_with_code(
                 ApiErrorCode::UploadAssemblyIoFailed,
                 format!(
@@ -264,6 +268,10 @@ async fn hash_staging_file(path: &str) -> Result<String> {
         if read == 0 {
             break;
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buffer.len() bytes"
+        )]
         hasher.update(&buffer[..read]);
     }
     Ok(hasher.finalize_hex())

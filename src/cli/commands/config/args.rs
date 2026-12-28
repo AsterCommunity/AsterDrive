@@ -28,7 +28,7 @@ impl ConfigCommand {
             Self::Set(args) => !args.dry_run,
             Self::Delete(args) => !args.dry_run,
             Self::Import(args) => !args.dry_run,
-            _ => false,
+            Self::List | Self::Get(_) | Self::Validate(_) | Self::Export(_) => false,
         }
     }
 }

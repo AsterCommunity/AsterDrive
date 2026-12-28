@@ -40,26 +40,23 @@ pub(crate) fn expand_action_url(raw: &str, wopi_src: &str) -> Result<String> {
 }
 
 fn expand_discovery_url_placeholders(raw: &str, wopi_src_encoded: &str) -> String {
-    let mut output = String::with_capacity(raw.len() + wopi_src_encoded.len());
-    let mut index = 0;
+    let mut output = String::with_capacity(raw.len().saturating_add(wopi_src_encoded.len()));
+    let mut remaining = raw;
 
-    while let Some(start_offset) = raw[index..].find('<') {
-        let start = index + start_offset;
-        output.push_str(&raw[index..start]);
-
-        let Some(end_offset) = raw[start + 1..].find('>') else {
-            output.push_str(&raw[start..]);
+    while let Some((before, after_open)) = remaining.split_once('<') {
+        output.push_str(before);
+        let Some((placeholder, after_close)) = after_open.split_once('>') else {
+            output.push('<');
+            output.push_str(after_open);
             return output;
         };
-        let end = start + 1 + end_offset;
-        let placeholder = &raw[start + 1..end];
         if let Some(replacement) = resolve_discovery_placeholder(placeholder, wopi_src_encoded) {
             output.push_str(&replacement);
         }
-        index = end + 1;
+        remaining = after_close;
     }
 
-    output.push_str(&raw[index..]);
+    output.push_str(remaining);
     output
 }
 

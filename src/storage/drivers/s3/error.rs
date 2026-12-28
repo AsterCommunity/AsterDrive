@@ -51,9 +51,9 @@ impl S3Driver {
     pub(super) fn extract_xml_tag(body: &str, tag: &str) -> Option<String> {
         let start_tag = format!("<{tag}>");
         let end_tag = format!("</{tag}>");
-        let start = body.find(&start_tag)? + start_tag.len();
-        let end = body[start..].find(&end_tag)? + start;
-        let value = body[start..end].trim();
+        let (_, after_start) = body.split_once(&start_tag)?;
+        let (value, _) = after_start.split_once(&end_tag)?;
+        let value = value.trim();
         if value.is_empty() {
             None
         } else {

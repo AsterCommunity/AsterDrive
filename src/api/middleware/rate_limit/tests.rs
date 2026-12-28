@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::num::{NonZeroU32, NonZeroU64};
 
 use actix_web::http::StatusCode;

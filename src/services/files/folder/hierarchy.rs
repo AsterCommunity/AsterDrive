@@ -124,7 +124,7 @@ pub(super) async fn load_folder_chain_map<C: ConnectionTrait>(
             break;
         }
         ensure_result_depth(depth, 1)?;
-        depth += 1;
+        depth = depth.saturating_add(1);
 
         let rows = folder_repo::find_by_ids(db, &frontier).await?;
         let mut found = HashSet::with_capacity(rows.len());

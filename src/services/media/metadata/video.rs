@@ -284,7 +284,7 @@ fn json_u32(value: Option<&Value>) -> Option<u32> {
     match value? {
         Value::Number(number) => number.as_u64().and_then(|value| u32::try_from(value).ok()),
         Value::String(value) => value.trim().parse::<u32>().ok(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -292,7 +292,7 @@ fn json_u64(value: Option<&Value>) -> Option<u64> {
     match value? {
         Value::Number(number) => number.as_u64(),
         Value::String(value) => value.trim().parse::<u64>().ok(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -300,7 +300,7 @@ fn json_i32(value: Option<&Value>) -> Option<i32> {
     match value? {
         Value::Number(number) => number.as_i64().and_then(|value| i32::try_from(value).ok()),
         Value::String(value) => value.trim().parse::<i32>().ok(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -308,7 +308,7 @@ fn json_u8(value: Option<&Value>) -> Option<u8> {
     match value? {
         Value::Number(number) => number.as_u64().and_then(|value| u8::try_from(value).ok()),
         Value::String(value) => value.trim().parse::<u8>().ok(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -323,7 +323,7 @@ fn json_duration_ms(value: Option<&Value>) -> Option<u64> {
     let raw = match value? {
         Value::Number(number) => number.as_f64()?,
         Value::String(value) => value.trim().parse::<f64>().ok()?,
-        _ => return None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => return None,
     };
     if !raw.is_finite() || raw <= 0.0 {
         return None;

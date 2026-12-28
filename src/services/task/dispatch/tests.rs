@@ -2,6 +2,10 @@
 //! receipts. Forge owns the queue engine (claims, leases, heartbeats, CAS and
 //! retention), so tests here drive the product consumers through Forge's queue.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use aster_forge_db::ExecuteSql as _;
 use std::time::Duration;
 

@@ -22,7 +22,12 @@ pub fn expires_cursor_to_deleted_cursor(
     id: i64,
 ) -> (chrono::DateTime<chrono::Utc>, i64) {
     let retention_days = load_retention_days(state);
-    (expires_at - chrono::Duration::days(retention_days), id)
+    (
+        expires_at
+            .checked_sub_signed(chrono::Duration::days(retention_days))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC),
+        id,
+    )
 }
 
 async fn list_trash_in_scope(
@@ -120,7 +125,9 @@ pub(crate) async fn list_authorized_trash(
     let next_folder_cursor = if folder_limit > 0 && raw_folder_count == folder_limit {
         raw_folders.last().and_then(|folder| {
             folder.deleted_at.map(|deleted_at| TrashCursor {
-                expires_at: deleted_at + chrono::Duration::days(retention_days),
+                expires_at: deleted_at
+                    .checked_add_signed(chrono::Duration::days(retention_days))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
                 id: folder.id,
             })
         })
@@ -131,7 +138,9 @@ pub(crate) async fn list_authorized_trash(
     let next_file_cursor = if file_limit > 0 && raw_file_count == file_limit {
         raw_files.last().and_then(|file| {
             file.deleted_at.map(|deleted_at| TrashCursor {
-                expires_at: deleted_at + chrono::Duration::days(retention_days),
+                expires_at: deleted_at
+                    .checked_add_signed(chrono::Duration::days(retention_days))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
                 id: file.id,
             })
         })

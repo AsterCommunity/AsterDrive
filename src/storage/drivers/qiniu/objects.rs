@@ -124,7 +124,7 @@ impl StorageDriver for QiniuDriver {
             Some(length) => format!(
                 "bytes={offset}-{}",
                 offset
-                    .checked_add(length - 1)
+                    .checked_add(length.saturating_sub(1))
                     .ok_or_else(|| invalid("Kodo range overflow"))?
             ),
             None => format!("bytes={offset}-"),
@@ -152,10 +152,10 @@ impl StorageDriver for QiniuDriver {
                 start == offset
                     && end >= start
                     && end < total
-                    && length.is_none_or(|length| end - start < length)
+                    && length.is_none_or(|length| end.saturating_sub(start) < length)
                     && response
                         .content_length()
-                        .is_none_or(|size| size == end - start + 1)
+                        .is_none_or(|size| size == end.saturating_sub(start).saturating_add(1))
             });
         if !valid_range {
             return Err(storage_driver_error(

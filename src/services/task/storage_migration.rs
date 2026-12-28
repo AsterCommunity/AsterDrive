@@ -486,17 +486,23 @@ fn migration_multipart_part_plan(
     let count_limited_part_size = if blob_size == 0 {
         configured_part_size
     } else {
-        blob_size.checked_add(max_parts - 1).ok_or_else(|| {
-            AsterError::internal_error("storage migration multipart size overflow")
-        })? / max_parts
+        blob_size
+            .checked_add(max_parts.saturating_sub(1))
+            .and_then(|total| total.checked_div(max_parts))
+            .ok_or_else(|| {
+                AsterError::internal_error("storage migration multipart size overflow")
+            })?
     };
     let part_size = configured_part_size.max(count_limited_part_size);
     let part_count = if blob_size == 0 {
         0
     } else {
-        blob_size.checked_add(part_size - 1).ok_or_else(|| {
-            AsterError::internal_error("storage migration multipart part count overflow")
-        })? / part_size
+        blob_size
+            .checked_add(part_size.saturating_sub(1))
+            .and_then(|total| total.checked_div(part_size))
+            .ok_or_else(|| {
+                AsterError::internal_error("storage migration multipart part count overflow")
+            })?
     };
     let provider_max_part_size = capabilities
         .max_part_size
@@ -1469,7 +1475,7 @@ async fn copy_blob_multipart(
             )
             .await?;
             completed_parts.push((part_number, etag));
-            remaining -= current_part_size;
+            remaining = remaining.saturating_sub(current_part_size);
             offset = offset.checked_add(current_part_size).ok_or_else(|| {
                 AsterError::internal_error("storage migration source range offset overflow")
             })?;
@@ -1720,6 +1726,10 @@ async fn verify_target_object<C: TaskExecution + ?Sized>(
         if read == 0 {
             break;
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buf.len() bytes"
+        )]
         hasher.update(&buf[..read]);
     }
     let actual_hash = hasher.finalize_hex();
@@ -1877,6 +1887,10 @@ impl<C: TaskExecution + Unpin> AsyncRead for HashingReader<C> {
                 && let Ok(mut guard) = this.digest.0.lock()
                 && let Some(hasher) = guard.as_mut()
             {
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "before is an earlier filled length and after the current one"
+                )]
                 hasher.update(&filled[before..after]);
             }
         }

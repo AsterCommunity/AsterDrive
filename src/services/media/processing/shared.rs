@@ -70,8 +70,8 @@ pub(crate) fn run_cli_command_with_timeout(
         }
 
         if started_at.elapsed() >= CLI_PROCESS_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             let stdout = join_pipe_reader(stdout_reader);
             let stderr = join_pipe_reader(stderr_reader);
             if let Some(error) = stdout.err().or_else(|| stderr.err()) {
@@ -123,13 +123,17 @@ where
                 break;
             }
 
-            if output.len() + read > MAX_CLI_OUTPUT_BYTES {
+            if output.len().saturating_add(read) > MAX_CLI_OUTPUT_BYTES {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("CLI output exceeded {} bytes", MAX_CLI_OUTPUT_BYTES),
                 ));
             }
 
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "Read::read returns at most buffer.len() bytes"
+            )]
             output.extend_from_slice(&buffer[..read]);
         }
         Ok(output)

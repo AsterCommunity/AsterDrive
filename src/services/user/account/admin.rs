@@ -118,10 +118,18 @@ fn generate_temporary_password() -> String {
         GENERATED_PASSWORD_SYMBOLS,
     ] {
         let index = rng.random_range(0..charset.len());
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "index comes from random_range over charset.len()"
+        )]
         bytes.push(charset[index]);
     }
     while bytes.len() < GENERATED_PASSWORD_LENGTH {
         let index = rng.random_range(0..GENERATED_PASSWORD_CHARSET.len());
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "index comes from random_range over GENERATED_PASSWORD_CHARSET.len()"
+        )]
         bytes.push(GENERATED_PASSWORD_CHARSET[index]);
     }
     for index in (1..bytes.len()).rev() {
@@ -306,7 +314,9 @@ async fn update_with_audit_diff(
                 match administered.outcome() {
                     AdminOutcome::Done | AdminOutcome::NothingToDo => Some(administered),
                     AdminOutcome::Refused => return Ok((true, before)),
-                    other => {
+                    other @ AdminOutcome::UsernameTaken
+                    | other @ AdminOutcome::EmailTaken
+                    | other @ AdminOutcome::AwaitsActivation => {
                         return Err(AsterError::validation_error(format!(
                             "administrator change refused: {}",
                             other.as_str()

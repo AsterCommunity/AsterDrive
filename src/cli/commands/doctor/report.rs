@@ -67,14 +67,14 @@ impl DoctorReport {
         scopes: Vec<DoctorDeepScope>,
         checks: Vec<DoctorCheck>,
     ) -> Self {
-        let mut ok = 0;
-        let mut warn = 0;
-        let mut fail = 0;
+        let mut ok = 0_usize;
+        let mut warn = 0_usize;
+        let mut fail = 0_usize;
         for check in &checks {
             match check.status {
-                DoctorStatus::Ok => ok += 1,
-                DoctorStatus::Warn => warn += 1,
-                DoctorStatus::Fail => fail += 1,
+                DoctorStatus::Ok => ok = ok.saturating_add(1),
+                DoctorStatus::Warn => warn = warn.saturating_add(1),
+                DoctorStatus::Fail => fail = fail.saturating_add(1),
             }
         }
         let status = if fail > 0 || (args.strict && warn > 0) {

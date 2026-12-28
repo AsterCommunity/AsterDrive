@@ -1,3 +1,8 @@
+#![expect(
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

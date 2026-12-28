@@ -37,6 +37,10 @@ pub async fn copy_file_with_checkpoint(
         if read == 0 {
             break;
         }
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "AsyncRead::read returns at most buf.len() bytes"
+        )]
         target.write_all(&buf[..read]).await.map_err(|error| {
             AsterError::storage_driver_error(format!("write {operation_name} target: {error}"))
         })?;

@@ -1,5 +1,9 @@
 //! Bounded, resumable folder-tree delete/restore tasks.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::num::NonZeroU32;
 
 use aster_forge_db::transaction::{self, TransactionRef};
@@ -457,8 +461,9 @@ async fn process_staging(
         {
             break;
         }
-        let frame_index = stack.len() - 1;
-        let frame = &mut stack[frame_index];
+        let Some(frame) = stack.last_mut() else {
+            break;
+        };
         context.ensure_active()?;
         if !legacy_cleanup && frame.depth > MAX_BACKGROUND_DEPTH {
             if payload.operation != FolderTreeMutationOperation::Delete {
@@ -522,7 +527,9 @@ async fn process_staging(
                 if let Some(observer) = working_set_observer.as_deref_mut() {
                     observer.observe_transient_page(ids.capacity());
                 }
-                let last = ids[ids.len() - 1];
+                let Some(last) = ids.last().copied() else {
+                    break;
+                };
                 let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
                     enforce_task_root_lock(txn, &root, &lock_tokens).await?;
                     folder_tree_operation_repo::stage_ids(txn, task_id, EntityType::File, &ids)
@@ -596,7 +603,10 @@ async fn process_staging(
         }
         if legacy_cleanup {
             child_frame.depth = 0;
-            stack[0] = child_frame;
+            match stack.first_mut() {
+                Some(root_frame) => *root_frame = child_frame,
+                None => stack.push(child_frame),
+            }
         } else {
             stack.push(child_frame);
         }
@@ -1050,9 +1060,9 @@ fn ensure_root_scope(root: &folder_entity::Model, scope: WorkspaceStorageScope) 
             Ok(())
         }
         WorkspaceStorageScope::Team { team_id, .. } if root.team_id == Some(team_id) => Ok(()),
-        _ => Err(AsterError::record_not_found(
-            "folder not found in workspace scope",
-        )),
+        WorkspaceStorageScope::Personal { .. } | WorkspaceStorageScope::Team { .. } => Err(
+            AsterError::record_not_found("folder not found in workspace scope"),
+        ),
     }
 }
 
@@ -1063,9 +1073,9 @@ fn ensure_operation_state(
     match operation {
         FolderTreeMutationOperation::Delete if root.deleted_at.is_none() => Ok(()),
         FolderTreeMutationOperation::Restore if root.deleted_at.is_some() => Ok(()),
-        _ => Err(AsterError::record_not_found(
-            "folder is not in the requested trash state",
-        )),
+        FolderTreeMutationOperation::Delete | FolderTreeMutationOperation::Restore => Err(
+            AsterError::record_not_found("folder is not in the requested trash state"),
+        ),
     }
 }
 

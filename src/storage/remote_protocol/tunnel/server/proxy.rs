@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::sync::Arc;
 use std::{collections::HashSet, str};
 
@@ -465,7 +472,12 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid tunnel proxy timestamp"))?;
     let nonce = proxy_header(req.headers(), INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = proxy_header(req.headers(), INTERNAL_AUTH_SIGNATURE_HEADER)?;
-    if (chrono::Utc::now().timestamp() - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    if chrono::Utc::now()
+        .timestamp()
+        .saturating_sub(timestamp)
+        .abs()
+        > INTERNAL_AUTH_SKEW_SECS
+    {
         return Err(AsterError::auth_token_invalid(
             "tunnel proxy timestamp is outside allowed skew",
         ));
@@ -503,7 +515,11 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
     if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_key,
-        chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        chrono::Utc::now()
+            .checked_add_signed(chrono::Duration::seconds(
+                INTERNAL_AUTH_NONCE_TTL_SECS as i64,
+            ))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
     )
     .await?
     {

@@ -8,6 +8,13 @@
 //! receipt/增加 `received_count`。receipt 是唯一 completion index；重试只需校验旧 receipt，
 //! 不会再次写文件或重复计数。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use aster_forge_db::transaction;
 use bytes::Bytes;
 use chrono::Utc;
@@ -139,7 +146,7 @@ async fn record_staged_chunk_receipt<C: sea_orm::ConnectionTrait>(
     let inserted = upload_session_part_repo::insert_part_if_missing(
         db,
         upload_id,
-        chunk_number + 1,
+        chunk_number.saturating_add(1),
         staging::chunk_receipt_etag(),
         expected_size,
     )
@@ -150,15 +157,18 @@ async fn record_staged_chunk_receipt<C: sea_orm::ConnectionTrait>(
         return Ok(true);
     }
 
-    let receipt =
-        upload_session_part_repo::find_by_upload_and_part(db, upload_id, chunk_number + 1)
-            .await?
-            .ok_or_else(|| {
-                chunk_upload_error_with_code(
-                    ApiErrorCode::UploadChunkPersistFailed,
-                    format!("local chunk receipt disappeared for chunk {chunk_number}"),
-                )
-            })?;
+    let receipt = upload_session_part_repo::find_by_upload_and_part(
+        db,
+        upload_id,
+        chunk_number.saturating_add(1),
+    )
+    .await?
+    .ok_or_else(|| {
+        chunk_upload_error_with_code(
+            ApiErrorCode::UploadChunkPersistFailed,
+            format!("local chunk receipt disappeared for chunk {chunk_number}"),
+        )
+    })?;
     if receipt.etag != staging::chunk_receipt_etag() || receipt.size != expected_size {
         return Err(chunk_upload_error_with_code(
             ApiErrorCode::UploadChunkPersistFailed,
@@ -178,8 +188,12 @@ async fn has_staged_chunk_receipt(
     chunk_number: i32,
     expected_size: i64,
 ) -> Result<bool> {
-    let Some(receipt) =
-        upload_session_part_repo::find_by_upload_and_part(db, upload_id, chunk_number + 1).await?
+    let Some(receipt) = upload_session_part_repo::find_by_upload_and_part(
+        db,
+        upload_id,
+        chunk_number.saturating_add(1),
+    )
+    .await?
     else {
         return Ok(false);
     };
@@ -524,7 +538,7 @@ async fn upload_chunk_impl(
             | aster_drive_model::types::UploadSessionKind::RemoteRelayMultipart
     ) {
         let (temp_key, multipart_id) = relay_multipart_fields(&session)?;
-        let object_part_number = chunk_number + 1;
+        let object_part_number = chunk_number.saturating_add(1);
 
         // relay multipart 下，先 claim part 再上传到对象存储。
         // 否则并发重试会把同一个 part 号重复上传，最后谁的 ETag 留库就会变得不确定。
@@ -744,7 +758,16 @@ async fn upload_chunk_payload_impl(
                 aster_drive_model::types::UploadSessionKind::ProviderRelayResumable => {
                     aster_drive_metrics::TransferMode::Resumable
                 }
-                _ => aster_drive_metrics::TransferMode::Chunked,
+                aster_drive_model::types::UploadSessionKind::Stream
+                | aster_drive_model::types::UploadSessionKind::OffsetStaging
+                | aster_drive_model::types::UploadSessionKind::StreamStaging
+                | aster_drive_model::types::UploadSessionKind::ProviderPresignedSingle
+                | aster_drive_model::types::UploadSessionKind::ProviderPresignedMultipart
+                | aster_drive_model::types::UploadSessionKind::RemotePresignedSingle
+                | aster_drive_model::types::UploadSessionKind::RemotePresignedMultipart
+                | aster_drive_model::types::UploadSessionKind::ProviderDirectResumable => {
+                    aster_drive_metrics::TransferMode::Chunked
+                }
             },
         },
     );
@@ -765,7 +788,7 @@ async fn upload_chunk_payload_impl(
                 | aster_drive_model::types::UploadSessionKind::RemoteRelayMultipart
         ) {
             let (temp_key, multipart_id) = relay_multipart_fields(&session)?;
-            let object_part_number = chunk_number + 1;
+            let object_part_number = chunk_number.saturating_add(1);
 
             if !upload_session_part_repo::try_claim_part(db, &upload_id, object_part_number).await? {
                 drain_chunk_payload_exact_size(&mut payload, expected_size, chunk_number).await?;

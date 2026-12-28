@@ -260,7 +260,7 @@ where
                 if !upload_session_part_repo::touch_claimed_part(
                     state.writer_db(),
                     upload_id,
-                    chunk_number + 1,
+                    chunk_number.saturating_add(1),
                 )
                 .await?
                 {
@@ -413,8 +413,12 @@ async fn claim_or_reconcile(
         if chunk_number > current.received_count {
             return Err(out_of_order_error(chunk_number, current.received_count));
         }
-        let claimed =
-            upload_session_part_repo::try_claim_part(&txn, &current.id, chunk_number + 1).await?;
+        let claimed = upload_session_part_repo::try_claim_part(
+            &txn,
+            &current.id,
+            chunk_number.saturating_add(1),
+        )
+        .await?;
         transaction::commit(txn).await?;
         if claimed {
             return Ok(ClaimOutcome::Claimed);
@@ -433,13 +437,15 @@ async fn claim_or_reconcile(
             )));
         }
 
+        let stale_after = chrono::Duration::from_std(CLAIM_STALE_AFTER)
+            .map_err(|error| AsterError::internal_error(error.to_string()))?;
         let stale_before = Utc::now()
-            - chrono::Duration::from_std(CLAIM_STALE_AFTER)
-                .map_err(|error| AsterError::internal_error(error.to_string()))?;
+            .checked_sub_signed(stale_after)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
         if upload_session_part_repo::delete_stale_claim(
             state.writer_db(),
             &session.id,
-            chunk_number + 1,
+            chunk_number.saturating_add(1),
             stale_before,
         )
         .await?
@@ -548,7 +554,7 @@ async fn finalize_receipt(
     if !upload_session_part_repo::finalize_claimed_part(
         &txn,
         &session.id,
-        chunk_number + 1,
+        chunk_number.saturating_add(1),
         PROVIDER_RANGE_RECEIPT,
         expected_size,
     )
@@ -573,10 +579,13 @@ async fn validate_completed_receipt<C: sea_orm::ConnectionTrait>(
     chunk_number: i32,
     expected_size: i64,
 ) -> Result<()> {
-    let receipt =
-        upload_session_part_repo::find_by_upload_and_part(db, upload_id, chunk_number + 1)
-            .await?
-            .ok_or_else(|| corrupted("provider relay receipt is missing"))?;
+    let receipt = upload_session_part_repo::find_by_upload_and_part(
+        db,
+        upload_id,
+        chunk_number.saturating_add(1),
+    )
+    .await?
+    .ok_or_else(|| corrupted("provider relay receipt is missing"))?;
     if receipt.etag != PROVIDER_RANGE_RECEIPT || receipt.size != expected_size {
         return Err(corrupted("provider relay receipt is invalid"));
     }
@@ -608,7 +617,7 @@ async fn release_claim(state: &PrimaryAppState, upload_id: &str, chunk_number: i
     if let Err(error) = upload_session_part_repo::delete_by_upload_and_part(
         state.writer_db(),
         upload_id,
-        chunk_number + 1,
+        chunk_number.saturating_add(1),
     )
     .await
     {

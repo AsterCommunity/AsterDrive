@@ -93,16 +93,21 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
         // The legacy queue let this task wait in `pending` until the presigned
         // URLs expired; Forge's queue has no delayed enqueue yet, so the worker
         // waits for the remaining grace while holding the lease.
-        let not_before = view.created_at()
-            + Duration::seconds(u64_to_i64(
+        let not_before = view
+            .created_at()
+            .checked_add_signed(Duration::seconds(u64_to_i64(
                 TEMP_CLEANUP_GRACE_SECS,
                 "storage policy temp cleanup grace",
-            )?);
+            )?))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
         let now = Utc::now();
         if not_before > now {
-            let wait = (not_before - now).to_std().map_err(|error| {
-                AsterError::internal_error(format!("storage policy temp cleanup wait: {error}"))
-            })?;
+            let wait = not_before
+                .signed_duration_since(now)
+                .to_std()
+                .map_err(|error| {
+                    AsterError::internal_error(format!("storage policy temp cleanup wait: {error}"))
+                })?;
             context.sleep_or_stop(wait).await?;
         }
 
@@ -164,7 +169,7 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
         for temp_key in &payload.temp_keys {
             context.ensure_active()?;
             delete_object_if_present(driver.as_ref(), temp_key, &mut stats).await;
-            current += 1;
+            current = current.saturating_add(1);
             context
                 .progress(TaskProgress {
                     current,
@@ -182,19 +187,19 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
                     .abort_multipart_upload(&target.temp_key, &target.multipart_id)
                     .await
                 {
-                    Ok(()) => stats.deleted_objects += 1,
+                    Ok(()) => stats.deleted_objects = stats.deleted_objects.saturating_add(1),
                     Err(error) if error.kind() == StorageErrorKind::NotFound => {
-                        stats.missing_objects += 1;
+                        stats.missing_objects = stats.missing_objects.saturating_add(1);
                     }
                     Err(error) => {
-                        stats.failed_objects += 1;
+                        stats.failed_objects = stats.failed_objects.saturating_add(1);
                         stats.errors.push(format!(
                             "abort multipart {} for {}: {error}",
                             target.multipart_id, target.temp_key
                         ));
                     }
                 }
-                current += 1;
+                current = current.saturating_add(1);
                 context
                     .progress(TaskProgress {
                         current,
@@ -207,12 +212,12 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
         } else {
             for target in &payload.multipart_uploads {
                 context.ensure_active()?;
-                stats.failed_objects += 1;
+                stats.failed_objects = stats.failed_objects.saturating_add(1);
                 stats.errors.push(format!(
                     "driver does not support multipart cleanup for {} ({})",
                     target.temp_key, target.multipart_id
                 ));
-                current += 1;
+                current = current.saturating_add(1);
                 context
                     .progress(TaskProgress {
                         current,
@@ -343,15 +348,15 @@ async fn delete_object_if_present(
     stats: &mut CleanupRunStats,
 ) {
     match driver.delete(path).await {
-        Ok(()) => stats.deleted_objects += 1,
+        Ok(()) => stats.deleted_objects = stats.deleted_objects.saturating_add(1),
         Err(error) => match driver.exists(path).await {
-            Ok(false) => stats.missing_objects += 1,
+            Ok(false) => stats.missing_objects = stats.missing_objects.saturating_add(1),
             Ok(true) => {
-                stats.failed_objects += 1;
+                stats.failed_objects = stats.failed_objects.saturating_add(1);
                 stats.errors.push(format!("delete {path}: {error}"));
             }
             Err(exists_error) => {
-                stats.failed_objects += 1;
+                stats.failed_objects = stats.failed_objects.saturating_add(1);
                 stats.errors.push(format!(
                     "delete {path}: {error}; existence check failed: {exists_error}"
                 ));

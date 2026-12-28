@@ -242,7 +242,7 @@ pub(crate) async fn live_extension_values_for_path(
         let revisions = filesystem
             .deltav_revisions(
                 &target.history,
-                REPORT_LIMITS.multistatus.maximum_items as u64 + 1,
+                (REPORT_LIMITS.multistatus.maximum_items as u64).saturating_add(1),
             )
             .await?;
         if revisions.len() > REPORT_LIMITS.multistatus.maximum_items {
@@ -438,11 +438,13 @@ impl DavExpandPropertyProvider for HistoryExpandProvider {
                                     .iter()
                                     .filter_map(|child| match child {
                                         DavXmlNode::Text(text) => Some(text.as_str()),
-                                        _ => None,
+                                        DavXmlNode::Element(_) | DavXmlNode::Fragment(_) => None,
                                     })
                                     .collect::<String>(),
                             ),
-                            _ => None,
+                            DavXmlNode::Element(_)
+                            | DavXmlNode::Text(_)
+                            | DavXmlNode::Fragment(_) => None,
                         })
                         .collect::<Vec<_>>();
                     Ok(Some(DavExpandPropertyValue::Hrefs(hrefs)))
@@ -495,7 +497,7 @@ async fn load_history_report(
     let revisions = filesystem
         .deltav_revisions(
             &target.history,
-            REPORT_LIMITS.multistatus.maximum_items as u64 + 1,
+            (REPORT_LIMITS.multistatus.maximum_items as u64).saturating_add(1),
         )
         .await?;
     if revisions.len() > REPORT_LIMITS.multistatus.maximum_items {

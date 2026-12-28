@@ -76,7 +76,7 @@ pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
         {
             continue;
         }
-        needed += 1;
+        needed = needed.saturating_add(1);
         let Some(legacy_key) = legacy_key else {
             continue;
         };
@@ -89,7 +89,7 @@ pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
                 let mut active = factor.clone().into_active_model();
                 active.secret_ciphertext = Set(resealed);
                 active.update(db).await.map_err(AsterError::from)?;
-                migrated += 1;
+                migrated = migrated.saturating_add(1);
             }
             Err(_) => unreadable.push(UnreadableLegacyEnvelope {
                 table: "mfa_factors",
@@ -110,7 +110,7 @@ pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
         {
             continue;
         }
-        needed += 1;
+        needed = needed.saturating_add(1);
         let Some(legacy_key) = legacy_key else {
             continue;
         };
@@ -123,7 +123,7 @@ pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
                 let mut active = flow.clone().into_active_model();
                 active.secret_ciphertext = Set(resealed);
                 active.update(db).await.map_err(AsterError::from)?;
-                migrated += 1;
+                migrated = migrated.saturating_add(1);
             }
             Err(_) => unreadable.push(UnreadableLegacyEnvelope {
                 table: "mfa_totp_setup_flows",

@@ -302,7 +302,7 @@ pub(super) async fn load_team_member_page(
         page.limit,
         page.next_cursor,
         owner_count,
-        owner_count + admin_count,
+        owner_count.saturating_add(admin_count),
     ))
 }
 
@@ -403,7 +403,7 @@ pub(super) async fn ensure_not_last_manager<C: ConnectionTrait>(
         team_member_repo::count_by_team_and_role(db, team_id, TeamMemberRole::Owner).await?;
     let admin_count =
         team_member_repo::count_by_team_and_role(db, team_id, TeamMemberRole::Admin).await?;
-    if owner_count + admin_count <= 1 {
+    if owner_count.saturating_add(admin_count) <= 1 {
         return Err(AsterError::validation_error(
             "team must keep at least one admin or owner",
         ));

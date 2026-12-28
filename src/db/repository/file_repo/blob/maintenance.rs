@@ -187,7 +187,7 @@ pub async fn sum_blob_bytes(db: &DatabaseConnection) -> Result<i64> {
     let type_name = match db.get_database_backend() {
         DbBackend::Postgres => "bigint",
         DbBackend::MySql => "signed",
-        _ => "integer",
+        DbBackend::Sqlite | _ => "integer",
     };
     Ok(FileBlob::find()
         .select_only()
@@ -208,7 +208,7 @@ pub async fn sum_blob_bytes_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64
     let type_name = match db.get_database_backend() {
         DbBackend::Postgres => "bigint",
         DbBackend::MySql => "signed",
-        _ => "integer",
+        DbBackend::Sqlite | _ => "integer",
     };
     Ok(FileBlob::find()
         .select_only()

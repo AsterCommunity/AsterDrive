@@ -1,5 +1,9 @@
 //! 存储子模块：`registry`。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use super::capacity::CapacityProbeCoordinator;
 #[cfg(any(test, debug_assertions))]
 use super::drivers::s3::S3Driver;

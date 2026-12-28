@@ -117,7 +117,12 @@ pub fn encode_stream_frame(frame: &RemoteTunnelStreamFrame) -> Result<Bytes> {
         meta.len(),
         "reverse tunnel streaming frame metadata length",
     )?;
-    let mut bytes = Vec::with_capacity(1 + 8 + meta.len() + frame.body.len());
+    let mut bytes = Vec::with_capacity(
+        1_usize
+            .saturating_add(8)
+            .saturating_add(meta.len())
+            .saturating_add(frame.body.len()),
+    );
     bytes.push(REMOTE_TUNNEL_STREAM_FRAME_VERSION);
     bytes.extend_from_slice(&meta_len.to_be_bytes());
     bytes.extend_from_slice(&meta);
@@ -133,14 +138,23 @@ pub fn decode_stream_frame(bytes: Bytes) -> Result<RemoteTunnelStreamFrame> {
             "reverse tunnel streaming frame is too short",
         ));
     }
-    let version = bytes[0];
-    if version != REMOTE_TUNNEL_STREAM_FRAME_VERSION {
+    let Some((version, rest)) = bytes.first().zip(bytes.get(1..)) else {
+        return Err(AsterError::validation_error(
+            "reverse tunnel streaming frame is too short",
+        ));
+    };
+    if *version != REMOTE_TUNNEL_STREAM_FRAME_VERSION {
         return Err(AsterError::validation_error(format!(
             "unsupported reverse tunnel streaming frame version {version}"
         )));
     }
+    let Some(length_bytes) = rest.get(..8) else {
+        return Err(AsterError::validation_error(
+            "reverse tunnel streaming frame is too short",
+        ));
+    };
     let mut meta_len_bytes = [0u8; 8];
-    meta_len_bytes.copy_from_slice(&bytes[1..9]);
+    meta_len_bytes.copy_from_slice(length_bytes);
     let meta_len_u64 = u64::from_be_bytes(meta_len_bytes);
     let meta_len = aster_forge_utils::numbers::u64_to_usize(
         meta_len_u64,
@@ -162,8 +176,13 @@ pub fn decode_stream_frame(bytes: Bytes) -> Result<RemoteTunnelStreamFrame> {
             "reverse tunnel streaming frame metadata is truncated",
         ));
     }
+    let Some(meta_bytes) = bytes.get(9..meta_end) else {
+        return Err(AsterError::validation_error(
+            "reverse tunnel streaming frame metadata is truncated",
+        ));
+    };
     let meta: RemoteTunnelStreamFrameMeta =
-        serde_json::from_slice(&bytes[9..meta_end]).map_err(|error| {
+        serde_json::from_slice(meta_bytes).map_err(|error| {
             AsterError::validation_error(format!(
                 "decode reverse tunnel streaming frame metadata: {error}"
             ))

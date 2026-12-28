@@ -308,7 +308,7 @@ fn request_origin_candidates(configured_origin: &str) -> Vec<String> {
 fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
     if let Some(rest) = authority.strip_prefix('[') {
         let end = rest.find(']')?;
-        let host_end = end + 2;
+        let host_end = end.saturating_add(2);
         let host = authority.get(..host_end)?;
         let remainder = authority.get(host_end..)?;
         if remainder.is_empty() {

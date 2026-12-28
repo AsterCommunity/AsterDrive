@@ -19,7 +19,9 @@ use super::common::{load_retention_days, purge_folder_tree_in_resource_scope};
 )]
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let retention_days = load_retention_days(state);
-    let cutoff = Utc::now() - Duration::days(retention_days);
+    let cutoff = Utc::now()
+        .checked_sub_signed(Duration::days(retention_days))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
     let mut count: u32 = 0;
 
     // 清理过期文件（批量）
@@ -47,7 +49,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
         )
         .await
         {
-            Ok(purged) => count += purged,
+            Ok(purged) => count = count.saturating_add(purged),
             Err(error) => {
                 tracing::warn!("trash cleanup expired files for user #{user_id} failed: {error}")
             }
@@ -62,7 +64,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
         )
         .await
         {
-            Ok(purged) => count += purged,
+            Ok(purged) => count = count.saturating_add(purged),
             Err(error) => {
                 tracing::warn!("trash cleanup expired files for team #{team_id} failed: {error}")
             }
@@ -107,7 +109,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
         };
 
         match result {
-            Ok(()) => count += 1,
+            Ok(()) => count = count.saturating_add(1),
             Err(error) => tracing::warn!("trash cleanup folder {} failed: {error}", folder.id),
         }
     }

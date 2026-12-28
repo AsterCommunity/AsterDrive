@@ -1,6 +1,14 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#onedrive
 //! Microsoft Graph OneDrive / SharePoint storage driver building blocks.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::indexing_slicing,
+        clippy::let_underscore_must_use,
+        reason = "test code: a panic fails the test"
+    )
+)]
 mod browser_upload;
 mod client;
 mod error;
@@ -75,7 +83,7 @@ fn graph_upload_fragment_size(policy_chunk_size: i64) -> usize {
         GRAPH_UPLOAD_FRAGMENT_ALIGNMENT,
         GRAPH_UPLOAD_FRAGMENT_MAX_BYTES,
     );
-    capped - (capped % GRAPH_UPLOAD_FRAGMENT_ALIGNMENT)
+    capped.saturating_sub(capped % GRAPH_UPLOAD_FRAGMENT_ALIGNMENT)
 }
 
 fn graph_simple_upload_too_large_error() -> StorageError {
@@ -328,7 +336,7 @@ impl OneDriveDriver {
             let fragment_size = graph_upload_fragment_size(self.policy_chunk_size);
             let mut uploaded = 0_u64;
             while uploaded < total_size {
-                let remaining = total_size - uploaded;
+                let remaining = total_size.saturating_sub(uploaded);
                 let read_len = numbers::u64_to_usize(
                     remaining.min(
                         numbers::usize_to_u64(fragment_size, "OneDrive upload fragment size")
@@ -363,8 +371,9 @@ impl OneDriveDriver {
                         chunk,
                     )
                     .await?;
-                uploaded += numbers::usize_to_u64(read_len, "OneDrive uploaded fragment size")
+                let read_len = numbers::usize_to_u64(read_len, "OneDrive uploaded fragment size")
                     .map_storage_err(StorageErrorKind::Misconfigured)?;
+                uploaded = uploaded.saturating_add(read_len);
             }
             Ok(path.to_string())
         }

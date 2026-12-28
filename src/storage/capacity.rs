@@ -6,6 +6,13 @@
 //! client. Probe tasks are request-independent, bounded by timeout, coalesced per policy, and
 //! limited globally.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

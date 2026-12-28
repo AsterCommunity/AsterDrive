@@ -79,7 +79,11 @@ impl StorageDriver for S3Driver {
         let key = self.full_key(path);
         // HTTP Range 规范使用闭区间 [start, end]
         let range = match length {
-            Some(len) if len > 0 => format!("bytes={}-{}", offset, offset + len - 1),
+            Some(len) if len > 0 => format!(
+                "bytes={}-{}",
+                offset,
+                offset.saturating_add(len).saturating_sub(1)
+            ),
             Some(_) => {
                 // 0 长度：直接返回空流，避免给 S3 发 "bytes=X-(X-1)" 这种非法 range
                 return Ok(Box::new(tokio::io::empty()));
@@ -272,7 +276,7 @@ impl S3Driver {
         let ranges = multipart_copy_ranges(size)?;
         let mut completed = Vec::with_capacity(ranges.len());
         for (index, (start, end)) in ranges.into_iter().enumerate() {
-            let part_number = i32::try_from(index + 1).map_err(|_| {
+            let part_number = i32::try_from(index.saturating_add(1)).map_err(|_| {
                 storage_driver_error(
                     StorageErrorKind::Precondition,
                     "S3 multipart copy part number exceeds i32",
@@ -349,9 +353,9 @@ fn multipart_copy_ranges(size: u64) -> aster_drive_storage::Result<Vec<(u64, u64
         let end = start
             .saturating_add(S3_COPY_PART_SIZE)
             .saturating_sub(1)
-            .min(size - 1);
+            .min(size.saturating_sub(1));
         ranges.push((start, end));
-        start = end + 1;
+        start = end.saturating_add(1);
     }
     Ok(ranges)
 }

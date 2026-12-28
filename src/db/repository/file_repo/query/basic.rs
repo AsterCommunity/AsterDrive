@@ -21,7 +21,7 @@ fn sum_as_i64_expr(
     let type_name = match backend {
         DbBackend::Postgres => "bigint",
         DbBackend::MySql => "signed",
-        _ => "integer",
+        DbBackend::Sqlite | _ => "integer",
     };
     Expr::col(column).sum().cast_as(type_name)
 }

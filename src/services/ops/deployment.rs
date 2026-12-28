@@ -1,5 +1,9 @@
 //! Deployment topology checks shared by startup, readiness, and doctor.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use sea_orm::DatabaseConnection;
 
 use crate::config::Config;

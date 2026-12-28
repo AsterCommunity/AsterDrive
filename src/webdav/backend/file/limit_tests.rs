@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use crate::services::storage_policy::policy::placement::{
     PlacementMatcher, PlacementPayloadEnvelope,

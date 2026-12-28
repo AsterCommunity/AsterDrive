@@ -1,3 +1,8 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use aster_drive_model::types::UploadSessionStatus;
 use std::sync::{

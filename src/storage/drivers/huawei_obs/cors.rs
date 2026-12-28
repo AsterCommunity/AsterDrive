@@ -274,7 +274,7 @@ fn wildcard_matches(pattern: &str, value: &str) -> bool {
     match pattern.split_once('*') {
         Some((prefix, suffix)) => {
             !suffix.contains('*')
-                && value.len() >= prefix.len() + suffix.len()
+                && value.len() >= prefix.len().saturating_add(suffix.len())
                 && value.starts_with(prefix)
                 && value.ends_with(suffix)
         }
@@ -593,7 +593,11 @@ fn error_code(body: &[u8]) -> Option<String> {
         NodeRef::Element(element) if element.name() == "Code" => {
             element.text().map(|value| value.trim().to_string())
         }
-        _ => None,
+        NodeRef::Element(_)
+        | NodeRef::Text(_)
+        | NodeRef::CData(_)
+        | NodeRef::Comment(_)
+        | NodeRef::ProcessingInstruction(_) => None,
     })
 }
 

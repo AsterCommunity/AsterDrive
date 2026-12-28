@@ -1,5 +1,12 @@
 //! 上传服务子模块：`progress`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::collections::HashMap;
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -94,7 +101,7 @@ async fn get_progress_impl(
                         ),
                     ));
                 }
-                chunks.push(part_number - 1);
+                chunks.push(part_number.saturating_sub(1));
             }
             (chunks, None)
         }
@@ -122,9 +129,13 @@ async fn get_progress_impl(
             let count = if completed {
                 session.total_chunks
             } else {
-                i32::try_from(offset / u64::try_from(session.chunk_size).unwrap_or(1).max(1))
-                    .unwrap_or(0)
-                    .min(session.total_chunks)
+                i32::try_from(
+                    offset
+                        .checked_div(u64::try_from(session.chunk_size).unwrap_or(1).max(1))
+                        .unwrap_or(0),
+                )
+                .unwrap_or(0)
+                .min(session.total_chunks)
             };
             (
                 (0..count).collect(),
@@ -201,7 +212,8 @@ async fn list_offset_staging_chunks(
             ));
         }
         let expected_size = expected_chunk_size_for_upload(session, chunk_number)?;
-        if !staging::chunk_receipt_matches(&receipt, chunk_number + 1, expected_size) {
+        if !staging::chunk_receipt_matches(&receipt, chunk_number.saturating_add(1), expected_size)
+        {
             return Err(chunk_upload_error_with_code(
                 ApiErrorCode::UploadChunkPersistFailed,
                 format!("local chunk receipt is corrupted for chunk {chunk_number}"),

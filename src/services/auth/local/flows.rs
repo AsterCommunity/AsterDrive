@@ -698,10 +698,14 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
                 aster_forge_auth::flows::AdminOutcome::Done
                 | aster_forge_auth::flows::AdminOutcome::NothingToDo => Ok(false),
                 aster_forge_auth::flows::AdminOutcome::Refused => Ok(true),
-                other => Err(AsterError::validation_error(format!(
-                    "password reset refused: {}",
-                    other.as_str()
-                ))),
+                other @ aster_forge_auth::flows::AdminOutcome::UsernameTaken
+                | other @ aster_forge_auth::flows::AdminOutcome::EmailTaken
+                | other @ aster_forge_auth::flows::AdminOutcome::AwaitsActivation => {
+                    Err(AsterError::validation_error(format!(
+                        "password reset refused: {}",
+                        other.as_str()
+                    )))
+                }
             }
         },
     )

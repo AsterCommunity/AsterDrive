@@ -1,5 +1,12 @@
 //! 仓储模块：`upload_session_repo`。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::num::NonZeroUsize;
 
 use crate::errors::{AsterError, Result};

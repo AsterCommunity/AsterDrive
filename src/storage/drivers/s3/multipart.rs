@@ -258,7 +258,8 @@ impl MultipartStorageDriver for S3Driver {
                     .map(|s| s.to_string())
                     .or_else(|| {
                         resp.parts().last().and_then(|part| {
-                            part.part_number.map(|number| (number + 1).to_string())
+                            part.part_number
+                                .map(|number| number.saturating_add(1).to_string())
                         })
                     });
                 if part_marker.is_none() {

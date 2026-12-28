@@ -1,3 +1,7 @@
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use crate::api::dto::files::{
     FileResourceConditionalHeaders, FileResourceCredentials, FileResourceDeliveryInfo,
     FileResourceDeliveryMode, FileResourceHandle, FileResourceHandleRequest, FileResourceIdentity,
@@ -291,7 +295,10 @@ fn derived_image_handle(
 fn with_download_query(path: &str, disposition: &str) -> String {
     let hash_index = path.find('#');
     let (base, hash) = match hash_index {
-        Some(index) => (&path[..index], &path[index..]),
+        Some(index) => (
+            path.get(..index).unwrap_or(path),
+            path.get(index..).unwrap_or(""),
+        ),
         None => (path, ""),
     };
     let separator = if base.contains('?') { '&' } else { '?' };

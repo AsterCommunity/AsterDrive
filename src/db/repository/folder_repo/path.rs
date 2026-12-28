@@ -161,12 +161,12 @@ fn build_find_ancestors_statement(
             "/*+ SET_VAR(cte_max_recursion_depth = {}) */",
             maximum_depth + 1
         ),
-        _ => String::new(),
+        DbBackend::Postgres | DbBackend::Sqlite | _ => String::new(),
     };
     let root_depth_expr = match backend {
         DbBackend::Postgres => "CAST(0 AS BIGINT)",
         DbBackend::MySql => "CAST(0 AS SIGNED)",
-        _ => "CAST(0 AS INTEGER)",
+        DbBackend::Sqlite | _ => "CAST(0 AS INTEGER)",
     };
     let (sql, values) = match (backend, scope) {
         (DbBackend::Postgres, AncestorScope::Owner { user_id }) => (
@@ -412,9 +412,10 @@ async fn find_ancestor_models_in_scope<C: ConnectionTrait>(
         ));
     }
     if rows.first().is_some_and(|row| row.parent_id.is_some())
-        || rows
-            .windows(2)
-            .any(|pair| pair[1].parent_id != Some(pair[0].id))
+        || rows.windows(2).any(|pair| match pair {
+            [first, second] => second.parent_id != Some(first.id),
+            _ => false,
+        })
     {
         return Err(AsterError::validation_error(
             "folder ancestry is incomplete",
@@ -446,7 +447,7 @@ pub(crate) async fn find_subtree_height<C: ConnectionTrait>(
         match backend {
             DbBackend::Postgres => ("$1", "$2", "$2", "BIGINT"),
             DbBackend::MySql => ("?", "?", "?", "SIGNED"),
-            _ => ("?", "?", "?", "INTEGER"),
+            DbBackend::Sqlite | _ => ("?", "?", "?", "INTEGER"),
         };
     let active_root = if include_deleted {
         ""
@@ -463,7 +464,7 @@ pub(crate) async fn find_subtree_height<C: ConnectionTrait>(
             "/*+ SET_VAR(cte_max_recursion_depth = {}) */",
             maximum_depth + 1
         ),
-        _ => String::new(),
+        DbBackend::Postgres | DbBackend::Sqlite | _ => String::new(),
     };
     let sql = format!(
         "WITH RECURSIVE subtree (id, depth) AS ( \
@@ -494,7 +495,7 @@ pub(crate) async fn find_subtree_height<C: ConnectionTrait>(
             "folder hierarchy exceeds the 4096-level limit or contains a cycle",
         ));
     }
-    Ok(depth + 1)
+    Ok(depth.saturating_add(1))
 }
 
 fn requested_segments_subquery(

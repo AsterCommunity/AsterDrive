@@ -1,5 +1,9 @@
 //! Stable API presentation metadata for background tasks.
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -235,7 +239,18 @@ fn status_message_from_result(
                     }
                 }
             }),
-            _ => None,
+            TaskPayload::ArchiveCompress(_)
+            | TaskPayload::ArchiveExtract(_)
+            | TaskPayload::ArchivePreviewGenerate(_)
+            | TaskPayload::ThumbnailGenerate(_)
+            | TaskPayload::ImagePreviewGenerate(_)
+            | TaskPayload::MediaMetadataExtract(_)
+            | TaskPayload::TrashPurgeAll(_)
+            | TaskPayload::StoragePolicyTempCleanup(_)
+            | TaskPayload::StoragePolicyMigration(_)
+            | TaskPayload::StoragePolicyForcedPurge(_)
+            | TaskPayload::BlobMaintenance(_)
+            | TaskPayload::OfflineDownload(_) => None,
         },
         TaskResult::StoragePolicyTempCleanup(result) => {
             Some(PresentationMessage::TemporaryUploadCleanupFinishedStatus {
@@ -298,7 +313,19 @@ fn status_message_without_result(
         {
             Some(PresentationMessage::FolderTreeMutationScanningStatus.into())
         }
-        _ => None,
+        TaskPayload::ArchiveCompress(_)
+        | TaskPayload::ArchiveExtract(_)
+        | TaskPayload::ArchivePreviewGenerate(_)
+        | TaskPayload::ThumbnailGenerate(_)
+        | TaskPayload::ImagePreviewGenerate(_)
+        | TaskPayload::MediaMetadataExtract(_)
+        | TaskPayload::TrashPurgeAll(_)
+        | TaskPayload::FolderTreeMutation(_)
+        | TaskPayload::StoragePolicyTempCleanup(_)
+        | TaskPayload::StoragePolicyMigration(_)
+        | TaskPayload::StoragePolicyForcedPurge(_)
+        | TaskPayload::BlobMaintenance(_)
+        | TaskPayload::OfflineDownload(_) => None,
     }
 }
 

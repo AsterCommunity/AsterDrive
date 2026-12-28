@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use actix_web::dev;
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;

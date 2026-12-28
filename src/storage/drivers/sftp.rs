@@ -890,7 +890,12 @@ async fn try_sftp_posix_rename(
         return Ok(false);
     }
 
-    let mut data = Vec::with_capacity(source_path.len() + destination_path.len() + 8);
+    let mut data = Vec::with_capacity(
+        source_path
+            .len()
+            .saturating_add(destination_path.len())
+            .saturating_add(8),
+    );
     encode_sftp_extension_string(&mut data, source_path)?;
     encode_sftp_extension_string(&mut data, destination_path)?;
     let response = raw
@@ -907,7 +912,32 @@ async fn try_sftp_posix_rename(
             "SFTP POSIX rename failed",
             SftpError::Status(status),
         )),
-        _ => Err(storage_driver_error(
+        Packet::Init(_)
+        | Packet::Version(_)
+        | Packet::Open(_)
+        | Packet::Close(_)
+        | Packet::Read(_)
+        | Packet::Write(_)
+        | Packet::Lstat(_)
+        | Packet::Fstat(_)
+        | Packet::SetStat(_)
+        | Packet::FSetStat(_)
+        | Packet::OpenDir(_)
+        | Packet::ReadDir(_)
+        | Packet::Remove(_)
+        | Packet::MkDir(_)
+        | Packet::RmDir(_)
+        | Packet::RealPath(_)
+        | Packet::Stat(_)
+        | Packet::Rename(_)
+        | Packet::ReadLink(_)
+        | Packet::Symlink(_)
+        | Packet::Handle(_)
+        | Packet::Data(_)
+        | Packet::Name(_)
+        | Packet::Attrs(_)
+        | Packet::Extended(_)
+        | Packet::ExtendedReply(_) => Err(storage_driver_error(
             StorageErrorKind::Unknown,
             "SFTP POSIX rename returned an unexpected packet",
         )),
@@ -1015,11 +1045,11 @@ async fn ensure_remote_parent_dir(sftp: &SftpSession, remote_path: &str) -> Resu
 
 fn remote_parent_dir(remote_path: &str) -> Option<String> {
     let trimmed = remote_path.trim_end_matches('/');
-    let index = trimmed.rfind('/')?;
-    if index == 0 {
+    let (parent, _) = trimmed.rsplit_once('/')?;
+    if parent.is_empty() {
         Some("/".to_string())
     } else {
-        Some(trimmed[..index].to_string())
+        Some(parent.to_string())
     }
 }
 
@@ -1241,7 +1271,11 @@ fn classify_sftp_error(error: &SftpError) -> StorageErrorKind {
             StatusCode::NoSuchFile => StorageErrorKind::NotFound,
             StatusCode::PermissionDenied => StorageErrorKind::Permission,
             StatusCode::NoConnection | StatusCode::ConnectionLost => StorageErrorKind::Transient,
-            _ => classify_error_message(&status.error_message),
+            StatusCode::Ok
+            | StatusCode::Eof
+            | StatusCode::Failure
+            | StatusCode::BadMessage
+            | StatusCode::OpUnsupported => classify_error_message(&status.error_message),
         },
         SftpError::Timeout => StorageErrorKind::Transient,
         SftpError::IO(message)
@@ -1285,7 +1319,37 @@ fn classify_io_error(error: &std::io::Error) -> StorageErrorKind {
         | std::io::ErrorKind::BrokenPipe
         | std::io::ErrorKind::UnexpectedEof
         | std::io::ErrorKind::WouldBlock => StorageErrorKind::Transient,
-        _ => classify_error_message(&error.to_string()),
+        std::io::ErrorKind::HostUnreachable
+        | std::io::ErrorKind::NetworkUnreachable
+        | std::io::ErrorKind::NotConnected
+        | std::io::ErrorKind::AddrInUse
+        | std::io::ErrorKind::AddrNotAvailable
+        | std::io::ErrorKind::NetworkDown
+        | std::io::ErrorKind::AlreadyExists
+        | std::io::ErrorKind::NotADirectory
+        | std::io::ErrorKind::IsADirectory
+        | std::io::ErrorKind::DirectoryNotEmpty
+        | std::io::ErrorKind::ReadOnlyFilesystem
+        | std::io::ErrorKind::StaleNetworkFileHandle
+        | std::io::ErrorKind::InvalidInput
+        | std::io::ErrorKind::InvalidData
+        | std::io::ErrorKind::WriteZero
+        | std::io::ErrorKind::StorageFull
+        | std::io::ErrorKind::NotSeekable
+        | std::io::ErrorKind::QuotaExceeded
+        | std::io::ErrorKind::FileTooLarge
+        | std::io::ErrorKind::ResourceBusy
+        | std::io::ErrorKind::ExecutableFileBusy
+        | std::io::ErrorKind::Deadlock
+        | std::io::ErrorKind::CrossesDevices
+        | std::io::ErrorKind::TooManyLinks
+        | std::io::ErrorKind::InvalidFilename
+        | std::io::ErrorKind::ArgumentListTooLong
+        | std::io::ErrorKind::Interrupted
+        | std::io::ErrorKind::Unsupported
+        | std::io::ErrorKind::OutOfMemory
+        | std::io::ErrorKind::Other
+        | _ => classify_error_message(&error.to_string()),
     }
 }
 

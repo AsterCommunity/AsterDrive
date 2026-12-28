@@ -17,7 +17,7 @@ pub fn validate_batch_ids(file_ids: &[i64], folder_ids: &[i64]) -> Result<()> {
             "at least one file or folder ID is required",
         ));
     }
-    if file_ids.len() + folder_ids.len() > MAX_BATCH_ITEMS {
+    if file_ids.len().saturating_add(folder_ids.len()) > MAX_BATCH_ITEMS {
         return Err(AsterError::validation_error(format!(
             "batch size cannot exceed {MAX_BATCH_ITEMS} items",
         )));
@@ -98,7 +98,7 @@ async fn load_folder_hierarchy_map(
     let mut depth = 0;
     while !frontier.is_empty() {
         crate::services::files::folder::hierarchy::ensure_result_depth(depth, 1)?;
-        depth += 1;
+        depth = depth.saturating_add(1);
         let ids: Vec<i64> = frontier.drain().collect();
         let rows = find_folders_by_ids_in_scope(state, scope, &ids).await?;
         for row in rows {

@@ -175,8 +175,9 @@ fn validate_tag_name(name: &str) -> Result<String> {
 fn validate_tag_color(color: &str) -> Result<String> {
     let color = clean_color(color);
     let valid = color.len() == 7
-        && color.starts_with('#')
-        && color[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        && color
+            .strip_prefix('#')
+            .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
     if !valid {
         return Err(AsterError::validation_error(
             "tag color must be a hex color like #3b82f6",

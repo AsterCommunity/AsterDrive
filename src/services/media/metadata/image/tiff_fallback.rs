@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::{
     collections::{HashSet, VecDeque},
     io::{self, Read, Seek, SeekFrom},
@@ -178,7 +185,16 @@ impl TiffEntryValue {
             Self::Bytes(values) => std::str::from_utf8(values)
                 .ok()
                 .and_then(|value| clean_metadata_string(Some(value.trim_end_matches('\0')))),
-            _ => None,
+            Self::U16(_)
+            | Self::U32(_)
+            | Self::U64(_)
+            | Self::I16(_)
+            | Self::I32(_)
+            | Self::I64(_)
+            | Self::F32(_)
+            | Self::F64(_)
+            | Self::URational(_)
+            | Self::IRational(_) => None,
         }
     }
 
@@ -191,7 +207,11 @@ impl TiffEntryValue {
             Self::I16(values) => values.first().and_then(|value| u8::try_from(*value).ok()),
             Self::I32(values) => values.first().and_then(|value| u8::try_from(*value).ok()),
             Self::I64(values) => values.first().and_then(|value| u8::try_from(*value).ok()),
-            _ => None,
+            Self::Ascii(_)
+            | Self::F32(_)
+            | Self::F64(_)
+            | Self::URational(_)
+            | Self::IRational(_) => None,
         }
     }
 
@@ -204,7 +224,11 @@ impl TiffEntryValue {
             Self::I16(values) => values.first().and_then(|value| u16::try_from(*value).ok()),
             Self::I32(values) => values.first().and_then(|value| u16::try_from(*value).ok()),
             Self::I64(values) => values.first().and_then(|value| u16::try_from(*value).ok()),
-            _ => None,
+            Self::Ascii(_)
+            | Self::F32(_)
+            | Self::F64(_)
+            | Self::URational(_)
+            | Self::IRational(_) => None,
         }
     }
 
@@ -217,7 +241,11 @@ impl TiffEntryValue {
             Self::I16(values) => values.first().and_then(|value| u32::try_from(*value).ok()),
             Self::I32(values) => values.first().and_then(|value| u32::try_from(*value).ok()),
             Self::I64(values) => values.first().and_then(|value| u32::try_from(*value).ok()),
-            _ => None,
+            Self::Ascii(_)
+            | Self::F32(_)
+            | Self::F64(_)
+            | Self::URational(_)
+            | Self::IRational(_) => None,
         }
     }
 
@@ -263,7 +291,11 @@ impl TiffEntryValue {
                 .iter()
                 .filter_map(|value| u64::try_from(*value).ok())
                 .collect(),
-            _ => Vec::new(),
+            Self::Ascii(_)
+            | Self::F32(_)
+            | Self::F64(_)
+            | Self::URational(_)
+            | Self::IRational(_) => Vec::new(),
         }
     }
 
@@ -279,12 +311,25 @@ impl TiffEntryValue {
                     signed_rational_to_f64(*numerator, *denominator)
                 })
                 .collect(),
-            _ => return None,
+            Self::Bytes(_)
+            | Self::Ascii(_)
+            | Self::U16(_)
+            | Self::U32(_)
+            | Self::U64(_)
+            | Self::I16(_)
+            | Self::I32(_)
+            | Self::I64(_)
+            | Self::F32(_)
+            | Self::F64(_) => return None,
         };
-        if parts.len() < 3 {
+        let (Some(deg), Some(min), Some(sec)) = (
+            parts.first().copied(),
+            parts.get(1).copied(),
+            parts.get(2).copied(),
+        ) else {
             return None;
-        }
-        let value = parts[0] + parts[1] / 60.0 + parts[2] / 3600.0;
+        };
+        let value = deg + min / 60.0 + sec / 3600.0;
         value.is_finite().then_some(value)
     }
 }
@@ -587,7 +632,12 @@ where
         };
         u64::from(offset)
     };
-    enqueue_tiff_ifd(queue, next_offset, TiffIfdKind::Generic, task.depth + 1);
+    enqueue_tiff_ifd(
+        queue,
+        next_offset,
+        TiffIfdKind::Generic,
+        task.depth.saturating_add(1),
+    );
     Ok(Some(()))
 }
 
@@ -626,8 +676,9 @@ where
         };
         u64::from(count)
     };
-    let value_field_start = if bigtiff { 12 } else { 8 };
-    let Some(value_field) = entry.get(value_field_start..value_field_start + offset_field_size)
+    let value_field_start: usize = if bigtiff { 12 } else { 8 };
+    let Some(value_field) =
+        entry.get(value_field_start..value_field_start.saturating_add(offset_field_size))
     else {
         return Ok(None);
     };
@@ -704,23 +755,30 @@ fn parse_tiff_entry_value(
             Some(TiffEntryValue::Ascii(value))
         }
         3 => Some(TiffEntryValue::U16(
-            (0..count)
-                .filter_map(|index| endian.read_u16(data.get(index * 2..index * 2 + 2)?))
+            data.as_chunks::<2>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_u16(chunk))
                 .collect(),
         )),
         4 | 13 => Some(TiffEntryValue::U32(
-            (0..count)
-                .filter_map(|index| endian.read_u32(data.get(index * 4..index * 4 + 4)?))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_u32(chunk))
                 .collect(),
         )),
         5 => Some(TiffEntryValue::URational(
-            (0..count)
-                .filter_map(|index| {
-                    let start = index * 8;
-                    Some((
-                        endian.read_u32(data.get(start..start + 4)?)?,
-                        endian.read_u32(data.get(start + 4..start + 8)?)?,
-                    ))
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| {
+                    let first = chunk.get(..4)?;
+                    let second = chunk.get(4..8)?;
+                    Some((endian.read_u32(first)?, endian.read_u32(second)?))
                 })
                 .collect(),
         )),
@@ -731,44 +789,63 @@ fn parse_tiff_entry_value(
                 .collect(),
         )),
         8 => Some(TiffEntryValue::I16(
-            (0..count)
-                .filter_map(|index| endian.read_i16(data.get(index * 2..index * 2 + 2)?))
+            data.as_chunks::<2>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_i16(chunk))
                 .collect(),
         )),
         9 => Some(TiffEntryValue::I32(
-            (0..count)
-                .filter_map(|index| endian.read_i32(data.get(index * 4..index * 4 + 4)?))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_i32(chunk))
                 .collect(),
         )),
         10 => Some(TiffEntryValue::IRational(
-            (0..count)
-                .filter_map(|index| {
-                    let start = index * 8;
-                    Some((
-                        endian.read_i32(data.get(start..start + 4)?)?,
-                        endian.read_i32(data.get(start + 4..start + 8)?)?,
-                    ))
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| {
+                    let first = chunk.get(..4)?;
+                    let second = chunk.get(4..8)?;
+                    Some((endian.read_i32(first)?, endian.read_i32(second)?))
                 })
                 .collect(),
         )),
         11 => Some(TiffEntryValue::F32(
-            (0..count)
-                .filter_map(|index| endian.read_f32(data.get(index * 4..index * 4 + 4)?))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_f32(chunk))
                 .collect(),
         )),
         12 => Some(TiffEntryValue::F64(
-            (0..count)
-                .filter_map(|index| endian.read_f64(data.get(index * 8..index * 8 + 8)?))
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_f64(chunk))
                 .collect(),
         )),
         16 | 18 => Some(TiffEntryValue::U64(
-            (0..count)
-                .filter_map(|index| endian.read_u64(data.get(index * 8..index * 8 + 8)?))
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_u64(chunk))
                 .collect(),
         )),
         17 => Some(TiffEntryValue::I64(
-            (0..count)
-                .filter_map(|index| endian.read_i64(data.get(index * 8..index * 8 + 8)?))
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .take(count)
+                .filter_map(|chunk| endian.read_i64(chunk))
                 .collect(),
         )),
         _ => None,
@@ -855,15 +932,24 @@ fn apply_tiff_entry(
         TIFF_TAG_ARTIST => fill_missing(&mut metadata.artist, entry.value.string()),
         TIFF_TAG_COPYRIGHT => fill_missing(&mut metadata.copyright, entry.value.string()),
         TIFF_TAG_MODIFY_DATE => fill_missing(&mut metadata.modify_date, entry.value.string()),
-        TIFF_TAG_EXIF_IFD => {
-            enqueue_tiff_ifd_values(queue, &entry.value, TiffIfdKind::Exif, depth + 1)
-        }
-        TIFF_TAG_GPS_IFD => {
-            enqueue_tiff_ifd_values(queue, &entry.value, TiffIfdKind::Gps, depth + 1)
-        }
-        TIFF_TAG_SUB_IFD => {
-            enqueue_tiff_ifd_values(queue, &entry.value, TiffIfdKind::Generic, depth + 1)
-        }
+        TIFF_TAG_EXIF_IFD => enqueue_tiff_ifd_values(
+            queue,
+            &entry.value,
+            TiffIfdKind::Exif,
+            depth.saturating_add(1),
+        ),
+        TIFF_TAG_GPS_IFD => enqueue_tiff_ifd_values(
+            queue,
+            &entry.value,
+            TiffIfdKind::Gps,
+            depth.saturating_add(1),
+        ),
+        TIFF_TAG_SUB_IFD => enqueue_tiff_ifd_values(
+            queue,
+            &entry.value,
+            TiffIfdKind::Generic,
+            depth.saturating_add(1),
+        ),
         TIFF_TAG_EXPOSURE_TIME => {
             fill_missing(&mut metadata.exposure_time_seconds, entry.value.first_f64())
         }

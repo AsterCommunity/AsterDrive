@@ -1,4 +1,8 @@
 //! OneDrive's real flow snapshot and shared final-write concurrency boundary.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 
 struct Fixture {

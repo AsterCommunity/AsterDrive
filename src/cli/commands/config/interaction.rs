@@ -152,7 +152,7 @@ pub(super) fn prompt_value(
                 palette.dim("For multiple lines, use --value-stdin or --value-file PATH.")
             )
         }
-        _ => {}
+        ConfigValueType::String | ConfigValueType::StringEnum => {}
     }
     eprintln!(
         "{}",

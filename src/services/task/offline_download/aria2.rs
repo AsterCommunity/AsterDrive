@@ -545,8 +545,8 @@ impl Serialize for Aria2RpcParams<'_> {
         S: serde::Serializer,
     {
         let len = usize::from(self.secret.is_some())
-            + usize::from(self.first.is_some())
-            + usize::from(self.second.is_some());
+            .saturating_add(usize::from(self.first.is_some()))
+            .saturating_add(usize::from(self.second.is_some()));
         let mut seq = serializer.serialize_seq(Some(len))?;
         if let Some(secret) = self.secret {
             seq.serialize_element(&Aria2RpcSecret(secret))?;
@@ -860,7 +860,9 @@ fn extract_http_status_code(message: &str) -> Option<u16> {
     let lower = message.to_ascii_lowercase();
     for marker in ["status=", "status:", "status code", "http status"] {
         if let Some(index) = lower.find(marker) {
-            let rest = &lower[index + marker.len()..];
+            let rest = lower
+                .get(index.saturating_add(marker.len())..)
+                .unwrap_or_default();
             let digits: String = rest
                 .chars()
                 .skip_while(|ch| !ch.is_ascii_digit())

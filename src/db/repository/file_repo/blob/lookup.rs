@@ -595,7 +595,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
                     });
                 }
                 Err(e) if e.code() == "E006" => {
-                    if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
+                    if attempt.saturating_add(1) == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
                         break;
                     }
                     wait_to_retry_blob_publication(attempt).await;
@@ -650,7 +650,7 @@ pub async fn find_or_create_blob<C: InTransaction>(
             });
         }
 
-        if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
+        if attempt.saturating_add(1) == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
             break;
         }
         wait_to_retry_blob_publication(attempt).await;
@@ -693,7 +693,8 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
                     });
                 }
                 Err(error)
-                    if error.code() == "E006" && attempt + 1 < FIND_OR_CREATE_BLOB_MAX_ATTEMPTS =>
+                    if error.code() == "E006"
+                        && attempt.saturating_add(1) < FIND_OR_CREATE_BLOB_MAX_ATTEMPTS =>
                 {
                     wait_to_retry_blob_publication(attempt).await;
                 }
@@ -731,7 +732,7 @@ pub async fn find_or_create_virtual_empty_blob<C: InTransaction>(
                     inserted: true,
                 });
             }
-            if attempt + 1 == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
+            if attempt.saturating_add(1) == FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
                 break;
             }
             wait_to_retry_blob_publication(attempt).await;
@@ -1119,7 +1120,7 @@ pub(super) fn sum_blob_size_as_i64_expr(backend: DbBackend) -> sea_orm::sea_quer
     let type_name = match backend {
         DbBackend::Postgres => "bigint",
         DbBackend::MySql => "signed",
-        _ => "integer",
+        DbBackend::Sqlite | _ => "integer",
     };
     Expr::col(file_blob::Column::Size).sum().cast_as(type_name)
 }

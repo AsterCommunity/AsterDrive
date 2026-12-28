@@ -44,7 +44,9 @@ pub(super) async fn copy_tables_with_resume(
     let mut committed_batches = 0_i64;
 
     for table_index in start_table_index..plans.len() {
-        let plan = &plans[table_index];
+        let Some(plan) = plans.get(table_index) else {
+            break;
+        };
         let type_hints = target_type_hints.get(&plan.name).ok_or_else(|| {
             AsterError::validation_error(format!(
                 "missing target column type hints for table '{}'",
@@ -84,11 +86,11 @@ pub(super) async fn copy_tables_with_resume(
             })?;
 
             let row_count = usize_to_i64(rows.len(), "source batch row count")?;
-            offset += row_count;
+            offset = offset.saturating_add(row_count);
             checkpoint.current_table = Some(plan.name.clone());
             checkpoint.current_table_index = usize_to_i64(table_index, "migration table index")?;
             checkpoint.current_table_offset = offset;
-            checkpoint.copied_rows += row_count;
+            checkpoint.copied_rows = checkpoint.copied_rows.saturating_add(row_count);
             checkpoint.updated_at_ms = now_ms();
             checkpoint.heartbeat_at_ms = checkpoint.updated_at_ms;
             update_checkpoint(&txn, checkpoint).await?;
@@ -105,7 +107,7 @@ pub(super) async fn copy_tables_with_resume(
                 checkpoint.total_rows,
             );
 
-            committed_batches += 1;
+            committed_batches = committed_batches.saturating_add(1);
             if let Some(limit) = fail_after_batches
                 && committed_batches >= limit
             {

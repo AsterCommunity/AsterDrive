@@ -313,7 +313,9 @@ fn ensure_can_manage(account: &aster_forge_auth::accounts::Account) -> Result<()
         aster_forge_auth::accounts::EmailStanding::AwaitingActivation => Err(
             AsterError::auth_pending_activation("account pending activation"),
         ),
-        _ => Ok(()),
+        aster_forge_auth::accounts::EmailStanding::Unchecked
+        | aster_forge_auth::accounts::EmailStanding::Assumed
+        | aster_forge_auth::accounts::EmailStanding::Proven { .. } => Ok(()),
     }
 }
 
@@ -843,10 +845,11 @@ pub async fn reset_user_mfa(
             match administered.outcome() {
                 AdminOutcome::Done | AdminOutcome::NothingToDo => Ok((false, username)),
                 AdminOutcome::Refused => Ok((true, username)),
-                other => Err(AsterError::validation_error(format!(
-                    "MFA reset refused: {}",
-                    other.as_str()
-                ))),
+                other @ AdminOutcome::UsernameTaken
+                | other @ AdminOutcome::EmailTaken
+                | other @ AdminOutcome::AwaitsActivation => Err(AsterError::validation_error(
+                    format!("MFA reset refused: {}", other.as_str()),
+                )),
             }
         },
     )

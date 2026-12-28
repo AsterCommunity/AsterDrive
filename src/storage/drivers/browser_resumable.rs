@@ -71,7 +71,12 @@ pub(super) fn transition(
                 ("Content-Type".into(), "application/octet-stream".into()),
                 (
                     "Content-Range".into(),
-                    format!("bytes {}-{}/{}", offset, end - 1, context.total_size),
+                    format!(
+                        "bytes {}-{}/{}",
+                        offset,
+                        end.saturating_sub(1),
+                        context.total_size
+                    ),
                 ),
             ]),
             body: Some(BrowserUploadRange { start: offset, end }),

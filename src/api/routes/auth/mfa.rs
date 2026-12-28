@@ -137,11 +137,11 @@ pub async fn send_email_code(
     req: HttpRequest,
     _body: web::Json<MfaEmailCodeSendRequest>,
 ) -> Result<HttpResponse> {
-    let _ = check_source(
+    drop(check_source(
         state.get_ref(),
         &req,
         RequestSourceMode::OptionalWhenPresent,
-    )?;
+    )?);
     let audit_info = audit::AuditRequestInfo::from_request(&req);
     match mfa::send_pending_email_code(state.get_ref(), &req, &audit_info).await? {
         local::EmailCodeOutcome::Sent {

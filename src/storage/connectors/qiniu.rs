@@ -1,4 +1,8 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#qiniu
+#![cfg_attr(
+    test,
+    expect(clippy::string_slice, reason = "test code: a panic fails the test")
+)]
 use std::time::Duration;
 
 use async_trait::async_trait;

@@ -1,5 +1,6 @@
 //! 预览应用服务测试。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use serde_json::{Value, json};
 
 use super::{

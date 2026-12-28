@@ -84,7 +84,8 @@ pub(crate) async fn abort_created_multipart_upload_after_init_error(
                     last_error = Some(error);
                     break;
                 }
-                let backoff_ms = INIT_MULTIPART_ABORT_INITIAL_BACKOFF_MS * (1_u64 << (attempt - 1));
+                let backoff_ms = INIT_MULTIPART_ABORT_INITIAL_BACKOFF_MS
+                    .saturating_mul(1_u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(0));
                 tracing::warn!(
                     upload_id,
                     temp_key,
@@ -152,12 +153,14 @@ pub(crate) fn expected_chunk_size_for_upload(
         ));
     }
 
-    if chunk_number < session.total_chunks - 1 {
+    if chunk_number < session.total_chunks.saturating_sub(1) {
         return Ok(session.chunk_size);
     }
 
-    let preceding = session.chunk_size * i64::from(session.total_chunks - 1);
-    let expected = session.total_size - preceding;
+    let preceding = session
+        .chunk_size
+        .saturating_mul(i64::from(session.total_chunks.saturating_sub(1)));
+    let expected = session.total_size.saturating_sub(preceding);
     if expected <= 0 {
         return Err(chunk_upload_error_with_code(
             ApiErrorCode::UploadChunkSessionInvalid,
@@ -357,7 +360,51 @@ pub(crate) fn classify_upload_storage_error(error: &AsterError) -> UploadStorage
             .storage_error_kind()
             .map(classify_storage_error_kind)
             .unwrap_or(UploadStorageErrorClass::Terminal),
-        _ => UploadStorageErrorClass::Terminal,
+        AsterError::DatabaseConnection(_)
+        | AsterError::DatabaseOperation(_)
+        | AsterError::ConfigError(_)
+        | AsterError::InternalError(_)
+        | AsterError::RateLimited(_)
+        | AsterError::MailNotConfigured(_)
+        | AsterError::MailDeliveryFailed(_)
+        | AsterError::AuthInvalidCredentials(_)
+        | AsterError::AuthTokenExpired(_)
+        | AsterError::AuthTokenInvalid(_)
+        | AsterError::AuthForbidden(_)
+        | AsterError::AuthPendingActivation(_)
+        | AsterError::ContactVerificationInvalid(_)
+        | AsterError::ContactVerificationExpired(_)
+        | AsterError::AuthTokenMissing(_)
+        | AsterError::AuthMfaFailed(_)
+        | AsterError::AuthRefreshTokenStale(_)
+        | AsterError::FileNotFound(_)
+        | AsterError::FileTooLarge(_)
+        | AsterError::FileTypeNotAllowed(_)
+        | AsterError::FileUploadFailed(_)
+        | AsterError::PayloadTooLarge(_)
+        | AsterError::StoragePolicyNotFound(_)
+        | AsterError::StorageQuotaExceeded(_)
+        | AsterError::FolderNotFound(_)
+        | AsterError::ShareNotFound(_)
+        | AsterError::ShareExpired(_)
+        | AsterError::SharePasswordRequired(_)
+        | AsterError::ShareDownloadLimit(_)
+        | AsterError::UploadSessionNotFound(_)
+        | AsterError::UploadSessionExpired(_)
+        | AsterError::ChunkUploadFailed(_)
+        | AsterError::UploadAssemblyFailed(_)
+        | AsterError::ThumbnailGenerationFailed(_)
+        | AsterError::ResourceLocked(_)
+        | AsterError::UploadAssembling(_)
+        | AsterError::AuthRefreshTokenReuseDetected(_)
+        | AsterError::OperationResourceLimitExceeded(_)
+        | AsterError::Conflict(_)
+        | AsterError::UploadTargetCapacityInsufficient(_)
+        | AsterError::UploadStagingCapacityInsufficient(_)
+        | AsterError::ExternalAuthProviderUnavailable(_)
+        | AsterError::ExternalAuthProviderInvalid(_)
+        | AsterError::TaskInterrupted(_)
+        | AsterError::ServiceUnavailable(_) => UploadStorageErrorClass::Terminal,
     }
 }
 

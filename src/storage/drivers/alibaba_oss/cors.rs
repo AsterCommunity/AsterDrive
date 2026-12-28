@@ -3,6 +3,14 @@
 //! Provider references: [`GetBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/getbucketcors)
 //! and [`PutBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/putbucketcors).
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;
@@ -274,7 +282,7 @@ fn wildcard_matches(pattern: &str, value: &str) -> bool {
     match pattern.split_once('*') {
         Some((prefix, suffix)) => {
             !suffix.contains('*')
-                && value.len() >= prefix.len() + suffix.len()
+                && value.len() >= prefix.len().saturating_add(suffix.len())
                 && value.starts_with(prefix)
                 && value.ends_with(suffix)
         }
@@ -576,7 +584,11 @@ fn error_code(body: &[u8]) -> Option<String> {
         NodeRef::Element(element) if element.name() == "Code" => {
             element.text().map(|value| value.trim().to_string())
         }
-        _ => None,
+        NodeRef::Element(_)
+        | NodeRef::Text(_)
+        | NodeRef::CData(_)
+        | NodeRef::Comment(_)
+        | NodeRef::ProcessingInstruction(_) => None,
     })
 }
 

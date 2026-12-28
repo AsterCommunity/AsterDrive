@@ -1168,7 +1168,7 @@ fn sum_size_expr(backend: DbBackend) -> sea_orm::sea_query::SimpleExpr {
     let type_name = match backend {
         DbBackend::Postgres => "bigint",
         DbBackend::MySql => "signed",
-        _ => "integer",
+        DbBackend::Sqlite | _ => "integer",
     };
     Expr::col(file_revision::Column::LogicalSize)
         .sum()

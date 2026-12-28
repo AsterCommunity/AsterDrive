@@ -509,8 +509,10 @@ fn webdav_updated_audit_details(result: &account::WebdavAccountUpdateResult) -> 
         "old_is_active": result.old_is_active,
         "new_is_active": result.account.is_active,
     });
-    if let Some(team_id) = result.account.team_id {
-        details["team_id"] = json!(team_id);
+    if let Some(team_id) = result.account.team_id
+        && let Some(object) = details.as_object_mut()
+    {
+        object.insert("team_id".to_string(), json!(team_id));
     }
     details
 }

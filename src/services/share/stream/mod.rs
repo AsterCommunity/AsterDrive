@@ -1,5 +1,9 @@
 //! 服务模块：`share::stream`。
 
+#![cfg_attr(
+    test,
+    expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
+)]
 use actix_web::http::header::HeaderValue;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
@@ -130,7 +134,10 @@ fn build_payload(subject: ShareStreamSubject, ttl_secs: i64) -> ShareStreamSessi
     ShareStreamSessionPayload {
         version: 2,
         subject,
-        exp: (Utc::now() + Duration::seconds(ttl_secs)).timestamp(),
+        exp: (Utc::now()
+            .checked_add_signed(Duration::seconds(ttl_secs))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC))
+        .timestamp(),
         nonce: aster_forge_utils::id::new_short_token(),
     }
 }

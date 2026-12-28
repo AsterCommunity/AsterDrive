@@ -383,7 +383,7 @@ pub(super) fn resolve_share_status(share: &share::Model, resource_deleted: bool)
 }
 
 pub(super) fn remaining_downloads(max_downloads: i64, download_count: i64) -> Option<i64> {
-    (max_downloads > 0).then_some((max_downloads - download_count).max(0))
+    (max_downloads > 0).then_some(max_downloads.saturating_sub(download_count).max(0))
 }
 
 pub(super) async fn resolve_share_name(

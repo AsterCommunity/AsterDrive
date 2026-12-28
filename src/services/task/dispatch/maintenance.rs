@@ -14,7 +14,7 @@ pub async fn cleanup_expired(state: &impl TaskRuntimeState) -> Result<u64> {
     if let Some(temp_root) = operations::offline_download_temp_dir(state.runtime_config())
         && temp_root != state.config().server.temp_dir
     {
-        cleaned += cleanup_expired_in_root(state, &temp_root).await?;
+        cleaned = cleaned.saturating_add(cleanup_expired_in_root(state, &temp_root).await?);
     }
     Ok(cleaned)
 }
@@ -36,7 +36,7 @@ async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str)
             )));
         }
     };
-    let mut cleaned = 0;
+    let mut cleaned = 0_u64;
 
     while let Some(entry) = entries.next_entry().await.map_err(|error| {
         AsterError::storage_driver_error(format!("iterate task temp root {tasks_root}: {error}"))
@@ -72,7 +72,11 @@ async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str)
                         .lifecycle()
                         .phase
                         .finished_at()
-                        .is_some_and(|finished_at| finished_at + retention <= now)
+                        .is_some_and(|finished_at| {
+                            finished_at
+                                .checked_add_signed(retention)
+                                .is_some_and(|deadline| deadline <= now)
+                        })
             }
             Ok(None) => {
                 tracing::warn!(
@@ -102,7 +106,7 @@ async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str)
             );
             continue;
         }
-        cleaned += 1;
+        cleaned = cleaned.saturating_add(1);
     }
 
     Ok(cleaned)

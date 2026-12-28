@@ -143,10 +143,10 @@ fn simple_glob_matches(name: &str, pattern: &str) -> bool {
             };
             rest = after_prefix;
         } else {
-            let Some(index) = rest.find(part) else {
+            let Some((_, after_match)) = rest.split_once(part) else {
                 return false;
             };
-            rest = &rest[index + part.len()..];
+            rest = after_match;
         }
         first_literal = false;
     }

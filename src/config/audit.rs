@@ -104,15 +104,18 @@ impl FromStr for RecordedAuditActions {
                 return Err(refuse(SettingValueProblem::RequiredAuditAction { index }));
             }
             let action_index = action.index();
-            if selected[action_index] {
+            let Some(slot) = selected.get_mut(action_index) else {
+                return Err(refuse(SettingValueProblem::UnknownAuditAction { index }));
+            };
+            if *slot {
                 return Err(refuse(SettingValueProblem::DuplicateAuditAction { index }));
             }
-            selected[action_index] = true;
+            *slot = true;
         }
         let actions = AuditAction::ALL
             .iter()
             .copied()
-            .filter(|action| selected[action.index()])
+            .filter(|action| selected.get(action.index()).copied().unwrap_or(false))
             .collect();
         Ok(Self(actions))
     }
@@ -160,12 +163,17 @@ pub fn parse_recorded_actions_config_value(value: &str) -> Result<Vec<AuditActio
             )));
         };
         let index = action.index();
-        if seen[index] {
+        let Some(slot) = seen.get_mut(index) else {
+            return Err(AsterError::validation_error(format!(
+                "unknown audit action '{raw}' in {AUDIT_LOG_RECORDED_ACTIONS_KEY}"
+            )));
+        };
+        if *slot {
             return Err(AsterError::validation_error(format!(
                 "duplicate audit action '{raw}' in {AUDIT_LOG_RECORDED_ACTIONS_KEY}"
             )));
         }
-        seen[index] = true;
+        *slot = true;
         actions.push(action);
     }
     Ok(actions)
@@ -271,17 +279,25 @@ fn all_actions_mask() -> [u64; AUDIT_ACTION_MASK_WORDS] {
 fn set_mask_bit(mask: &mut [u64; AUDIT_ACTION_MASK_WORDS], action: AuditAction) {
     let index = action.index();
     debug_assert!(index < AuditAction::COUNT);
-    let word = index / u64::BITS as usize;
-    let bit = index % u64::BITS as usize;
-    mask[word] |= 1_u64 << bit;
+    let word = index.checked_div(u64::BITS as usize).unwrap_or(0);
+    let bit = index.checked_rem(u64::BITS as usize).unwrap_or(0);
+    let bit_mask = 1_u64
+        .checked_shl(u32::try_from(bit).unwrap_or(u32::MAX))
+        .unwrap_or(0);
+    if let Some(slot) = mask.get_mut(word) {
+        *slot |= bit_mask;
+    }
 }
 
 fn mask_contains(mask: [u64; AUDIT_ACTION_MASK_WORDS], action: AuditAction) -> bool {
     let index = action.index();
     debug_assert!(index < AuditAction::COUNT);
-    let word = index / u64::BITS as usize;
-    let bit = index % u64::BITS as usize;
-    (mask[word] & (1_u64 << bit)) != 0
+    let word = index.checked_div(u64::BITS as usize).unwrap_or(0);
+    let bit = index.checked_rem(u64::BITS as usize).unwrap_or(0);
+    let bit_mask = 1_u64
+        .checked_shl(u32::try_from(bit).unwrap_or(u32::MAX))
+        .unwrap_or(0);
+    mask.get(word).is_some_and(|slot| (*slot & bit_mask) != 0)
 }
 
 #[cfg(test)]

@@ -1,5 +1,12 @@
 //! 工作空间 scope 权限缓存。
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: a panic fails the test"
+    )
+)]
 use crate::runtime::SharedRuntimeState;
 use aster_forge_cache::{CacheExt, CacheGroup, GroupFill, GroupLookup};
 

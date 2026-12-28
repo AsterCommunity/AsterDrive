@@ -3,6 +3,7 @@
 //! A reply belongs to exactly one request. Optional gates pause a response after
 //! the request has arrived, allowing tests to exercise real in-flight CAS races
 //! without sleeps or depending on scheduler timing.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use std::{
     collections::{BTreeMap, VecDeque},

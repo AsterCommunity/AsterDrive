@@ -388,7 +388,9 @@ fn decode_member_account_cursor(
             };
             AccountSortValue::Status(stored.to_owned())
         }
-        _ => {
+        AdminTeamMemberSortBy::Role
+        | AdminTeamMemberSortBy::CreatedAt
+        | AdminTeamMemberSortBy::UpdatedAt => {
             return Err(AsterError::validation_error(
                 "team member cursor sort is not account-ordered",
             ));
@@ -406,7 +408,9 @@ fn encode_member_account_cursor(cursor: &AccountCursor) -> StringIdCursor {
         AccountSortValue::Username(username) => cursor::encode_cursor_value(username),
         AccountSortValue::Email(email) => cursor::encode_cursor_value(email),
         AccountSortValue::Status(status) => cursor::encode_cursor_value(status),
-        _ => cursor::encode_cursor_value(&cursor.id.get()),
+        AccountSortValue::Id | AccountSortValue::CreatedAt(_) => {
+            cursor::encode_cursor_value(&cursor.id.get())
+        }
     };
     StringIdCursor {
         value,
@@ -624,7 +628,9 @@ async fn list_team_page_by_product_sort(
             filters.sort_order,
             team_member::Column::UserId,
         ),
-        _ => {
+        AdminTeamMemberSortBy::Username
+        | AdminTeamMemberSortBy::Email
+        | AdminTeamMemberSortBy::Status => {
             return Err(AsterError::validation_error(
                 "account-ordered team member sorts do not page team_members",
             ));

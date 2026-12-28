@@ -268,7 +268,9 @@ fn asterdrive_cors_rule(origins: &[String]) -> AzureBlobCorsRule {
 }
 
 fn cors_rule_values(rule: &AzureBlobCorsRule, name: &str) -> BTreeSet<String> {
-    rule.0[name]
+    rule.0
+        .get(name)
+        .map_or("", String::as_str)
         .split(',')
         .map(str::trim)
         .map(|value| match name {
@@ -281,7 +283,13 @@ fn cors_rule_values(rule: &AzureBlobCorsRule, name: &str) -> BTreeSet<String> {
 fn cors_rules_equivalent(left: &AzureBlobCorsRule, right: &AzureBlobCorsRule) -> bool {
     AZURE_CORS_RULE_FIELDS.iter().all(|name| match *name {
         "MaxAgeInSeconds" => {
-            left.0[*name].parse::<u32>().ok() == right.0[*name].parse::<u32>().ok()
+            left.0
+                .get(*name)
+                .and_then(|value| value.parse::<u32>().ok())
+                == right
+                    .0
+                    .get(*name)
+                    .and_then(|value| value.parse::<u32>().ok())
         }
         _ => cors_rule_values(left, name) == cors_rule_values(right, name),
     })
@@ -295,7 +303,7 @@ fn cors_origin_matches(pattern: &str, origin: &str) -> bool {
             Some((prefix, suffix)) => {
                 origin.starts_with(prefix)
                     && origin.ends_with(suffix)
-                    && origin.len() >= prefix.len() + suffix.len()
+                    && origin.len() >= prefix.len().saturating_add(suffix.len())
             }
             None => false,
         },
@@ -433,7 +441,10 @@ fn validate_cors_configuration_limits(rules: &[AzureBlobCorsRule]) -> Result<()>
     }
     for rule in rules {
         for name in ["AllowedOrigins", "AllowedHeaders", "ExposedHeaders"] {
-            let entries: Vec<_> = rule.0[name]
+            let entries: Vec<_> = rule
+                .0
+                .get(name)
+                .map_or("", String::as_str)
                 .split(',')
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
@@ -452,7 +463,7 @@ fn validate_cors_configuration_limits(rules: &[AzureBlobCorsRule]) -> Result<()>
                     ));
                 }
                 "AllowedHeaders" | "ExposedHeaders"
-                    if entries.len() - prefixed > 64 || prefixed > 2 =>
+                    if entries.len().saturating_sub(prefixed) > 64 || prefixed > 2 =>
                 {
                     return Err(invalid_cors_configuration(
                         "CORS origin or header limits exceeded",
@@ -480,7 +491,7 @@ fn build_cors_configuration_xml(rules: &[AzureBlobCorsRule]) -> Result<String> {
             writer.start("CorsRule")?;
             for field in AZURE_CORS_RULE_FIELDS {
                 writer.start(field)?;
-                writer.text(&rule.0[field])?;
+                writer.text(rule.0.get(field).map_or("", String::as_str))?;
                 writer.end_element()?;
             }
             writer.end_element()?;

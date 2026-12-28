@@ -449,7 +449,11 @@ impl RemoteTunnelRegistry {
 fn is_recent_tunnel_handshake_at(last_handshake_at: chrono::DateTime<chrono::Utc>) -> bool {
     chrono::Duration::from_std(REMOTE_TUNNEL_ONLINE_TTL)
         .ok()
-        .is_some_and(|ttl| last_handshake_at + ttl > chrono::Utc::now())
+        .is_some_and(|ttl| {
+            last_handshake_at
+                .checked_add_signed(ttl)
+                .is_some_and(|expires_at| expires_at > chrono::Utc::now())
+        })
 }
 
 /// Builds the transient error returned when no reverse tunnel connection is

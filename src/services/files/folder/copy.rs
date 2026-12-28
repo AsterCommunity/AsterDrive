@@ -51,7 +51,7 @@ impl FolderTreeCopySnapshot {
         let mut height = 0;
         while !frontier.is_empty() {
             super::hierarchy::ensure_result_depth(height, 1)?;
-            height += 1;
+            height = height.saturating_add(1);
             let mut next = Vec::new();
             for id in frontier {
                 if !seen.insert(id) {
@@ -69,7 +69,12 @@ impl FolderTreeCopySnapshot {
             }
             frontier = next;
         }
-        let expected = self.folders_by_parent.values().map(Vec::len).sum::<usize>() + 1;
+        let expected = self
+            .folders_by_parent
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            .saturating_add(1);
         if seen.len() != expected {
             return Err(AsterError::validation_error(
                 "folder tree changed while preparing copy snapshot",

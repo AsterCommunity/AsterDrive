@@ -342,10 +342,10 @@ pub(crate) async fn batch_delete_shares_in_scope(
 
     for &id in share_ids {
         if share_map.contains_key(&id) && deleted_once.insert(id) {
-            result.succeeded += 1;
+            result.succeeded = result.succeeded.saturating_add(1);
             ids_to_delete.push(id);
         } else {
-            result.failed += 1;
+            result.failed = result.failed.saturating_add(1);
             result.errors.push(batch::BatchItemError {
                 entity_type: "share".to_string(),
                 entity_id: id,

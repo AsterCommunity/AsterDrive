@@ -106,7 +106,7 @@ impl QiniuDriver {
             &session.key,
             session
                 .expires_at
-                .min(chrono::Utc::now().timestamp() + 3600),
+                .min(chrono::Utc::now().timestamp().saturating_add(3600)),
             None,
             false,
         )?;
@@ -156,7 +156,10 @@ impl QiniuDriver {
             }
         }
         parts.sort_by_key(|p| p.number);
-        if parts.windows(2).any(|p| p[0].number == p[1].number) {
+        if parts
+            .windows(2)
+            .any(|pair| matches!(pair, [first, second] if first.number == second.number))
+        {
             return Err(invalid("Kodo returned duplicate parts"));
         }
         Ok(parts)
@@ -192,7 +195,7 @@ impl QiniuDriver {
             &session.key,
             session
                 .expires_at
-                .min(chrono::Utc::now().timestamp() + seconds),
+                .min(chrono::Utc::now().timestamp().saturating_add(seconds)),
             None,
             true,
         )?;
@@ -271,7 +274,12 @@ impl MultipartStorageDriver for QiniuDriver {
     )]
     async fn create_multipart_upload(&self, path: &str) -> Result<String> {
         let key = self.key(path)?;
-        let token = self.upload_token(&key, chrono::Utc::now().timestamp() + 3600, None, false)?;
+        let token = self.upload_token(
+            &key,
+            chrono::Utc::now().timestamp().saturating_add(3600),
+            None,
+            false,
+        )?;
         let url = self.multipart_url(&key, None).await?;
         let response: Initiated = http::decode(
             self.control_client
@@ -317,7 +325,10 @@ impl MultipartStorageDriver for QiniuDriver {
         for (number, _) in &parts {
             validate_part_number(*number)?;
         }
-        if parts.windows(2).any(|p| p[0].0 == p[1].0) {
+        if parts
+            .windows(2)
+            .any(|pair| matches!(pair, [first, second] if first.0 == second.0))
+        {
             return Err(invalid("duplicate Kodo part number"));
         }
         let actual = self.uploaded_parts(path, id).await?;
@@ -331,7 +342,7 @@ impl MultipartStorageDriver for QiniuDriver {
                 .ok_or_else(|| invalid("Kodo completion references an absent part"))?;
             if (!etag.is_empty() && part.etag != etag.trim_matches('"'))
                 || part.size > 1024 * 1024 * 1024
-                || (index + 1 != parts.len() && part.size < 1024 * 1024)
+                || (index.saturating_add(1) != parts.len() && part.size < 1024 * 1024)
             {
                 return Err(storage_driver_error(
                     StorageErrorKind::Precondition,

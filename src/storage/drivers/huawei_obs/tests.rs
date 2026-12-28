@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use std::time::Duration;
 
 use aster_drive_storage::{StorageDriver, StorageErrorKind};

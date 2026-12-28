@@ -37,7 +37,7 @@ pub async fn stage_ids<C: ConnectionTrait>(
         .count(db)
         .await
         .map_err(AsterError::from)?;
-    let inserted = resource_ids.len() as u64 - existing;
+    let inserted = (resource_ids.len() as u64).saturating_sub(existing);
     let models = resource_ids
         .iter()
         .copied()

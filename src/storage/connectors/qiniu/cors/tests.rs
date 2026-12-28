@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use crate::storage::connectors::{
     StorageConnectorContext, StorageConnectorCredentialInput, test_support,

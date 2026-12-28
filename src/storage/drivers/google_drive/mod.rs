@@ -184,7 +184,7 @@ impl StorageDriver for GoogleDriveDriver {
             Some(n) => format!(
                 "bytes={offset}-{}",
                 offset
-                    .checked_add(n - 1)
+                    .checked_add(n.saturating_sub(1))
                     .ok_or_else(|| invalid("Google Drive byte range overflow"))?
             ),
             None => format!("bytes={offset}-"),

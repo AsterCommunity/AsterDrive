@@ -74,7 +74,9 @@ fn project_relative_path(
         aster_drive_model::types::LockRootKind::Folder if relative != "/" => {
             format!("{}/", relative.trim_end_matches('/'))
         }
-        _ => relative,
+        aster_drive_model::types::LockRootKind::WorkspaceRoot
+        | aster_drive_model::types::LockRootKind::Folder
+        | aster_drive_model::types::LockRootKind::File => relative,
     };
     Some(resource_lock::Model {
         lockroot_path: Some(relative),

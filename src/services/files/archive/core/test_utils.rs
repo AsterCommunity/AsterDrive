@@ -1,3 +1,7 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 pub(crate) fn create_single_file_zip_with_raw_name(raw_name: &[u8], content: &[u8]) -> Vec<u8> {
     let content_crc = crc32(content);
     let compressed_size: u32 = content.len().try_into().expect("test content fits u32");

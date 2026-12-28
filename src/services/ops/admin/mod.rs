@@ -423,7 +423,9 @@ async fn build_background_task_events(
 fn build_background_task_event(task: TaskInfo) -> AdminBackgroundTaskEvent {
     let duration_ms = match (task.started_at, task.finished_at) {
         (Some(started_at), Some(finished_at)) => Some(std::cmp::max(
-            (finished_at - started_at).num_milliseconds(),
+            finished_at
+                .signed_duration_since(started_at)
+                .num_milliseconds(),
             0,
         )),
         _ => None,
@@ -528,7 +530,9 @@ async fn build_daily_reports(
     let mut report_indexes = HashMap::with_capacity(capacity);
 
     for offset in 0..days {
-        let date = today - Duration::days(i64::from(offset));
+        let date = today
+            .checked_sub_signed(Duration::days(i64::from(offset)))
+            .unwrap_or(chrono::NaiveDate::MIN);
         report_indexes.insert(date, reports.len());
 
         reports.push(AdminOverviewDailyReport {
@@ -542,9 +546,16 @@ async fn build_daily_reports(
         });
     }
 
-    let oldest_date = today - Duration::days(i64::from(days.saturating_sub(1)));
+    let oldest_date = today
+        .checked_sub_signed(Duration::days(i64::from(days.saturating_sub(1))))
+        .unwrap_or(chrono::NaiveDate::MIN);
     let start = start_of_local_day(oldest_date, timezone)?;
-    let end = start_of_local_day(today + Duration::days(1), timezone)?;
+    let end = start_of_local_day(
+        today
+            .checked_add_signed(Duration::days(1))
+            .unwrap_or(chrono::NaiveDate::MAX),
+        timezone,
+    )?;
 
     crate::services::ops::audit::flush(state).await?;
     let audit_store = state.audit_store();
@@ -570,7 +581,9 @@ async fn build_daily_reports(
             let Some(report_index) = report_indexes.get(&date).copied() else {
                 continue;
             };
-            let report = &mut reports[report_index];
+            let Some(report) = reports.get_mut(report_index) else {
+                continue;
+            };
             let action = audit::AuditAction::from_str_name(&event.action);
             // New batch summaries describe a request whose successful resource changes are
             // counted once from the durable activity operation. Keep legacy audit counts.
@@ -581,7 +594,7 @@ async fn build_daily_reports(
                     .and_then(|raw| serde_json::from_str::<ActivityBackedBatch>(raw).ok())
                     .is_some_and(|details| !details.workspace_activity_operation_id.is_empty());
             if activity_backed_batch {
-                report.total_events += 1;
+                report.total_events = report.total_events.saturating_add(1);
             } else {
                 record_audit_actions(report, action, 1);
             }
@@ -591,10 +604,16 @@ async fn build_daily_reports(
 
     let windows = (0..days)
         .map(|offset| {
-            let date = today - Duration::days(i64::from(offset));
+            let date = today
+                .checked_sub_signed(Duration::days(i64::from(offset)))
+                .unwrap_or(chrono::NaiveDate::MIN);
             Ok((
                 start_of_local_day(date, timezone)?,
-                start_of_local_day(date + Duration::days(1), timezone)?,
+                start_of_local_day(
+                    date.checked_add_signed(Duration::days(1))
+                        .unwrap_or(chrono::NaiveDate::MAX),
+                    timezone,
+                )?,
             ))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -624,20 +643,30 @@ fn record_audit_actions(
     action: Option<audit::AuditAction>,
     count: u64,
 ) {
-    report.total_events += count;
+    report.total_events = report.total_events.saturating_add(count);
 
     match action {
         Some(audit::AuditAction::UserLogin)
         | Some(audit::AuditAction::UserPasskeyLogin)
-        | Some(audit::AuditAction::UserExternalAuthLogin) => report.sign_ins += count,
+        | Some(audit::AuditAction::UserExternalAuthLogin) => {
+            report.sign_ins = report.sign_ins.saturating_add(count)
+        }
         Some(audit::AuditAction::SystemSetup)
         | Some(audit::AuditAction::UserRegister)
-        | Some(audit::AuditAction::AdminCreateUser) => report.new_users += count,
-        Some(audit::AuditAction::FileUpload) => report.uploads += count,
-        Some(audit::AuditAction::ShareCreate) => report.share_creations += count,
+        | Some(audit::AuditAction::AdminCreateUser) => {
+            report.new_users = report.new_users.saturating_add(count)
+        }
+        Some(audit::AuditAction::FileUpload) => {
+            report.uploads = report.uploads.saturating_add(count)
+        }
+        Some(audit::AuditAction::ShareCreate) => {
+            report.share_creations = report.share_creations.saturating_add(count)
+        }
         Some(audit::AuditAction::BatchDelete)
         | Some(audit::AuditAction::FileDelete)
-        | Some(audit::AuditAction::FolderDelete) => report.deletions += count,
+        | Some(audit::AuditAction::FolderDelete) => {
+            report.deletions = report.deletions.saturating_add(count)
+        }
         _ => {}
     }
 }

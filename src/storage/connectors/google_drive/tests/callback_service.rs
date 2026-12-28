@@ -1,4 +1,8 @@
 //! Run the actual OAuth orchestration with only the provider endpoint replaced.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use super::*;
 use crate::storage::connectors::{
     StorageConnectorAuthorizationError, StorageConnectorContext, StorageConnectorDriver,
