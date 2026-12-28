@@ -131,3 +131,17 @@ Standard troubleshooting order:
 6. Do the relevant shares, tasks, or recycle-bin items belong to the same team workspace
 
 If a user says "I can't find the share I just created" or "the task center shows nothing", first confirm they have switched to the same workspace where the content was created. For workspace boundaries, see [Workspaces and Teams](/en/using/workspaces-teams/).
+
+## Read-Only Access to User or Team Files
+
+For support, recovery, or security investigation, open the "View file space" action under the basic information on a user's detail page to browse that user's personal files, or open the team file space from a team's detail page. The action opens a new tab with the same layout as the ordinary file page while the admin detail page stays open; the bottom-left of the sidebar shows the target avatar and identity. Personal space never mixes in files from teams the user belongs to.
+
+This capability is disabled by default. First enable "Admin Content Access" under `Admin -> System Settings -> Authentication and Cookies`, then choose an access reason, optionally enter a remark, and start read-only access on the file page. Directory, details, versions, and downloads on the same page reuse this access without asking for a reason again. Access expires after 10 minutes; refreshing or copying the page URL requires establishing access again. Disabled users and archived teams cannot start or continue content access.
+
+The read-only page reuses the ordinary file browser's list, grid, breadcrumb, and item menus, supporting folder/file pagination, sorting, and the full target-space recycle bin. The recycle bin sits in the left directory sidebar and collectively shows top-level items deleted from any directory, with original location and expiry time; it does not depend on the directory open before entering the bin, and offers no restore, permanent delete, or empty action. There is no upload, move, rename, delete, or share action. File details support downloading the current version and locating and downloading retained historical versions; this does not restore or modify the original file.
+
+Starting a view and every download initialization must write dedicated audit records. Audit shows the target user or team name and ID, the translated access reason and result, and the entered remark; when an old record lacks a name, it is filled with the target ID for display, and deleted targets still keep their ID. Even when regular auditing is disabled, these records are not skipped; if audit cannot be persisted, the system refuses to establish new access or initialize a download. Streaming transfers and Range segments already initialized successfully do not write repeated download audits.
+
+Downloads continue to use the streaming or signed direct links supported by the storage policy. A signed direct link has already delivered content access at download initialization; disabling the switch or revoking the session afterwards does not withdraw the issued link, which expires with its original signature lifetime. Initialization success in audit does not mean the browser completed the download.
+
+The global blob observability page can enter the corresponding file or historical version through references. Orphan blobs without a logical file reference cannot be downloaded directly.

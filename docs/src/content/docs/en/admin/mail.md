@@ -1,5 +1,5 @@
 ---
-description: "AsterDrive mail delivery configuration: SMTP options, recommended setup order, test mail, the 7 built-in mail templates, public site URL coupling, and a troubleshooting checklist for missing mail."
+description: "AsterDrive mail delivery configuration: SMTP options, recommended setup order, test mail, the 12 built-in mail templates, public site URL coupling, and a troubleshooting checklist for missing mail."
 title: "Mail Delivery"
 ---
 
@@ -15,6 +15,7 @@ Features that depend on mail:
 - Email re-binding under `Settings -> Security`
 - Email verification when external auth cannot match a local account directly
 - Email-code MFA in login second-factor verification
+- Admin-created user invitations (invitation links are sent by mail only)
 - Administrator test mail
 
 Entry:
@@ -73,15 +74,20 @@ After the test passes, do two more things:
 
 ## What Mail Templates Can Change
 
-There are currently 7 built-in template groups:
+There are currently 12 built-in template groups:
 
 - Registration activation
 - Email re-bind confirmation
 - Password reset
 - Password reset result notification
+- Second-factor removal notice
+- Registration email already taken notice
+- Email address in use notice
 - Old-email change notification
 - External login email verification
+- New external sign-in method notice
 - Login email code
+- User invitation
 
 Each group can change separately:
 
