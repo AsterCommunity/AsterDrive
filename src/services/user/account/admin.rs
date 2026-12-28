@@ -148,6 +148,7 @@ pub async fn create(
     state: &impl SharedRuntimeState,
     input: CreateUserInput<'_>,
 ) -> Result<CreateUserOutput> {
+    crate::services::system_setup::require_ready(state.writer_db()).await?;
     let explicit_password = input.password.filter(|value| !value.trim().is_empty());
     let generated_password = explicit_password
         .is_none()

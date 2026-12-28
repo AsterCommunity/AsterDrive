@@ -39,8 +39,6 @@ pub struct TestOAuth2ProviderOptions {
     pub client_secret: Option<String>,
     pub enabled: bool,
     pub auto_provision_enabled: bool,
-    pub auto_link_verified_email_enabled: bool,
-    pub require_email_verified: bool,
     pub allowed_domains: Vec<String>,
 }
 
@@ -51,8 +49,6 @@ impl TestOAuth2ProviderOptions {
             client_secret: Some(TEST_CLIENT_SECRET.to_string()),
             enabled: true,
             auto_provision_enabled: false,
-            auto_link_verified_email_enabled: false,
-            require_email_verified: false,
             allowed_domains: vec!["example.com".to_string()],
         }
     }
@@ -83,8 +79,6 @@ where
         "scopes": "read:user user:email",
         "enabled": options.enabled,
         "auto_provision_enabled": options.auto_provision_enabled,
-        "auto_link_verified_email_enabled": options.auto_link_verified_email_enabled,
-        "require_email_verified": options.require_email_verified,
         "subject_claim": "id",
         "username_claim": "login",
         "display_name_claim": "name",
@@ -245,8 +239,6 @@ pub fn external_auth_provider_model(
         scopes: Set("read:user user:email".to_string()),
         enabled: Set(enabled),
         auto_provision_enabled: Set(false),
-        auto_link_verified_email_enabled: Set(false),
-        require_email_verified: Set(false),
         subject_claim: Set(Some("id".to_string())),
         username_claim: Set(Some("login".to_string())),
         display_name_claim: Set(Some("name".to_string())),

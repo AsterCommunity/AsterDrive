@@ -8,6 +8,7 @@ mod link_page;
 mod links;
 mod login;
 mod normalize;
+mod provider_config;
 mod providers;
 mod verification;
 
@@ -31,6 +32,7 @@ pub use link_page::{
 pub use links::{delete_link_for_request, list_links};
 pub use login::{finish_callback, start_login};
 pub use normalize::callback_redirect_uri;
+pub(crate) use provider_config::validate_trusted_tenant;
 pub use providers::{
     create_provider, delete_provider, get_admin_provider, list_admin_providers,
     list_provider_kinds, list_provider_kinds_with_origin, list_public_providers,
@@ -152,10 +154,6 @@ pub struct ExternalAuthProviderCreateDefaults {
     pub enabled: bool,
     /// Default for creating local accounts automatically on first external login.
     pub auto_provision_enabled: bool,
-    /// Default for linking identities automatically to accounts with a verified matching email.
-    pub auto_link_verified_email_enabled: bool,
-    /// Default for rejecting logins whose email is not verified at the provider.
-    pub require_email_verified: bool,
 }
 
 /// Body of the request that starts an external login.
@@ -397,10 +395,6 @@ pub struct AdminExternalAuthProviderInfo {
     pub enabled: bool,
     /// Whether first-time external logins create local accounts automatically.
     pub auto_provision_enabled: bool,
-    /// Whether identities are linked automatically to accounts with a verified matching email.
-    pub auto_link_verified_email_enabled: bool,
-    /// Whether logins are rejected unless the provider asserts a verified email.
-    pub require_email_verified: bool,
     /// Claim that identifies the account at the provider; `None` uses the protocol default.
     pub subject_claim: Option<String>,
     /// Claim mapped to the local preferred username; `None` uses the protocol default.
@@ -417,6 +411,12 @@ pub struct AdminExternalAuthProviderInfo {
     pub avatar_url_claim: Option<String>,
     /// Email domains allowed to log in or link through this provider; empty allows all.
     pub allowed_domains: Vec<String>,
+    /// Email domains this provider is authoritative for; a verified address there counts as
+    /// proven.
+    pub authoritative_domains: Vec<String>,
+    /// Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+    /// configured with that single tenant.
+    pub trusted_tenant: Option<String>,
     /// When the provider row was created.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub created_at: chrono::DateTime<Utc>,
@@ -458,10 +458,6 @@ pub struct CreateExternalAuthProviderInput {
     pub enabled: Option<bool>,
     /// Whether first-time external logins create local accounts automatically.
     pub auto_provision_enabled: Option<bool>,
-    /// Whether identities are linked automatically to accounts with a verified matching email.
-    pub auto_link_verified_email_enabled: Option<bool>,
-    /// Whether logins are rejected unless the provider asserts a verified email.
-    pub require_email_verified: Option<bool>,
     /// Claim that identifies the account at the provider; `None` uses the protocol default.
     pub subject_claim: Option<String>,
     /// Claim mapped to the local preferred username; `None` uses the protocol default.
@@ -478,6 +474,10 @@ pub struct CreateExternalAuthProviderInput {
     pub avatar_url_claim: Option<String>,
     /// Email domains allowed to log in or link through this provider; empty allows all.
     pub allowed_domains: Option<Vec<String>>,
+    /// Email domains this provider is authoritative for; empty or absent for none.
+    pub authoritative_domains: Option<Vec<String>>,
+    /// Microsoft Entra tenant ID trusted for the authoritative domains (Microsoft only).
+    pub trusted_tenant: Option<String>,
 }
 
 /// Administrator input for patching a provider. Fields left absent keep their stored value;
@@ -544,10 +544,6 @@ pub struct UpdateExternalAuthProviderInput {
     pub enabled: Option<bool>,
     /// Toggle automatic local account creation on first external login.
     pub auto_provision_enabled: Option<bool>,
-    /// Toggle automatic linking to accounts with a verified matching email.
-    pub auto_link_verified_email_enabled: Option<bool>,
-    /// Toggle rejection of logins without a provider-verified email.
-    pub require_email_verified: Option<bool>,
     /// Claim that identifies the account at the provider; `null` resets to the protocol default.
     #[serde(default)]
     #[cfg_attr(
@@ -604,6 +600,20 @@ pub struct UpdateExternalAuthProviderInput {
         schema(value_type = Option<Vec<String>>)
     )]
     pub allowed_domains: NullablePatch<Vec<String>>,
+    /// Email domains this provider is authoritative for; `null` clears them.
+    #[serde(default)]
+    #[cfg_attr(
+        all(debug_assertions, feature = "openapi"),
+        schema(value_type = Option<Vec<String>>)
+    )]
+    pub authoritative_domains: NullablePatch<Vec<String>>,
+    /// Microsoft Entra tenant ID trusted for the authoritative domains; `null` clears it.
+    #[serde(default)]
+    #[cfg_attr(
+        all(debug_assertions, feature = "openapi"),
+        schema(value_type = Option<String>)
+    )]
+    pub trusted_tenant: NullablePatch<String>,
 }
 
 /// Connection settings the admin UI can test before a provider row exists. The settings are
@@ -661,10 +671,6 @@ pub struct ExternalAuthProviderAuditDetails<'a> {
     pub enabled: bool,
     /// Auto-provisioning policy at audit time.
     pub auto_provision_enabled: bool,
-    /// Verified-email auto-link policy at audit time.
-    pub auto_link_verified_email_enabled: bool,
-    /// Verified-email login requirement at audit time.
-    pub require_email_verified: bool,
 }
 
 /// Outcome of processing an OAuth callback on Forge's external flows.

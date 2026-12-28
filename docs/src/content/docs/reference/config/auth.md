@@ -122,7 +122,7 @@ done
 - `auth_contact_verification_resend_cooldown_secs` —— 验证邮件重发冷却
 - `auth_password_reset_request_cooldown_secs` —— 密码重置请求冷却
 - `auth_email_code_login_enabled` —— 是否启用邮箱验证码 MFA
-- `auth_email_code_login_allow_totp_fallback` —— 配置会保存和展示；当前版本尚未用该开关区分 TOTP 用户是否可用邮箱验证码
+- `auth_email_code_login_allow_totp_fallback` —— 允许已启用 TOTP 的账号把邮箱验证码作为额外的第二因子；关闭时 TOTP 账号只提供 TOTP/恢复码，发送或校验邮箱验证码都会被拒绝
 - `auth_email_code_login_ttl_secs` —— 邮箱登录验证码有效期
 - `auth_email_code_login_resend_cooldown_secs` —— 邮箱登录验证码重发冷却
 - `auth_password_login_enabled` —— 是否允许本地用户名 / 密码作为第一登录因子

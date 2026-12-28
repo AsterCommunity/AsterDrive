@@ -117,9 +117,12 @@ AsterDrive 不把邮箱当成唯一身份来源。外部身份会优先按 `iden
 
 | 策略 | 默认值 | 说明 |
 | --- | --- | --- |
-| 要求已验证邮箱 | 开 | 配置仍会保存和展示，但当前登录策略不读取该字段 |
-| 按已验证邮箱自动绑定 | 关 | 配置仍会保存和展示，但当前不会自动绑定已有账号 |
 | 自动创建本地用户 | 关 | 开：provider 证明邮箱后首次登录立即创建账号；关：先生成待验证流程，完成邮箱补验后创建账号。两种都仍受公开注册开关和允许邮箱域名约束 |
+
+每个 provider 还可以配置：
+
+- `authoritative_domains`：provider 具有权威性的邮箱域名；这些域名内 provider 已核实的地址视为已证明（新建账号直接进入已证明状态）
+- `trusted_tenant`：仅 Microsoft provider 可用的受信任租户 UUID，必须与该 provider 配置的单一租户一致；它让该租户为其成员验证过的权威域名地址背书（需在 Entra 应用注册中开启 `xms_edov` 可选声明）
 
 实际流程由 Forge 判定：
 
@@ -127,7 +130,7 @@ AsterDrive 不把邮箱当成唯一身份来源。外部身份会优先按 `iden
 - 新身份邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义）时，固定进入邮箱补验流程；没有可用邮件或公开注册关闭时拒绝
 - provider 报出的邮箱已被本地账号占用时，固定要求先登录该本地账号并手动确认绑定，不会按邮箱自动绑定
 - GitHub 读取 `/user/emails` 获取主邮箱与验证信息；拿不到受证明的邮箱时同样走邮箱补验，不会用本地邮箱补验替代 GitHub 的验证语义来直接登录
-- QQ 不返回邮箱，也没有 `email_verified` 语义，首次登录走邮箱补验或绑定已有本地账号
+- QQ 不返回邮箱，也没有 `email_verified` 语义，首次登录走邮箱补验或绑定已有本地账号，不会按邮箱自动关联已有账号
 - Google 使用 ID Token 的 `email_verified`；未验证或缺失时走邮箱补验，不直接登录
 - Microsoft 不把 `email` 当作已验证主邮箱，也不读取 `email_verified`；邮箱缺失时走邮箱补验 / 账号绑定流程
 
@@ -212,7 +215,7 @@ Email: 固定从 /user/emails 筛选 primary=true 且 verified=true 的邮箱
 - 后台表单不需要填写 GitHub authorization / token / userinfo endpoint
 - GitHub `/user.email` 不可信，AsterDrive 不用它判断登录邮箱
 - 如果 GitHub `/user/emails` 没有返回已验证主邮箱，`email_verified=false`
-- 如果开启“要求已验证邮箱”，没有已验证主邮箱会直接拒绝登录
+- 没有已验证主邮箱时，新身份进入本地邮箱补验流程，已有绑定的身份仍可登录
 
 </details>
 

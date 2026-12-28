@@ -16,6 +16,8 @@ interface SecurityAccountPaneProps {
 	newPassword: string;
 	passwordBusy: boolean;
 	resendingEmailChange: boolean;
+	totpCode: string;
+	totpRequired: boolean;
 	user: MeResponse | null;
 	onConfirmPasswordChange: (value: string) => void;
 	onCurrentPasswordChange: (value: string) => void;
@@ -24,6 +26,7 @@ interface SecurityAccountPaneProps {
 	onNewPasswordChange: (value: string) => void;
 	onPasswordSubmit: (event: FormEvent<HTMLFormElement>) => void;
 	onResendEmailChange: () => void;
+	onTotpCodeChange: (value: string) => void;
 }
 
 export function SecurityAccountPane({
@@ -43,8 +46,11 @@ export function SecurityAccountPane({
 	onNewPasswordChange,
 	onPasswordSubmit,
 	onResendEmailChange,
+	onTotpCodeChange,
 	passwordBusy,
 	resendingEmailChange,
+	totpCode,
+	totpRequired,
 	user,
 }: SecurityAccountPaneProps) {
 	return (
@@ -72,6 +78,9 @@ export function SecurityAccountPane({
 				onCurrentPasswordChange={onCurrentPasswordChange}
 				onNewPasswordChange={onNewPasswordChange}
 				onSubmit={onPasswordSubmit}
+				onTotpCodeChange={onTotpCodeChange}
+				totpCode={totpCode}
+				totpRequired={totpRequired}
 			/>
 		</>
 	);

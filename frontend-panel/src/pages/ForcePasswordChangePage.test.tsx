@@ -407,6 +407,40 @@ describe("ForcePasswordChangePage", () => {
 		expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
 	});
 
+	it("prompts for the authenticator code when TOTP is required", async () => {
+		mockState.changePassword.mockRejectedValueOnce({
+			response: { data: { code: "auth.mfa_factor_required" } },
+		});
+		render(<ForcePasswordChangePage />);
+		fillPasswordForm();
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /force_password_change_submit/ }),
+		);
+
+		const totpInput = await screen.findByLabelText(
+			"settings_password_totp_code",
+		);
+		expect(
+			screen.getByText("settings_password_totp_required"),
+		).toBeInTheDocument();
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+
+		fireEvent.change(totpInput, { target: { value: "123456" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: /force_password_change_submit/ }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.changePassword).toHaveBeenLastCalledWith({
+				current_password: "temporary123",
+				new_password: "newsecret456",
+				code: "123456",
+			});
+		});
+		expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+	});
+
 	it("enters the app when the post-change user refresh fails", async () => {
 		const error = new Error("refresh failed");
 		mockState.refreshUser.mockRejectedValueOnce(error);

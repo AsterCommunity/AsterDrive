@@ -196,7 +196,7 @@ If the user has TOTP enabled, or email-code MFA is available for the verified em
 
 - `totp`: user has an enabled TOTP factor
 - `recovery_code`: TOTP is enabled and unused recovery codes remain
-- `email_code`: email is verified, `auth_email_code_login_enabled = true`, and SMTP is configured. The current implementation does not check `auth_email_code_login_allow_totp_fallback`; users with TOTP enabled are offered email code as well.
+- `email_code`: email is verified, `auth_email_code_login_enabled = true`, and SMTP is configured; for an account with TOTP enabled it is offered only when `auth_email_code_login_allow_totp_fallback = true`, otherwise only `totp` and `recovery_code` are offered.
 
 Then the frontend calls (with the pending sign-in cookie):
 
@@ -231,7 +231,7 @@ For `email_code`, call `POST /auth/mfa/challenge/email-code/send` first:
 }
 ```
 
-Email-code TTL is bounded by both `auth_email_code_login_ttl_secs` and the remaining MFA flow lifetime. Resend cooldown comes from `auth_email_code_login_resend_cooldown_secs`.
+Email-code TTL is bounded by both `auth_email_code_login_ttl_secs` and the remaining MFA flow lifetime. Resend cooldown comes from `auth_email_code_login_resend_cooldown_secs`. With `auth_email_code_login_allow_totp_fallback = false`, an account with TOTP enabled receives `401 auth.mfa_email_code_required` on send and its email-code proof is rejected.
 
 Pending sign-in expires after 5 minutes by default. MFA attempts use an account-level GCRA budget (`com.astercosm.drive.mfa-login`, thresholds from `[rate_limit].auth`: default `seconds_per_request = 2`, `burst_size = 5`); every verification (including success) costs one attempt with no per-flow reset, and exceeding it returns `429` with `Retry-After`. An expired, consumed, missing-cookie, or mismatched pending sign-in requires a fresh first-factor login.
 
@@ -359,6 +359,7 @@ A pending email change does not reserve its target. Starting a change returns th
 
 ## Profile, preferences, avatars, and events
 
+- `PUT /auth/password` changes the signed-in user's password with `{ "current_password": "...", "new_password": "...", "code": "123456" }`. `code` is the TOTP second-factor code and is required when the account has TOTP enabled (`401 auth.mfa_factor_required` without it, `401 auth.mfa_code_invalid` for a wrong code); email codes and recovery codes are not accepted for a password change, and accounts without TOTP omit `code`
 - `GET /auth/me` always includes base account fields such as `pending_email`, `access_review_required`, and `reverify_method` (`password`, `passkey`, `totp`, `provider_only`, or `unavailable`), both in the full response and in `fields` partial responses
 - `PATCH /auth/preferences` updates structured user preferences (including `preferences.custom` KV entries and `remove_custom_keys` used by custom frontends; custom keys cannot reuse built-in preference names)
 - `PATCH /auth/profile` updates display profile fields

@@ -197,7 +197,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 - `totp`：用户已启用 TOTP factor
 - `recovery_code`：用户已启用 TOTP，且还有未使用的恢复码
-- `email_code`：用户邮箱已验证，`auth_email_code_login_enabled = true`，且 SMTP 发信配置可用；当前不检查 `auth_email_code_login_allow_totp_fallback`，已启用 TOTP 的用户也会提供邮箱验证码
+- `email_code`：用户邮箱已验证，`auth_email_code_login_enabled = true`，且 SMTP 发信配置可用；已启用 TOTP 的账号只有在 `auth_email_code_login_allow_totp_fallback = true` 时才提供，否则只提供 `totp` 与 `recovery_code`
 
 随后前端调用 `POST /auth/mfa/challenge/verify`（带上 pending sign-in Cookie）：
 
@@ -236,7 +236,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 }
 ```
 
-邮箱验证码的最长有效期来自 `auth_email_code_login_ttl_secs`，但实际不会超过当前 MFA flow 剩余时间；重发冷却来自 `auth_email_code_login_resend_cooldown_secs`。如果还没请求验证码就用 `method = "email_code"` 验证，会返回 `auth.mfa_email_code_required` 子码；验证码过期会返回 `auth.mfa_email_code_expired` 子码。
+邮箱验证码的最长有效期来自 `auth_email_code_login_ttl_secs`，但实际不会超过当前 MFA flow 剩余时间；重发冷却来自 `auth_email_code_login_resend_cooldown_secs`。`auth_email_code_login_allow_totp_fallback = false` 时，已启用 TOTP 的账号发送验证码返回 `401 auth.mfa_email_code_required`，邮箱验证码校验也会被拒绝。如果还没请求验证码就用 `method = "email_code"` 验证，会返回 `auth.mfa_email_code_required` 子码；验证码过期会返回 `auth.mfa_email_code_expired` 子码。
 
 验证成功后响应形状和普通登录成功一样：
 
@@ -400,11 +400,12 @@ AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被
 ```json
 {
   "current_password": "old-password",
-  "new_password": "new-password"
+  "new_password": "new-password",
+  "code": "123456"
 }
 ```
 
-这个接口会校验当前密码；新密码仍然走和注册相同的长度校验。
+这个接口会校验当前密码；新密码仍然走和注册相同的长度校验。`code` 是 TOTP 第二因子验证码：账号已启用 TOTP 时必须提供（缺少时返回 `401 auth.mfa_factor_required`，错误时返回 `401 auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略 `code`。
 
 - `GET /auth/me`：返回的 `preferences` 除了内置界面偏好外，还可能包含 `preferences.custom`，用于自定义前端读写自己的用户级 KV 配置
 - `PATCH /auth/preferences`：只会合并请求体里非 `null` 的内置字段，并返回完整的最新偏好对象；当前偏好里也包含 `storage_event_stream_enabled`

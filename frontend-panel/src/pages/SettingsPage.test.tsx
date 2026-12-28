@@ -883,6 +883,46 @@ describe("SettingsPage", () => {
 		expect(mockState.authStore.syncSession).toHaveBeenCalledWith(900);
 	});
 
+	it("prompts for the authenticator code after a TOTP refusal", async () => {
+		mockState.authService.changePassword.mockRejectedValueOnce({
+			response: { data: { code: "auth.mfa_factor_required" } },
+		});
+		render(<SettingsPage section="security" />);
+
+		fireEvent.change(
+			screen.getByLabelText("settings:settings_password_current"),
+			{ target: { value: "pass123" } },
+		);
+		fireEvent.change(screen.getByLabelText("settings:settings_password_new"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.change(
+			screen.getByLabelText("settings:settings_password_confirm"),
+			{ target: { value: "newsecret456" } },
+		);
+		fireEvent.click(screen.getByRole("button", { name: "core:save" }));
+
+		const totpInput = await screen.findByLabelText(
+			"settings:settings_password_totp_code",
+		);
+		expect(
+			screen.getByText("settings:settings_password_totp_required"),
+		).toBeInTheDocument();
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+
+		fireEvent.change(totpInput, { target: { value: "123456" } });
+		fireEvent.click(screen.getByRole("button", { name: "core:save" }));
+
+		await waitFor(() =>
+			expect(mockState.authService.changePassword).toHaveBeenLastCalledWith({
+				current_password: "pass123",
+				new_password: "newsecret456",
+				code: "123456",
+			}),
+		);
+		expect(mockState.authStore.syncSession).toHaveBeenCalledWith(900);
+	});
+
 	it("validates and reports password update failures in security settings", async () => {
 		const error = new Error("password update failed");
 		mockState.authService.changePassword.mockRejectedValueOnce(error);

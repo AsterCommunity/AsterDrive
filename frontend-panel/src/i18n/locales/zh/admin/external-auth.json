@@ -119,16 +119,15 @@
 	"external_auth_provider_qq_claims_desc": "QQ provider 固定使用 /oauth2.0/me 返回的 openid 作为外部身份主键，并从 get_user_info 读取 nickname。QQ 不返回邮箱",
 	"external_auth_provider_enabled": "启用该提供商",
 	"external_auth_provider_enabled_desc": "关闭后登录页不再展示它，已有回调也会被拒绝",
-	"external_auth_provider_require_email_verified": "要求已验证邮箱",
-	"external_auth_provider_require_email_verified_desc": "开启后，身份提供商未返回已验证邮箱的外部身份不能通过此提供商登录",
-	"external_auth_provider_auto_link": "按已验证邮箱自动绑定",
-	"external_auth_provider_auto_link_desc": "只有身份提供商返回 email_verified=true，且本地唯一邮箱匹配时才会绑定",
 	"external_auth_provider_auto_provision": "自动创建本地用户",
-	"external_auth_provider_auto_provision_desc": "未绑定身份可自动创建普通用户；关闭时必须先完成绑定或邮箱自动绑定",
+	"external_auth_provider_auto_provision_desc": "未绑定身份在身份提供商或确认邮件证明邮箱后自动创建普通用户；关闭时必须先用确认邮件验证邮箱",
 	"external_auth_provider_enabled_badge": "启用",
 	"external_auth_provider_disabled_badge": "禁用",
-	"external_auth_provider_mode_manual": "手动绑定",
-	"external_auth_provider_mode_link": "邮箱绑定",
+	"external_auth_provider_mode_link": "邮箱确认",
 	"external_auth_provider_mode_provision": "自动创建",
-	"external_auth_provider_mode_link_and_provision": "邮箱绑定 + 自动创建"
+	"external_auth_provider_authoritative_domains": "权威邮箱域名",
+	"external_auth_provider_authoritative_domains_hint": "该 provider 具有权威性的邮箱域名：这些域名下已验证的地址视为已证明。用逗号或换行分隔，留空表示无",
+	"external_auth_provider_trusted_tenant": "受信任的租户 ID",
+	"external_auth_provider_trusted_tenant_hint": "该 provider 配置的 Microsoft Entra 租户 ID（UUID），对权威域名受信任。需在应用注册中启用 xms_edov 可选声明，否则任何地址都不计入",
+	"external_auth_provider_authoritative_domains_none": "无"
 }

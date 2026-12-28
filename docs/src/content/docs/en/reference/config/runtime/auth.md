@@ -14,8 +14,8 @@ This group decides browser login behavior and session safety. Cookie `Secure` at
 - **`User Invitation Link TTL`** (`auth_user_invitation_ttl_secs`) - admin-created user invitation link lifetime, default 72 hours
 - **`Verification Email Resend Cooldown`**
 - **`Password Reset Request Cooldown`**
-- **`Require Email Code MFA`** - Requires working mail delivery. In the current implementation, verified-email users (including users with TOTP enabled) can complete second-factor verification with an 8-digit email code after password or external identity login.
-- **`Allow TOTP Email Fallback`** - Stored and displayed, but this version does not use it to distinguish whether TOTP users can use email codes.
+- **`Require Email Code MFA`** - Requires working mail delivery. Verified-email users without TOTP complete second-factor verification with an 8-digit email code after password or external identity login; users with TOTP enabled see and can use email codes only when `Allow TOTP Email Fallback` is also enabled.
+- **`Allow TOTP Email Fallback`** - Controls whether accounts with TOTP enabled may use email codes as an additional second factor; when off, TOTP accounts are offered only TOTP and recovery codes.
 - **`Email Login Code TTL`** - Default is `10` minutes; actual validity never exceeds the remaining lifetime of the current MFA login flow.
 - **`Email Login Code Resend Cooldown`** - Default is `60` seconds.
 

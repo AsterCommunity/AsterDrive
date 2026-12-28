@@ -182,11 +182,6 @@ export function ExternalAuthProvidersTableRow({
 							: t("external_auth_provider_disabled_badge")}
 					</Badge>
 					<Badge variant="outline">{securityModeLabel(t, provider)}</Badge>
-					{provider.require_email_verified ? (
-						<Badge variant="outline">
-							{t("external_auth_provider_require_email_verified")}
-						</Badge>
-					) : null}
 				</div>
 			</TableCell>
 			<TableCell

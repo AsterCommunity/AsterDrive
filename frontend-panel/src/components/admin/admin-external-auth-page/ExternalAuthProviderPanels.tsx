@@ -80,40 +80,6 @@ export function ExternalAuthAccessPolicyPanel({
 				<div className="space-y-2">
 					<div className="flex items-center gap-2">
 						<Switch
-							id="external-auth-provider-require-email-verified"
-							checked={form.requireEmailVerified}
-							onCheckedChange={(value) =>
-								onFieldChange("requireEmailVerified", value)
-							}
-						/>
-						<Label htmlFor="external-auth-provider-require-email-verified">
-							{t("external_auth_provider_require_email_verified")}
-						</Label>
-					</div>
-					<p className="text-xs text-muted-foreground">
-						{t("external_auth_provider_require_email_verified_desc")}
-					</p>
-				</div>
-				<div className="space-y-2">
-					<div className="flex items-center gap-2">
-						<Switch
-							id="external-auth-provider-auto-link"
-							checked={form.autoLinkVerifiedEmailEnabled}
-							onCheckedChange={(value) =>
-								onFieldChange("autoLinkVerifiedEmailEnabled", value)
-							}
-						/>
-						<Label htmlFor="external-auth-provider-auto-link">
-							{t("external_auth_provider_auto_link")}
-						</Label>
-					</div>
-					<p className="text-xs text-muted-foreground">
-						{t("external_auth_provider_auto_link_desc")}
-					</p>
-				</div>
-				<div className="space-y-2">
-					<div className="flex items-center gap-2">
-						<Switch
 							id="external-auth-provider-auto-provision"
 							checked={form.autoProvisionEnabled}
 							onCheckedChange={(value) =>
@@ -281,6 +247,25 @@ export function ExternalAuthSummaryPanel({
 							t("external_auth_provider_allowed_domains_all")}
 					</dd>
 				</div>
+				<div>
+					<dt className="text-xs text-muted-foreground">
+						{t("external_auth_provider_authoritative_domains")}
+					</dt>
+					<dd className="mt-1 text-xs">
+						{parseAllowedDomains(form.authoritativeDomains).join(", ") ||
+							t("external_auth_provider_authoritative_domains_none")}
+					</dd>
+				</div>
+				{isMicrosoft ? (
+					<div>
+						<dt className="text-xs text-muted-foreground">
+							{t("external_auth_provider_trusted_tenant")}
+						</dt>
+						<dd className="mt-1 break-all font-mono text-xs">
+							{form.trustedTenant.trim() || "-"}
+						</dd>
+					</div>
+				) : null}
 				<div>
 					<dt className="text-xs text-muted-foreground">
 						{t("external_auth_provider_callback_url")}
@@ -890,6 +875,40 @@ export function ExternalAuthProviderRulesPanel({
 						{t("external_auth_provider_allowed_domains_hint")}
 					</p>
 				</div>
+				<div className="space-y-2 md:col-span-2">
+					<Label htmlFor="external-auth-provider-authoritative-domains">
+						{t("external_auth_provider_authoritative_domains")}
+					</Label>
+					<Input
+						id="external-auth-provider-authoritative-domains"
+						value={form.authoritativeDomains}
+						placeholder="example.com"
+						onChange={(event) =>
+							onFieldChange("authoritativeDomains", event.target.value)
+						}
+					/>
+					<p className="text-xs text-muted-foreground">
+						{t("external_auth_provider_authoritative_domains_hint")}
+					</p>
+				</div>
+				{isMicrosoft ? (
+					<div className="space-y-2 md:col-span-2">
+						<Label htmlFor="external-auth-provider-trusted-tenant">
+							{t("external_auth_provider_trusted_tenant")}
+						</Label>
+						<Input
+							id="external-auth-provider-trusted-tenant"
+							value={form.trustedTenant}
+							placeholder="00000000-0000-0000-0000-000000000000"
+							onChange={(event) =>
+								onFieldChange("trustedTenant", event.target.value)
+							}
+						/>
+						<p className="text-xs text-muted-foreground">
+							{t("external_auth_provider_trusted_tenant_hint")}
+						</p>
+					</div>
+				) : null}
 				{isGitHub ? (
 					<GitHubClaimInfoPanel />
 				) : isGoogle ? (

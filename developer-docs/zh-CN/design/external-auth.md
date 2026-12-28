@@ -195,7 +195,6 @@ Google 专用 provider 固定使用正式 issuer，连接测试也不接受 loop
 - email 固定使用 ID Token `email`
 - 不声明 `email_verified`，也不把 `email` 当 GitHub 式已验证主邮箱
 - authorization / token / userinfo 手动 endpoint 不支持
-- `require_email_verified` 默认关闭
 
 Microsoft 多租户入口的 v2 discovery issuer 可能包含 tenant 模板，而真实 ID Token issuer 会落到具体 tenant。Microsoft driver 的 callback exchange 会复用 `openidconnect` 做签名、audience、nonce、过期时间等校验，同时对 issuer 做 Microsoft 专用校验：具体 tenant 要求 issuer 精确匹配；`common` 接受组织和个人账号租户；`organizations` 不接受 Microsoft Account 固定租户；`consumers` 只接受 Microsoft Account 固定租户 `9188040d-6c67-4c5b-b112-36a304b66dad`。
 
@@ -228,7 +227,6 @@ Microsoft 的邮箱 claim 可能缺失，且不应默认视为已验证邮箱。
 - identity namespace 使用 `qq:{client_id}`，避免不同 QQ App ID 的 openid 混用
 - display name 使用 `get_user_info.nickname`
 - 不返回 email，也不声明 `email_verified`
-- `require_email_verified` 默认关闭
 
 QQ 回调缺邮箱时走现有缺邮箱分支：先尝试已有外部身份绑定；未绑定时进入邮件补验 / 登录后绑定流程。QQ provider 不应触发按已验证邮箱自动关联。
 
@@ -290,7 +288,7 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 6. 没有占用且邮箱已受证明时，`auto_provision_enabled = true` 立即创建本地账号，`false` 在邮件补验后创建；创建仍遵循注册开关、邮箱和域名规则。
 7. 需要 MFA 时先完成第二因子再签发 session。若事务执行期间目标用户或 identity 已由另一请求创建，当前补验流程失败并要求重新登录，不转为未经完整认证的已有账号关联。
 
-当前 `require_email_verified` 与 `auto_link_verified_email_enabled` 字段仍会被持久化和管理 API 返回，但 Forge 的 `ProviderPolicy` 不读取它们，登录策略不按这两个字段改变判定。自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
+provider 表不再保存 `require_email_verified` 或 `auto_link_verified_email_enabled`（`m20261229_000001_external_auth_provider_policy` 删除这两列并新增 `authoritative_domains` 与 `trusted_tenant`）：Forge 的登录内核按邮箱声明与权威域名判断担保程度、从不按邮箱自动关联已有账号。Drive 的 `hooks.rs` 把这两列填入 `ProviderPolicy`：权威域名内 provider 已核实的地址算作权威（新建账号直接处于已证明状态）；`trusted_tenant` 只能是 Microsoft provider 配置的单一租户 UUID，保存时经 Forge `microsoft::trusted_tenant` 校验，运行时若已不匹配则记录警告并按 `None` 处理（fail closed）。未配置权威域名/受信任租户时只有 provider 返回的已核实声明能证明邮箱（Microsoft / QQ 除外），其余地址进入邮件补验。自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
 
 ## 浏览器绑定、MFA 与升级
 

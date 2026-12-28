@@ -426,9 +426,9 @@ OIDC example:
   "scopes": "openid email profile",
   "enabled": true,
   "auto_provision_enabled": true,
-  "auto_link_verified_email_enabled": true,
-  "require_email_verified": true,
-  "allowed_domains": ["example.com"]
+  "allowed_domains": ["example.com"],
+  "authoritative_domains": ["corp.example"],
+  "trusted_tenant": null
 }
 ```
 
@@ -448,8 +448,8 @@ Generic OAuth2 example:
   "scopes": "openid email profile",
   "enabled": true,
   "auto_provision_enabled": false,
-  "auto_link_verified_email_enabled": false,
-  "require_email_verified": true
+  "authoritative_domains": ["corp.example"],
+  "trusted_tenant": "11111111-2222-3333-4444-555555555555"
 }
 ```
 
@@ -469,9 +469,7 @@ Microsoft example:
   "client_secret": "secret-value",
   "scopes": "openid profile email",
   "enabled": true,
-  "auto_provision_enabled": false,
-  "auto_link_verified_email_enabled": false,
-  "require_email_verified": false
+  "auto_provision_enabled": false
 }
 ```
 
@@ -487,7 +485,9 @@ Implementation notes:
 - `client_secret` is redacted as `***REDACTED***` when reading details, and `client_secret_configured` reports whether a saved secret exists
 - `auto_provision_enabled` controls when a first sign-in creates a local user once the provider proves the email: on = immediately, off = after mail verification; public registration and `allowed_domains` still apply
 - `allowed_domains` restricts accepted email domains for both new identities and linked identities
-- `auto_link_verified_email_enabled` and `require_email_verified` are still stored and returned, but the current sign-in policy does not read them: an email owned by a local account always requires signed-in linking, and an email not proven by the provider always enters mail verification
+- `authoritative_domains` lists email domains this provider is authoritative for; a provider-verified address in them counts as authoritative (`null` clears the list on update)
+- `trusted_tenant` is the Microsoft Entra tenant ID (UUID) trusted for authoritative domains; it must match the single tenant configured in `options.microsoft.tenant` for a Microsoft provider, is stored lowercased, and `null` clears it on update (a change that leaves a stored tenant mismatched is refused with 400)
+- There is no auto-link or require-verified-email provider toggle: Forge's sign-in kernel never links an identity to an existing account by address (the owner signs in and confirms on the link page), sends an address the provider does not vouch for through mail verification, and judges provider evidence from the profile claims (Microsoft and QQ never count as verifying an address)
 - dedicated provider behavior is documented in [External Authentication Module](../design/external-auth.md)
 - create, update, delete, and test write admin audit logs
 

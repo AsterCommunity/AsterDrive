@@ -30,7 +30,7 @@ use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 use aster_forge_mail::MailOutboxDraft;
 use aster_forge_validation::email::NormalizedEmail;
 
-use crate::config::auth_runtime::{AUTH_EMAIL_CODE_LOGIN_ENABLED, RuntimeAuthPolicy};
+use crate::config::auth_runtime::{RuntimeAuthPolicy, RuntimeEmailCodeLoginPolicy};
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
 use crate::config::mail::runtime_mail_settings;
@@ -111,6 +111,20 @@ impl DriveAccountHooks {
     ) -> Result<ProviderPolicy> {
         let allowed_domains =
             external_auth_normalize::parse_allowed_domains(provider.allowed_domains.as_deref())?;
+        let authoritative_domains = external_auth_normalize::parse_allowed_domains(
+            provider.authoritative_domains.as_deref(),
+        )?;
+        let trusted_tenant = provider.trusted_tenant.as_deref().and_then(|tenant| {
+            crate::services::auth::external::validate_trusted_tenant(provider, tenant)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        provider_id = provider.id,
+                        %error,
+                        "the trusted tenant no longer fits the provider; treated as none"
+                    );
+                })
+                .ok()
+        });
         let account_creation = if provider.auto_provision_enabled {
             aster_forge_auth::external::sign_in::AccountCreation::Immediate
         } else {
@@ -129,10 +143,8 @@ impl DriveAccountHooks {
             registration_open: self.registration_open(),
             mail,
             allowed_domains: (!allowed_domains.is_empty()).then_some(allowed_domains),
-            // Drive's provider table predates these policy columns; until a migration adds
-            // them, no domain is authoritative and no Microsoft tenant is trusted.
-            authoritative_domains: Vec::new(),
-            trusted_tenant: None,
+            authoritative_domains,
+            trusted_tenant,
         })
     }
 
@@ -650,16 +662,20 @@ impl AccountHooks for DriveAccountHooks {
 
     async fn email_code_factor_in(
         &self,
-        _txn: TransactionRef<'_>,
-        _account: &Account,
+        txn: TransactionRef<'_>,
+        account: &Account,
     ) -> Result<bool> {
         let runtime = self.runtime();
-        let values = runtime.runtime_config.values();
-        let enabled = AUTH_EMAIL_CODE_LOGIN_ENABLED
-            .read(values.as_ref())
-            .map_err(hook_error)?
-            .get();
-        Ok(enabled && self.mail_configured())
+        let policy = RuntimeEmailCodeLoginPolicy::from_runtime_config(&runtime.runtime_config);
+        if !policy.enabled || !self.mail_configured() {
+            return Ok(false);
+        }
+        if policy.allow_totp_fallback {
+            return Ok(true);
+        }
+        crate::services::auth::mfa::totp_enabled_in(&txn, account.id().get())
+            .await
+            .map(|enabled| !enabled)
     }
 
     async fn account_created_in(
@@ -669,6 +685,7 @@ impl AccountHooks for DriveAccountHooks {
         display_name: Option<&str>,
         _context: &AuditRequestInfo,
     ) -> Result<()> {
+        crate::services::system_setup::require_ready(&txn).await?;
         let policy_group_id =
             crate::services::system_setup::configured_default_policy_group_id(&txn)
                 .await

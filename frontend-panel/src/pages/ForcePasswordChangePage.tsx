@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { mfaSecondFactorFailure } from "@/lib/authErrors";
 import { logger } from "@/lib/logger";
 import {
 	passwordChangeMatchSchema,
@@ -125,6 +126,9 @@ export default function ForcePasswordChangePage() {
 	);
 	const [submitting, setSubmitting] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
+	const [totpCode, setTotpCode] = useState("");
+	const [totpError, setTotpError] = useState<string | null>(null);
+	const [totpRequired, setTotpRequired] = useState(false);
 	const { confirmPassword, currentPassword, errors, newPassword } = formState;
 
 	usePageTitle(t("force_password_change_title"));
@@ -152,7 +156,12 @@ export default function ForcePasswordChangePage() {
 			? {}
 			: errorsFromIssues(result.error.issues);
 		dispatchForm({ type: "validated", errors: nextErrors });
-		return result.success;
+		if (!result.success) return false;
+		if (totpRequired && !totpCode.trim()) {
+			setTotpError(t("settings:settings_password_totp_required"));
+			return false;
+		}
+		return true;
 	};
 
 	const updateField = (
@@ -186,9 +195,11 @@ export default function ForcePasswordChangePage() {
 
 		try {
 			setSubmitting(true);
+			const code = totpCode.trim();
 			const session = await authService.changePassword({
 				current_password: currentPassword,
 				new_password: newPassword,
+				...(code ? { code } : {}),
 			});
 			syncSession(session.expiresIn);
 			toast.success(t("force_password_change_success"));
@@ -197,7 +208,19 @@ export default function ForcePasswordChangePage() {
 				logger.warn("refreshUser after password change failed", error);
 			});
 		} catch (error) {
-			handleApiError(error);
+			const failure = mfaSecondFactorFailure(error);
+			if (failure) {
+				setTotpRequired(true);
+				setTotpError(
+					t(
+						failure === "required"
+							? "settings:settings_password_totp_required"
+							: "settings:settings_password_totp_invalid",
+					),
+				);
+			} else {
+				handleApiError(error);
+			}
 		} finally {
 			setSubmitting(false);
 		}
@@ -285,6 +308,29 @@ export default function ForcePasswordChangePage() {
 						<p className="text-xs text-destructive">{errors.confirm}</p>
 					) : null}
 				</div>
+				{totpRequired ? (
+					<div className="space-y-1.5">
+						<Label htmlFor="force-totp-code">
+							{t("settings:settings_password_totp_code")}
+						</Label>
+						<Input
+							id="force-totp-code"
+							type="text"
+							inputMode="numeric"
+							maxLength={6}
+							value={totpCode}
+							onChange={(event) => {
+								setTotpCode(event.target.value);
+								setTotpError(null);
+							}}
+							autoComplete="one-time-code"
+							aria-invalid={totpError ? true : undefined}
+						/>
+						{totpError ? (
+							<p className="text-xs text-destructive">{totpError}</p>
+						) : null}
+					</div>
+				) : null}
 				<Button type="submit" disabled={submitting} className="h-10 w-full">
 					{submitting ? (
 						<Icon name="Spinner" className="mr-1 size-4 animate-spin" />
