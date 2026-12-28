@@ -1,6 +1,6 @@
 # GitHub 自动化
 
-AsterDrive 使用固定 commit SHA 的 [`AsterCommunity/aster-automation`](https://github.com/AsterCommunity/aster-automation) Action 和组织 GitHub App `AsterCommunity Automation` 维护 PR 元数据、关联 Issue 生命周期、聚合 CI 诊断和默认分支故障 Issue；产品路径、标签、workflow 与提示规则保留在默认分支的 `.github/aster-automation.json`。自动化只消费 GitHub API 数据，不 checkout 或执行外部 PR 分支代码。
+AsterDrive 使用统一 pin 到 `v0.1` release tag 的 [`AsterCommunity/aster-automation`](https://github.com/AsterCommunity/aster-automation) Action 和组织 GitHub App `AsterCommunity Automation` 维护 PR 元数据、关联 Issue 生命周期、聚合 CI 诊断和默认分支故障 Issue；产品路径、标签、workflow 与提示规则保留在默认分支的 `.github/aster-automation.json`。自动化只消费 GitHub API 数据，不 checkout 或执行外部 PR 分支代码。
 
 ## PR 元数据
 
@@ -51,7 +51,7 @@ review 按 HEAD 幂等：同样的违规 commit 重跑不重复提交；违规�
 
 测试专用 feature（`aster_forge_db` 的 `test-support`、`database-container-tests`，清单见 aster-automation 的 `contracts/test-only-features.json`）只能在 `[dev-dependencies]` 中启用。`.github/aster-automation.json` 配置了 `testOnlyFeatureGuard` 后，`validate-repository` 用 `cargo tree --edges features,normal --all-features --target all` 检查所有 workspace 成员的正常依赖图，只要有成员（直接、经其他成员或经自身 feature 转发）启用了这些 feature 就失败，并给出成员和启用路径（规则见 aster-automation README 的 Test-only feature guard）。不发布的测试辅助 crate 必须是 `publish = false`，并在 `testOnlyFeatureGuard.exclude` 中按包名显式排除。
 
-PR 打开或更新时，PR automation 会立即为当前 HEAD 创建初始 Gate，并在 `synchronize` 事件中以 `cancelled` 终结被新 HEAD 取代但尚未完成的 Gate。没有任何 path-filtered CI 的变更直接成功；其余变更保持 pending，直到 CI diagnostics 根据 workflow 完成事件更新。`Repository Automation` workflow 负责验证本仓配置、固定 Action revision 和所有 Actions YAML，防止接入层成为盲区。
+PR 打开或更新时，PR automation 会立即为当前 HEAD 创建初始 Gate，并在 `synchronize` 事件中以 `cancelled` 终结被新 HEAD 取代但尚未完成的 Gate。没有任何 path-filtered CI 的变更直接成功；其余变更保持 pending，直到 CI diagnostics 根据 workflow 完成事件更新。`Repository Automation` workflow 负责验证本仓配置、共享 Action pin（本仓为 `v0.1`）和所有 Actions YAML，防止接入层成为盲区。
 
 历史 workflow 已结束但 Gate 未收敛时，可从 Actions 页面手动运行 `CI Diagnostics`，并传入源 workflow 的 run ID。该入口只重新读取 GitHub API 状态并更新 Gate、标签和诊断评论，不重新执行源 workflow。
 
@@ -76,7 +76,7 @@ scheduled workflow 还维护 `Release readiness dashboard` Issue，按 milestone
 
 - `pull_request_target` 和 `workflow_run` 都只 checkout 默认分支。
 - checkout action 固定 commit SHA，且 `persist-credentials: false`。
-- 共享 Action 固定完整 commit SHA，目标仓配置限制在 `GITHUB_WORKSPACE` 内并在任何 API 写入前校验。
+- 共享 `AsterCommunity/aster-automation` Action 在所有 workflow 使用同一允许的 pin（完整 commit SHA 或 release tag，本仓为 `v0.1`），目标仓配置限制在 `GITHUB_WORKSPACE` 内并在任何 API 写入前校验。
 - App token action 固定完整 commit SHA；短期 token 只授予当前仓库，job 结束时自动吊销，App 私钥只存在于 selected-repository 组织 secret。
 - App installation token 只请求 Actions 读、Checks 写、Contents 读、Issues 写和 Pull requests 写，不授予 administration、workflow、secret、member、deployment 或 contents 写权限。
 - 标题、正文、文件路径、日志、job 名称及外部链接均按不可信输入处理，不拼接为 shell 命令。
