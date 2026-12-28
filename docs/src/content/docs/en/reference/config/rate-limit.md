@@ -38,6 +38,8 @@ burst_size = 10
 
 Each tier has its own `enabled` switch. By default only the `auth` tier is on (login, registration, token refresh, share-password verification, and WebDAV account authentication answer 429 past the default `auth` tier rate); the other tiers are off. The old global `[rate_limit] enabled = true/false` from earlier releases is translated once on read into the per-tier switches with one WARN in the startup log; rewrite it to the new form.
 
+Only the `auth` tier is enabled by default; keeping `public`, `api`, and `write` off is deliberate: `auth` covers credential entry points such as login, registration and token refresh, while whether the other tiers run in-process depends on deployment scale. Strict global quotas belong at the Ingress/LB layer (see [Production Launch Checklist](/en/ops/launch-checklist/) and [Load Balancing and Multi-Instance](/en/deploy/multi-instance/#rate-limits-are-global-with-a-redis-cache)).
+
 ## When to Enable It
 
 - The `auth` tier is on by default to slow brute-force attempts on login entry points; generally keep it on

@@ -91,7 +91,7 @@ Kubernetes、Ingress controller 和其他负载均衡器应只把 `/health/ready
 
 ## 限流在 Redis cache 下是全局计数
 
-限流档位由 Forge 的 GCRA 限流器执行，计数范围跟随实际构造出的 cache：
+应用层档位保护各入口的请求速率，不替代 Ingress/LB 的全局限流；严格全局限额应配置在 Ingress/LB 层。限流档位由 Forge 的 GCRA 限流器执行，计数范围跟随实际构造出的 cache：
 
 - `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时按每档配置回退到进程内计数；Drive 的档位使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
 - `[cache].backend = "memory"`：每个进程各自计数，同一客户端可能分别消耗每个实例的 burst 配额

@@ -38,6 +38,8 @@ burst_size = 10
 
 每个档位都有自己的 `enabled` 开关。默认只有 `auth` 档开启（登录、注册、刷新令牌、分享密码校验和 WebDAV 账号认证入口都会返回 429 超过默认 `auth` 档限制），其余档位关闭。旧版本写的全局 `[rate_limit] enabled = true/false` 会在读取时一次性换算成各档开关并在启动日志记录一条 WARN，请改成新写法。
 
+默认只开启 `auth` 档、其余三档关闭是有意取舍：`auth` 覆盖登录、注册、令牌刷新等凭据入口；`public`、`api`、`write` 是否在应用层限流取决于部署规模，严格的全局限流应放在 Ingress/LB 层（见[生产上线检查](/ops/launch-checklist/)与[负载均衡与多实例](/deploy/multi-instance/#限流在-redis-cache-下是全局计数)）。
+
 ## 什么时候建议开
 
 - `auth` 档默认开启：拦登录入口的暴力尝试，一般保持开启

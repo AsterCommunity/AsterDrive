@@ -91,7 +91,7 @@ Scheduled work uses a shared database lease to elect one owner, and a standby ta
 
 ## Rate Limits Are Global With a Redis Cache
 
-Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
+Application tiers protect each entry point's request rate and do not replace global Ingress/LB rate limits; configure strict global quotas at the Ingress/LB layer. Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
 
 - `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
 - `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each instance

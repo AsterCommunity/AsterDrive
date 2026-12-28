@@ -297,6 +297,12 @@ Frontend provider-kind, form, summary, and stale-request tests live under:
 - `frontend-panel/src/pages/admin/AdminExternalAuthPage.test.tsx`
 - `frontend-panel/src/components/admin/admin-external-auth-page/*.test.tsx`
 
+## Security boundaries
+
+- The unified external-login callback (`/api/v1/auth/external-auth/callback`) does not check the RFC 9207 `iss` callback parameter or infer the answering provider from the callback itself. It accepts only a server-side login flow created for the login and atomically consumed with its state hash and browser binding; the provider is read from that flow. The legacy callback kept for the migration window additionally requires the URL kind/provider to match the flow.
+- Providers can be configured by administrators only, so a callback answered by another configured provider is treated as a deployment configuration problem rather than cross-checked per request with RFC 9207 `iss`. Re-evaluate this boundary if non-administrators ever become able to add providers.
+- This is separate from the provider's own token validation: the OIDC / Microsoft drivers still verify the ID token issuer, audience, nonce and other claims during code exchange; generic OAuth2 consumes only an access token + UserInfo (see Known limitations).
+
 ## Known limitations
 
 - Generic OAuth2 currently has no explicit client-auth-method setting; it supports public clients and `client_secret_post`.
