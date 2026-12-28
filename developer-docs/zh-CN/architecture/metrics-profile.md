@@ -20,7 +20,7 @@ Drive 的主数据库池身份固定为 main，实际池名为 main.writer / mai
 
 ## 产品指标和基数
 
-49 个产品 instrument 使用 aster.drive.*，保留原有业务成功、失败、取消及字节边界。属性来自 enum/static catalog，route 为匹配模板。profile/rule/policy 仅既有受控拓扑目录，不含文件、用户、请求、URL、对象 key、SQL、错误文本。默认每 instrument 4096、实例 16384 个组合；Classic histogram 还展开桶/sum/count，部署预算须乘副本和环境。超限跳过本次观测，累计本地失败，不改变业务事务。
+47 个产品 instrument 使用 aster.drive.*，保留原有业务成功、失败、取消及字节边界。属性来自 enum/static catalog，route 为匹配模板。profile/rule/policy 仅既有受控拓扑目录，不含文件、用户、请求、URL、对象 key、SQL、错误文本。默认每 instrument 4096、实例 16384 个组合；Classic histogram 还展开桶/sum/count，部署预算须乘副本和环境。超限跳过本次观测，累计本地失败，不改变业务事务。
 
 共享 upload/Blob/remote/task 快照有效期为 180 秒，后台采样失败保留 last-good 和旧时间。首次成功前省略，真实空集合为零；查询同时过滤 valid=1 和 freshness。同一共享库取新鲜成功代表，不 sum primary 副本；独立库通过不同 job/target 分开。无数据不补零。capacity 是独立最小值，不能相加或用不同目标的 min 推导比例。
 

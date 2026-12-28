@@ -7,7 +7,7 @@ This document records the maintainer workflow for diagnosing Rust heap growth in
 Use this workflow when:
 
 - `Private_Dirty` / `Anonymous` keeps growing during a soak test
-- allocator metrics exposed through `/health` grow with traffic and do not settle
+- allocator metrics exposed through `/health/memory` grow with traffic and do not settle (the diagnostic endpoint is registered only in debug builds with the `openapi` feature)
 - RSS stays high after load stops and you need to separate Rust heap, allocator retention, mmap, thread stacks, and other sources
 - you need the call stacks that hold heap memory instead of only aggregate `/proc` numbers
 
