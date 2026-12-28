@@ -39,7 +39,9 @@ pub fn named_upload_path(upload_id: &str, filename: Option<&str>) -> Result<Stri
 /// A local opaque blob retains its two-level directory fanout.
 pub fn new_local_blob() -> (String, String) {
     let key = aster_forge_utils::id::new_short_token();
-    let path = format!("{}/{}/{key}", &key[..2], &key[2..4]);
+    let first = key.get(..2).unwrap_or_default();
+    let second = key.get(2..4).unwrap_or_default();
+    let path = format!("{first}/{second}/{key}");
     (key, path)
 }
 
@@ -172,6 +174,7 @@ fn invalid(message: impl Into<String>) -> crate::StorageError {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::string_slice, reason = "test code: a panic fails the test")]
     use super::*;
 
     #[test]

@@ -89,9 +89,13 @@ impl<R: AsyncRead + Unpin> AsyncRead for ExactSizeReader<R> {
             return Poll::Ready(Ok(()));
         }
         if self.remaining > 1 {
-            let limit = usize::try_from(self.remaining - 1)
+            let limit = usize::try_from(self.remaining.saturating_sub(1))
                 .unwrap_or(usize::MAX)
                 .min(output.remaining());
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "limit is capped at output.remaining(), the length initialize_unfilled returns"
+            )]
             let mut limited = ReadBuf::new(&mut output.initialize_unfilled()[..limit]);
             return match Pin::new(&mut self.inner).poll_read(cx, &mut limited) {
                 Poll::Pending => Poll::Pending,
@@ -105,7 +109,9 @@ impl<R: AsyncRead + Unpin> AsyncRead for ExactSizeReader<R> {
                         )))
                     } else {
                         output.advance(read);
-                        self.remaining -= u64::try_from(read).unwrap_or(self.remaining);
+                        self.remaining = self
+                            .remaining
+                            .saturating_sub(u64::try_from(read).unwrap_or(self.remaining));
                         Poll::Ready(Ok(()))
                     }
                 }

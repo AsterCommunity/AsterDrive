@@ -215,8 +215,12 @@ pub trait MultipartStorageDriver: Send + Sync {
         let mut buffer = vec![0u8; DEFAULT_MULTIPART_READER_BUFFER_SIZE.min(expected_size.max(1))];
 
         while data.len() < expected_size {
-            let remaining = expected_size - data.len();
+            let remaining = expected_size.saturating_sub(data.len());
             let read_len = buffer.len().min(remaining);
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "read_len is capped at buffer.len()"
+            )]
             let read = reader
                 .read(&mut buffer[..read_len])
                 .await
@@ -224,6 +228,10 @@ pub trait MultipartStorageDriver: Send + Sync {
             if read == 0 {
                 break;
             }
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "AsyncRead::read returns at most the length of the buffer slice it received"
+            )]
             data.extend_from_slice(&buffer[..read]);
         }
 

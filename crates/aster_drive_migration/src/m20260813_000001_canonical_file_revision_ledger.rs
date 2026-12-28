@@ -1239,7 +1239,7 @@ mod tests {
         .expect("pagination fixture schema should apply");
 
         let files = (1..=501)
-            .map(|id| {
+            .map(|id: i64| {
                 format!(
                     "({id}, 1, {id}, 'text/plain', NULL, 'migration', \
                      '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z')"
@@ -1255,8 +1255,8 @@ mod tests {
         .expect("file pagination fixtures should insert");
 
         let revisions = (1..=1_001)
-            .map(|id| {
-                let version = (id + 1) / 2;
+            .map(|id: i64| {
+                let version = id.saturating_add(1) / 2;
                 format!("({id}, 1, 1, {version}, {id}, '2026-08-01T00:00:00Z')")
             })
             .collect::<Vec<_>>()
@@ -1325,7 +1325,7 @@ mod tests {
         .await
         .expect("final file batch should load");
         assert_eq!(final_files.len(), 1);
-        assert_eq!(final_files[0].id, 501);
+        assert_eq!(final_files.first().map(|file| file.id), Some(501));
 
         let first_revisions = load_legacy_revisions_page(&db, 1, None, LEGACY_REVISION_BATCH_SIZE)
             .await
@@ -1340,8 +1340,14 @@ mod tests {
                 .await
                 .expect("final revision batch should load");
         assert_eq!(final_revisions.len(), 1);
-        assert_eq!(final_revisions[0].id, 1_001);
-        assert_eq!(final_revisions[0].version, 501);
+        assert_eq!(
+            final_revisions.first().map(|revision| revision.id),
+            Some(1_001)
+        );
+        assert_eq!(
+            final_revisions.first().map(|revision| revision.version),
+            Some(501)
+        );
     }
 
     #[tokio::test]

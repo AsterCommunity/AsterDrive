@@ -186,11 +186,10 @@ fn microsoft_tenant_from_issuer_url(value: Option<&str>) -> Option<String> {
         return None;
     }
     let path = path.trim_end_matches('/');
-    let segments = path.split('/').collect::<Vec<_>>();
-    if segments.len() != 2 || segments[1] != "v2.0" {
+    let (tenant, version) = path.split_once('/')?;
+    if version != "v2.0" || tenant.contains('/') {
         return None;
     }
-    let tenant = segments[0];
     if tenant == MICROSOFT_DEFAULT_TENANT
         || tenant == "organizations"
         || tenant == "consumers"

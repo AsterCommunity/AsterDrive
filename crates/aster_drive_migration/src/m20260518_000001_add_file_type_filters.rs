@@ -180,12 +180,14 @@ struct FileTypeBackfill {
 }
 
 fn extension_case(updates: &[FileTypeBackfill]) -> SimpleExpr {
-    let first = &updates[0];
+    let Some((first, rest)) = updates.split_first() else {
+        return Expr::col(Files::Extension);
+    };
     let mut expr = Expr::case(
         Expr::col(Files::Id).eq(first.id),
         first.classification.extension.clone(),
     );
-    for update in &updates[1..] {
+    for update in rest {
         expr = expr.case(
             Expr::col(Files::Id).eq(update.id),
             update.classification.extension.clone(),
@@ -195,12 +197,14 @@ fn extension_case(updates: &[FileTypeBackfill]) -> SimpleExpr {
 }
 
 fn compound_extension_case(updates: &[FileTypeBackfill]) -> SimpleExpr {
-    let first = &updates[0];
+    let Some((first, rest)) = updates.split_first() else {
+        return Expr::col(Files::CompoundExtension);
+    };
     let mut expr = Expr::case(
         Expr::col(Files::Id).eq(first.id),
         first.classification.compound_extension.clone(),
     );
-    for update in &updates[1..] {
+    for update in rest {
         expr = expr.case(
             Expr::col(Files::Id).eq(update.id),
             update.classification.compound_extension.clone(),
@@ -210,12 +214,14 @@ fn compound_extension_case(updates: &[FileTypeBackfill]) -> SimpleExpr {
 }
 
 fn file_category_case(updates: &[FileTypeBackfill]) -> SimpleExpr {
-    let first = &updates[0];
+    let Some((first, rest)) = updates.split_first() else {
+        return Expr::col(Files::FileCategory);
+    };
     let mut expr = Expr::case(
         Expr::col(Files::Id).eq(first.id),
         first.classification.category.as_str(),
     );
-    for update in &updates[1..] {
+    for update in rest {
         expr = expr.case(
             Expr::col(Files::Id).eq(update.id),
             update.classification.category.as_str(),

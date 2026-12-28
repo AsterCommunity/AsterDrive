@@ -485,7 +485,9 @@ impl std::error::Error for ConnectorConfigCodecError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidJson(error) => Some(error),
-            _ => None,
+            Self::FormatVersionMismatch { .. }
+            | Self::ConnectorIdMismatch { .. }
+            | Self::SchemaVersionMismatch { .. } => None,
         }
     }
 }

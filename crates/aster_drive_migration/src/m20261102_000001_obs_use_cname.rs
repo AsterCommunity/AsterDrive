@@ -187,6 +187,7 @@ fn rewrite_connector(config: &mut Value, upgrade: bool) -> Result<bool, ()> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
     use super::*;
     use sea_orm_migration::sea_orm::{Database, DatabaseConnection};
     use serde_json::json;
