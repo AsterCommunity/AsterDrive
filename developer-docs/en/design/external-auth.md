@@ -186,7 +186,6 @@ Fixed behavior:
 - email is fixed to the ID token `email`
 - it does not declare `email_verified` and does not treat `email` as a GitHub-style verified primary email
 - manual authorization / token / userinfo endpoints are not supported
-- `require_email_verified` defaults to false
 
 Microsoft v2 multi-tenant discovery may expose a template-like issuer, while real ID tokens come from concrete tenant issuers. The Microsoft callback exchange still uses `openidconnect` for signature, audience, nonce, and expiration validation, then applies Microsoft-specific issuer validation: concrete tenant issuers must match exactly; `common` accepts organization and personal-account tenants; `organizations` rejects the Microsoft Account tenant; `consumers` only accepts the Microsoft Account tenant `9188040d-6c67-4c5b-b112-36a304b66dad`.
 
@@ -219,7 +218,6 @@ Fixed behavior:
 - identity namespace is `qq:{client_id}` to avoid mixing openid values from different QQ App IDs
 - display name is read from `get_user_info.nickname`
 - email is not returned and `email_verified` is not declared
-- `require_email_verified` defaults to false
 
 When QQ callbacks do not include email, the existing missing-email path applies: existing external identity bindings may still sign in, while unbound identities enter email verification / signed-in linking. QQ does not trigger verified-email auto-linking.
 
@@ -255,7 +253,7 @@ Account resolution and pending flows are implemented by Forge `aster_forge_auth:
 - When no local account uses the email and the provider proves it, `auto_provision_enabled = true` creates the account immediately while `false` creates it after mail verification; both retain registration, email and domain rules.
 - MFA, when required, completes before the session is issued. If another request creates the target account or identity concurrently, the pending flow fails and restarts rather than silently switching to an unauthenticated association.
 
-`require_email_verified` and `auto_link_verified_email_enabled` are still persisted and returned by the admin API, but Forge's `ProviderPolicy` does not read them and the sign-in policy does not change on those fields. When auto-provisioning a user, the system creates a random internal password; the user can still later manage the account through normal local password reset / change flows.
+The provider table no longer stores `require_email_verified` or `auto_link_verified_email_enabled` (`m20261229_000001_external_auth_provider_policy` drops both columns and adds `authoritative_domains` and `trusted_tenant`): Forge's sign-in kernel judges vouching from profile claims and authoritative domains, and never links an identity to an existing account by address. Drive's `hooks.rs` feeds both columns into `ProviderPolicy`: a provider-verified address in an authoritative domain counts as authoritative (a created account starts proven); `trusted_tenant` must be the UUID of the single tenant the Microsoft provider is configured with, is validated with Forge `microsoft::trusted_tenant` on save, and is treated as `None` with a warning at run time if it no longer fits (fail closed). Without authoritative domains or a trusted tenant only a verified claim reported by the provider proves an address (Microsoft and QQ never count); every other address enters the mail verification step. When auto-provisioning a user, the system creates a random internal password; the user can still later manage the account through normal local password reset / change flows.
 
 ## Browser binding, MFA and upgrade
 

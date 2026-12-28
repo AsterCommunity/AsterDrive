@@ -266,14 +266,9 @@ async fn admin_provider_kind_api_drives_create_contract() {
     assert_eq!(oidc["protocol"], "oidc");
     assert_eq!(oidc["create_defaults"]["display_name"], "");
     assert_eq!(oidc["create_defaults"]["options"], serde_json::json!({}));
-    assert_eq!(oidc["create_defaults"]["require_email_verified"], true);
     assert_eq!(oidc["create_defaults"]["scopes"], "openid email profile");
     assert_eq!(oidc["create_defaults"]["enabled"], true);
     assert_eq!(oidc["create_defaults"]["auto_provision_enabled"], false);
-    assert_eq!(
-        oidc["create_defaults"]["auto_link_verified_email_enabled"],
-        false
-    );
     assert_eq!(oidc["default_scopes"], "openid email profile");
     assert_eq!(oidc["issuer_url_supported"], true);
     assert_eq!(oidc["supports_discovery"], true);
@@ -288,10 +283,6 @@ async fn admin_provider_kind_api_drives_create_contract() {
     assert_eq!(
         generic_oauth2["create_defaults"]["options"],
         serde_json::json!({})
-    );
-    assert_eq!(
-        generic_oauth2["create_defaults"]["require_email_verified"],
-        true
     );
     assert_eq!(generic_oauth2["issuer_url_supported"], true);
     assert_eq!(generic_oauth2["issuer_url_required"], false);
@@ -311,7 +302,6 @@ async fn admin_provider_kind_api_drives_create_contract() {
     assert_eq!(github["protocol"], "oauth2");
     assert_eq!(github["create_defaults"]["display_name"], "GitHub");
     assert_eq!(github["create_defaults"]["options"], serde_json::json!({}));
-    assert_eq!(github["create_defaults"]["require_email_verified"], true);
     assert_eq!(github["issuer_url_supported"], false);
     assert_eq!(github["default_scopes"], "read:user user:email");
     assert_eq!(github["issuer_url_required"], false);
@@ -330,7 +320,6 @@ async fn admin_provider_kind_api_drives_create_contract() {
     assert_eq!(google["protocol"], "oidc");
     assert_eq!(google["create_defaults"]["display_name"], "Google");
     assert_eq!(google["create_defaults"]["options"], serde_json::json!({}));
-    assert_eq!(google["create_defaults"]["require_email_verified"], true);
     assert_eq!(google["issuer_url_supported"], false);
     assert_eq!(google["default_scopes"], "openid profile email");
     assert_eq!(google["issuer_url_required"], false);
@@ -352,10 +341,6 @@ async fn admin_provider_kind_api_drives_create_contract() {
         serde_json::json!({ "microsoft": { "tenant": "common" } })
     );
     assert_eq!(microsoft["create_defaults"]["display_name"], "Microsoft");
-    assert_eq!(
-        microsoft["create_defaults"]["require_email_verified"],
-        false
-    );
     assert_eq!(microsoft["issuer_url_supported"], false);
     assert_eq!(microsoft["default_scopes"], "openid profile email");
     assert_eq!(microsoft["issuer_url_required"], false);
@@ -374,7 +359,6 @@ async fn admin_provider_kind_api_drives_create_contract() {
     assert_eq!(qq["protocol"], "oauth2");
     assert_eq!(qq["create_defaults"]["display_name"], "QQ");
     assert_eq!(qq["create_defaults"]["options"], serde_json::json!({}));
-    assert_eq!(qq["create_defaults"]["require_email_verified"], false);
     assert_eq!(qq["issuer_url_supported"], false);
     assert_eq!(qq["default_scopes"], "get_user_info");
     assert_eq!(qq["issuer_url_required"], false);
@@ -590,7 +574,6 @@ async fn admin_create_and_test_microsoft_provider_uses_oidc_defaults() {
     assert_eq!(body["data"]["token_url"], Value::Null);
     assert_eq!(body["data"]["userinfo_url"], Value::Null);
     assert_eq!(body["data"]["scopes"], "openid profile email");
-    assert_eq!(body["data"]["require_email_verified"], false);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/admin/external-auth/providers/test")
@@ -1641,7 +1624,6 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
         .await
         .unwrap()
         .into_active_model();
-    policy.require_email_verified = Set(false);
     policy.allowed_domains = Set(None);
     policy.update(state.writer_db()).await.unwrap();
 
@@ -1836,10 +1818,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
     let provider_key = create_external_auth_provider_with_key(
         &app,
         &admin_token,
-        TestOidcProviderOptions {
-            auto_link_verified_email_enabled: true,
-            ..TestOidcProviderOptions::mock(&mock_provider.issuer)
-        },
+        TestOidcProviderOptions::mock(&mock_provider.issuer),
     )
     .await;
 
@@ -1889,7 +1868,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
 }
 
 #[actix_web::test]
-async fn manual_email_verification_can_link_existing_user_without_auto_link_enabled() {
+async fn manual_email_verification_can_link_existing_user() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     mock_provider.set_subject("manual-email-link-subject");
     mock_provider.clear_email();

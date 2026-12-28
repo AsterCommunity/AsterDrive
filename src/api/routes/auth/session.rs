@@ -694,6 +694,7 @@ pub async fn put_password(
         &req,
         &body.current_password,
         &body.new_password,
+        body.code.as_deref(),
         delivery,
         &audit_info,
     )

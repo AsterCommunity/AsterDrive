@@ -117,6 +117,7 @@ mod m20261227_000007_drop_user_invitations;
 mod m20261228_000001_drop_user_email_claims;
 mod m20261228_000003_add_name_keys;
 mod m20261228_000004_byte_exact_columns;
+mod m20261229_000001_external_auth_provider_policy;
 mod migration_context;
 mod name_keys;
 mod preflight;
@@ -336,6 +337,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261228_000001_drop_user_email_claims::Migration),
             Box::new(m20261228_000003_add_name_keys::Migration),
             Box::new(m20261228_000004_byte_exact_columns::Migration),
+            Box::new(m20261229_000001_external_auth_provider_policy::Migration),
         ]
     }
 }

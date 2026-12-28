@@ -15,7 +15,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
 
 use super::normalize::callback_redirect_uri;
-use super::providers::external_auth_provider_config;
+use super::provider_config::external_auth_provider_config;
 use super::{
     EXTERNAL_AUTH_URL_MAX_LEN, ExternalAuthCallbackOutcome, ExternalAuthCallbackQuery,
     ExternalAuthCallbackRoute, ExternalAuthRequestOrigin, ExternalAuthSignedIn,

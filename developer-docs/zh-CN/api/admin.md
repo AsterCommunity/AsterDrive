@@ -447,9 +447,9 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
   "scopes": "openid email profile",
   "enabled": true,
   "auto_provision_enabled": true,
-  "auto_link_verified_email_enabled": true,
-  "require_email_verified": true,
-  "allowed_domains": ["example.com"]
+  "allowed_domains": ["example.com"],
+  "authoritative_domains": ["corp.example"],
+  "trusted_tenant": null
 }
 ```
 
@@ -469,8 +469,8 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
   "scopes": "openid email profile",
   "enabled": true,
   "auto_provision_enabled": false,
-  "auto_link_verified_email_enabled": false,
-  "require_email_verified": true
+  "authoritative_domains": ["corp.example"],
+  "trusted_tenant": "11111111-2222-3333-4444-555555555555"
 }
 ```
 
@@ -490,9 +490,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
   "client_secret": "secret-value",
   "scopes": "openid profile email",
   "enabled": true,
-  "auto_provision_enabled": false,
-  "auto_link_verified_email_enabled": false,
-  "require_email_verified": false
+  "auto_provision_enabled": false
 }
 ```
 
@@ -508,7 +506,9 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `client_secret` 在读取详情时会脱敏为 `***REDACTED***`，同时返回 `client_secret_configured`
 - `auto_provision_enabled` 控制 provider 证明邮箱后首次登录何时创建本地用户：开=立即创建，关=邮件补验后创建；仍受公开注册开关和 `allowed_domains` 约束
 - `allowed_domains` 限制新身份和已有绑定登录可接受的邮箱域名
-- `auto_link_verified_email_enabled` 与 `require_email_verified` 仍会保存并在响应中返回，但当前登录策略不读取它们：邮箱已被本地账号占用时固定要求登录后绑定，邮箱未被 provider 证明时固定进入邮件补验
+- `authoritative_domains` 列出该 provider 具有权威性的邮箱域名；域名内 provider 已核实的地址按权威处理（更新时传 `null` 清空）
+- `trusted_tenant` 是对权威域名受信任的 Microsoft Entra 租户 ID（UUID），必须等于 Microsoft provider 在 `options.microsoft.tenant` 配置的单一租户，保存时规范为小写，更新时传 `null` 清空；修改后仍与已存租户不匹配会返回 400
+- provider 没有“按邮箱自动绑定”或“要求已验证邮箱”开关：Forge 登录内核从不按邮箱把身份关联到已有账号（账号主人登录后在绑定页确认），provider 未担保的邮箱固定进入邮件补验，是否担保由登录声明的证据判断（Microsoft 与 QQ 的邮箱声明从不视为已验证）
 - Generic OAuth2 有 `client_secret` 时使用 `client_secret_post` 发起一次 token exchange；不会为了探测认证方式重放 authorization code
 - 专用 provider 的行为细节见 [外部认证模块](../design/external-auth.md)
 - `GET /admin/external-auth/providers` 使用 `limit`（默认 `50`，最大 `100`）和 `after_value` / `after_id` cursor，响应为 `CursorPage`（`next_cursor` 为 `StringIdCursor`）

@@ -115,8 +115,6 @@ pub struct TestOidcProviderOptions {
     pub issuer_url: String,
     pub enabled: bool,
     pub auto_provision_enabled: bool,
-    pub auto_link_verified_email_enabled: bool,
-    pub require_email_verified: bool,
     pub email_verified_claim: Option<String>,
     pub allowed_domains: Vec<String>,
 }
@@ -128,8 +126,6 @@ impl TestOidcProviderOptions {
             issuer_url: issuer_url.to_string(),
             enabled: true,
             auto_provision_enabled: false,
-            auto_link_verified_email_enabled: false,
-            require_email_verified: true,
             email_verified_claim: None,
             allowed_domains: vec!["example.com".to_string()],
         }
@@ -164,8 +160,6 @@ where
             "client_secret": "super-secret",
             "enabled": options.enabled,
             "auto_provision_enabled": options.auto_provision_enabled,
-            "auto_link_verified_email_enabled": options.auto_link_verified_email_enabled,
-            "require_email_verified": options.require_email_verified,
             "email_verified_claim": options.email_verified_claim,
             "allowed_domains": options.allowed_domains
         }))
@@ -215,8 +209,6 @@ fn oidc_external_auth_provider_model(
         scopes: Set(scopes.to_string()),
         enabled: Set(enabled),
         auto_provision_enabled: Set(false),
-        auto_link_verified_email_enabled: Set(false),
-        require_email_verified: Set(true),
         subject_claim: Set(None),
         username_claim: Set(None),
         display_name_claim: Set(None),
@@ -242,7 +234,6 @@ pub fn microsoft_external_auth_provider_model(
             aster_drive_model::types::external_auth_provider::StoredExternalAuthProviderOptions::empty(),
         ),
         scopes: Set("openid profile email".to_string()),
-        require_email_verified: Set(false),
         subject_claim: Set(Some("sub".to_string())),
         display_name_claim: Set(Some("name".to_string())),
         email_claim: Set(Some("email".to_string())),

@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { handleApiError } from "@/hooks/useApiError";
+import { mfaSecondFactorFailure } from "@/lib/authErrors";
 import {
 	clearContactVerificationRedirectSearch,
 	getContactVerificationRedirectState,
@@ -35,6 +36,8 @@ interface SecurityAccountState {
 	newPassword: string;
 	passwordBusy: boolean;
 	resendingEmailChange: boolean;
+	totpCode: string;
+	totpRequired: boolean;
 }
 
 type SecurityAccountAction =
@@ -46,6 +49,12 @@ type SecurityAccountAction =
 	| { type: "set_new_email"; value: string }
 	| { type: "set_password_busy"; busy: boolean }
 	| { type: "set_password_field"; field: PasswordField; value: string }
+	| {
+			type: "set_password_totp_error";
+			message: string;
+			required: boolean;
+	  }
+	| { type: "set_password_totp_code"; value: string }
 	| { type: "set_resending_email_change"; busy: boolean };
 
 const initialSecurityAccountState: SecurityAccountState = {
@@ -57,6 +66,8 @@ const initialSecurityAccountState: SecurityAccountState = {
 	newPassword: "",
 	passwordBusy: false,
 	resendingEmailChange: false,
+	totpCode: "",
+	totpRequired: false,
 };
 
 function securityAccountReducer(
@@ -77,6 +88,20 @@ function securityAccountReducer(
 				currentPassword: "",
 				errors: {},
 				newPassword: "",
+				totpCode: "",
+				totpRequired: false,
+			};
+		case "set_password_totp_code":
+			return {
+				...state,
+				totpCode: action.value,
+				errors: { ...state.errors, totp: undefined },
+			};
+		case "set_password_totp_error":
+			return {
+				...state,
+				errors: { ...state.errors, totp: action.message },
+				totpRequired: action.required,
 			};
 		case "set_email_busy":
 			return { ...state, emailBusy: action.busy };
@@ -250,7 +275,8 @@ export function useSecuritySettingsController() {
 		!account.passwordBusy &&
 		account.currentPassword.length > 0 &&
 		account.newPassword.length > 0 &&
-		account.confirmPassword.length > 0;
+		account.confirmPassword.length > 0 &&
+		(!account.totpRequired || account.totpCode.trim().length > 0);
 	const canSubmitEmailChange =
 		!account.emailBusy &&
 		!!user?.email_verified &&
@@ -348,15 +374,30 @@ export function useSecuritySettingsController() {
 
 		try {
 			dispatchAccount({ type: "set_password_busy", busy: true });
+			const code = account.totpCode.trim();
 			const session = await authService.changePassword({
 				current_password: account.currentPassword,
 				new_password: account.newPassword,
+				...(code ? { code } : {}),
 			});
 			syncSession(session.expiresIn);
 			dispatchAccount({ type: "reset_password_form" });
 			toast.success(t("settings:settings_password_updated"));
 		} catch (error) {
-			handleApiError(error);
+			const failure = mfaSecondFactorFailure(error);
+			if (failure) {
+				dispatchAccount({
+					type: "set_password_totp_error",
+					message: t(
+						failure === "required"
+							? "settings:settings_password_totp_required"
+							: "settings:settings_password_totp_invalid",
+					),
+					required: true,
+				});
+			} else {
+				handleApiError(error);
+			}
 		} finally {
 			dispatchAccount({ type: "set_password_busy", busy: false });
 		}
@@ -436,6 +477,8 @@ export function useSecuritySettingsController() {
 			}),
 		onPasswordSubmit: handlePasswordSubmit,
 		onRefreshSessions: loadSessions,
+		onTotpCodeChange: (value: string) =>
+			dispatchAccount({ type: "set_password_totp_code", value }),
 		onResendEmailChange: handleResendEmailChange,
 		onRevokeOtherSessions: handleRevokeOtherSessions,
 		onRevokeSession: handleRevokeSession,

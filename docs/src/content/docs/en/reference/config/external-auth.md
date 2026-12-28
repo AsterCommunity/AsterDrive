@@ -117,9 +117,12 @@ Current effective sign-in policy:
 
 | Policy | Default | Meaning |
 | --- | --- | --- |
-| Require verified email | On | Stored and displayed, but the current sign-in policy does not read this field |
-| Auto-link by verified email | Off | Stored and displayed, but existing accounts are never auto-linked |
 | Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: create it after mail verification. Both still honor the public registration switch and allowed email domains |
+
+Each provider also supports:
+
+- `authoritative_domains`: email domains the provider is authoritative for; a provider-verified address there counts as proven (a created account starts proven)
+- `trusted_tenant`: a Microsoft-only trusted tenant UUID that must match the provider's configured single tenant; it vouches for verified authoritative-domain addresses issued to that tenant's own members (enable the `xms_edov` optional claim in the Entra app registration)
 
 The actual flow is decided by Forge:
 
@@ -212,7 +215,7 @@ Notes:
 - The admin form does not require GitHub authorization / token / userinfo endpoints
 - GitHub `/user.email` is not trusted for the login email
 - If GitHub `/user/emails` does not return a verified primary email, `email_verified=false`
-- If "require verified email" is enabled, missing a verified primary email rejects the login
+- Without a verified primary email, a new identity enters local mail verification while an already-linked identity may still sign in
 
 </details>
 
@@ -241,7 +244,7 @@ Notes:
 
 - The admin form does not require QQ authorization / token / openid / userinfo endpoints
 - `openid` is scoped to the QQ App ID; AsterDrive uses `qq:{client_id}` as the identity namespace to avoid cross-app identity mixing
-- QQ does not return email and does not declare verified email; first sign-in usually enters email verification or local account binding, so do not expect verified-email auto-linking to work
+- QQ does not return email and does not declare verified email; first sign-in enters email verification or local account binding, and accounts are never auto-linked by address
 
 </details>
 

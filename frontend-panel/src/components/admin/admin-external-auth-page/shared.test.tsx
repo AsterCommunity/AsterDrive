@@ -102,6 +102,7 @@ function provider(
 ): AdminExternalAuthProviderInfo {
 	return {
 		allowed_domains: ["example.com", "example.org"],
+		authoritative_domains: [],
 		callback_mode: "unified",
 		callback_uri: "https://app.example.com/api/v1/auth/external-auth/callback",
 		legacy_callback_uri:
@@ -109,7 +110,6 @@ function provider(
 		unified_callback_uri:
 			"https://app.example.com/api/v1/auth/external-auth/callback",
 		authorization_url: null,
-		auto_link_verified_email_enabled: false,
 		auto_provision_enabled: false,
 		avatar_url_claim: null,
 		client_id: "client-123",
@@ -129,11 +129,11 @@ function provider(
 		options: {},
 		protocol: "oidc",
 		provider_kind: "oidc",
-		require_email_verified: true,
 		scopes: "openid email profile",
 		subject_claim: null,
 		token_url: null,
 		updated_at: "2026-05-17T10:00:00Z",
+		trusted_tenant: null,
 		userinfo_url: null,
 		username_claim: null,
 		...overrides,
@@ -146,12 +146,10 @@ function kind(
 	return {
 		authorization_url_required: false,
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "",
 			enabled: true,
 			options: {},
-			require_email_verified: true,
 			scopes: "openid email profile",
 		},
 		default_scopes: "openid email profile",
@@ -241,12 +239,10 @@ function microsoftKind(
 		description: "Microsoft OpenID Connect sign-in.",
 		display_name: "Microsoft",
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "Microsoft",
 			enabled: true,
 			options: { microsoft: { tenant: "common" } },
-			require_email_verified: false,
 			scopes: "openid profile email",
 		},
 		issuer_url_supported: false,
@@ -271,12 +267,10 @@ function qqKind(
 		description: "QQ sign-in.",
 		display_name: "QQ",
 		create_defaults: {
-			auto_link_verified_email_enabled: false,
 			auto_provision_enabled: false,
 			display_name: "QQ",
 			enabled: true,
 			options: {},
-			require_email_verified: false,
 			scopes: "get_user_info",
 		},
 		issuer_url_supported: false,
@@ -296,12 +290,10 @@ describe("admin external auth shared helpers", () => {
 	it("builds a fresh create form entirely from provider descriptor defaults", () => {
 		const descriptor = microsoftKind({
 			create_defaults: {
-				auto_link_verified_email_enabled: false,
 				auto_provision_enabled: false,
 				display_name: "Microsoft Entra ID",
 				enabled: true,
 				options: { microsoft: { tenant: "organizations" } },
-				require_email_verified: false,
 				scopes: "openid profile email",
 			},
 			display_name: "Microsoft Entra ID",
@@ -313,7 +305,6 @@ describe("admin external auth shared helpers", () => {
 			microsoftTenant: "organizations",
 			microsoftTenantMode: "organizations",
 			providerKind: "microsoft",
-			requireEmailVerified: false,
 			scopes: "openid profile email",
 		});
 	});
@@ -356,8 +347,8 @@ describe("admin external auth shared helpers", () => {
 		const form = {
 			...emptyForm,
 			allowedDomains: " @Example.COM, example.com\nTeam.io ",
+			authoritativeDomains: " Corp.Example ",
 			authorizationUrl: " ",
-			autoLinkVerifiedEmailEnabled: true,
 			autoProvisionEnabled: true,
 			clientId: " client-123 ",
 			clientSecret: " secret ",
@@ -370,8 +361,8 @@ describe("admin external auth shared helpers", () => {
 
 		expect(createPayload(form)).toMatchObject({
 			allowed_domains: ["example.com", "team.io"],
+			authoritative_domains: ["corp.example"],
 			authorization_url: null,
-			auto_link_verified_email_enabled: true,
 			auto_provision_enabled: true,
 			client_id: "client-123",
 			client_secret: "secret",
@@ -385,6 +376,32 @@ describe("admin external auth shared helpers", () => {
 		const update = updatePayload({ ...form, clientSecret: " ***REDACTED*** " });
 		expect(update).not.toHaveProperty("client_secret");
 		expect(update).not.toHaveProperty("provider_kind");
+
+		const microsoft = {
+			...form,
+			providerKind: "microsoft" as const,
+			trustedTenant: "11111111-2222-3333-4444-555555555555",
+		};
+		expect(updatePayload(microsoft)).toMatchObject({
+			authoritative_domains: ["corp.example"],
+			trusted_tenant: "11111111-2222-3333-4444-555555555555",
+		});
+		expect(updatePayload({ ...microsoft, providerKind: "oidc" })).toMatchObject(
+			{
+				trusted_tenant: null,
+			},
+		);
+		expect(
+			formFromProvider(
+				provider({
+					authoritative_domains: ["corp.example"],
+					trusted_tenant: "11111111-2222-3333-4444-555555555555",
+				}),
+			),
+		).toMatchObject({
+			authoritativeDomains: "corp.example",
+			trustedTenant: "11111111-2222-3333-4444-555555555555",
+		});
 
 		expect(
 			testParamsPayload({ ...form, clientSecret: "***REDACTED***" }),
@@ -605,7 +622,6 @@ describe("admin external auth shared helpers", () => {
 				},
 			},
 			provider_kind: "microsoft",
-			require_email_verified: true,
 			scopes: "openid profile email",
 			token_url: null,
 			userinfo_url: null,
@@ -717,7 +733,6 @@ describe("admin external auth shared helpers", () => {
 			clientId: "100000001",
 			displayName: "QQ",
 			providerKind: "qq" as const,
-			requireEmailVerified: false,
 			scopes: " ",
 		};
 
@@ -726,7 +741,6 @@ describe("admin external auth shared helpers", () => {
 			authorization_url: null,
 			issuer_url: null,
 			provider_kind: "qq",
-			require_email_verified: false,
 			scopes: "get_user_info",
 			token_url: null,
 			userinfo_url: null,
@@ -1028,29 +1042,14 @@ describe("admin external auth shared helpers", () => {
 		).toBe("Translated OIDC");
 		expect(kindDescription(translate as never, kind())).toBe("OIDC sign-in.");
 		expect(securityModeLabel(translate as never, provider())).toBe(
-			"external_auth_provider_mode_manual",
+			"external_auth_provider_mode_link",
 		);
-		expect(
-			securityModeLabel(
-				translate as never,
-				provider({ auto_link_verified_email_enabled: true }),
-			),
-		).toBe("external_auth_provider_mode_link");
 		expect(
 			securityModeLabel(
 				translate as never,
 				provider({ auto_provision_enabled: true }),
 			),
 		).toBe("external_auth_provider_mode_provision");
-		expect(
-			securityModeLabel(
-				translate as never,
-				provider({
-					auto_link_verified_email_enabled: true,
-					auto_provision_enabled: true,
-				}),
-			),
-		).toBe("external_auth_provider_mode_link_and_provision");
 		expect(providerPrimaryEndpoint(provider())?.labelKey).toBe(
 			"external_auth_provider_issuer_url",
 		);

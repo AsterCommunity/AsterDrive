@@ -122,7 +122,7 @@ The following settings are not in `config.toml`; they are all maintained in the 
 - `auth_contact_verification_resend_cooldown_secs` - Verification email resend cooldown
 - `auth_password_reset_request_cooldown_secs` - Password reset request cooldown
 - `auth_email_code_login_enabled` - Whether email-code MFA is enabled
-- `auth_email_code_login_allow_totp_fallback` - stored and displayed; this version does not yet use this switch to distinguish whether TOTP users may use email codes
+- `auth_email_code_login_allow_totp_fallback` - lets accounts with TOTP enabled use email codes as an additional second factor; when off, TOTP accounts are offered only TOTP and recovery codes, and sending or verifying an email code is refused
 - `auth_email_code_login_ttl_secs` - Email login code TTL
 - `auth_email_code_login_resend_cooldown_secs` - Email login code resend cooldown
 - `auth_password_login_enabled` - Whether local username/password sign-in is allowed as a first factor

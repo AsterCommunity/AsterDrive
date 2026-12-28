@@ -62,8 +62,8 @@ Default rules:
 
 - Email codes are valid for `10` minutes by default, but never longer than the remaining time of the current MFA login flow
 - The same user cannot resend within `60` seconds by default
-- In the current implementation, enabling `Require Email-Code MFA` with complete mail delivery lets verified-email users (including users with TOTP enabled) see and use email codes after password or external identity verification
-- `Allow Email Fallback for TOTP Users` is still stored and displayed, but this version does not use it to distinguish email code from TOTP; if TOTP users must be limited to TOTP, do not enable email-code MFA
+- With `Require Email-Code MFA` enabled and complete mail delivery, verified-email users without TOTP use email codes as their second factor after password or external identity verification
+- Users with TOTP enabled are offered only TOTP and recovery codes by default; email codes are offered and accepted only when `Allow TOTP Email Fallback` is also enabled
 
 :::caution[Email codes rely on mailbox security]
 Email codes depend on the security of the user's mailbox. Before enabling them, confirm every user who can sign in controls their own mailbox.
@@ -128,8 +128,6 @@ Current effective sign-in policy:
 
 | Policy | Default | Description |
 | --- | --- | --- |
-| Require verified email | On | Stored and displayed, but the current sign-in policy does not read this field |
-| Auto-bind by verified email | Off | Stored and displayed, but existing accounts are never auto-bound |
 | Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: verify the email by mail first, then create. Both still honor the public registration switch and allowed email domains |
 
 The actual flow is decided by Forge:

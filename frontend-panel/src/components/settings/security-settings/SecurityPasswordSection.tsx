@@ -16,6 +16,9 @@ interface SecurityPasswordSectionProps {
 	onCurrentPasswordChange: (value: string) => void;
 	onNewPasswordChange: (value: string) => void;
 	onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+	onTotpCodeChange: (value: string) => void;
+	totpCode: string;
+	totpRequired: boolean;
 }
 
 export function SecurityPasswordSection({
@@ -28,7 +31,10 @@ export function SecurityPasswordSection({
 	onCurrentPasswordChange,
 	onNewPasswordChange,
 	onSubmit,
+	onTotpCodeChange,
 	passwordBusy,
+	totpCode,
+	totpRequired,
 }: SecurityPasswordSectionProps) {
 	const { t } = useTranslation(["auth", "core", "settings"]);
 
@@ -102,6 +108,29 @@ export function SecurityPasswordSection({
 					<p className="text-xs text-destructive">{errors.confirmPassword}</p>
 				) : null}
 			</div>
+
+			{totpRequired ? (
+				<div className="space-y-2">
+					<Label htmlFor="current-totp-code">
+						{t("settings:settings_password_totp_code")}
+					</Label>
+					<Input
+						id="current-totp-code"
+						type="text"
+						inputMode="numeric"
+						maxLength={6}
+						value={totpCode}
+						disabled={passwordBusy}
+						aria-invalid={errors.totp ? true : undefined}
+						aria-label={t("settings:settings_password_totp_code")}
+						autoComplete="one-time-code"
+						onChange={(event) => onTotpCodeChange(event.target.value)}
+					/>
+					{errors.totp ? (
+						<p className="text-xs text-destructive">{errors.totp}</p>
+					) : null}
+				</div>
+			) : null}
 
 			<div className="flex justify-end border-t pt-4">
 				<Button
