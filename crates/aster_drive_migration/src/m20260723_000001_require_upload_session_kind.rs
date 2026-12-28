@@ -5,6 +5,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -98,9 +99,7 @@ async fn rebuild_sqlite_upload_sessions(
     nullable: bool,
 ) -> Result<(), DbErr> {
     let connection = manager.get_connection();
-    connection
-        .execute_unprepared("PRAGMA foreign_keys = OFF")
-        .await?;
+    connection.execute_sql("PRAGMA foreign_keys = OFF").await?;
 
     let rebuild_result = async {
         manager
@@ -145,9 +144,7 @@ async fn rebuild_sqlite_upload_sessions(
     }
     .await;
 
-    let restore_result = connection
-        .execute_unprepared("PRAGMA foreign_keys = ON")
-        .await;
+    let restore_result = connection.execute_sql("PRAGMA foreign_keys = ON").await;
     rebuild_result?;
     restore_result?;
 

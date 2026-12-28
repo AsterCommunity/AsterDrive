@@ -14,6 +14,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 
 const EMAIL_UNIQUE_INDEX: &str = "idx_user_email_claims_email";
@@ -111,21 +112,21 @@ impl MigrationTrait for Migration {
 async fn backfill(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let db = manager.get_connection();
     // `users.email` is unique, so the emails never collide with each other.
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO user_email_claims (user_id, email, kind) \
          SELECT id, email, 'email' FROM users",
     )
     .await?;
     // `users.pending_email` is unique too; only an account's email can already own it. Reading
     // `users` rather than the claims being inserted keeps MySQL from rejecting the subquery.
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO user_email_claims (user_id, email, kind) \
          SELECT id, pending_email, 'pending_email' FROM users \
          WHERE pending_email IS NOT NULL \
          AND NOT EXISTS (SELECT 1 FROM users owner WHERE owner.email = users.pending_email)",
     )
     .await?;
-    db.execute_unprepared(
+    db.execute_sql(
         "UPDATE users SET pending_email = NULL \
          WHERE pending_email IS NOT NULL \
          AND NOT EXISTS (SELECT 1 FROM user_email_claims claim \
@@ -143,7 +144,7 @@ mod tests {
     #[tokio::test]
     async fn backfill_claims_every_address_and_clears_pending_changes_that_lost() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
+        db.execute_sql(
             "PRAGMA foreign_keys = ON; \
              CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, \
              pending_email TEXT UNIQUE); \
@@ -213,7 +214,7 @@ mod tests {
 
         // The address is claimed once across both kinds.
         assert!(
-            db.execute_unprepared(
+            db.execute_sql(
                 "INSERT INTO user_email_claims (user_id, email, kind) \
                  VALUES (1, 'bob-next@example.com', 'pending_email')"
             )
@@ -222,7 +223,7 @@ mod tests {
         );
         // One claim per account and kind.
         assert!(
-            db.execute_unprepared(
+            db.execute_sql(
                 "INSERT INTO user_email_claims (user_id, email, kind) \
                  VALUES (2, 'other@example.com', 'pending_email')"
             )
@@ -230,7 +231,7 @@ mod tests {
             .is_err()
         );
         // Claims follow their account.
-        db.execute_unprepared("DELETE FROM users WHERE id = 2")
+        db.execute_sql("DELETE FROM users WHERE id = 2")
             .await
             .unwrap();
         let remaining = db
