@@ -812,6 +812,9 @@ impl ServerProcess {
             .env("ASTER__CACHE__ENDPOINT", &services.redis_url)
             .env("ASTER__CONFIG_SYNC__BACKEND", "redis")
             .env("ASTER__CONFIG_SYNC__ENDPOINT", &services.redis_url)
+            // The config-sync test polls the auth check endpoint; keep the default auth tier
+            // from turning its convergence loop into a 429.
+            .env("ASTER__RATE_LIMIT__AUTH__ENABLED", "false")
             .env("ASTER__AUTH__JWT_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__SHARE_COOKIE_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__DIRECT_LINK_SECRET", SHARED_SECRET)
