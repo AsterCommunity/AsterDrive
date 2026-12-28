@@ -1,6 +1,6 @@
 //! 仓储模块：`tag_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, sea_query::Expr,
@@ -15,8 +15,8 @@ use aster_forge_db::search_query::lower_like_condition;
 /// Inserts a new tag with `sort_order` 0; duplicate display names within the
 /// same scope are the caller's concern, not enforced here.
 #[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    clippy::too_many_arguments,
+    reason = "tag creation carries the transaction, scope target, display fields, timestamp and audit identity"
 )]
 pub async fn create(
     db: &DatabaseConnection,
@@ -26,8 +26,8 @@ pub async fn create(
     name: &str,
     normalized_name: &str,
     color: &str,
+    now: DateTime<Utc>,
 ) -> Result<tag::Model> {
-    let now = Utc::now();
     tag::ActiveModel {
         scope_type: Set(scope_type),
         owner_user_id: Set(owner_user_id),
@@ -214,16 +214,13 @@ pub async fn find_team_by_normalized_name(
 
 /// Persists the given tag model, replacing only the supplied fields (`None`
 /// keeps the stored value) and refreshing `updated_at`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update(
     db: &DatabaseConnection,
     tag: tag::Model,
     name: Option<&str>,
     normalized_name: Option<&str>,
     color: Option<&str>,
+    now: DateTime<Utc>,
 ) -> Result<tag::Model> {
     let mut active = tag.into_active_model();
     if let Some(name) = name {
@@ -235,7 +232,7 @@ pub async fn update(
     if let Some(color) = color {
         active.color = Set(color.to_string());
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 
@@ -256,11 +253,11 @@ pub async fn count(db: &DatabaseConnection) -> Result<u64> {
 /// Refreshes a tag's `updated_at` to now; succeeds even when the id is absent.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
-pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<()> {
+pub async fn touch(db: &DatabaseConnection, id: i64, now: DateTime<Utc>) -> Result<()> {
     Tag::update_many()
-        .col_expr(tag::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(tag::Column::UpdatedAt, Expr::value(now))
         .filter(tag::Column::Id.eq(id))
         .exec(db)
         .await

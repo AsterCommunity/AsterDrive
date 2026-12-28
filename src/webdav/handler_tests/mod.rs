@@ -35,7 +35,6 @@ use aster_forge_webdav::wire::headers::DavTreeDepth;
 use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_xml::BorrowedDocument;
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::collections::HashMap;
 use std::io;
@@ -132,9 +131,13 @@ async fn build_webdav_test_state(
         .expect("webdav handler policy should be inserted");
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
-    policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
-        .await
-        .expect("webdav handler policy groups should be seeded");
+    policy::ensure_policy_groups_seeded(
+        &forge_stores.system_config,
+        &db,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("webdav handler policy groups should be seeded");
 
     let driver_registry =
         Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -212,10 +215,6 @@ async fn build_webdav_test_state(
     (state, user, policy, temp_root)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_root_file(
     state: &PrimaryAppState,
     user_id: i64,
@@ -224,7 +223,7 @@ async fn create_root_file(
     size: i64,
     storage_path: &str,
 ) -> (file::Model, file_blob::Model) {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {
@@ -237,6 +236,7 @@ async fn create_root_file(
             updated_at: Set(now),
             ..Default::default()
         },
+        crate::test_support::test_now(),
     )
     .await
     .expect("webdav handler blob should be inserted");
@@ -272,17 +272,13 @@ async fn create_root_file(
     (file, blob)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_test_folder(
     state: &PrimaryAppState,
     user: &user::Model,
     name: &str,
     parent_id: Option<i64>,
 ) -> folder_entity::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(parent_id),
@@ -1138,14 +1134,10 @@ async fn propfind_zero_duration_returns_503_before_streaming_with_no_store() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn propfind_child_lock_preload_timeout_returns_503_before_streaming() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, _policy, temp_root) = build_webdav_test_state(None, Arc::new(driver)).await;
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     folder_entity::ActiveModel {
         name: Set("deadline-child".to_string()),
         parent_id: Set(None),
@@ -1264,10 +1256,6 @@ async fn folder_tree_limits_enforce_exact_resource_frontier_and_depth_boundaries
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn folder_tree_limits_bound_deleted_file_loading_before_collection() {
     use crate::services::files::folder::{FolderTreeTraversalLimits, collect_folder_tree_in_scope};
     use crate::services::workspace::storage::WorkspaceStorageScope;
@@ -1305,7 +1293,7 @@ async fn folder_tree_limits_bound_deleted_file_loading_before_collection() {
     file::ActiveModel {
         id: Set(deleted.id),
         folder_id: Set(Some(root.id)),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(crate::test_support::test_now())),
         ..Default::default()
     }
     .update(state.writer_db())
@@ -2271,10 +2259,6 @@ async fn put_transfer_outcome_waits_for_writer_finalization_and_keeps_exact_byte
 /// mutating protocol method then fails with 403 and leaves no side effects,
 /// while PROPFIND and GET keep working.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
@@ -2288,7 +2272,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, policy, temp_root) =
         build_webdav_test_state(None, Arc::new(driver.clone())).await;
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let password = "read-only-password";
     let account = webdav_account::ActiveModel {
         user_id: Set(user.id),
@@ -2653,10 +2637,6 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
 /// the rejected UNLOCK: the ceiling answers the request without destroying the
 /// lock, so the owner can still recover by restoring read_write.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
@@ -2669,7 +2649,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, policy, temp_root) =
         build_webdav_test_state(None, Arc::new(driver.clone())).await;
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let password = "read-cvnt-krpszwom";
     let account = webdav_account::ActiveModel {
         user_id: Set(user.id),
@@ -2773,7 +2753,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .expect("account lookup should succeed");
     let mut active = account.into_active_model();
     active.access_mode = Set(WebdavAccessMode::ReadOnly);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(crate::test_support::test_now());
     active
         .update(state.writer_db())
         .await

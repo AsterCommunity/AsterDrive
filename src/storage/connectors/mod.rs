@@ -46,6 +46,7 @@ use aster_drive_storage::connector_descriptor::StorageConnectorDescriptor;
 use aster_drive_storage::connector_descriptor::{
     StorageConnectorActionEndpoint, StorageConnectorActionKind, StorageConnectorObjectNamingMode,
 };
+use aster_forge_db::clock::WaitBound;
 
 use alibaba_oss::AlibabaOssConnector;
 use azure_blob::AzureBlobConnector;
@@ -365,12 +366,15 @@ pub(crate) async fn persist_connector_credential_payload<
             "connector schema version exceeds database range",
         )
     })?;
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::RowLocksOf("a storage credential update"))?;
     crate::db::repository::storage_policy_connector_credential_repo::upsert(
         db,
         policy_id,
         connector_id.as_str().to_string(),
         schema_version,
         ciphertext,
+        now,
     )
     .await
     .map(|_| ())
@@ -400,6 +404,8 @@ pub(crate) async fn persist_connector_credential_value<C: sea_orm::ConnectionTra
             schema_version,
             &plaintext,
         )?;
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::RowLocksOf("a storage credential update"))?;
     let updated =
         crate::db::repository::storage_policy_connector_credential_repo::update_if_revision(
             db,
@@ -408,6 +414,7 @@ pub(crate) async fn persist_connector_credential_value<C: sea_orm::ConnectionTra
             record.schema_version,
             record.revision,
             ciphertext,
+            now,
         )
         .await?;
     if !updated {

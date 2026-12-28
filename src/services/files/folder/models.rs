@@ -252,10 +252,6 @@ mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet};
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn mock_file(
         id: i64,
         name: &str,
@@ -281,16 +277,12 @@ mod tests {
             extension: extension.to_string(),
             compound_extension: compound_extension.map(ToOwned::to_owned),
             file_category,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn mock_folder(id: i64, name: &str) -> folder::Model {
         folder::Model {
             id,
@@ -307,8 +299,8 @@ mod tests {
             policy_id: None,
             icon_kind: aster_drive_model::types::FolderIconKind::Default,
             icon_value: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         }
     }

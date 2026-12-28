@@ -125,10 +125,6 @@ impl QiniuDriver {
         result
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) async fn upload_form(
         &self,
         path: &str,
@@ -141,7 +137,10 @@ impl QiniuDriver {
         let key = self.key(path)?;
         let token = self.upload_token(
             &key,
-            chrono::Utc::now().timestamp().saturating_add(3600),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp()
+                .saturating_add(3600),
             Some(size),
             false,
         )?;

@@ -149,16 +149,12 @@ mod tests {
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus, UploadTransport};
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn session(
         kind: UploadSessionKind,
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
     ) -> upload_session::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         upload_session::Model {
             id: "kind-test".to_string(),
             user_id: 1,

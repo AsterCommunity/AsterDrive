@@ -1,6 +1,6 @@
 //! Repository for encrypted connector-owned storage-policy credentials.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr,
 };
@@ -36,18 +36,14 @@ pub async fn find_by_policy<C: ConnectionTrait>(
 /// Inserts the policy's connector credential, or replaces its connector id,
 /// schema version and ciphertext while bumping the revision. Revision overflow
 /// fails before any write.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     policy_id: i64,
     connector_id: String,
     schema_version: i32,
     ciphertext: String,
+    now: DateTime<Utc>,
 ) -> Result<storage_policy_connector_credential::Model> {
-    let now = Utc::now();
     if let Some(existing) = find_by_policy(db, policy_id).await? {
         let next_revision = existing.revision.checked_add(1).ok_or_else(|| {
             AsterError::database_operation("storage connector credential revision overflow")
@@ -81,7 +77,7 @@ pub async fn upsert<C: ConnectionTrait>(
 /// rotation from being overwritten by a concurrent primary instance.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn update_if_revision<C: ConnectionTrait>(
     db: &C,
@@ -90,6 +86,7 @@ pub async fn update_if_revision<C: ConnectionTrait>(
     schema_version: i32,
     expected_revision: i64,
     ciphertext: String,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let next_revision = expected_revision.checked_add(1).ok_or_else(|| {
         AsterError::database_operation("storage connector credential revision overflow")
@@ -105,7 +102,7 @@ pub async fn update_if_revision<C: ConnectionTrait>(
         )
         .col_expr(
             storage_policy_connector_credential::Column::UpdatedAt,
-            Expr::value(Utc::now()),
+            Expr::value(now),
         )
         .filter(storage_policy_connector_credential::Column::PolicyId.eq(policy_id))
         .filter(storage_policy_connector_credential::Column::ConnectorId.eq(connector_id))
@@ -141,11 +138,12 @@ pub struct ConnectorCredentialPromotion<'a> {
 /// overflow fails before any write.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn promote_if_revision<C: ConnectionTrait>(
     db: &C,
     promotion: ConnectorCredentialPromotion<'_>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let next_revision = promotion.expected_revision.checked_add(1).ok_or_else(|| {
         AsterError::database_operation("storage connector credential revision overflow")
@@ -169,7 +167,7 @@ pub async fn promote_if_revision<C: ConnectionTrait>(
         )
         .col_expr(
             storage_policy_connector_credential::Column::UpdatedAt,
-            Expr::value(Utc::now()),
+            Expr::value(now),
         )
         .filter(storage_policy_connector_credential::Column::PolicyId.eq(promotion.policy_id))
         .filter(
@@ -229,15 +227,11 @@ mod tests {
         db
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn insert_source_credential(
         db: &sea_orm::DatabaseConnection,
         policy_id: i64,
     ) -> storage_policy_connector_credential::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         storage_policy_connector_credential::ActiveModel {
             id: Default::default(),
             policy_id: Set(policy_id),
@@ -269,6 +263,7 @@ mod tests {
                 target_schema_version: 1,
                 ciphertext: "ciphertext".to_string(),
             },
+            crate::test_support::test_now(),
         )
         .await
         .expect_err("revision overflow must fail");
@@ -294,6 +289,7 @@ mod tests {
                     target_schema_version: 2,
                     ciphertext: "target-ciphertext".to_string(),
                 },
+                crate::test_support::test_now()
             )
             .await
             .expect("matching promotion compare-and-swap should execute")
@@ -320,6 +316,7 @@ mod tests {
                     target_schema_version: 2,
                     ciphertext: "revision-mismatch".to_string(),
                 },
+                crate::test_support::test_now()
             )
             .await
             .expect("revision mismatch should execute without updating")
@@ -342,6 +339,7 @@ mod tests {
                     target_schema_version: 2,
                     ciphertext: "connector-mismatch".to_string(),
                 },
+                crate::test_support::test_now()
             )
             .await
             .expect("source connector mismatch should execute without updating")
@@ -364,6 +362,7 @@ mod tests {
                     target_schema_version: 2,
                     ciphertext: "schema-mismatch".to_string(),
                 },
+                crate::test_support::test_now()
             )
             .await
             .expect("source schema mismatch should execute without updating")

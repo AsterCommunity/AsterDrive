@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::time::Duration;
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use bytes::Bytes;
-use chrono::Utc;
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
 
@@ -63,7 +63,7 @@ async fn upload_bytes_with_context(
     data: Bytes,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number)?;
+    validate_chunk_request(&session, chunk_number, state.clock())?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     let actual_size = numbers::usize_to_i64(data.len(), "provider relay chunk size")?;
     if actual_size != expected_size {
@@ -128,7 +128,7 @@ async fn upload_payload_with_context(
     payload: actix_web::dev::Payload,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number)?;
+    validate_chunk_request(&session, chunk_number, state.clock())?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     match claim_or_reconcile(state, &session, chunk_number, expected_size, context).await? {
         ClaimOutcome::Completed => {
@@ -261,6 +261,9 @@ where
                     state.writer_db(),
                     upload_id,
                     chunk_number.saturating_add(1),
+                    state
+                        .clock()
+                        .now_unlocked(WaitBound::RowLocksOf("an upload part claim"))?,
                 )
                 .await?
                 {
@@ -328,15 +331,15 @@ async fn reconcile_progress_with_context(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn validate_chunk_request(session: &upload_session::Model, chunk_number: i32) -> Result<()> {
+fn validate_chunk_request(
+    session: &upload_session::Model,
+    chunk_number: i32,
+    clock: &aster_forge_db::clock::Clock,
+) -> Result<()> {
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(session));
     }
-    if session.expires_at <= Utc::now() {
+    if session.expires_at <= clock.now_unlocked(WaitBound::NoLock)? {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {
@@ -388,10 +391,6 @@ fn provider(context: &ProviderRelayContext) -> Result<&dyn ProviderResumableUplo
         .ok_or_else(|| corrupted("provider relay resumable driver is unavailable"))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn claim_or_reconcile(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -413,10 +412,14 @@ async fn claim_or_reconcile(
         if chunk_number > current.received_count {
             return Err(out_of_order_error(chunk_number, current.received_count));
         }
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("an upload part claim"))?;
         let claimed = upload_session_part_repo::try_claim_part(
             &txn,
             &current.id,
             chunk_number.saturating_add(1),
+            now,
         )
         .await?;
         transaction::commit(txn).await?;
@@ -439,7 +442,7 @@ async fn claim_or_reconcile(
 
         let stale_after = chrono::Duration::from_std(CLAIM_STALE_AFTER)
             .map_err(|error| AsterError::internal_error(error.to_string()))?;
-        let stale_before = Utc::now()
+        let stale_before = now
             .checked_sub_signed(stale_after)
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
         if upload_session_part_repo::delete_stale_claim(
@@ -551,19 +554,28 @@ async fn finalize_receipt(
     if current.received_count != chunk_number {
         return Err(out_of_order_error(chunk_number, current.received_count));
     }
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload part transaction"))?;
     if !upload_session_part_repo::finalize_claimed_part(
         &txn,
         &session.id,
         chunk_number.saturating_add(1),
         PROVIDER_RANGE_RECEIPT,
         expected_size,
+        now,
     )
     .await?
     {
         validate_completed_receipt(&txn, &session.id, chunk_number, expected_size).await?;
     }
-    if !upload_session_repo::advance_provider_relay_received_count(&txn, &session.id, chunk_number)
-        .await?
+    if !upload_session_repo::advance_provider_relay_received_count(
+        &txn,
+        &session.id,
+        chunk_number,
+        now,
+    )
+    .await?
     {
         return Err(corrupted(
             "failed to advance provider relay upload progress",

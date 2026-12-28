@@ -20,7 +20,6 @@ use aster_forge_webdav::ports::backend::{
 };
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::collections::HashMap;
 use std::path::Path;
@@ -203,6 +202,7 @@ async fn build_s3_direct_test_state() -> (
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         &forge_stores.system_config,
         &db,
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect("policy groups should be seeded for direct S3 test");

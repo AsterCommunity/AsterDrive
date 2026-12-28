@@ -707,10 +707,6 @@ impl MicrosoftGraphClient {
 
     /// Reads drive quota; a drive without a quota facet reports
     /// [`StorageCapacityStatus::Unavailable`].
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn capacity_info(&self, drive_id: &str) -> Result<StorageCapacityInfo> {
         let drive: MicrosoftGraphDrive = self
             .get_json(
@@ -725,7 +721,8 @@ impl MicrosoftGraphClient {
                 available_bytes: None,
                 used_bytes: None,
                 source: "microsoft_graph".to_string(),
-                observed_at: Utc::now(),
+                observed_at: aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             });
         };
         Ok(StorageCapacityInfo {
@@ -734,7 +731,8 @@ impl MicrosoftGraphClient {
             available_bytes: quota.remaining,
             used_bytes: quota.used,
             source: "microsoft_graph".to_string(),
-            observed_at: Utc::now(),
+            observed_at: aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         })
     }
 

@@ -25,9 +25,11 @@ impl DirectDownloadStorageDriver for RemoteDriver {
                 "reverse tunnel remote nodes do not support presigned download URLs",
             ));
         }
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         self.client
             .presigned_url(&self.object_key(path), expires, options)
-            .map(|url| Some(DirectDownloadRequest::temporary_url(url, expires)))
+            .map(|url| Some(DirectDownloadRequest::temporary_url(url, expires, now)))
             .map_err(Into::into)
     }
 }

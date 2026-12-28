@@ -111,10 +111,6 @@ pub(crate) async fn update_team_with_audit(
     Ok(team)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn archive_team_with_audit(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -123,6 +119,9 @@ pub(crate) async fn archive_team_with_audit(
 ) -> Result<()> {
     let team = get_team(state, team_id, actor_user_id).await?;
     archive_team(state, team_id, actor_user_id).await?;
+    let archived_at = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     audit::log_with_details(
         state,
         audit_ctx,
@@ -136,7 +135,7 @@ pub(crate) async fn archive_team_with_audit(
                 member_count: team.member_count,
                 storage_quota: team.storage_quota,
                 policy_group_id: team.policy_group_id,
-                archived_at: Some(chrono::Utc::now()),
+                archived_at: Some(archived_at),
                 actor_role: Some(team.my_role),
             })
         },
@@ -351,10 +350,6 @@ pub(crate) async fn update_admin_team_with_audit(
     Ok(team)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn archive_admin_team_with_audit(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -362,6 +357,9 @@ pub(crate) async fn archive_admin_team_with_audit(
 ) -> Result<()> {
     let team = get_admin_team(state, team_id).await?;
     archive_admin_team(state, team_id).await?;
+    let archived_at = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     audit::log_with_details(
         state,
         audit_ctx,
@@ -375,7 +373,7 @@ pub(crate) async fn archive_admin_team_with_audit(
                 member_count: team.member_count,
                 storage_quota: team.storage_quota,
                 policy_group_id: team.policy_group_id,
-                archived_at: Some(chrono::Utc::now()),
+                archived_at: Some(archived_at),
                 actor_role: None,
             })
         },

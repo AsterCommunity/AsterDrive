@@ -238,10 +238,6 @@ const COS_QUERY_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'|');
 
 impl TencentCosDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn signed_custom_download_url(
         &self,
         path: &str,
@@ -281,10 +277,11 @@ impl TencentCosDriver {
             params.push(("response-content-type".to_string(), value.clone()));
         }
 
-        let start = std::time::SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_aster_err_ctx("read system time", AsterError::storage_driver_error)?
-            .as_secs();
+        let start = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+            .timestamp();
+        let start = u64::try_from(start)
+            .map_aster_err_ctx("read system time", AsterError::storage_driver_error)?;
         let end = start.checked_add(expires.as_secs()).ok_or_else(|| {
             storage_driver_error(
                 StorageErrorKind::Misconfigured,

@@ -1507,10 +1507,6 @@ async fn test_policy_connector_promotion_rejects_active_upload_sessions() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_empty_blobs() {
     use aster_drive::db::repository::{file_repo, policy_repo};
 
@@ -1541,7 +1537,7 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
             user_id: user.id,
             object_temp_key: None,
             status: None,
-            expires_at: Some(Utc::now() - Duration::minutes(1)),
+            expires_at: Some(aster_drive::runtime::test_support::test_now() - Duration::minutes(1)),
         },
     )
     .await;
@@ -1550,6 +1546,7 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
         &blob_txn,
         aster_drive_model::entities::file_blob::Model::EMPTY_SHA256,
         policy_id,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("virtual empty blob should be created");
@@ -1678,6 +1675,7 @@ async fn test_connector_credential_promotion_cas_rejects_stale_revision() {
             target_schema_version: 1,
             ciphertext: "replacement".to_string(),
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -2107,10 +2105,6 @@ struct PolicyUploadSessionSpec<'a> {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_policy_upload_session(
     state: &aster_drive::runtime::PrimaryAppState,
     spec: PolicyUploadSessionSpec<'_>,
@@ -2118,7 +2112,7 @@ async fn create_policy_upload_session(
     use aster_drive::db::repository::upload_session_repo;
     use sea_orm::Set;
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -2277,12 +2271,20 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
     })
     .await;
 
-    policy::ensure_policy_groups_seeded(state.system_config(), state.writer_db())
-        .await
-        .unwrap();
-    policy::ensure_policy_groups_seeded(state.system_config(), state.writer_db())
-        .await
-        .unwrap();
+    policy::ensure_policy_groups_seeded(
+        state.system_config(),
+        state.writer_db(),
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
+    policy::ensure_policy_groups_seeded(
+        state.system_config(),
+        state.writer_db(),
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .unwrap();
 
     let updated = user_repo::find_by_email(
         state.writer_db(),
@@ -4692,10 +4694,6 @@ async fn test_cannot_unset_only_default_policy() {
 // ── 用户绑定策略组的运行时校验 ─────────────────────────────
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_resolve_policy_fails_without_user_policy_group() {
     use sea_orm::Set;
 
@@ -4711,7 +4709,7 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
 
     common::update_test_account_profile(state.writer_db(), user.id, |active| {
         active.policy_group_id = Set(None);
-        active.updated_at = Set(chrono::Utc::now());
+        active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     })
     .await;
     state
@@ -4726,10 +4724,6 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     use aster_drive::db::repository::policy_group_repo;
     use aster_drive::services::storage_policy::policy;
@@ -4780,7 +4774,7 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
 
     common::update_test_account_profile(state.writer_db(), user.id, |active| {
         active.policy_group_id = Set(Some(group.id));
-        active.updated_at = Set(chrono::Utc::now());
+        active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     })
     .await;
 
@@ -4790,7 +4784,7 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     let mut group_active: aster_drive_model::entities::storage_policy_group::ActiveModel =
         group_model.into();
     group_active.is_enabled = Set(false);
-    group_active.updated_at = Set(chrono::Utc::now());
+    group_active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     group_active.update(state.writer_db()).await.unwrap();
 
     state
@@ -4805,10 +4799,6 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     use aster_drive::db::repository::policy_repo;
     use aster_drive::services::storage_policy::policy;
@@ -4898,7 +4888,7 @@ async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     .await
     .unwrap();
 
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     common::update_test_account_profile(state.writer_db(), user.id, |active| {
         active.policy_group_id = Set(Some(group.id));
         active.updated_at = Set(now);

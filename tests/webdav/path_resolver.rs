@@ -423,10 +423,6 @@ async fn test_path_resolver_prefers_folder_when_file_and_folder_share_name() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_path_resolver_hides_deleted_intermediate_folders() {
     use aster_drive::webdav::backend::path_resolver::{resolve_parent, resolve_path};
 
@@ -444,8 +440,8 @@ async fn test_path_resolver_hides_deleted_intermediate_folders() {
             .await
             .unwrap();
     let mut deleted_docs: aster_drive_model::entities::folder::ActiveModel = docs_model.into();
-    deleted_docs.deleted_at = Set(Some(chrono::Utc::now()));
-    deleted_docs.updated_at = Set(chrono::Utc::now());
+    deleted_docs.deleted_at = Set(Some(aster_drive::runtime::test_support::test_now()));
+    deleted_docs.updated_at = Set(aster_drive::runtime::test_support::test_now());
     deleted_docs.update(state.writer_db()).await.unwrap();
 
     let file_path = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
@@ -588,15 +584,10 @@ async fn test_aster_dav_fs_handles_deep_paths_inside_scoped_root() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
     use aster_drive::services::files::{file, folder};
     use aster_drive::webdav::backend::{AsterDavDirectoryCursor, AsterDavFs};
     use aster_drive_model::entities::folder as folder_entity;
-    use chrono::Utc;
     use sea_orm::EntityTrait;
 
     let state = common::setup().await;
@@ -625,7 +616,10 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
         .unwrap();
 
     for (id, deleted_at) in [
-        (deleted_folder.id, Some(Utc::now())),
+        (
+            deleted_folder.id,
+            Some(aster_drive::runtime::test_support::test_now()),
+        ),
         (folder_a.id, None),
         (folder_c.id, None),
     ] {
@@ -695,7 +689,7 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
             .unwrap()
             .unwrap()
             .into();
-    deleted_cursor_folder.deleted_at = Set(Some(Utc::now()));
+    deleted_cursor_folder.deleted_at = Set(Some(aster_drive::runtime::test_support::test_now()));
     deleted_cursor_folder
         .update(state.writer_db())
         .await

@@ -11,7 +11,6 @@ use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::system::{ConfigSource, ConfigValue, ConfigValueType, SystemConfigEntry};
-use chrono::Utc;
 use secrecy::ExposeSecret;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -234,11 +233,16 @@ pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigVal
     Ok(ConfigValue::StringArray(values))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
+    let now = match aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+    {
+        Ok(now) => now,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read clock for config preview");
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+        }
+    };
     let model = if let Some(def) = CONFIG_REGISTRY.get(key) {
         SystemConfigEntry {
             id: 0,
@@ -252,7 +256,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: def.category().to_string(),
             description: def.description().to_string(),
-            updated_at: Utc::now(),
+            updated_at: now,
             updated_by: None,
         }
     } else {
@@ -268,7 +272,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: Utc::now(),
+            updated_at: now,
             updated_by: None,
         }
     };

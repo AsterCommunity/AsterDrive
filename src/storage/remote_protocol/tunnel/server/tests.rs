@@ -10,12 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt as _;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn build_remote_node(id: i64, access_key: &str) -> managed_follower::Model {
-    let now = chrono::Utc::now();
+    let now = crate::test_support::test_now();
     managed_follower::Model {
         id,
         name: format!("node-{id}"),

@@ -112,10 +112,6 @@ pub struct RemoteTunnelInfo {
 /// Handles a follower long-poll: claims tunnel ownership in a clustered
 /// deployment, registers the connection, records a successful handshake, and
 /// waits up to the poll timeout for one queued request.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn poll<S: RemoteProtocolRuntimeState>(
     state: &S,
     remote_node: &managed_follower::Model,
@@ -130,7 +126,15 @@ pub async fn poll<S: RemoteProtocolRuntimeState>(
     let registry = state.remote_protocol().tunnel_registry();
     let (request_rx, _registration) = registry.register_poll(remote_node);
     registry.record_handshake(remote_node, None);
-    persist_poll_handshake(state.writer_db().clone(), remote_node.id, Utc::now());
+    persist_poll_handshake(
+        state.writer_db().clone(),
+        remote_node.id,
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a tunnel handshake update",
+            ))?,
+    );
     // A successful control-plane handshake means the runtime path recovered. This clears only
     // transient tunnel telemetry and leaves the separate probe `last_probe_error` untouched.
     registry.clear_error(remote_node.id);
@@ -243,10 +247,6 @@ async fn claim_stream_tunnel_ownership<S: RemoteProtocolRuntimeState>(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
     state: &S,
     remote_node: managed_follower::Model,
@@ -263,8 +263,16 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
         lane_id = %lane_id,
         "reverse tunnel streaming lane connected"
     );
-    managed_follower_repo::touch_tunnel_success(state.writer_db(), remote_node.id, Utc::now())
-        .await?;
+    managed_follower_repo::touch_tunnel_success(
+        state.writer_db(),
+        remote_node.id,
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a tunnel handshake update",
+            ))?,
+    )
+    .await?;
     // Stream registration is the same successful tunnel handshake as poll registration, so it
     // clears only transient tunnel telemetry and leaves capability-probe state untouched.
     registry.clear_error(remote_node.id);

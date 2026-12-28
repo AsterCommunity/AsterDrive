@@ -22,10 +22,6 @@ use super::super::{
 
 impl AsterDavFs {
     /// Copies one file and atomically preserves/rebinds locks rooted at an overwritten destination.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn copy_file_with_locks(
         &self,
         source: &DavPath,
@@ -37,9 +33,10 @@ impl AsterDavFs {
                 self.state.writer_db(),
                 StorageCommitEffects::new(&self.state),
                 async |txn, effects| {
-                    let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
-                        .await
-                        .map_err(map_ancestor_lock_error)?;
+                    let mut lock_mutation =
+                        lock::WebDavLockMutation::begin(txn, self.scope, self.state.clock())
+                            .await
+                            .map_err(map_ancestor_lock_error)?;
                     crate::services::workspace::scope::authorize_workspace_mutation_on(
                         txn,
                         self.scope,
@@ -116,6 +113,7 @@ impl AsterDavFs {
                                         deep: false,
                                     },
                                     &conditions,
+                                    self.state.clock(),
                                 )
                                 .await?;
                                 (source_file, None)
@@ -188,6 +186,7 @@ impl AsterDavFs {
                                 deep: matches!(node, ResolvedNode::Folder(_)),
                             },
                             &conditions,
+                            self.state.clock(),
                         )
                         .await?;
                     }
@@ -203,6 +202,7 @@ impl AsterDavFs {
                                 deep: false,
                             },
                             &conditions,
+                            self.state.clock(),
                         )
                         .await?;
                     }
@@ -216,6 +216,7 @@ impl AsterDavFs {
                                 &lock_credentials.submitted(),
                                 &self.access_constraints,
                                 self.state.task_queue(),
+                                self.state.clock(),
                             )
                             .await
                             .map_err(|error| {
@@ -232,7 +233,9 @@ impl AsterDavFs {
                                 txn,
                                 self.state.account_store(),
                                 locked,
-                                chrono::Utc::now(),
+                                self.state
+                                    .clock()
+                                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
@@ -282,6 +285,7 @@ impl AsterDavFs {
                             destination,
                             version_properties.as_deref(),
                             &lock_credentials.submitted(),
+                            self.state.clock(),
                         )
                         .await?
                     } else {
@@ -296,6 +300,13 @@ impl AsterDavFs {
                                 &source_file,
                                 &destination_name,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
+                                self.state
+                                    .clock()
+                                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                                        "a WebDAV copy transaction",
+                                    ))
+                                    .map_err(crate::errors::AsterError::from)
+                                    .map_err(super::super::map_product_mutation_error)?,
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
@@ -390,10 +401,6 @@ impl AsterDavFs {
     clippy::too_many_arguments,
     reason = "the in-place copy takes the transaction, access, destination path and name, source file and property snapshot"
 )]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     accounts: &aster_forge_auth::accounts::AccountStore,
@@ -405,9 +412,10 @@ async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransactio
     destination_path: &DavPath,
     version_properties: Option<&[aster_drive_model::entities::file_revision_property::Model]>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<aster_drive_model::entities::file::Model, AsterDavMutationError> {
     let current =
-        crate::services::files::lock::enforce_file_mutation_on(txn, existing, credentials)
+        crate::services::files::lock::enforce_file_mutation_on(txn, existing, credentials, clock)
             .await
             .map_err(|error| {
                 super::super::map_product_mutation_error_at(error, destination_path)
@@ -426,7 +434,13 @@ async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransactio
     let source_blob = file_repo::find_blob_by_id(txn, source_file.blob_id)
         .await
         .map_err(super::super::map_product_mutation_error)?;
-    file_repo::increment_blob_ref_count(txn, source_blob.id)
+    let now = clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a WebDAV copy transaction",
+        ))
+        .map_err(crate::errors::AsterError::from)
+        .map_err(super::super::map_product_mutation_error)?;
+    file_repo::increment_blob_ref_count(txn, source_blob.id, now)
         .await
         .map_err(super::super::map_product_mutation_error)?;
 
@@ -481,7 +495,9 @@ async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransactio
         .map_err(AsterDavMutationError::FileSystem)?;
     }
 
-    let now = chrono::Utc::now();
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a WebDAV copy overwrite transaction",
+    ))?;
     let before_activity = current.clone();
     let mut active: aster_drive_model::entities::file::ActiveModel = current.into();
     active.name = Set(destination_name.to_string());

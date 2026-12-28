@@ -1,7 +1,6 @@
 //! Publication receipt replay and corruption tests.
 
 #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
-use chrono::Utc;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
@@ -24,12 +23,8 @@ use super::{
     update_task,
 };
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn publication_folder_snapshot() -> folder::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     folder::Model {
         id: 99,
         name: "published".into(),
@@ -52,10 +47,6 @@ fn publication_folder_snapshot() -> folder::Model {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storage_writes() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     use crate::services::events::storage_change::StorageChangeKind;
@@ -63,7 +54,7 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
     let state = build_dispatch_test_state().await;
     // Recovery receipt 是幂等写入证据，不能替代当前 actor/workspace 资格。
     // 使用真实用户、团队和成员关系，让本测试继续只验证重放与 quota event 语义。
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let user = crate::runtime::test_support::create_test_account(
         &state,
         "receiptuser",
@@ -182,7 +173,7 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query delete (`sea_orm::sea_query::Query::delete`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query delete (`sea_orm::sea_query::Query::delete`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn task_publication_is_transactional_and_survives_owner_takeover() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
@@ -220,7 +211,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         created_by_username: Set("fixture".to_string()),
         created_at: Set(snapshot.created_at),
         updated_at: Set(snapshot.updated_at),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(crate::test_support::test_now())),
         ..Default::default()
     }
     .insert(db)
@@ -238,7 +229,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         Some(snapshot),
         "an active live resource should remain reusable"
     );
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         std::env::temp_dir()
             .join(format!("task-publication-{}", task_id))

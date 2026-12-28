@@ -206,10 +206,10 @@ async fn set_outbox_attempt_count(state: &PrimaryAppState, row_id: i64, attempt_
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn make_outbox_due(state: &PrimaryAppState, row_id: i64) {
-    let due = Utc::now() - Duration::seconds(1);
+    let due = aster_drive::runtime::test_support::test_now() - Duration::seconds(1);
     let query = Query::update()
         .table(Alias::new("aster_forge_mail_outbox"))
         .value(Alias::new("next_attempt_at"), due)
@@ -494,10 +494,6 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
@@ -510,7 +506,7 @@ async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
     assert_eq!(first.retried, 1);
     let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Retry);
-    assert!(stored.next_attempt_at > Utc::now());
+    assert!(stored.next_attempt_at > aster_drive::runtime::test_support::test_now());
 
     let stats = dispatch_outbox(&state).await;
 
@@ -520,10 +516,6 @@ async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_mail_outbox_dispatch_retries_failed_delivery_with_safe_error_text() {
     let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
@@ -543,7 +535,7 @@ async fn test_mail_outbox_dispatch_retries_failed_delivery_with_safe_error_text(
     let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Retry);
     assert_eq!(stored.attempt_count, 1);
-    assert!(stored.next_attempt_at > Utc::now());
+    assert!(stored.next_attempt_at > aster_drive::runtime::test_support::test_now());
     assert_eq!(
         stored.last_error.as_deref(),
         Some("the SMTP server refused the mail temporarily (reply 450)")
@@ -673,16 +665,12 @@ async fn test_mail_outbox_final_failure_audit_error_matches_stored_safe_text() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merges_stats() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let stale = enqueue_product_mail(&state, activation_payload()).await;
     let pending = enqueue_product_mail(&state, activation_payload()).await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     mark_outbox_processing(
         &state,
         stale,
@@ -749,15 +737,11 @@ async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sendi
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_mail_outbox_dispatch_does_not_reclaim_fresh_processing_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let row_id = enqueue_product_mail(&state, activation_payload()).await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     mark_outbox_processing(&state, row_id, now, now + Duration::minutes(5)).await;
 
     let stats = dispatch_outbox(&state).await;

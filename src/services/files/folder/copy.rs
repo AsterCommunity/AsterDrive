@@ -5,7 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -214,10 +213,6 @@ async fn load_frontier_child_plans_between_scopes(
         .collect()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_frontier_children_from_plans_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -234,7 +229,9 @@ async fn create_frontier_children_from_plans_in_scope(
     dest_parent_ids.sort_unstable();
     dest_parent_ids.dedup();
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let created_by_username = load_scope_actor_username(db, state.account_store(), scope).await?;
     let models: Vec<folder::ActiveModel> = child_plans
         .iter()
@@ -367,10 +364,6 @@ pub(crate) async fn copy_folder_tree_in_scope(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn copy_folder_tree_between_scopes(
     state: &PrimaryAppState,
     source_scope: WorkspaceStorageScope,
@@ -381,7 +374,9 @@ async fn copy_folder_tree_between_scopes(
     options: FolderTreeCopyOptions,
 ) -> Result<(folder::Model, i64)> {
     let db = state.writer_db();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let src_folder = folder_repo::find_by_id(db, src_folder_id).await?;
     ensure_folder_model_in_scope(&src_folder, source_scope)?;
     // Freeze a bounded source inventory before publishing any output. A live

@@ -49,7 +49,7 @@ async fn find_status(state: &aster_drive::runtime::PrimaryAppState, id: i64) -> 
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`), bulk query delete (`sea_orm::sea_query::Query::delete`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk query delete (`sea_orm::sea_query::Query::delete`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transaction_context() {
     let state = common::setup().await;
@@ -86,7 +86,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
     })
     .await
     .unwrap();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let mut update = Query::update();
     update
         .table(Alias::new("aster_forge_tasks"))

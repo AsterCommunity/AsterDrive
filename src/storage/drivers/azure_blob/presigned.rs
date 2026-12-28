@@ -41,10 +41,13 @@ impl DirectDownloadStorageDriver for AzureBlobDriver {
             content_disposition: options.response_content_disposition.as_deref(),
             content_type: options.response_content_type.as_deref(),
         };
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         Ok(Some(DirectDownloadRequest::temporary_url(
             self.blob_url(endpoint, path, "r", expires, response_headers)?
                 .to_string(),
             expires,
+            now,
         )))
     }
 }

@@ -16,7 +16,6 @@ use aster_forge_tasks::{
     Enqueued, NewTask, TaskFailureRetry, TaskHandler, TaskKind, TaskKindName, TaskRetryClass,
     TaskStatus, TaskStop, TaskView,
 };
-use chrono::Utc;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 use serde_json::Value;
@@ -328,10 +327,6 @@ async fn drain_acknowledges_requested_cancellation_without_running_handler() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_payload() {
     let state = build_dispatch_test_state().await;
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
@@ -340,14 +335,14 @@ async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_pa
         Value::Null,
     )
     .await;
-    let expired = Utc::now() - chrono::Duration::seconds(1);
+    let expired = crate::test_support::test_now() - chrono::Duration::seconds(1);
     update_task(&state, task_id, |query| {
         query
             .value(Alias::new("status"), "canceling")
             .value(Alias::new("processing_token"), 0_i64)
             .value(Alias::new("processing_started_at"), expired)
             .value(Alias::new("lease_expires_at"), expired)
-            .value(Alias::new("updated_at"), Utc::now());
+            .value(Alias::new("updated_at"), crate::test_support::test_now());
     })
     .await;
 
@@ -366,10 +361,6 @@ async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_pa
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cluster_quota_blocks_claims_until_the_runtime_limit_allows_them() {
     let state = build_dispatch_test_state().await;
     crate::db::repository::config_repo::upsert_with_actor(
@@ -386,7 +377,7 @@ async fn cluster_quota_blocks_claims_until_the_runtime_limit_allows_them() {
         .await
         .expect("runtime config should reload");
 
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let occupied =
         enqueue_test_task::<ThumbnailGenerateTestKind>(&state, "occupied thumbnail", Value::Null)
             .await;
@@ -455,12 +446,8 @@ struct TreeFixture {
     movable_file_a_id: i64,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_folder_tree_fixture(state: &PrimaryAppState, child_count: usize) -> TreeFixture {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let user = crate::runtime::test_support::create_test_account(
         state,
         "foldertree",

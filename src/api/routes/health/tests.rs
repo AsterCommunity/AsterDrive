@@ -14,7 +14,6 @@ use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheError, cache_backend_forward};
 use aster_forge_metrics::ObservabilityConfig;
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::sync::{
     Arc,
@@ -236,10 +235,6 @@ impl StorageDriver for ProbeDriver {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     let db = crate::db::connect_with_metrics(
         &DatabaseConfig {
@@ -255,7 +250,7 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
 
     let driver_registry =
         Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let policy_group_id = if let Some(driver) = driver.clone() {
         let mut policy = crate::storage::connectors::test_support::local_policy("");
         policy.name = "Default Policy".to_string();
@@ -408,10 +403,6 @@ fn configure_cluster(state: &mut PrimaryAppState) {
 
 #[cfg(feature = "metrics")]
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn readiness_metric_matches_both_role_endpoints_and_dependency_failures() {
     use aster_drive_model::entities::master_binding;
     use aster_drive_model::types::ResolvedRemoteTransport;
@@ -433,7 +424,7 @@ async fn readiness_metric_matches_both_role_endpoints_and_dependency_failures() 
                 .unwrap();
             state.metrics = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
             let follower_binding_id = if follower {
-                let now = Utc::now();
+                let now = crate::test_support::test_now();
                 let binding = master_binding::ActiveModel {
                     name: Set("ready-test".into()),
                     master_url: Set("https://master.invalid".into()),

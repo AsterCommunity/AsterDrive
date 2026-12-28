@@ -19,6 +19,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::managed_follower;
 use aster_drive_storage::{ExactSizeReader, StorageErrorKind};
+use aster_forge_db::clock::WaitBound;
 
 use super::auth::{normalize_remote_base_url, sign_internal_request};
 use super::errors::{build_remote_status_error_from_parts, map_reqwest_error};
@@ -277,10 +278,6 @@ impl DirectHttpTransport {
 
 #[async_trait]
 impl RemoteTransport for DirectHttpTransport {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn send(
         &self,
         request: RemoteTransportRequest,
@@ -288,7 +285,10 @@ impl RemoteTransport for DirectHttpTransport {
         let content_length = request.body.content_length()?;
         let body_sha256 = request.body.body_sha256();
         let url = self.url_for_request(&request.path_and_query)?;
-        let request_timestamp = chrono::Utc::now().timestamp();
+        let request_timestamp = aster_drive_migration::system_clock()
+            .now_unlocked(WaitBound::NoLock)
+            .map_err(|problem| RemoteTransportError::from(AsterError::from(problem)))?
+            .timestamp();
         let request_nonce = uuid::Uuid::new_v4().to_string();
         let mut builder = signed_request(
             &self.client,
@@ -864,10 +864,6 @@ fn remote_http_client() -> Result<aster_forge_http::HttpClient> {
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn presigned_expires_at(expires: Duration) -> Result<i64> {
     let expires_secs = i64::try_from(expires.as_secs()).map_err(|_| {
         crate::errors::storage_driver_error(
@@ -882,7 +878,8 @@ fn presigned_expires_at(expires: Duration) -> Result<i64> {
         ));
     }
 
-    chrono::Utc::now()
+    aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::NoLock)?
         .timestamp()
         .checked_add(expires_secs)
         .ok_or_else(|| {
@@ -1196,12 +1193,8 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn build_remote_node() -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         managed_follower::Model {
             id: 9,
             name: "reverse-node".to_string(),

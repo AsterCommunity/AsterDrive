@@ -783,12 +783,8 @@ mod tests {
         policy
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn managed_follower(is_enabled: bool) -> aster_drive_model::entities::managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         aster_drive_model::entities::managed_follower::Model {
             id: 7,
             name: "follower".to_string(),

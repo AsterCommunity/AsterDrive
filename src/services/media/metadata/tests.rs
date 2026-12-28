@@ -191,10 +191,6 @@ impl StorageDriver for RangeOnlyDriver {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn test_blob(size: usize) -> file_blob::Model {
     file_blob::Model {
         cleanup_pending_since: None,
@@ -209,8 +205,8 @@ fn test_blob(size: usize) -> file_blob::Model {
         thumbnail_processor: None,
         thumbnail_version: None,
         ref_count: 1,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: crate::test_support::test_now(),
+        updated_at: crate::test_support::test_now(),
     }
 }
 

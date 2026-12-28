@@ -8,6 +8,7 @@
         reason = "test code: a panic fails the test"
     )
 )]
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::transaction;
 use std::time::Duration;
 
@@ -99,11 +100,13 @@ where
 pub async fn enroll(
     db: &DatabaseConnection,
     input: NodeEnrollmentInput,
+    clock: &Clock,
 ) -> Result<NodeEnrollmentResult> {
     let master_url = normalize_remote_base_url(&input.master_url)?;
     let bootstrap = redeem_enrollment(&master_url, &input.token).await?;
 
     let (binding, action) = transaction::with_transaction(db, async |txn| {
+        let now = clock.now_unlocked(WaitBound::RowLocksOf("a master binding transaction"))?;
         let (binding, action) = master_binding::upsert_from_enrollment(
             txn,
             master_binding::UpsertMasterBindingInput {
@@ -113,6 +116,7 @@ pub async fn enroll(
                 secret_key: bootstrap.secret_key.clone(),
                 is_enabled: bootstrap.is_enabled,
             },
+            now,
         )
         .await?;
         let binding = if binding.resolved_transport == bootstrap.resolved_transport
@@ -143,6 +147,7 @@ pub async fn enroll(
 pub async fn bootstrap_from_env_if_configured<F>(
     db: &DatabaseConnection,
     get_env: &F,
+    clock: &Clock,
 ) -> Result<NodeEnrollmentBootstrapOutcome>
 where
     F: Fn(&str) -> Option<String>,
@@ -152,7 +157,7 @@ where
     };
     let normalized_master_url = normalize_remote_base_url(&input.master_url)?;
 
-    match enroll(db, input).await {
+    match enroll(db, input, clock).await {
         Ok(result) => {
             tracing::info!(
                 master_url = result.binding.master_url,
@@ -527,11 +532,15 @@ mod tests {
         )
         .await;
 
-        let outcome = bootstrap_from_env_if_configured(&db, &|name| match name {
-            BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
-            BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_test".to_string()),
-            _ => None,
-        })
+        let outcome = bootstrap_from_env_if_configured(
+            &db,
+            &|name| match name {
+                BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
+                BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_test".to_string()),
+                _ => None,
+            },
+            &aster_drive_migration::system_clock(),
+        )
         .await
         .expect("bootstrap env enrollment should succeed");
 
@@ -558,10 +567,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn bootstrap_from_env_skips_completed_token_when_binding_already_exists() {
         let db = build_follower_test_db().await;
         let ack_count = Arc::new(AtomicUsize::new(0));
@@ -581,19 +586,23 @@ mod tests {
             secret_key: Set("sk_existing".to_string()),
             storage_namespace: Set("mb_existing".to_string()),
             is_enabled: Set(true),
-            created_at: Set(chrono::Utc::now()),
-            updated_at: Set(chrono::Utc::now()),
+            created_at: Set(crate::test_support::test_now()),
+            updated_at: Set(crate::test_support::test_now()),
             ..Default::default()
         }
         .insert(&db)
         .await
         .expect("existing binding should insert");
 
-        let outcome = bootstrap_from_env_if_configured(&db, &|name| match name {
-            BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
-            BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_completed".to_string()),
-            _ => None,
-        })
+        let outcome = bootstrap_from_env_if_configured(
+            &db,
+            &|name| match name {
+                BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
+                BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_completed".to_string()),
+                _ => None,
+            },
+            &aster_drive_migration::system_clock(),
+        )
         .await
         .expect("completed token with existing binding should be treated as already configured");
 

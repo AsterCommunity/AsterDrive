@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::transaction;
 use chrono::{DateTime, Utc};
 use sea_orm::ConnectionTrait;
@@ -39,6 +40,7 @@ pub(super) async fn cleanup_expired_entity_namespaces(
     cutoff: DateTime<Utc>,
     namespaces: BTreeSet<i64>,
 ) -> Result<()> {
+    let clock = state.clock().clone();
     for id in namespaces {
         transaction::with_transaction(state.writer_db(), async |txn| {
             let namespace = match lock_namespace_repo::lock_by_id(txn, id).await {
@@ -55,7 +57,9 @@ pub(super) async fn cleanup_expired_entity_namespaces(
             )
             .await?;
             if removed != 0 {
-                lock_namespace_repo::increment_generation(txn, namespace).await?;
+                let now = clock
+                    .now_unlocked(WaitBound::RowLocksOf("a resource lock namespace update"))?;
+                lock_namespace_repo::increment_generation(txn, namespace, now).await?;
             }
             Ok::<_, crate::errors::AsterError>(())
         })
@@ -65,12 +69,10 @@ pub(super) async fn cleanup_expired_entity_namespaces(
 }
 
 /// Remove expired locks in short namespace-serialized transactions.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a resource lock cleanup"))?;
     let namespace_ids = lock_repo::find_expired_before(state.writer_db(), now)
         .await?
         .into_iter()
@@ -84,7 +86,7 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
             let affected =
                 lock_repo::delete_expired_by_namespace_before(txn, namespace_id, now).await?;
             if affected != 0 {
-                lock_namespace_repo::increment_generation(txn, namespace).await?;
+                lock_namespace_repo::increment_generation(txn, namespace, now).await?;
             }
             Ok::<u64, crate::errors::AsterError>(affected)
         })
@@ -118,6 +120,7 @@ pub async fn cleanup_expired_with_audit(
 pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     holder_user_id: i64,
+    clock: &Clock,
 ) -> Result<u64> {
     let namespace_ids = lock_repo::find_by_owner(db, holder_user_id)
         .await?
@@ -130,7 +133,9 @@ pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTran
         let affected =
             lock_repo::delete_by_owner_in_namespace(db, namespace_id, holder_user_id).await?;
         if affected != 0 {
-            lock_namespace_repo::increment_generation(db, namespace).await?;
+            let now =
+                clock.now_unlocked(WaitBound::RowLocksOf("a resource lock namespace update"))?;
+            lock_namespace_repo::increment_generation(db, namespace, now).await?;
             removed = removed.saturating_add(affected);
         }
     }

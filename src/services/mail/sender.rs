@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::config::RuntimeConfig;
 use crate::config::{mail, site_url};
 use crate::errors::Result;
@@ -79,16 +77,15 @@ pub(super) fn map_mail_delivery_error(error: MailDeliveryError) -> crate::errors
 /// The message reports who triggered it (`triggered_by`, defaulting to
 /// `"admin"`), the current UTC timestamp, and the public site URL, letting an
 /// administrator verify SMTP settings from the config UI.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn send_test_email(
     state: &impl MailRuntimeState,
     email: &str,
     triggered_by: Option<&str>,
 ) -> Result<()> {
-    let timestamp = Utc::now().to_rfc3339();
+    let timestamp = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .to_rfc3339();
     let site_url = site_url::public_site_url(state.runtime_config())
         .unwrap_or_else(|| "(not configured)".to_string());
     let triggered_by = triggered_by.unwrap_or("admin");

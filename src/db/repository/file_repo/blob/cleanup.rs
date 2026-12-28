@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter};
 
 use crate::errors::{AsterError, Result};
@@ -54,14 +54,18 @@ pub async fn delete_blob<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// Returns true when this call performed the claim.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
-pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+pub async fn claim_blob_cleanup<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
             sea_orm::sea_query::Expr::col(file_blob::Column::CleanupPendingSince)
-                .if_null(sea_orm::sea_query::Expr::value(Utc::now())),
+                .if_null(sea_orm::sea_query::Expr::value(now)),
         )
         .col_expr(
             file_blob::Column::RefCount,
@@ -73,7 +77,7 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.eq(0))
@@ -110,16 +114,17 @@ pub async fn delete_claimed_blob_generation<C: ConnectionTrait>(
 /// Renew a retry on the same claimed generation without reopening it for adoption.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
     db: &C,
     blob: &file_blob::Model,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let query = FileBlob::update_many()
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(blob.id))
         .filter(file_blob::Column::RefCount.eq(BLOB_CLEANUP_CLAIMED_REF_COUNT))
@@ -139,17 +144,18 @@ pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
 /// 将 blob 的 ref_count 设置为指定值（用于 reconcile 修正偏差）
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn set_blob_ref_count<C: ConnectionTrait>(
     db: &C,
     id: i64,
     ref_count: i32,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
-            cleanup_pending_since_expr(sea_orm::sea_query::Expr::value(ref_count)),
+            cleanup_pending_since_expr(sea_orm::sea_query::Expr::value(ref_count), now),
         )
         .col_expr(
             file_blob::Column::RefCount,
@@ -157,7 +163,7 @@ pub async fn set_blob_ref_count<C: ConnectionTrait>(
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)

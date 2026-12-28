@@ -12,14 +12,9 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::files::folder as folders;
 use aster_drive_model::entities::folder;
 use aster_drive_model::types::folder::MAX_FOLDER_DEPTH;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_chain(
     state: &PrimaryAppState,
     user_id: i64,
@@ -30,7 +25,7 @@ async fn insert_chain(
     let ids = (0..depth)
         .map(|index| start_id + index as i64)
         .collect::<Vec<_>>();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     for chunk in ids.chunks(250) {
         let models = chunk
             .iter()
@@ -55,10 +50,6 @@ async fn insert_chain(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn folder_depth_4096_allows_exact_boundary_and_rejects_new_levels_atomically() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -116,8 +107,8 @@ async fn folder_depth_4096_allows_exact_boundary_and_rejects_new_levels_atomical
         owner_user_id: Set(Some(user.id)),
         created_by_user_id: Set(Some(user.id)),
         created_by_username: Set(user.username.clone()),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -315,7 +306,7 @@ async fn folder_depth_4096_team_boundary_and_cycle_reads_are_bounded() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
     let state = common::setup().await;
@@ -336,7 +327,7 @@ async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
     folder::Entity::update_many()
         .col_expr(
             folder::Column::DeletedAt,
-            sea_orm::sea_query::Expr::value(Some(Utc::now())),
+            sea_orm::sea_query::Expr::value(Some(aster_drive::runtime::test_support::test_now())),
         )
         .filter(folder::Column::Id.is_in([root.id, child.id]))
         .exec(state.writer_db())
@@ -399,10 +390,6 @@ async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn folder_depth_4096_existing_deeper_tree_can_still_be_deleted() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -420,8 +407,8 @@ async fn folder_depth_4096_existing_deeper_tree_can_still_be_deleted() {
         owner_user_id: Set(Some(user.id)),
         created_by_user_id: Set(Some(user.id)),
         created_by_username: Set(user.username.clone()),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())

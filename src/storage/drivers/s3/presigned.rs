@@ -79,9 +79,12 @@ impl DirectDownloadStorageDriver for S3Driver {
             .await
             .map_storage_err_ctx(StorageErrorKind::Misconfigured, "S3 presigned URL failed")?;
 
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         Ok(Some(DirectDownloadRequest::temporary_url(
             url.uri().to_string(),
             expires,
+            now,
         )))
     }
 }

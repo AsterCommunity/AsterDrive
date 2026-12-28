@@ -7,7 +7,6 @@ use actix_web::test;
 use aster_drive::db::repository::policy_repo;
 use aster_drive::services::storage_policy::policy;
 use aster_drive_model::entities::storage_policy;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::Value;
 
@@ -116,6 +115,7 @@ async fn follower_readiness_tracks_each_enabled_binding_and_setup() {
                 secret_key: "test-secret".into(),
                 is_enabled: true,
             },
+            aster_drive::runtime::test_support::test_now(),
         )
         .await
         .unwrap();
@@ -265,10 +265,6 @@ async fn test_health_ready_redacts_database_error() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
     let state = common::setup().await;
     common::create_test_account(
@@ -292,7 +288,7 @@ async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
         &default_policy,
         blocked_base_path.to_string_lossy().into_owned(),
     ));
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     active.update(state.writer_db()).await.unwrap();
 
     state.driver_registry.invalidate(default_policy.id);
@@ -324,10 +320,6 @@ async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_health_ready_returns_needs_storage_when_default_policy_is_missing() {
     let state = common::setup().await;
     common::create_test_account(
@@ -345,7 +337,7 @@ async fn test_health_ready_returns_needs_storage_when_default_policy_is_missing(
 
     let mut active: storage_policy::ActiveModel = default_policy.clone().into();
     active.is_default = Set(false);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     active.update(state.writer_db()).await.unwrap();
 
     state.driver_registry.invalidate(default_policy.id);

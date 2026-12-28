@@ -71,7 +71,12 @@ pub(crate) async fn create_token_for_file_in_scope_for_origin(
     request_origin: &RequestOrigin,
 ) -> Result<PreviewLinkInfo> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    let payload = build_payload(PreviewSubject::File { file_id: file.id });
+    let payload = build_payload(
+        PreviewSubject::File { file_id: file.id },
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     build_link_for_file(state, &file, &payload, Some(request_origin)).await
 }
 
@@ -81,10 +86,15 @@ pub async fn create_token_for_shared_file(
     share_token: &str,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -96,10 +106,15 @@ pub async fn create_token_for_shared_file_for_origin(
     request_origin: &RequestOrigin,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -112,10 +127,15 @@ pub async fn create_token_for_shared_folder_file(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -130,10 +150,15 @@ pub async fn create_token_for_shared_folder_file_for_origin(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -174,14 +199,13 @@ pub(crate) async fn download_file(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn build_payload(subject: PreviewSubject) -> PreviewTokenPayload {
+fn build_payload(
+    subject: PreviewSubject,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PreviewTokenPayload {
     PreviewTokenPayload {
         subject,
-        exp: (Utc::now()
+        exp: (now
             .checked_add_signed(Duration::seconds(PREVIEW_LINK_TTL_SECS))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC))
         .timestamp(),
@@ -273,10 +297,6 @@ fn encode_payload(payload: &PreviewTokenPayload) -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn resolve_token(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -284,7 +304,11 @@ async fn resolve_token(
     let (payload_segment, signature) = split_token(token)?;
     let payload = decode_payload(payload_segment)?;
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at <= Utc::now() {
+    if expires_at
+        <= state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         return Err(AsterError::share_expired("preview link expired"));
     }
 
@@ -463,12 +487,7 @@ mod tests {
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
     use base64::Engine;
-    use chrono::Utc;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -482,7 +501,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         }
     }
@@ -499,10 +518,6 @@ mod tests {
         )
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn test_file() -> file::Model {
         aster_drive_model::entities::file::Model {
             id: 1,
@@ -522,16 +537,12 @@ mod tests {
             extension: "txt".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Document,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn test_share() -> share::Model {
         share::Model {
             id: 3,
@@ -545,8 +556,8 @@ mod tests {
             max_downloads: 0,
             download_count: 0,
             view_count: 0,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
         }
     }
 
@@ -647,8 +658,14 @@ mod tests {
 
     #[test]
     fn preview_payload_nonce_makes_each_token_unique() {
-        let payload_a = build_payload(PreviewSubject::File { file_id: 1 });
-        let payload_b = build_payload(PreviewSubject::File { file_id: 1 });
+        let payload_a = build_payload(
+            PreviewSubject::File { file_id: 1 },
+            crate::test_support::test_now(),
+        );
+        let payload_b = build_payload(
+            PreviewSubject::File { file_id: 1 },
+            crate::test_support::test_now(),
+        );
 
         let encoded_a = encode_payload(&payload_a).expect("preview payload should encode");
         let encoded_b = encode_payload(&payload_b).expect("preview payload should encode");
@@ -659,10 +676,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn decode_payload_accepts_legacy_payload_with_usage_limit_fields() {
         let legacy_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
             serde_json::json!({
@@ -670,7 +683,7 @@ mod tests {
                     "kind": "file",
                     "file_id": 1
                 },
-                "exp": Utc::now().timestamp() + 60,
+                "exp": crate::test_support::test_now().timestamp() + 60,
                 "max_uses": 5
             })
             .to_string(),

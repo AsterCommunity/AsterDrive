@@ -15,7 +15,6 @@ use aster_drive_model::entities::{forge_external_auth_identities, passkey, webda
 use aster_drive_model::types::StoredPasskeyCredential;
 use aster_forge_auth::AccountId;
 use aster_forge_auth::accounts::EmailStanding;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::Value;
 
@@ -88,12 +87,8 @@ where
     test::call_service(app, req).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixtures stamp credential rows with the current wall clock"
-)]
 async fn seed_assumed_credentials(state: &PrimaryAppState, user_id: i64) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let credential_id = "assumed-reset-passkey".to_string();
     passkey::ActiveModel {
         user_id: Set(user_id),

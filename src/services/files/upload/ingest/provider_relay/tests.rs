@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use actix_web::FromRequest;
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use parking_lot::Mutex;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -367,14 +367,10 @@ struct Fixture {
 
 impl Fixture {
     /// Build a provider-relay test driver and session with persisted placement bindings.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn new(behaviors: impl IntoIterator<Item = FragmentBehavior>) -> Self {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let state = Arc::new(state.get_ref().clone());
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let user = crate::runtime::test_support::create_test_account(
             state.as_ref(),
             "relayuser",
@@ -587,10 +583,6 @@ async fn full_upload_is_sequential_idempotent_and_completes_final_object() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn invalid_expired_and_out_of_order_ranges_never_reach_provider() {
     let fixture = Fixture::new([]).await;
 
@@ -613,7 +605,7 @@ async fn invalid_expired_and_out_of_order_ranges_never_reach_provider() {
     }
 
     let mut expired = fixture.session.clone();
-    expired.expires_at = Utc::now() - Duration::seconds(1);
+    expired.expires_at = crate::test_support::test_now() - Duration::seconds(1);
     assert!(
         upload_bytes_with_context(
             fixture.state.as_ref(),
@@ -846,7 +838,7 @@ async fn fragment_timeout_precedes_claim_staleness_and_drops_pending_upload() {
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset() {
     let fixture = Fixture::new([FragmentBehavior::Success]).await;
@@ -855,6 +847,7 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
             fixture.state.writer_db(),
             &fixture.session.id,
             1,
+            crate::test_support::test_now()
         )
         .await
         .unwrap()
@@ -862,7 +855,7 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
     upload_session_part::Entity::update_many()
         .col_expr(
             upload_session_part::Column::UpdatedAt,
-            Expr::value(Utc::now() - Duration::minutes(10)),
+            Expr::value(crate::test_support::test_now() - Duration::minutes(10)),
         )
         .filter(upload_session_part::Column::UploadId.eq(&fixture.session.id))
         .filter(upload_session_part::Column::PartNumber.eq(1))
@@ -887,6 +880,7 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
             inconsistent.state.writer_db(),
             &inconsistent.session.id,
             1,
+            crate::test_support::test_now()
         )
         .await
         .unwrap()
@@ -918,6 +912,7 @@ async fn progress_rebuilds_all_receipts_after_final_session_disappears() {
                 fixture.state.writer_db(),
                 &fixture.session.id,
                 part_number,
+                crate::test_support::test_now()
             )
             .await
             .unwrap()

@@ -13,7 +13,6 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::auth::mfa::totp;
 use aster_drive_model::entities::passkey;
 use aster_drive_model::types::StoredPasskeyCredential;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::Value;
 
@@ -54,12 +53,8 @@ where
     body["data"].clone()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps a passkey row with the current wall clock"
-)]
 async fn insert_passkey(state: &PrimaryAppState, user_id: i64, label: &str) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let credential_id = format!("{label}-credential");
     passkey::ActiveModel {
         user_id: Set(user_id),
@@ -93,10 +88,6 @@ async fn insert_passkey(state: &PrimaryAppState, user_id: i64, label: &str) {
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
-)]
 async fn enable_totp<S, B, E>(app: &S, access: &str)
 where
     S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = E>,
@@ -117,7 +108,8 @@ where
         .to_string();
     let secret = totp::decode_secret(body["data"]["secret"].as_str().expect("TOTP secret"))
         .expect("TOTP secret should decode");
-    let code = totp::code_for_time(&secret, Utc::now()).expect("TOTP code should generate");
+    let code = totp::code_for_time(&secret, aster_drive::runtime::test_support::test_now())
+        .expect("TOTP code should generate");
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/mfa/totp/setup/finish")
         .insert_header(("Cookie", common::access_cookie_header(access)))

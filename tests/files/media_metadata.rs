@@ -349,10 +349,6 @@ async fn request_media_metadata(
     test::call_service(app, req).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn duplicate_file_for_same_blob(
     state: &aster_drive::runtime::PrimaryAppState,
     source_file_id: i64,
@@ -361,10 +357,14 @@ async fn duplicate_file_for_same_blob(
     let source = file_repo::find_by_id(state.writer_db(), source_file_id)
         .await
         .unwrap();
-    let now = chrono::Utc::now();
-    file_repo::increment_blob_ref_count(state.writer_db(), source.blob_id)
-        .await
-        .unwrap();
+    let now = aster_drive::runtime::test_support::test_now();
+    file_repo::increment_blob_ref_count(
+        state.writer_db(),
+        source.blob_id,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .await
+    .unwrap();
     file::ActiveModel {
         name: Set(name.to_string()),
         folder_id: Set(source.folder_id),
@@ -408,10 +408,6 @@ async fn set_media_processing_registry(
     .await;
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_synthetic_media_file(
     state: &aster_drive::runtime::PrimaryAppState,
     name: &str,
@@ -427,7 +423,7 @@ async fn insert_synthetic_media_file(
     let hash = hex::encode(Sha256::digest(bytes));
     let storage_path = aster_forge_validation::filename::storage_path_from_blob_key(&hash).unwrap();
     driver.put(&storage_path, bytes).await.unwrap();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_blob::ActiveModel {
         hash: Set(hash),
         size: Set(bytes.len() as i64),

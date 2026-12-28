@@ -4,6 +4,7 @@ mod empty;
 pub(crate) mod from_temp;
 mod preuploaded_contract;
 
+use aster_forge_db::clock::WaitBound;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, DbBackend, Set};
 
@@ -290,10 +291,6 @@ pub(crate) async fn create_empty_from_relative_path_with_idempotency(
 }
 
 /// Commit the empty file, virtual blob, quota and activity under workspace mutation coordination.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_empty_transactional(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -341,8 +338,11 @@ async fn create_empty_transactional(
                 txn, scope, crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
             ).await?;
-            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
+            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace, state.clock()).await?;
             lock_storage_usage(txn, scope).await?;
+            let now = state
+                .clock()
+                .now_unlocked(WaitBound::RowLocksOf("an empty file transaction"))?;
             let idempotency_scope = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
                     file_create_idempotency_repo::FileCreateIdempotencyScope {
@@ -369,7 +369,7 @@ async fn create_empty_transactional(
                 )
                 .await?
                 {
-                    if existing.expires_at <= Utc::now() {
+                    if existing.expires_at <= now {
                         file_create_idempotency_repo::delete(txn, existing.id).await?;
                     } else {
                         if existing.request_fingerprint != *fingerprint {
@@ -398,7 +398,6 @@ async fn create_empty_transactional(
                         });
                     }
                 }
-                let now = Utc::now();
                 idempotency_claim = Some(
                     file_create_idempotency_repo::create_claim(
                         txn,
@@ -424,6 +423,7 @@ async fn create_empty_transactional(
                 workspace,
                 folder_id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.clock(),
             )
             .await?;
             let (resolved_folder_id, resolved_folder) =
@@ -448,6 +448,7 @@ async fn create_empty_transactional(
                             workspace,
                             parent.folder_id,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.clock(),
                         )
                         .await?;
                     }
@@ -476,8 +477,16 @@ async fn create_empty_transactional(
                 name_mode,
                 policy.id,
             )?;
-            let blob = transaction_prepared.persist_blob_on(txn).await?;
-            let file = transaction_prepared.create_file_on(txn, state.account_store(), &blob, &crate::services::files::lock::SubmittedLockCredentials::none()).await?;
+            let blob = transaction_prepared.persist_blob_on(txn, now).await?;
+            let file = transaction_prepared
+                .create_file_on(
+                    txn,
+                    state.account_store(),
+                    &blob,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    now,
+                )
+                .await?;
             if let Some(claim) = idempotency_claim {
                 file_create_idempotency_repo::complete(txn, claim, file.id).await?;
             }
@@ -507,10 +516,6 @@ async fn create_empty_transactional(
     Ok(created)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn store_preuploaded_nondedup(
     state: &PrimaryAppState,
     params: StorePreuploadedNondedupParams<'_>,
@@ -578,15 +583,22 @@ pub(crate) async fn store_preuploaded_nondedup(
         )));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a file store transaction"))?;
 
     // With `replace_existing_by_name` the old file is resolved from the current name inside
     // the committing transaction, so there is no pre-transaction target to load here.
     let overwrite_ctx = if let Some(existing_id) = existing_file_id {
         let old_file = verify_file_access(state, scope, existing_id).await?;
         let submitted = lock_credentials.submitted();
-        if let Err(error) =
-            crate::services::files::lock::enforce_file_mutation(db, &old_file, &submitted).await
+        if let Err(error) = crate::services::files::lock::enforce_file_mutation(
+            db,
+            &old_file,
+            &submitted,
+            state.clock(),
+        )
+        .await
         {
             cleanup_verified_preuploaded_nondedup_store_blob(
                 driver.as_ref(),
@@ -638,6 +650,7 @@ pub(crate) async fn store_preuploaded_nondedup(
             let lock_credentials = transaction_lock_credentials.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
             let now = transaction_now;
+            let transaction_clock = effects.clock().clone();
             Box::pin(async move {
             // Boxed: the publication body is a large future, and inlining it into
             // every caller's future overflows test-thread stacks in debug builds.
@@ -650,7 +663,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
+                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace, &transaction_clock)
                     .await?;
                 // 凭据和挂载限制跨越上传 body 后仍必须有效；不能只信任打开时的判断。
                 let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
@@ -688,7 +701,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                 let replaced_file_id = overwrite_ctx.as_ref().map(|(old_file, _)| old_file.id);
                 let replaced_blob = overwrite_ctx.as_ref().map(|(_, old_blob)| old_blob.clone());
 
-                let blob = persist_preuploaded_blob(txn, verified_blob.prepared()).await?;
+                let blob = persist_preuploaded_blob(txn, verified_blob.prepared(), now).await?;
                 debug_assert_eq!(blob.size, verified_blob.size());
                 debug_assert_eq!(blob.policy_id, verified_blob.policy_id());
                 debug_assert_eq!(
@@ -702,6 +715,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                         scope,
                         &old_file,
                         &lock_credentials,
+                        &transaction_clock,
                     )
                     .await?;
                     access.file(&current_file).await?;
@@ -802,7 +816,7 @@ pub(crate) async fn store_preuploaded_nondedup(
 
                 if let Some(upload_id) = complete_upload_id.as_deref()
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
-                        txn, upload_id, result.id,
+                        txn, upload_id, result.id, now,
                     )
                     .await?
                 {
@@ -889,10 +903,12 @@ async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction:
     scope: WorkspaceStorageScope,
     old_file: &file::Model,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {
     let credentials = lock_credentials.submitted();
     let current_file =
-        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials).await?;
+        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials, clock)
+            .await?;
     super::ensure_active_file_scope(&current_file, scope)?;
 
     if current_file.blob_id != old_file.blob_id {

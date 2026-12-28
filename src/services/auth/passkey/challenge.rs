@@ -7,6 +7,7 @@ use crate::db::repository::auth_once_state_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{AuthFlowKind, AuthFlowSnapshot, AuthFlowState};
+use aster_forge_db::clock::WaitBound;
 
 use super::{PasskeyAuthenticationChallenge, PasskeyRegistrationChallenge};
 
@@ -62,18 +63,17 @@ fn login_state_key(flow_id: &str) -> String {
     format!("external_auth:passkey:login:{flow_id}")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn store_registration_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
     challenge: &PasskeyRegistrationChallenge,
 ) -> Result<()> {
+    let now = state.clock().now_unlocked(WaitBound::RowLocksOf(
+        "a one-time authentication state transaction",
+    ))?;
     let flow = PersistedPasskeyRegistrationFlow {
         flow_id: flow_id.to_string(),
-        expires_at: Utc::now()
+        expires_at: now
             .checked_add_signed(Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         challenge: challenge.clone(),
@@ -85,6 +85,7 @@ pub(super) async fn store_registration_challenge(
         &registration_state_key(flow_id),
         &payload,
         flow.expires_at,
+        now,
     )
     .await?
     {
@@ -95,40 +96,38 @@ pub(super) async fn store_registration_challenge(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn take_registration_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
 ) -> Result<PasskeyRegistrationChallenge> {
     let invalid =
         || AsterError::auth_token_invalid("passkey registration challenge expired or consumed");
+    let now = state.clock().now_unlocked(WaitBound::RowLocksOf(
+        "a one-time authentication state transaction",
+    ))?;
     let payload =
-        auth_once_state_repo::consume(state.writer_db(), &registration_state_key(flow_id))
+        auth_once_state_repo::consume(state.writer_db(), &registration_state_key(flow_id), now)
             .await?
             .ok_or_else(invalid)?;
     let flow: PersistedPasskeyRegistrationFlow =
         serde_json::from_str(&payload).map_err(|_| invalid())?;
-    match flow.flow_id == flow_id && flow.snapshot().expires_at > Utc::now() {
+    match flow.flow_id == flow_id && flow.snapshot().expires_at > now {
         true => Ok(flow.challenge),
         false => Err(invalid()),
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn store_login_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
     challenge: &PasskeyAuthenticationChallenge,
 ) -> Result<()> {
+    let now = state.clock().now_unlocked(WaitBound::RowLocksOf(
+        "a one-time authentication state transaction",
+    ))?;
     let flow = PersistedPasskeyLoginFlow {
         flow_id: flow_id.to_string(),
-        expires_at: Utc::now()
+        expires_at: now
             .checked_add_signed(Duration::seconds(PASSKEY_CHALLENGE_TTL_SECS as i64))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
         challenge: challenge.clone(),
@@ -140,6 +139,7 @@ pub(super) async fn store_login_challenge(
         &login_state_key(flow_id),
         &payload,
         flow.expires_at,
+        now,
     )
     .await?
     {
@@ -150,20 +150,19 @@ pub(super) async fn store_login_challenge(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn take_login_challenge(
     state: &impl SharedRuntimeState,
     flow_id: &str,
 ) -> Result<PasskeyAuthenticationChallenge> {
     let invalid = || AsterError::auth_token_invalid("passkey login challenge expired or consumed");
-    let payload = auth_once_state_repo::consume(state.writer_db(), &login_state_key(flow_id))
+    let now = state.clock().now_unlocked(WaitBound::RowLocksOf(
+        "a one-time authentication state transaction",
+    ))?;
+    let payload = auth_once_state_repo::consume(state.writer_db(), &login_state_key(flow_id), now)
         .await?
         .ok_or_else(invalid)?;
     let flow: PersistedPasskeyLoginFlow = serde_json::from_str(&payload).map_err(|_| invalid())?;
-    match flow.flow_id == flow_id && flow.snapshot().expires_at > Utc::now() {
+    match flow.flow_id == flow_id && flow.snapshot().expires_at > now {
         true => Ok(flow.challenge),
         false => Err(invalid()),
     }

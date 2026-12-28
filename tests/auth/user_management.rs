@@ -756,7 +756,7 @@ async fn test_force_delete_upload_session_listing_blocks_concurrent_completion()
         "password123"
     );
     let policy = policy_repo::find_default(&db).await.unwrap().unwrap();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let session_id = uuid::Uuid::new_v4().to_string();
     upload_session_repo::create(
         &db,

@@ -29,10 +29,6 @@ pub(super) struct ArchiveExtractImportSummary {
     pub(super) reused_publication: bool,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn materialize_archive_extract_stage(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -146,7 +142,11 @@ pub(super) async fn materialize_archive_extract_stage(
             TASK_STEP_IMPORT_RESULT,
             Some(&status_text),
             Some((imported_bytes, extracted_bytes)),
-            chrono::Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         context
             .progress(TaskProgress {

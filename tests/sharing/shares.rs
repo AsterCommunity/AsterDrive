@@ -16,7 +16,6 @@ use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::operations::ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY;
 use aster_drive::config::operations::SHARE_STREAM_SESSION_TTL_SECS_KEY;
 use aster_drive::db::repository::share_repo;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::io::Cursor;
@@ -1267,10 +1266,6 @@ async fn test_share_stream_session_counts_once_across_ranges_and_survives_limit(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_share_stream_session_uses_configured_ttl() {
     let state = common::setup().await;
     state.runtime_config.apply(common::system_config_model(
@@ -1294,12 +1289,12 @@ async fn test_share_stream_session_uses_configured_ttl() {
     let body: Value = test::read_body_json(resp).await;
     let share_token = body["data"]["token"].as_str().unwrap().to_string();
 
-    let before = Utc::now().timestamp();
+    let before = aster_drive::runtime::test_support::test_now().timestamp();
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/s/{share_token}/stream-session"))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    let after = Utc::now().timestamp();
+    let after = aster_drive::runtime::test_support::test_now().timestamp();
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     let expires_at = body["data"]["expires_at"].as_str().unwrap();

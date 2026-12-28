@@ -15,33 +15,36 @@ use aster_drive_storage::StorageConnectorObjectNamingMode;
 /// A cleanup claim or a moved/deleted identity makes the caller stage its own bytes instead.
 pub(crate) async fn try_adopt_existing_dedup_blob_on<C: InTransaction>(
     db: &C,
+    clock: &aster_forge_db::clock::TxnClock,
     blob_id: i64,
     hash: &str,
     size: i64,
     policy_id: i64,
 ) -> Result<Option<file_blob::Model>> {
-    let mut current = match crate::db::repository::file_repo::lock_blob_by_id(db, blob_id).await {
+    let locked = match crate::db::repository::file_repo::lock_blob_by_id(db, blob_id).await {
         Ok(current) => current,
         Err(AsterError::RecordNotFound(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
-    if current.ref_count < 0
-        || current.hash != hash
-        || current.policy_id != policy_id
-        || current.is_virtual_empty()
+    if locked.ref_count < 0
+        || locked.hash != hash
+        || locked.policy_id != policy_id
+        || locked.is_virtual_empty()
     {
         return Ok(None);
     }
-    if current.size != size {
+    if locked.size != size {
         return Err(AsterError::validation_error(
             "existing dedup blob size differs from the verified source",
         ));
     }
+    let now = clock.now(&locked)?;
+    let mut current = locked.into_row();
     let next_count = current
         .ref_count
         .checked_add(1)
         .ok_or_else(|| AsterError::internal_error("blob reference count overflow"))?;
-    match crate::db::repository::file_repo::increment_blob_ref_count(db, current.id).await {
+    match crate::db::repository::file_repo::increment_blob_ref_count(db, current.id, now).await {
         Ok(()) => {
             current.ref_count = next_count;
             current.cleanup_pending_since = None;
@@ -542,6 +545,7 @@ fn prepared_size(prepared: &PreparedNonDedupBlobUpload) -> i64 {
 pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
     db: &C,
     prepared: &PreparedNonDedupBlobUpload,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_blob::Model> {
     match prepared {
         PreparedNonDedupBlobUpload::Local {
@@ -550,7 +554,9 @@ pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
             size,
             policy_id,
             ..
-        } => create_nondedup_blob_with_key(db, *size, *policy_id, blob_key, storage_path).await,
+        } => {
+            create_nondedup_blob_with_key(db, *size, *policy_id, blob_key, storage_path, now).await
+        }
         PreparedNonDedupBlobUpload::Opaque {
             upload_id,
             hash_prefix,
@@ -559,8 +565,16 @@ pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
             policy_id,
             ..
         } => {
-            create_opaque_nondedup_blob(db, *size, *policy_id, hash_prefix, upload_id, storage_path)
-                .await
+            create_opaque_nondedup_blob(
+                db,
+                *size,
+                *policy_id,
+                hash_prefix,
+                upload_id,
+                storage_path,
+                now,
+            )
+            .await
         }
     }
 }

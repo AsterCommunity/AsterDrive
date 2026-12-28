@@ -1,5 +1,6 @@
 //! 服务模块：`content::tag`。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -363,6 +364,9 @@ pub(crate) async fn create_in_scope(
     let normalized_name = normalize_name(&name);
     ensure_unique_name(state, tag_scope, &normalized_name, None).await?;
 
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a tag transaction"))?;
     let tag = tag_repo::create(
         state.writer_db(),
         tag_scope.scope_type,
@@ -371,6 +375,7 @@ pub(crate) async fn create_in_scope(
         &name,
         &normalized_name,
         &color,
+        now,
     )
     .await?;
     storage_change::publish(
@@ -405,12 +410,16 @@ pub(crate) async fn update_in_scope(
         ensure_unique_name(state, tag_scope, normalized_name, Some(tag.id)).await?;
     }
 
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a tag transaction"))?;
     let updated = tag_repo::update(
         state.writer_db(),
         tag,
         new_name.as_deref(),
         normalized_name.as_deref(),
         new_color.as_deref(),
+        now,
     )
     .await?;
     let counts = property_repo::count_entities_by_tag_ids(
@@ -514,6 +523,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
     kind: EntityType,
     id: i64,
     mutation: &TagMutation,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     enum Target {
         File(aster_drive_model::entities::file::Model),
@@ -528,6 +538,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 db,
                 &f,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                clock,
             )
             .await?;
             Target::File(f)
@@ -540,6 +551,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                clock,
             )
             .await?;
             Target::Folder(f)
@@ -623,6 +635,7 @@ pub(crate) async fn attach_to_entity_in_scope(
             entity_type,
             entity_id,
             &TagMutation::Attach(tag_id),
+            state.clock(),
         )
         .await
     })
@@ -656,6 +669,7 @@ pub(crate) async fn detach_from_entity_in_scope(
             entity_type,
             entity_id,
             &TagMutation::Detach(tag_id),
+            state.clock(),
         )
         .await
     })
@@ -690,6 +704,7 @@ pub(crate) async fn replace_entity_tags_in_scope(
             entity_type,
             entity_id,
             &TagMutation::Replace(unique_tag_ids.clone()),
+            state.clock(),
         )
         .await
     })
@@ -728,6 +743,7 @@ pub(crate) async fn batch_attach_in_scope(
                 EntityType::File,
                 *id,
                 &TagMutation::Attach(tag_id),
+                state.clock(),
             )
             .await?;
         }
@@ -739,6 +755,7 @@ pub(crate) async fn batch_attach_in_scope(
                 EntityType::Folder,
                 *id,
                 &TagMutation::Attach(tag_id),
+                state.clock(),
             )
             .await?;
         }
@@ -777,6 +794,7 @@ pub(crate) async fn batch_detach_in_scope(
                 EntityType::File,
                 *id,
                 &TagMutation::Detach(tag_id),
+                state.clock(),
             )
             .await?;
         }
@@ -788,6 +806,7 @@ pub(crate) async fn batch_detach_in_scope(
                 EntityType::Folder,
                 *id,
                 &TagMutation::Detach(tag_id),
+                state.clock(),
             )
             .await?;
         }
@@ -958,66 +977,11 @@ async fn affected_parent_ids_for_entities(
     storage_change::affected_parent_ids_for_entities(state, scope, file_ids, folder_ids).await
 }
 
-async fn publish_tag_bound_entities_change(
-    state: &impl StorageChangeRuntimeState,
-    scope: WorkspaceStorageScope,
-    kind: storage_change::StorageChangeKind,
-    tag_id: i64,
-) -> Result<()> {
-    let (file_ids, folder_ids) = entity_ids_bound_to_tag(state, tag_id).await?;
-    publish_tag_entity_change(state, scope, kind, file_ids, folder_ids).await
-}
-
-async fn publish_entity_tag_assignment_change(
-    state: &impl StorageChangeRuntimeState,
-    scope: WorkspaceStorageScope,
-    entity_type: EntityType,
-    entity_id: i64,
-) -> Result<()> {
-    let (file_ids, folder_ids) = match entity_type {
-        EntityType::File => (vec![entity_id], Vec::new()),
-        EntityType::Folder => (Vec::new(), vec![entity_id]),
-    };
-    publish_tag_assignment_change(state, scope, &file_ids, &folder_ids).await
-}
-
-async fn publish_tag_assignment_change(
-    state: &impl StorageChangeRuntimeState,
-    scope: WorkspaceStorageScope,
-    file_ids: &[i64],
-    folder_ids: &[i64],
-) -> Result<()> {
-    publish_tag_entity_change(
-        state,
-        scope,
-        storage_change::StorageChangeKind::TagAssignmentChanged,
-        file_ids.to_vec(),
-        folder_ids.to_vec(),
-    )
-    .await
-}
-
-async fn publish_tag_entity_change(
-    state: &impl StorageChangeRuntimeState,
-    scope: WorkspaceStorageScope,
-    kind: storage_change::StorageChangeKind,
-    file_ids: Vec<i64>,
-    folder_ids: Vec<i64>,
-) -> Result<()> {
-    let affected_parent_ids =
-        affected_parent_ids_for_entities(state, scope, &file_ids, &folder_ids).await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            kind,
-            scope,
-            file_ids,
-            folder_ids,
-            affected_parent_ids,
-        ),
-    );
-    Ok(())
-}
+mod publish;
+use publish::{
+    publish_entity_tag_assignment_change, publish_tag_assignment_change,
+    publish_tag_bound_entities_change,
+};
 
 pub(crate) async fn load_entity_tag_map(
     state: &impl SharedRuntimeState,

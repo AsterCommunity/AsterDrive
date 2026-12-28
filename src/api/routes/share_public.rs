@@ -1205,7 +1205,6 @@ mod tests {
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
-    use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
     use sea_orm::{ActiveModelTrait, Set};
@@ -1307,10 +1306,6 @@ mod tests {
         aster_forge_crypto::sha256_hex(&tiny_png())
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn build_share_image_preview_route_state()
     -> (PrimaryAppState, user::Model, file::Model, folder::Model) {
         let temp_root = std::env::temp_dir().join(format!(
@@ -1333,7 +1328,7 @@ mod tests {
         .expect("share image preview route database should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let storage_root = temp_root.join("storage");
         tokio::fs::create_dir_all(&storage_root)
             .await
@@ -1379,6 +1374,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            crate::test_support::test_now(),
         )
         .await
         .expect("share image preview route blob should insert");

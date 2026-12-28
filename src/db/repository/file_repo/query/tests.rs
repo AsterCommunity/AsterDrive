@@ -1,7 +1,6 @@
 use crate::db::repository::file_repo::FileScope;
 use aster_drive_model::entities::file;
 use aster_forge_db::ExecuteSql as _;
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DbBackend, Schema, Set,
 };
@@ -26,10 +25,6 @@ async fn build_file_query_test_db() -> sea_orm::DatabaseConnection {
     db
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_test_file(
     db: &sea_orm::DatabaseConnection,
     id: i64,
@@ -37,7 +32,7 @@ async fn insert_test_file(
     owner_user_id: i64,
     deleted: bool,
 ) {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     file::ActiveModel {
         id: Set(id),
         name: Set(format!("file-{id}.txt")),

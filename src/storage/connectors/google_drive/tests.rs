@@ -81,10 +81,6 @@ impl TestContext {
 
 const KEY: &str = "google-drive-test-master-key-32bytes";
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) fn payload() -> GoogleDriveCredentialV1 {
     GoogleDriveCredentialV1 {
         application: GoogleDriveAuthorizationApplicationV1 {
@@ -97,8 +93,8 @@ pub(super) fn payload() -> GoogleDriveCredentialV1 {
             scopes: vec!["https://www.googleapis.com/auth/drive".into()],
             status: StorageCredentialStatus::Authorized,
             status_reason: None,
-            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
-            authorized_at: Some(Utc::now()),
+            expires_at: Some(crate::test_support::test_now() + chrono::Duration::hours(1)),
+            authorized_at: Some(crate::test_support::test_now()),
             last_refreshed_at: None,
             last_validated_at: None,
         }),

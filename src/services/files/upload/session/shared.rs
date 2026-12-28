@@ -1,6 +1,6 @@
 //! 上传服务子模块：`shared`。
 
-use chrono::Utc;
+use aster_forge_db::clock::{Clock, WaitBound};
 use sea_orm::ConnectionTrait;
 use std::future::Future;
 use std::time::Instant;
@@ -183,17 +183,14 @@ pub(crate) fn upload_session_status_label(status: UploadSessionStatus) -> &'stat
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn transition_upload_session_to_assembling<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     actual_status: UploadSessionStatus,
     expected_status: UploadSessionStatus,
+    clock: &Clock,
 ) -> Result<()> {
-    let now = Utc::now();
+    let now = clock.now_unlocked(WaitBound::RowLocksOf("an upload session transition"))?;
     let transitioned = upload_session_repo::try_transition_status_before_expiry(
         db,
         upload_id,
@@ -226,6 +223,7 @@ pub(crate) async fn run_upload_completion_stage<C, Fut>(
     expected_status: UploadSessionStatus,
     success_log_message: &'static str,
     completion_future: Fut,
+    clock: &Clock,
 ) -> Result<file::Model>
 where
     C: ConnectionTrait,
@@ -234,7 +232,8 @@ where
     let upload_id = session.id.as_str();
     let stage_started_at = Instant::now();
     let transition_started_at = Instant::now();
-    transition_upload_session_to_assembling(db, upload_id, session.status, expected_status).await?;
+    transition_upload_session_to_assembling(db, upload_id, session.status, expected_status, clock)
+        .await?;
     let transition_elapsed_ms = transition_started_at.elapsed().as_millis();
 
     let completion_started_at = Instant::now();
@@ -257,7 +256,7 @@ where
         }
         Err(error) => {
             let completion_elapsed_ms = completion_started_at.elapsed().as_millis();
-            handle_completion_error(db, upload_id, expected_status, &error).await;
+            handle_completion_error(db, upload_id, expected_status, &error, clock).await;
             tracing::debug!(
                 upload_id,
                 expected_status = ?expected_status,
@@ -297,12 +296,20 @@ pub(crate) async fn find_file_by_session<C: ConnectionTrait>(
 /// When the publishing transaction committed and only its answer was lost, the session is already
 /// `completed` with its file and its quota charge in place. Writing `failed` over it makes the next
 /// request answer `UploadPreviousFailure`, and the client uploads the same content a second time.
-async fn fail_assembling_session<C: ConnectionTrait>(db: &C, upload_id: &str) {
+async fn fail_assembling_session<C: ConnectionTrait>(db: &C, upload_id: &str, clock: &Clock) {
+    let now = match clock.now_unlocked(WaitBound::RowLocksOf("an upload session transition")) {
+        Ok(now) => now,
+        Err(error) => {
+            tracing::warn!(upload_id, %error, "failed to read clock while failing upload session");
+            return;
+        }
+    };
     match upload_session_repo::try_transition_status(
         db,
         upload_id,
         UploadSessionStatus::Assembling,
         UploadSessionStatus::Failed,
+        now,
     )
     .await
     {
@@ -428,12 +435,15 @@ async fn restore_session_status_after_retryable_completion_error<C: ConnectionTr
     db: &C,
     upload_id: &str,
     restore_status: UploadSessionStatus,
+    clock: &Clock,
 ) -> Result<()> {
+    let now = clock.now_unlocked(WaitBound::RowLocksOf("an upload session transition"))?;
     if upload_session_repo::try_transition_status(
         db,
         upload_id,
         UploadSessionStatus::Assembling,
         restore_status,
+        now,
     )
     .await?
     {
@@ -475,11 +485,16 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
     upload_id: &str,
     restore_status: UploadSessionStatus,
     error: &AsterError,
+    clock: &Clock,
 ) {
     if upload_completion_error_is_retryable(error) {
-        if let Err(restore_error) =
-            restore_session_status_after_retryable_completion_error(db, upload_id, restore_status)
-                .await
+        if let Err(restore_error) = restore_session_status_after_retryable_completion_error(
+            db,
+            upload_id,
+            restore_status,
+            clock,
+        )
+        .await
         {
             tracing::warn!(
                 upload_id,
@@ -490,7 +505,7 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
         return;
     }
 
-    fail_assembling_session(db, upload_id).await;
+    fail_assembling_session(db, upload_id, clock).await;
 }
 
 #[cfg(test)]

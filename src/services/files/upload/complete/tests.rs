@@ -10,10 +10,6 @@ use aster_drive_model::entities::upload_session;
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn mock_session(status: UploadSessionStatus) -> upload_session::Model {
     upload_session::Model {
         id: "test-upload".to_string(),
@@ -38,9 +34,9 @@ fn mock_session(status: UploadSessionStatus) -> upload_session::Model {
         object_multipart_id: None,
         provider_session_ciphertext: None,
         file_id: None,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+        created_at: crate::test_support::test_now(),
+        updated_at: crate::test_support::test_now(),
+        expires_at: crate::test_support::test_now() + chrono::Duration::hours(1),
     }
 }
 
@@ -50,6 +46,7 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
         &mock_session(UploadSessionStatus::Failed),
         UploadSessionKind::OffsetStaging,
         None,
+        crate::test_support::test_now(),
     )
     .expect_err("failed session should not continue");
 
@@ -61,16 +58,17 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn determine_completion_plan_rejects_expired_active_session() {
     let mut session = mock_session(UploadSessionStatus::Presigned);
-    session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+    session.expires_at = crate::test_support::test_now() - chrono::Duration::seconds(1);
 
-    let err = determine_completion_plan(&session, UploadSessionKind::ProviderPresignedSingle, None)
-        .expect_err("expired session should fail");
+    let err = determine_completion_plan(
+        &session,
+        UploadSessionKind::ProviderPresignedSingle,
+        None,
+        crate::test_support::test_now(),
+    )
+    .expect_err("expired session should fail");
 
     assert_eq!(err.code(), "E055");
 }
@@ -84,6 +82,7 @@ fn determine_completion_plan_requires_parts_for_presigned_multipart() {
         &session,
         UploadSessionKind::ProviderPresignedMultipart,
         None,
+        crate::test_support::test_now(),
     )
     .expect_err("multipart complete needs parts");
 
@@ -99,8 +98,13 @@ fn determine_completion_plan_marks_incomplete_chunks_with_code() {
     let mut session = mock_session(UploadSessionStatus::Uploading);
     session.received_count = 2;
 
-    let err = determine_completion_plan(&session, UploadSessionKind::OffsetStaging, None)
-        .expect_err("missing chunks should fail");
+    let err = determine_completion_plan(
+        &session,
+        UploadSessionKind::OffsetStaging,
+        None,
+        crate::test_support::test_now(),
+    )
+    .expect_err("missing chunks should fail");
 
     assert_eq!(err.code(), "E057");
     assert_eq!(
@@ -115,6 +119,7 @@ fn determine_completion_plan_returns_chunked_completion_when_all_chunks_arrived(
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::OffsetStaging,
         None,
+        crate::test_support::test_now(),
     )
     .expect("complete session should produce plan");
 
@@ -157,8 +162,11 @@ fn determine_completion_plan_maps_every_upload_transport() {
             "complete_presigned_multipart",
         ),
     ] {
-        let plan = determine_completion_plan(&uploading, kind, parts)
-            .unwrap_or_else(|error| panic!("{kind:?} should map to a completion plan: {error}"));
+        let plan =
+            determine_completion_plan(&uploading, kind, parts, crate::test_support::test_now())
+                .unwrap_or_else(|error| {
+                    panic!("{kind:?} should map to a completion plan: {error}")
+                });
         assert_eq!(completion_plan_label(&plan), expected_label, "{kind:?}");
     }
 }
@@ -169,6 +177,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Completed),
         UploadSessionKind::Stream,
         None,
+        crate::test_support::test_now(),
     )
     .expect("completed stream should replay its result");
     assert!(matches!(completed, CompletionPlan::ReturnCompleted));
@@ -178,6 +187,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Assembling),
         UploadSessionKind::RemoteRelayMultipart,
         None,
+        crate::test_support::test_now(),
     )
     .expect_err("assembling upload should ask the caller to retry");
     assert_eq!(assembling.code(), "E061");
@@ -187,6 +197,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::Stream,
         None,
+        crate::test_support::test_now(),
     )
     .expect_err("stream completion requires the body endpoint first");
     assert_eq!(
@@ -203,13 +214,23 @@ fn provider_relay_resumable_requires_all_provider_ranges_before_finalization() {
     session.provider_session_ciphertext = Some("encrypted-provider-session".to_string());
     session.received_count = 2;
     assert!(
-        determine_completion_plan(&session, UploadSessionKind::ProviderRelayResumable, None,)
-            .is_err()
+        determine_completion_plan(
+            &session,
+            UploadSessionKind::ProviderRelayResumable,
+            None,
+            crate::test_support::test_now()
+        )
+        .is_err()
     );
 
     session.received_count = session.total_chunks;
-    let plan = determine_completion_plan(&session, UploadSessionKind::ProviderRelayResumable, None)
-        .expect("all provider ranges should finalize through provider resumable contract");
+    let plan = determine_completion_plan(
+        &session,
+        UploadSessionKind::ProviderRelayResumable,
+        None,
+        crate::test_support::test_now(),
+    )
+    .expect("all provider ranges should finalize through provider resumable contract");
     assert!(matches!(plan, CompletionPlan::CompleteProviderResumable));
 }
 
@@ -227,10 +248,6 @@ fn should_log_upload_completion_skips_completed_retry() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn explicit_provider_completion_validates_session_and_finishes_before_object_verification() {
     use crate::runtime::SharedRuntimeState;
     use crate::storage::test_support::{HttpFixture, HttpReply};
@@ -268,7 +285,7 @@ async fn explicit_provider_completion_validates_session_and_finishes_before_obje
         let mut session = mock_session(UploadSessionStatus::Uploading);
         session.policy_id = policy.id;
         session.object_temp_key = Some("object".into());
-        session.provider_session_ciphertext=Some(crate::services::files::upload::session::provider::encrypt_provider_session(state.get_ref(),&session.id,&crate::services::files::upload::session::provider::ProviderSessionSecret {provider:"qiniu_kodo".into(),upload_url:serde_json::json!({"upload_id":"session","bucket":"archive","key":"tenant/object","expires_at":chrono::Utc::now().timestamp()+60}).to_string(),browser:None}).unwrap());
+        session.provider_session_ciphertext=Some(crate::services::files::upload::session::provider::encrypt_provider_session(state.get_ref(),&session.id,&crate::services::files::upload::session::provider::ProviderSessionSecret {provider:"qiniu_kodo".into(),upload_url:serde_json::json!({"upload_id":"session","bucket":"archive","key":"tenant/object","expires_at":crate::test_support::test_now().timestamp()+60}).to_string(),browser:None}).unwrap());
         match case {
             "missing-key" => session.object_temp_key = None,
             "negative-size" => session.total_size = -1,

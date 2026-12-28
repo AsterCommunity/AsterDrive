@@ -66,16 +66,12 @@ impl Fixture {
         )
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn flow(&self) -> aster_drive_model::entities::storage_policy_authorization_flow::Model {
         let start = OneDriveConnector
             .start_authorization(&self.context(), &self.policy, "https://drive.test/callback")
             .await
             .unwrap();
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         aster_drive_model::entities::storage_policy_authorization_flow::Model {
             id: 1,
             provider: start.provider,
@@ -175,10 +171,6 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn callback_reports_writer_failure_without_attempting_token_exchange() {
     let fixture = Fixture::new().await;
     let flow = fixture.flow().await;
@@ -196,7 +188,7 @@ async fn callback_reports_writer_failure_without_attempting_token_exchange() {
             &fixture.policy,
             &flow,
             "unused-code",
-            chrono::Utc::now(),
+            crate::test_support::test_now(),
         )
         .await
         .err()
@@ -227,10 +219,6 @@ async fn authorization_start_captures_the_saved_revision_without_secret_leaks() 
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn changed_deleted_and_legacy_flows_fail_before_any_token_exchange() {
     for variant in 0..4 {
         let fixture = Fixture::new().await;
@@ -261,7 +249,7 @@ async fn changed_deleted_and_legacy_flows_fail_before_any_token_exchange() {
                 &fixture.policy,
                 &flow,
                 "never-send-this-code",
-                chrono::Utc::now(),
+                crate::test_support::test_now(),
             )
             .await
             .err()

@@ -7,7 +7,6 @@ use aster_forge_tasks::{
     TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
     set_task_step_succeeded,
 };
-use chrono::Utc;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
@@ -129,10 +128,6 @@ impl TaskHandler for MediaMetadataHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -142,7 +137,11 @@ impl TaskHandler for MediaMetadataHandler {
         let payload = task.payload();
         let view = task.task();
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -173,7 +172,11 @@ impl TaskHandler for MediaMetadataHandler {
         }
         ctx.ensure_active()?;
 
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_INSPECT_SOURCE,
@@ -217,7 +220,11 @@ impl TaskHandler for MediaMetadataHandler {
         };
         ctx.ensure_active()?;
 
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_EXTRACT_METADATA,
@@ -247,7 +254,11 @@ impl TaskHandler for MediaMetadataHandler {
             TASK_STEP_PERSIST_METADATA,
             Some("Media metadata cached"),
             Some((4, 4)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
 
         let result = MediaMetadataExtractTaskResult {

@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QuerySelect, sea_query::Expr,
@@ -119,7 +119,7 @@ pub async fn blob_storage_path_exists_for_policy<C: ConnectionTrait>(
 /// refreshes `updated_at`. Returns false when the blob no longer exists.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
     db: &C,
@@ -127,6 +127,7 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
     thumbnail_path: &str,
     thumbnail_processor: &str,
     thumbnail_version: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -141,7 +142,7 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Some(thumbnail_version.to_string())),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -153,9 +154,13 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
 /// `updated_at`. Returns false when the blob no longer exists.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
-pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::ThumbnailPath,
@@ -169,7 +174,7 @@ pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Re
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -231,7 +236,7 @@ pub async fn sum_blob_bytes_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64
 /// skipped; the caller must then clean up the object it staged.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
     db: &C,
@@ -240,6 +245,7 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
     target_policy_id: i64,
     target_hash: &str,
     target_path: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -263,7 +269,7 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .exec(db)
@@ -277,17 +283,18 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
 /// `source_policy_id`. Returning false means another migration already moved it.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn move_virtual_empty_blob_policy_if_current<C: ConnectionTrait>(
     db: &C,
     blob_id: i64,
     source_policy_id: i64,
     target_policy_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(file_blob::Column::PolicyId, Expr::value(target_policy_id))
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .filter(

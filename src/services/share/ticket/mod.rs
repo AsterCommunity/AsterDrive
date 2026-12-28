@@ -6,6 +6,7 @@
 )]
 mod cache;
 
+use aster_forge_db::clock::WaitBound;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -60,17 +61,14 @@ struct StreamTicketPayload {
     kind: StreamTicketKind,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_archive_download_ticket_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
     params: &task::types::CreateArchiveTaskParams,
 ) -> Result<StreamTicketInfo> {
     let prepared = task::archive::prepare_archive_download_in_scope(state, scope, params).await?;
-    let expires_at = Utc::now()
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    let expires_at = now
         .checked_add_signed(Duration::seconds(STREAM_TICKET_TTL_SECS))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
@@ -85,7 +83,7 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
         },
     };
 
-    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at)?).await?;
+    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at, now)?).await?;
 
     Ok(StreamTicketInfo {
         download_path: stream_download_path(state.runtime_config(), scope, &token),
@@ -94,10 +92,6 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_shared_archive_download_ticket(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -105,7 +99,8 @@ pub(crate) async fn create_shared_archive_download_ticket(
 ) -> Result<StreamTicketInfo> {
     let prepared =
         task::archive::prepare_shared_archive_download(state, share_token, params).await?;
-    let expires_at = Utc::now()
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    let expires_at = now
         .checked_add_signed(Duration::seconds(STREAM_TICKET_TTL_SECS))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
@@ -121,7 +116,7 @@ pub(crate) async fn create_shared_archive_download_ticket(
         },
     };
 
-    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at)?).await?;
+    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at, now)?).await?;
 
     Ok(StreamTicketInfo {
         download_path: shared_stream_download_path(state.runtime_config(), share_token, &token),
@@ -130,10 +125,6 @@ pub(crate) async fn create_shared_archive_download_ticket(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn resolve_archive_download_ticket_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -144,7 +135,8 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < Utc::now() {
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    if expires_at < now {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }
@@ -174,10 +166,6 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn resolve_shared_archive_download_ticket(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -188,7 +176,8 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < Utc::now() {
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    if expires_at < now {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }
@@ -213,15 +202,8 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn ttl_secs_until(expires_at: DateTime<Utc>) -> Result<u64> {
-    let ttl_secs = expires_at
-        .signed_duration_since(Utc::now())
-        .num_seconds()
-        .max(1);
+fn ttl_secs_until(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> Result<u64> {
+    let ttl_secs = expires_at.signed_duration_since(now).num_seconds().max(1);
     u64::try_from(ttl_secs)
         .map_aster_err_with(|| AsterError::internal_error("stream ticket ttl overflow"))
 }

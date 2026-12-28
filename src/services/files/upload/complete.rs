@@ -46,10 +46,6 @@ use self::provider_resumable::complete_provider_resumable_upload;
 const UNRESOLVED_UPLOAD_ACTOR_USERNAME: &str = "<unresolved>";
 const ASSEMBLY_LEASE_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_with_assembly_lease<T, F>(
     state: &PrimaryAppState,
     upload_id: &str,
@@ -66,8 +62,11 @@ where
         tokio::select! {
             result = &mut operation => return result,
             _ = refresh.tick() => {
+                let now = state.clock().now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload assembly lease refresh"),
+                )?;
                 if !crate::db::repository::upload_session_repo::touch_assembling(
-                    state.writer_db(), upload_id, chrono::Utc::now()
+                    state.writer_db(), upload_id, now
                 ).await? {
                     tracing::debug!(upload_id, "upload assembly lease is no longer active; aborting completion");
                     return Err(AsterError::conflict(
@@ -122,7 +121,10 @@ async fn complete_upload_impl_with_hints(
             crate::db::repository::upload_session_repo::find_by_id(state.writer_db(), &session.id)
                 .await?;
     }
-    let plan = determine_completion_plan(&session, session_kind, parts)?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+    let plan = determine_completion_plan(&session, session_kind, parts, now)?;
     let plan_label = completion_plan_label(&plan);
     let should_refresh_lease = session.status != UploadSessionStatus::Completed;
     let mode = if is_terminal {

@@ -10,6 +10,7 @@ struct PendingChange {
 
 pub(crate) struct ActivityBatch<'a> {
     context: &'a ActivityContext,
+    now: chrono::DateTime<Utc>,
     files: Vec<i64>,
     folders: Vec<i64>,
     changes: Vec<PendingChange>,
@@ -18,8 +19,18 @@ pub(crate) struct ActivityBatch<'a> {
 
 impl<'a> ActivityBatch<'a> {
     pub fn new(context: &'a ActivityContext) -> Self {
+        let now = match aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read clock for workspace activity batch");
+                chrono::DateTime::<Utc>::UNIX_EPOCH
+            }
+        };
         Self {
             context,
+            now,
             files: Vec::new(),
             folders: Vec::new(),
             changes: Vec::new(),
@@ -27,10 +38,6 @@ impl<'a> ActivityBatch<'a> {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn file_change(
         &mut self,
         before: &file::Model,
@@ -45,17 +52,13 @@ impl<'a> ActivityBatch<'a> {
                 ActivityResource::File(before),
                 action,
                 serde_json::Value::Null,
-                Utc::now(),
+                self.now,
             ),
             details,
             location: target.map(|parent| (before.folder_id, parent, before.name.clone())),
         });
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn folder_change(
         &mut self,
         before: &folder::Model,
@@ -70,7 +73,7 @@ impl<'a> ActivityBatch<'a> {
                 ActivityResource::Folder(before),
                 action,
                 serde_json::Value::Null,
-                Utc::now(),
+                self.now,
             ),
             details,
             location: target.map(|parent| (before.parent_id, parent, before.name.clone())),
@@ -181,27 +184,19 @@ impl<'a> ActivityBatch<'a> {
         Ok(())
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub fn file_copied(&mut self, source: &file::Model, target: &file::Model) {
-        file_copy_records(&mut self.copies, self.context, source, target, Utc::now());
+        file_copy_records(&mut self.copies, self.context, source, target, self.now);
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub fn folder_copied(&mut self, source: &folder::Model, target: &folder::Model) {
-        folder_copy_records(&mut self.copies, self.context, source, target, Utc::now());
+        folder_copy_records(&mut self.copies, self.context, source, target, self.now);
     }
 
     /// Producers bound the batch by the API selection or staged tree page. Shared parent
     /// paths are captured before structural writes, once per batch instead of per resource.
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
     )]
     pub async fn persist<C: ConnectionTrait>(self, db: &C) -> Result<()> {
         let parents = self
@@ -214,7 +209,7 @@ impl<'a> ActivityBatch<'a> {
             .into_iter()
             .collect::<Vec<_>>();
         let paths = crate::services::files::folder::build_folder_paths(db, &parents).await?;
-        let now = Utc::now();
+        let now = self.now;
         let mut records = self.copies;
         records.reserve(self.changes.len());
         for mut change in self.changes {

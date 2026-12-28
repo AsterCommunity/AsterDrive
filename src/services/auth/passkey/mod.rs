@@ -23,6 +23,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::{self, LoginResult, RequestClient, SessionDelivery};
 use aster_drive_model::entities::passkey;
 use aster_drive_model::types::StoredPasskeyCredential;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_utils::{
     id,
     net::is_loopback_host,
@@ -469,10 +470,6 @@ pub async fn start_registration(
 /// # Errors
 /// Returns challenge-not-found, cross-account, WebAuthn, duplicate-credential, or persistence
 /// errors.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn finish_registration(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -513,7 +510,7 @@ pub async fn finish_registration(
     };
     let (credential, transports, backup_eligible, backed_up, sign_count) =
         passkey_metadata(&passkey)?;
-    let now = Utc::now();
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
     let model = passkey::ActiveModel {
         user_id: Set(user.id),
         credential_id: Set(credential_id),
@@ -560,7 +557,10 @@ pub async fn rename_passkey(
     let previous = passkey_repo::find_by_id_for_user(state.writer_db(), id, user_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found(format!("passkey #{id}")))?;
-    if !passkey_repo::update_name_for_user(state.writer_db(), id, user_id, &name).await? {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a passkey transaction"))?;
+    if !passkey_repo::update_name_for_user(state.writer_db(), id, user_id, &name, now).await? {
         return Err(AsterError::record_not_found(format!("passkey #{id}")));
     }
     let passkey = passkey_repo::find_by_id_for_user(state.writer_db(), id, user_id)
@@ -638,10 +638,6 @@ pub async fn start_login(
 /// Consumes the passkey login flow, verifies its assertion and current account policy, then
 /// hands the verified account to Forge's sign-in step (`FirstFactor::passkey`, same pending
 /// sign-in/session issue as password login). The request route supplies the session delivery.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn finish_login_for_request(
     state: &impl SharedRuntimeState,
     flow_id: &str,
@@ -704,7 +700,9 @@ pub async fn finish_login_for_request(
         ));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a passkey transaction"))?;
     let changed = stored.update_credential(&result).ok_or_else(|| {
         AsterError::auth_invalid_credentials("passkey credential update mismatch")
     })?;

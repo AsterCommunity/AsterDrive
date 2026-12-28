@@ -1028,12 +1028,7 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE;
     use aster_forge_config::system::SystemConfigEntry;
-    use chrono::Utc;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -1047,7 +1042,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_MAIL_TEMPLATE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         }
     }

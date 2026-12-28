@@ -3,8 +3,6 @@
 use std::num::NonZeroU32;
 use std::path::Path;
 
-use chrono::Utc;
-
 use aster_forge_tasks::{
     TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
     TaskRun, TaskStepInfo, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
@@ -81,10 +79,6 @@ impl TaskHandler for ArchiveCompressHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -111,7 +105,11 @@ impl TaskHandler for ArchiveCompressHandler {
                 .with_quota_refresh(),
             );
             let mut steps = view.steps()?;
-            let at = Utc::now();
+            let at = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?;
             for step in [
                 TASK_STEP_WAITING,
                 TASK_STEP_PREPARE_SOURCES,
@@ -125,7 +123,11 @@ impl TaskHandler for ArchiveCompressHandler {
 
         let scope = task_scope(state, view).await?;
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -170,7 +172,11 @@ impl TaskHandler for ArchiveCompressHandler {
         }
         let entries = collected.into_entries();
         let progress_total = total_bytes.max(0);
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
@@ -207,6 +213,7 @@ impl TaskHandler for ArchiveCompressHandler {
         let policy_snapshot = state.policy_snapshot().clone();
         let context_for_worker = ctx.clone();
         let steps_for_worker = steps.clone();
+        let clock_for_worker = state.clock().clone();
 
         let (archive_size, mut steps) =
             tokio::task::spawn_blocking(move || -> Result<(i64, Vec<TaskStepInfo>)> {
@@ -235,7 +242,11 @@ impl TaskHandler for ArchiveCompressHandler {
                             TASK_STEP_BUILD_ARCHIVE,
                             Some(&status_text),
                             Some((current, progress_total)),
-                            Utc::now(),
+                            clock_for_worker.now_unlocked(
+                                aster_forge_db::clock::WaitBound::RowLocksOf(
+                                    "a task progress update",
+                                ),
+                            )?,
                         )?;
                         handle
                             .block_on(async {
@@ -256,7 +267,9 @@ impl TaskHandler for ArchiveCompressHandler {
                     TASK_STEP_BUILD_ARCHIVE,
                     Some("Archive file created"),
                     Some((progress_total, progress_total)),
-                    Utc::now(),
+                    clock_for_worker.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a task progress update",
+                    ))?,
                 )?;
                 writer
                     .into_inner()
@@ -283,7 +296,11 @@ impl TaskHandler for ArchiveCompressHandler {
             TASK_STEP_STORE_RESULT,
             Some("Saving archive to workspace"),
             None,
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         ctx.progress(TaskProgress {
             current: progress_total,
@@ -374,10 +391,6 @@ pub(crate) async fn create_archive_compress_task_in_scope(
     get_task_in_scope(state, scope, task.id()).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn finish_archive_result(
     state: &PrimaryAppState,
     ctx: &TaskContext,
@@ -390,7 +403,11 @@ async fn finish_archive_result(
         TASK_STEP_STORE_RESULT,
         Some("Archive is ready"),
         None,
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     let result = ArchiveCompressTaskResult {
         target_file_id: stored.id,

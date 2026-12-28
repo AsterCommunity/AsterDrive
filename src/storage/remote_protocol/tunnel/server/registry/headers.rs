@@ -1,3 +1,4 @@
+use aster_forge_db::clock::WaitBound;
 use http::Method;
 
 use crate::storage::remote_protocol::{
@@ -35,10 +36,6 @@ pub(super) fn request_headers(
     }))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn signed_headers(
     remote_node: &managed_follower::Model,
     method: &Method,
@@ -47,7 +44,13 @@ fn signed_headers(
     body_sha256: &str,
     nonce: &str,
 ) -> Vec<(String, String)> {
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::NoLock)
+        .map(|now| now.timestamp())
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "failed to read clock while signing tunnel headers");
+            0
+        });
     let signature = sign_internal_request(
         &remote_node.secret_key,
         method.as_str(),

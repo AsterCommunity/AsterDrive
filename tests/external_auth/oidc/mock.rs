@@ -214,10 +214,6 @@ impl MockOidcProvider {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the mock OIDC provider must sign id_tokens with exp/iat around the current wall clock"
-    )]
     fn sign_id_token(&self, nonce: &str) -> String {
         let issuer_override = self
             .token_issuer_override
@@ -251,7 +247,7 @@ impl MockOidcProvider {
             .expect("nonce override lock should not be poisoned")
             .clone();
         let nonce = nonce_override.as_deref().unwrap_or(nonce);
-        let now = Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         let mut claims = serde_json::json!({
             "iss": issuer,
             "sub": subject,

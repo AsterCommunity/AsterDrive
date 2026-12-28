@@ -183,10 +183,6 @@ async fn session_status(
 /// sweep, the completed-session sweep nor deleting the uploader's account
 /// deletes its object.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn repaired_sessions_replay_their_file_and_keep_their_objects() {
     let Fixture { state, _rustfs } = fixture("repair-cleanup-paths").await;
     let owner = common::create_test_account(&state, "repairowner", "owner@test.com", "pass1234")
@@ -218,7 +214,7 @@ async fn repaired_sessions_replay_their_file_and_keep_their_objects() {
     .await
     .unwrap();
     let scope = Scope::Team(team.id);
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let (expired_id, expired_file) = publish_then_mark_failed(
         &state,
         &scope,
@@ -279,10 +275,6 @@ async fn repaired_sessions_replay_their_file_and_keep_their_objects() {
 /// copy still shares the blob: the replay reports the missing file, and the
 /// completed-session sweep keeps the object the copy uses.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn repaired_session_of_a_deleted_file_keeps_the_object_a_copy_shares() {
     let Fixture { state, _rustfs } = fixture("repair-deleted-file").await;
     let user = common::create_test_account(&state, "repairdeleted", "deleted@test.com", "pass1234")
@@ -293,7 +285,7 @@ async fn repaired_session_of_a_deleted_file_keeps_the_object_a_copy_shares() {
         &Scope::Personal,
         user.id,
         "deleted.bin",
-        Utc::now() - Duration::hours(1),
+        aster_drive::runtime::test_support::test_now() - Duration::hours(1),
     )
     .await;
     let copy = aster_drive::services::files::file::copy_file(&state, file_id, user.id, None)
@@ -331,10 +323,6 @@ async fn repaired_session_of_a_deleted_file_keeps_the_object_a_copy_shares() {
 /// restores the row, and the storage audit behind `doctor --deep` reports the
 /// blob under `tracked_blob_objects`.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn repaired_session_whose_object_is_gone_is_reported_by_the_storage_audit() {
     let Fixture { state, _rustfs } = fixture("repair-object-gone").await;
     let user = common::create_test_account(&state, "repairgone", "gone@test.com", "pass1234")
@@ -345,7 +333,7 @@ async fn repaired_session_whose_object_is_gone_is_reported_by_the_storage_audit(
         &Scope::Personal,
         user.id,
         "gone.bin",
-        Utc::now() + Duration::hours(1),
+        aster_drive::runtime::test_support::test_now() + Duration::hours(1),
     )
     .await;
     let file = file_repo::find_by_id(state.writer_db(), file_id)

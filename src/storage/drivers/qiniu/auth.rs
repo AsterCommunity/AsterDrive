@@ -45,12 +45,11 @@ impl QiniuDriver {
         Ok(format!("{}:{encoded}", self.sign(encoded.as_bytes())?))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn sign_management(&self, request: &mut reqwest::Request) -> Result<()> {
-        let date = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let date = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string();
         let content_type = request
             .headers()
             .get(reqwest::header::CONTENT_TYPE)

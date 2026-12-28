@@ -497,7 +497,7 @@ mod tests {
 
     use azure_core::credentials::Secret;
     use azure_core::hmac::hmac_sha256;
-    use chrono::{SecondsFormat, Utc};
+    use chrono::SecondsFormat;
 
     use super::{
         AzureBlobDriver, AzureBlobDriverConfig, AzureBlobResponseHeaders,
@@ -723,10 +723,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn sas_response_headers_are_serialized_and_signed_together() {
         let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
             .expect("valid Azure driver");
@@ -772,8 +768,10 @@ mod tests {
             Some("r"),
             "download SAS should remain read-only"
         );
-        assert!(expiry > &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
-        let latest_expiry = (Utc::now() + chrono::Duration::seconds(301))
+        assert!(
+            expiry > &crate::test_support::test_now().to_rfc3339_opts(SecondsFormat::Secs, true)
+        );
+        let latest_expiry = (crate::test_support::test_now() + chrono::Duration::seconds(301))
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         assert!(expiry.as_str() <= latest_expiry.as_str());
     }

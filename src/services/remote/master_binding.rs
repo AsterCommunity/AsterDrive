@@ -15,7 +15,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageDriver;
-use chrono::Utc;
+use aster_forge_db::clock::WaitBound;
 use sea_orm::{ConnectionTrait, Set};
 use std::sync::Arc;
 
@@ -67,16 +67,12 @@ pub struct SyncMasterBindingInput {
 /// 时更新并返回 `updated`；不存在时分配唯一 `mb_` 存储命名空间创建并返回
 /// `created`，命名空间冲突在重试预算内重试。同一 access key 携带不同
 /// secret 会被拒绝，防止跨 master 抢占绑定。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn upsert_from_enrollment<C: ConnectionTrait>(
     db: &C,
     input: UpsertMasterBindingInput,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(master_binding::Model, &'static str)> {
     let normalized = normalize_upsert_input(input)?;
-    let now = Utc::now();
 
     match master_binding_repo::find_by_access_key(db, &normalized.access_key).await? {
         Some(existing) => update_existing_from_enrollment(db, existing, &normalized, now).await,
@@ -129,7 +125,7 @@ async fn update_existing_from_enrollment<C: ConnectionTrait>(
     db: &C,
     existing: master_binding::Model,
     normalized: &UpsertMasterBindingInput,
-    now: chrono::DateTime<Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(master_binding::Model, &'static str)> {
     if existing.secret_key != normalized.secret_key {
         return Err(AsterError::validation_error(
@@ -233,10 +229,6 @@ pub async fn authorize_presigned_get_request<S: FollowerRuntimeState>(
 /// 应用 master 推送的 binding 期望状态（legacy 同步路径）。`desired_revision`
 /// 低于现有值的推送按陈旧忽略，避免修订号回退；其余原样落库并重载驱动
 /// registry，使传输方式切换立即生效。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn sync_from_primary<S: FollowerRuntimeState>(
     state: &S,
     access_key: &str,
@@ -255,7 +247,9 @@ pub async fn sync_from_primary<S: FollowerRuntimeState>(
     active.is_enabled = Set(normalized.is_enabled);
     active.resolved_transport = Set(normalized.resolved_transport);
     active.desired_revision = Set(normalized.desired_revision);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a master binding update"))?);
 
     let updated = master_binding_repo::update(state.writer_db(), active).await?;
     state
@@ -276,10 +270,6 @@ fn declared_body_sha256(req: &actix_web::HttpRequest) -> Result<String> {
         .to_owned())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn authorize_binding_request<S: FollowerRuntimeState>(
     state: &S,
     req: &actix_web::HttpRequest,
@@ -292,8 +282,10 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     let nonce = header_value(req, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(req, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = Utc::now().timestamp();
-    if now.saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a remote request nonce reservation"))?;
+    if now.timestamp().saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "internal auth timestamp is outside allowed skew",
         ));
@@ -337,14 +329,16 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
         ));
     }
 
+    let expires_at = now
+        .checked_add_signed(chrono::Duration::seconds(
+            INTERNAL_AUTH_NONCE_TTL_SECS as i64,
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
-        chrono::Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(
-                INTERNAL_AUTH_NONCE_TTL_SECS as i64,
-            ))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+        expires_at,
+        now,
     )
     .await?
     {
@@ -356,10 +350,6 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     Ok(binding)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn authorize_presigned_binding_request<S: FollowerRuntimeState>(
     state: &S,
     req: &actix_web::HttpRequest,
@@ -370,7 +360,8 @@ fn authorize_presigned_binding_request<S: FollowerRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid remote presigned expiry"))?;
     let signature = query_value(req, PRESIGNED_AUTH_SIGNATURE_QUERY)?;
 
-    if Utc::now().timestamp() > expires_at {
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?.timestamp();
+    if now > expires_at {
         return Err(AsterError::auth_token_invalid(
             "remote presigned URL has expired",
         ));
@@ -568,12 +559,8 @@ mod tests {
     use super::*;
     use actix_web::test::TestRequest;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn binding() -> master_binding::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         master_binding::Model {
             id: 1,
             name: "binding".to_string(),

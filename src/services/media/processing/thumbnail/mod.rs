@@ -11,6 +11,7 @@ use crate::errors::Result;
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use aster_drive_model::entities::file_blob;
 use aster_drive_model::types::MediaProcessorKind;
+use aster_forge_db::clock::WaitBound;
 use bytes::Bytes;
 
 use super::resolve::{
@@ -83,6 +84,9 @@ pub async fn get_or_generate_thumbnail(
         &thumbnail_path,
         &thumbnail_processor,
         &thumbnail_version,
+        state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?,
     )
     .await
     {
@@ -176,6 +180,9 @@ async fn generate_and_store_with_context(
         &stored_path,
         &thumbnail_processor,
         &thumbnail_version,
+        state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?,
     )
     .await?;
 

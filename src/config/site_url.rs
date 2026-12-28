@@ -388,7 +388,6 @@ pub fn join_origin_and_path(base: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
 
     use super::{
         PUBLIC_SITE_URL, PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value,
@@ -402,10 +401,6 @@ mod tests {
     };
     use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
             id: 1,
@@ -419,7 +414,7 @@ mod tests {
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         }
     }

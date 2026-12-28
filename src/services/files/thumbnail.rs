@@ -328,7 +328,6 @@ mod tests {
     use aster_drive_storage::object_path::{image_preview_path, thumbnail_path};
     use aster_drive_storage::{BlobMetadata, LocalPathStorageDriver, StorageDriver};
     use async_trait::async_trait;
-    use chrono::Utc;
     use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
     use std::io::Cursor;
     use std::path::PathBuf;
@@ -356,10 +355,6 @@ mod tests {
         image::load_from_memory(bytes).unwrap().dimensions()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn blob_with_size(size: i64) -> file_blob::Model {
         file_blob::Model {
             cleanup_pending_since: None,
@@ -374,8 +369,8 @@ mod tests {
             thumbnail_processor: None,
             thumbnail_version: None,
             ref_count: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
         }
     }
 

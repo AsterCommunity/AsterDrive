@@ -236,10 +236,6 @@ pub async fn create_for_team(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -286,7 +282,9 @@ async fn create_in_scope(
         .hash_password(&plain_password)
         .await?
         .into_string();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     // 如果指定了 root_folder_id，验证文件夹属于账号所在工作空间。
     let root_folder_path = if let Some(fid) = root_folder_id {
@@ -499,10 +497,6 @@ pub async fn delete_for_team(
 }
 
 /// Apply an account edit using the writer's current permissions and folder scope.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn update(
     state: &impl SharedRuntimeState,
     id: i64,
@@ -590,7 +584,7 @@ pub(crate) async fn update(
             if let Some(enabled) = is_active {
                 active.is_active = Set(enabled);
             }
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state.clock().now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
             let account: WebdavAccount = webdav_account_repo::update(txn, active).await?.into();
             let folder_ids: Vec<_> = [old_root_folder_id, account.root_folder_id]
                 .into_iter()

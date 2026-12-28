@@ -219,10 +219,6 @@ pub struct StorageChangeEvent {
 }
 
 impl StorageChangeEvent {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(crate) fn new(
         kind: StorageChangeKind,
         scope: WorkspaceStorageScope,
@@ -242,6 +238,15 @@ impl StorageChangeEvent {
         };
         let (affected_parent_ids, root_affected) =
             normalize_parent_ids(affected_parent_ids.into_iter());
+        let at = match aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read clock for storage change event");
+                DateTime::<Utc>::UNIX_EPOCH
+            }
+        };
 
         Self {
             audience,
@@ -253,14 +258,10 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            at: Utc::now(),
+            at,
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(crate) fn new_for_resource_scope(
         kind: StorageChangeKind,
         scope: WorkspaceResourceScope,
@@ -280,6 +281,15 @@ impl StorageChangeEvent {
         };
         let (affected_parent_ids, root_affected) =
             normalize_parent_ids(affected_parent_ids.into_iter());
+        let at = match aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read clock for storage change event");
+                DateTime::<Utc>::UNIX_EPOCH
+            }
+        };
 
         Self {
             audience,
@@ -291,7 +301,7 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            at: Utc::now(),
+            at,
         }
     }
 
@@ -311,11 +321,16 @@ impl StorageChangeEvent {
 
     /// Instance-wide signal telling clients to re-fetch authoritative state, e.g. after
     /// a cross-instance subscription gap. Carries no entity ids or storage delta.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub fn sync_required() -> Self {
+        let at = match aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read clock for storage change event");
+                DateTime::<Utc>::UNIX_EPOCH
+            }
+        };
         Self {
             audience: StorageChangeAudience::Any,
             kind: StorageChangeKind::SyncRequired,
@@ -326,7 +341,7 @@ impl StorageChangeEvent {
             root_affected: false,
             affects_quota: true,
             storage_delta: None,
-            at: Utc::now(),
+            at,
         }
     }
 

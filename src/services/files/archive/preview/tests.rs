@@ -1,7 +1,6 @@
 #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use async_trait::async_trait;
 use base64::Engine as _;
-use chrono::Utc;
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -141,12 +140,8 @@ fn preview_test_limits_with_encoding(
     limits
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn preview_test_file(size: i64) -> file::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     file::Model {
         id: 7,
         name: "bundle.zip".to_string(),
@@ -171,12 +166,8 @@ fn preview_test_file(size: i64) -> file::Model {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn preview_test_blob(size: i64) -> file_blob::Model {
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     file_blob::Model {
         cleanup_pending_since: None,
         adoptable: Some(true),
@@ -207,10 +198,6 @@ fn preview_test_virtual_empty_blob() -> file_blob::Model {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn apply_runtime_config_value(
     runtime_config: &crate::config::RuntimeConfig,
     key: &str,
@@ -228,7 +215,7 @@ fn apply_runtime_config_value(
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW.to_string(),
         description: "test".to_string(),
-        updated_at: Utc::now(),
+        updated_at: crate::test_support::test_now(),
         updated_by: Some(1),
     });
 }

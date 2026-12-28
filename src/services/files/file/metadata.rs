@@ -1,6 +1,5 @@
 //! 文件服务子模块：`metadata`。
 
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, revision_repo};
@@ -83,10 +82,6 @@ pub(crate) async fn build_authorized_file_info(
     Ok(info)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn update_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -120,6 +115,7 @@ pub(crate) async fn update_in_scope(
                     txn,
                     &snapshot,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.clock(),
                 )
                 .await?;
 
@@ -139,6 +135,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             f.folder_id,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.clock(),
                         )
                         .await?;
                         crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -146,6 +143,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             target_folder,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.clock(),
                         )
                         .await?;
                     }
@@ -198,7 +196,9 @@ pub(crate) async fn update_in_scope(
                 if let Some(folder_id) = folder_id.into_option() {
                     active.folder_id = Set(folder_id);
                 }
-                active.updated_at = Set(Utc::now());
+                active.updated_at = Set(state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
                 let mut updated = active
                     .update(txn)
                     .await

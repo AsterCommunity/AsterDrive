@@ -1,5 +1,4 @@
 use actix_web::{HttpResponse, http::header};
-use chrono::Utc;
 
 use crate::services::ops::audit::{AuditExportKind, PreparedAuditCsvExport};
 
@@ -22,11 +21,16 @@ fn safe_filename_component(value: &str) -> String {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
+    let now = match aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+    {
+        Ok(now) => now,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read clock for audit export filename");
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+        }
+    };
     let export_name = match export.kind {
         AuditExportKind::System => "system".to_string(),
         AuditExportKind::Team { team_id } => format!("team_{team_id}"),
@@ -34,7 +38,7 @@ pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
     let filename = format!(
         "asterdrive_audit_{}_{}.csv",
         safe_filename_component(&export_name),
-        Utc::now().format("%Y%m%dT%H%M%SZ")
+        now.format("%Y%m%dT%H%M%SZ")
     );
 
     HttpResponse::Ok()

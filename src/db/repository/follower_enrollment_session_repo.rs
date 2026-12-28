@@ -4,7 +4,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::follower_enrollment_session::{
     self, Entity as FollowerEnrollmentSession,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, sea_query::Expr,
@@ -102,13 +102,13 @@ pub async fn has_completed_for_managed_follower(
 /// retire outstanding enrollment attempts before starting a new one.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn invalidate_pending_for_managed_follower<C: ConnectionTrait>(
     db: &C,
     managed_follower_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<u64> {
-    let now = Utc::now();
     let result = FollowerEnrollmentSession::update_many()
         .col_expr(
             follower_enrollment_session::Column::InvalidatedAt,
@@ -155,13 +155,17 @@ pub async fn claim_redeemable_by_token_hash<C: ConnectionTrait>(
 /// current time. Returns `false` when the session is not in that state.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
-pub async fn mark_acked<C: ConnectionTrait>(db: &C, session_id: i64) -> Result<bool> {
+pub async fn mark_acked<C: ConnectionTrait>(
+    db: &C,
+    session_id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let result = FollowerEnrollmentSession::update_many()
         .col_expr(
             follower_enrollment_session::Column::AckedAt,
-            Expr::value(Some(Utc::now())),
+            Expr::value(Some(now)),
         )
         .filter(follower_enrollment_session::Column::Id.eq(session_id))
         .filter(follower_enrollment_session::Column::AckedAt.is_null())

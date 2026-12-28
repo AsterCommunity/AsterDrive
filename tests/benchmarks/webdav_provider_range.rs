@@ -334,10 +334,6 @@ struct BaselineScenario {
 }
 
 #[tokio::main]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn main() -> BenchResult<()> {
     let config = BenchConfig::from_env()?;
     let machine = machine_summary(config.baseline_profile.clone());
@@ -364,7 +360,7 @@ async fn main() -> BenchResult<()> {
         } => {
             let artifact = BenchmarkArtifact {
                 schema_version: ARTIFACT_SCHEMA_VERSION,
-                generated_at: chrono::Utc::now().to_rfc3339(),
+                generated_at: aster_drive::runtime::test_support::test_now().to_rfc3339(),
                 git_revision: command_output("git", &["rev-parse", "HEAD"]),
                 git_dirty: git_dirty(),
                 status: "skipped",
@@ -441,7 +437,7 @@ async fn main() -> BenchResult<()> {
 
         let artifact = BenchmarkArtifact {
             schema_version: ARTIFACT_SCHEMA_VERSION,
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: aster_drive::runtime::test_support::test_now().to_rfc3339(),
             git_revision: command_output("git", &["rev-parse", "HEAD"]),
             git_dirty: git_dirty(),
             status: "completed",
@@ -694,10 +690,6 @@ fn build_sftp_provider() -> BenchResult<ProviderBuild> {
     }))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn build_remote_provider() -> BenchResult<ProviderBuild> {
     let required = [
         "ASTER_BENCH_REMOTE_BASE_URL",
@@ -716,7 +708,7 @@ fn build_remote_provider() -> BenchResult<ProviderBuild> {
         None => RemoteStorageCapabilities::current(),
     };
     let stored_capabilities = serde_json::to_string(&capabilities)?;
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let follower = managed_follower::Model {
         id: 1,
         name: "provider-range-benchmark".to_string(),

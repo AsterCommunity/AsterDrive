@@ -13,7 +13,6 @@ use aster_drive_model::entities::{external_auth_provider, forge_external_auth_id
 use aster_drive_model::types::AuditAction;
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
-use chrono::Utc;
 use external_auth::oidc::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -1249,10 +1248,6 @@ async fn finish_callback_verifies_jwks_and_issues_asterdrive_cookies() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
-)]
 async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     let state = common::setup().await;
@@ -1283,7 +1278,11 @@ async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() 
         .as_str()
         .expect("TOTP setup should return a secret");
     let secret_bytes = totp::decode_secret(secret).expect("TOTP secret should decode");
-    let code = totp::code_for_time(&secret_bytes, Utc::now()).expect("TOTP code should generate");
+    let code = totp::code_for_time(
+        &secret_bytes,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .expect("TOTP code should generate");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/mfa/totp/setup/finish")

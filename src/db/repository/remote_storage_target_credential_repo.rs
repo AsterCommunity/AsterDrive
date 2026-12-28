@@ -4,6 +4,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target_credential::{
     self, Entity as RemoteStorageTargetCredential,
 };
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, Set,
     sea_query::{Expr, OnConflict},
@@ -26,18 +27,14 @@ pub async fn find_by_target<C: ConnectionTrait>(
 /// or on conflict replaces connector id, schema version and ciphertext while
 /// incrementing the revision atomically. Returns the reloaded row; errors if
 /// it cannot be reloaded afterwards.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn upsert<C: ConnectionTrait>(
     db: &C,
     target_id: i64,
     connector_id: String,
     schema_version: i32,
     ciphertext: String,
+    now: DateTime<Utc>,
 ) -> Result<remote_storage_target_credential::Model> {
-    let now = chrono::Utc::now();
     let active = remote_storage_target_credential::ActiveModel {
         target_id: Set(target_id),
         connector_id: Set(connector_id),

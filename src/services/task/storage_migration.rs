@@ -4,7 +4,6 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use chrono::Utc;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
@@ -20,6 +19,7 @@ use aster_drive_storage::{
     StorageErrorKind,
 };
 use aster_forge_crypto::{Sha256Hasher, sha256_hex};
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
     NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
@@ -41,6 +41,10 @@ use super::types::{
     StoragePolicyMigrationMultipartUploadMode, StoragePolicyMigrationTaskPayload,
     StoragePolicyMigrationTaskResult, TaskInfo,
 };
+
+const TASK_PROGRESS_WAIT: WaitBound = WaitBound::RowLocksOf("a task progress update");
+const MIGRATION_WAIT: WaitBound = WaitBound::RowLocksOf("a storage migration update");
+const CHECKPOINT_WAIT: WaitBound = WaitBound::RowLocksOf("a storage migration checkpoint update");
 
 const MIGRATION_BATCH_SIZE: u64 = 100;
 const MIGRATION_MULTIPART_MIN_PART_SIZE: i64 = 5 * 1024 * 1024;
@@ -97,10 +101,6 @@ impl TaskHandler for StoragePolicyMigrationHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -110,7 +110,7 @@ impl TaskHandler for StoragePolicyMigrationHandler {
         let payload = task.payload().clone();
         let view = task.task();
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state.clock().now_unlocked(TASK_PROGRESS_WAIT)?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -168,12 +168,13 @@ impl TaskHandler for StoragePolicyMigrationHandler {
             view.id(),
             CHECKPOINT_STAGE_MIGRATE_BLOBS,
             None,
+            state.clock().now_unlocked(CHECKPOINT_WAIT)?,
         )
         .await?;
         let mut checkpoint =
             storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), view.id()).await?;
 
-        let at = Utc::now();
+        let at = state.clock().now_unlocked(TASK_PROGRESS_WAIT)?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
@@ -214,6 +215,7 @@ impl TaskHandler for StoragePolicyMigrationHandler {
                 view.id(),
                 CHECKPOINT_STAGE_MIGRATE_VIRTUAL_EMPTY,
                 None,
+                state.clock().now_unlocked(CHECKPOINT_WAIT)?,
             )
             .await?;
             migrate_recovery_virtual_empty(&migration_context, &mut checkpoint).await?;
@@ -246,7 +248,7 @@ impl TaskHandler for StoragePolicyMigrationHandler {
                     break;
                 }
 
-                let at = Utc::now();
+                let at = state.clock().now_unlocked(TASK_PROGRESS_WAIT)?;
                 set_task_step_succeeded(
                     &mut steps,
                     TASK_STEP_SCAN_BLOBS,
@@ -326,9 +328,10 @@ impl TaskHandler for StoragePolicyMigrationHandler {
             view.id(),
             CHECKPOINT_STAGE_COMPLETE,
             None,
+            state.clock().now_unlocked(CHECKPOINT_WAIT)?,
         )
         .await?;
-        let at = Utc::now();
+        let at = state.clock().now_unlocked(TASK_PROGRESS_WAIT)?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_MIGRATE_BLOBS,
@@ -366,7 +369,7 @@ impl TaskHandler for StoragePolicyMigrationHandler {
             TASK_STEP_FINISH,
             Some("Storage migration completed"),
             None,
-            Utc::now(),
+            state.clock().now_unlocked(TASK_PROGRESS_WAIT)?,
         )?;
         let current = checkpoint
             .migrated_blobs
@@ -664,6 +667,7 @@ pub(crate) async fn create_storage_policy_migration_task(
                 plan_hash: &plan_hash,
                 stage: CHECKPOINT_STAGE_PREPARE_POLICIES,
             },
+            state.clock().now_unlocked(CHECKPOINT_WAIT)?,
         )
         .await?;
         Ok(view)
@@ -762,6 +766,9 @@ async fn build_storage_policy_migration_preflight(
         crate::services::storage_policy::policy::capacity_info_or_status(
             target_driver.as_ref(),
             &target_policy.connector_id,
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )
         .await;
     let target_capacity_check =
@@ -953,14 +960,18 @@ async fn migrate_recovery_virtual_empty(
     .await?;
 
     let updated = transaction::with_transaction(migration.state.writer_db(), async |txn| {
-        let outcome = if let Some(target_blob) = target_blob {
+        let (outcome, now) = if let Some(target_blob) = target_blob {
             let source_locked = file_repo::lock_blob_by_id(txn, source_blob.id).await?;
             if source_locked.policy_id != migration.source_policy_id {
-                BlobMigrationOutcome {
-                    scanned: 1,
-                    skipped: 1,
-                    ..Default::default()
-                }
+                let now = migration.state.clock().now(&source_locked)?;
+                (
+                    BlobMigrationOutcome {
+                        scanned: 1,
+                        skipped: 1,
+                        ..Default::default()
+                    },
+                    now,
+                )
             } else {
                 let target_locked = file_repo::lock_blob_by_id(txn, target_blob.id).await?;
                 if !target_locked.is_virtual_empty() {
@@ -969,30 +980,41 @@ async fn migrate_recovery_virtual_empty(
                         target_locked.id
                     )));
                 }
-                file_repo::replace_file_blob_refs(txn, source_locked.id, target_locked.id).await?;
+                let now = migration.state.clock().now(&target_locked)?;
+                file_repo::replace_file_blob_refs(txn, source_locked.id, target_locked.id, now)
+                    .await?;
                 revision_repo::replace_blob_refs(txn, source_locked.id, target_locked.id).await?;
                 file_repo::increment_blob_ref_count_by(
                     txn,
                     target_locked.id,
                     source_locked.ref_count,
+                    now,
                 )
                 .await?;
                 file_repo::delete_blob_by_id(txn, source_locked.id).await?;
-                BlobMigrationOutcome {
-                    scanned: 1,
-                    merged: 1,
-                    ..Default::default()
-                }
+                (
+                    BlobMigrationOutcome {
+                        scanned: 1,
+                        merged: 1,
+                        ..Default::default()
+                    },
+                    now,
+                )
             }
         } else {
+            let now = migration
+                .state
+                .clock()
+                .now_unlocked(WaitBound::RowLocksOf("a storage migration update"))?;
             let moved = file_repo::move_virtual_empty_blob_policy_if_current(
                 txn,
                 source_blob.id,
                 migration.source_policy_id,
                 migration.target_policy_id,
+                now,
             )
             .await?;
-            if moved {
+            let outcome = if moved {
                 BlobMigrationOutcome {
                     scanned: 1,
                     migrated: 1,
@@ -1004,7 +1026,8 @@ async fn migrate_recovery_virtual_empty(
                     skipped: 1,
                     ..Default::default()
                 }
-            }
+            };
+            (outcome, now)
         };
         storage_migration_checkpoint_repo::advance(
             txn,
@@ -1013,6 +1036,7 @@ async fn migrate_recovery_virtual_empty(
             cursor,
             checkpoint_delta(outcome),
             None,
+            now,
         )
         .await
     })
@@ -1076,11 +1100,13 @@ async fn migrate_one_blob(
         }
 
         let move_result = transaction::with_transaction(state.writer_db(), async |txn| {
+            let now = state.clock().now_unlocked(MIGRATION_WAIT)?;
             let moved = file_repo::move_virtual_empty_blob_policy_if_current(
                 txn,
                 latest.id,
                 source_policy_id,
                 target_policy_id,
+                now,
             )
             .await?;
             let outcome = if moved {
@@ -1103,6 +1129,7 @@ async fn migrate_one_blob(
                 latest.id,
                 checkpoint_delta(outcome),
                 None,
+                now,
             )
             .await?;
             Ok(outcome)
@@ -1157,6 +1184,7 @@ async fn migrate_one_blob(
 
     copy_blob_streaming(migration, &latest, &target_path).await?;
     let move_result = transaction::with_transaction(state.writer_db(), async |txn| {
+        let now = state.clock().now_unlocked(MIGRATION_WAIT)?;
         let moved = file_repo::move_blob_policy_if_current(
             txn,
             latest.id,
@@ -1164,6 +1192,7 @@ async fn migrate_one_blob(
             target_policy_id,
             &target_hash,
             &target_path,
+            now,
         )
         .await?;
         let outcome = if moved {
@@ -1188,6 +1217,7 @@ async fn migrate_one_blob(
             latest.id,
             checkpoint_delta(outcome),
             None,
+            now,
         )
         .await?;
         Ok::<_, AsterError>(outcome)
@@ -1252,6 +1282,7 @@ async fn merge_blob_records(
     transaction::with_transaction(state.writer_db(), async |txn| {
         let old_locked = file_repo::lock_blob_by_id(txn, old_blob.id).await?;
         if old_locked.policy_id != old_blob.policy_id {
+            let now = state.clock().now(&old_locked)?;
             let outcome = BlobMigrationOutcome {
                 scanned: 1,
                 skipped: 1,
@@ -1264,6 +1295,7 @@ async fn merge_blob_records(
                 old_blob.id,
                 checkpoint_delta(outcome),
                 None,
+                now,
             )
             .await?;
             return Ok(outcome);
@@ -1274,9 +1306,11 @@ async fn merge_blob_records(
                 "target blob no longer matches source blob",
             ));
         }
-        file_repo::replace_file_blob_refs(txn, old_locked.id, target_locked.id).await?;
+        let now = state.clock().now(&target_locked)?;
+        file_repo::replace_file_blob_refs(txn, old_locked.id, target_locked.id, now).await?;
         revision_repo::replace_blob_refs(txn, old_locked.id, target_locked.id).await?;
-        file_repo::increment_blob_ref_count_by(txn, target_locked.id, old_locked.ref_count).await?;
+        file_repo::increment_blob_ref_count_by(txn, target_locked.id, old_locked.ref_count, now)
+            .await?;
         file_repo::delete_blob_by_id(txn, old_locked.id).await?;
         let outcome = BlobMigrationOutcome {
             scanned: 1,
@@ -1291,6 +1325,7 @@ async fn merge_blob_records(
             old_locked.id,
             checkpoint_delta(outcome),
             None,
+            now,
         )
         .await?;
         Ok(outcome)
@@ -1312,6 +1347,7 @@ async fn advance_checkpoint(
         last_processed_blob_id,
         checkpoint_delta(outcome),
         last_error,
+        state.clock().now_unlocked(CHECKPOINT_WAIT)?,
     )
     .await?;
     Ok(outcome)
@@ -1916,247 +1952,4 @@ impl HashDigestHandle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::services::task::execution::TestTaskExecution;
-    use crate::services::task::is_task_worker_shutdown_requested;
-    use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
-    use aster_forge_tasks::TaskStop;
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
-    fn capacity(
-        status: StorageCapacityStatus,
-        available_bytes: Option<i64>,
-    ) -> StorageCapacityInfo {
-        StorageCapacityInfo {
-            status,
-            total_bytes: available_bytes,
-            available_bytes,
-            used_bytes: None,
-            source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
-        }
-    }
-
-    #[test]
-    fn migration_capacity_check_covers_supported_boundaries() {
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Supported, Some(100)), 100),
-            StoragePolicyMigrationCapacityCheck::Sufficient
-        );
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Supported, Some(101)), 100),
-            StoragePolicyMigrationCapacityCheck::Sufficient
-        );
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Supported, Some(99)), 100),
-            StoragePolicyMigrationCapacityCheck::Insufficient
-        );
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Supported, None), 100),
-            StoragePolicyMigrationCapacityCheck::Unavailable
-        );
-    }
-
-    #[test]
-    fn migration_capacity_check_preserves_unsupported_and_unavailable() {
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Unsupported, None), 100),
-            StoragePolicyMigrationCapacityCheck::Unsupported
-        );
-        assert_eq!(
-            migration_capacity_check(&capacity(StorageCapacityStatus::Unavailable, None), 100),
-            StoragePolicyMigrationCapacityCheck::Unavailable
-        );
-    }
-
-    #[test]
-    fn storage_policy_migration_can_start_only_blocks_confirmed_insufficient_capacity() {
-        assert!(storage_policy_migration_can_start(
-            &StoragePolicyMigrationCapacityCheck::Sufficient
-        ));
-        assert!(storage_policy_migration_can_start(
-            &StoragePolicyMigrationCapacityCheck::Unsupported
-        ));
-        assert!(storage_policy_migration_can_start(
-            &StoragePolicyMigrationCapacityCheck::Unavailable
-        ));
-        assert!(!storage_policy_migration_can_start(
-            &StoragePolicyMigrationCapacityCheck::Insufficient
-        ));
-    }
-
-    fn native_multipart_capabilities() -> MultipartStorageCapabilities {
-        MultipartStorageCapabilities {
-            min_part_size: 5 * 1024 * 1024,
-            max_part_size: Some(5 * 1024 * 1024 * 1024),
-            max_parts: 10_000,
-            max_object_size: None,
-            upload_mode: MultipartUploadMode::NativeStreaming,
-        }
-    }
-
-    #[test]
-    fn multipart_part_plan_keeps_heap_budget_separate_from_provider_part_size() {
-        let plan = migration_multipart_part_plan(
-            10_i64 * 1024 * 1024 * 1024 * 1024,
-            64 * 1024 * 1024,
-            native_multipart_capabilities(),
-        )
-        .expect("large blob plan should succeed");
-        assert!(plan.part_size > MIGRATION_MULTIPART_HEAP_BUDGET);
-        assert_eq!(plan.part_count, 10_000);
-        assert!(plan.can_start);
-    }
-
-    #[test]
-    fn multipart_part_plan_rejects_buffered_reader_above_heap_budget() {
-        let mut capabilities = native_multipart_capabilities();
-        capabilities.upload_mode = MultipartUploadMode::Buffered {
-            max_size: MIGRATION_MULTIPART_HEAP_BUDGET as u64,
-        };
-        let plan = migration_multipart_part_plan(
-            10_i64 * 1024 * 1024 * 1024 * 1024,
-            64 * 1024 * 1024,
-            capabilities,
-        )
-        .expect("buffered plan should be computed");
-        assert!(!plan.can_start);
-    }
-
-    #[test]
-    fn multipart_part_plan_preserves_provider_minimum_above_preferred_size() {
-        let mut capabilities = native_multipart_capabilities();
-        capabilities.min_part_size = 128 * 1024 * 1024;
-        let plan = migration_multipart_part_plan(128 * 1024 * 1024, 5 * 1024 * 1024, capabilities)
-            .expect("large provider minimum should be preserved");
-        assert_eq!(plan.part_size, 128 * 1024 * 1024);
-        assert!(plan.can_start);
-    }
-
-    #[test]
-    fn multipart_part_plan_caps_buffered_driver_at_migration_heap_budget() {
-        let mut capabilities = native_multipart_capabilities();
-        capabilities.upload_mode = MultipartUploadMode::Buffered {
-            max_size: (MIGRATION_MULTIPART_HEAP_BUDGET * 2) as u64,
-        };
-        let plan = migration_multipart_part_plan(
-            MIGRATION_MULTIPART_HEAP_BUDGET * 10_000 + 1,
-            MIGRATION_MULTIPART_HEAP_BUDGET + 1,
-            capabilities,
-        )
-        .expect("buffered plan should be computed");
-        assert!(!plan.can_start);
-    }
-
-    #[test]
-    fn multipart_dry_run_classifies_buffered_driver_limit_separately_from_heap_budget() {
-        let mut capabilities = native_multipart_capabilities();
-        capabilities.upload_mode = MultipartUploadMode::Buffered {
-            max_size: (MIGRATION_MULTIPART_HEAP_BUDGET / 2) as u64,
-        };
-        let plan = multipart_plan_for_dry_run(
-            MIGRATION_MULTIPART_HEAP_BUDGET / 2 + 2,
-            MIGRATION_MULTIPART_HEAP_BUDGET / 2 + 1,
-            capabilities,
-        )
-        .expect("dry-run plan should be computed")
-        .expect("non-empty blob should produce a plan");
-        assert_eq!(
-            plan.reason,
-            Some(StoragePolicyMigrationMultipartBlockReason::ProviderLimits)
-        );
-    }
-
-    #[test]
-    fn multipart_part_plan_handles_provider_part_limit_and_overflow() {
-        let mut capabilities = native_multipart_capabilities();
-        capabilities.max_parts = 50_000;
-        let plan = migration_multipart_part_plan(1_i64 << 40, 5 * 1024 * 1024, capabilities)
-            .expect("provider limit plan should succeed");
-        assert_eq!(plan.part_count, 50_000);
-
-        let error = migration_multipart_part_plan(i64::MAX, i64::MAX, capabilities)
-            .expect_err("part size arithmetic should reject overflow");
-        assert!(error.to_string().contains("overflow"));
-    }
-
-    /// The flaky `..._multipart_verification_failure_...` integration test:
-    /// object keys are random UUIDs, and a key containing `429`, `500`, `504`
-    /// or `404` made the message-inferred storage error kind retryable, so the
-    /// migration task was retried instead of failed. The kind of a
-    /// verification mismatch must not depend on digits in the key.
-    #[tokio::test]
-    async fn verification_mismatch_never_auto_retries_whatever_the_object_key() {
-        let root =
-            std::env::temp_dir().join(format!("aster-migration-verify-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let driver =
-            crate::storage::drivers::local::LocalDriver::new(root.to_str().unwrap()).unwrap();
-        let context = TestTaskExecution::new(42);
-        let expected = b"expected content";
-        let expected_hash = sha256_hex(expected);
-        for key in [
-            "files/0000-4297-0000",
-            "files/0000-0500-0000",
-            "files/0000-0504-0000",
-            "files/0000-0404-0000",
-        ] {
-            // Same size, different bytes: the hash check fails.
-            driver.put(key, b"corrupt content!").await.unwrap();
-            let error = verify_target_object(
-                &context,
-                &driver,
-                key,
-                &expected_hash,
-                i64::try_from(expected.len()).unwrap(),
-            )
-            .await
-            .expect_err("a corrupt target must fail verification");
-            assert_eq!(
-                <super::super::retry::DefaultRetryPolicy as super::super::retry::TaskRetryPolicy>::retry_class(
-                    &error,
-                ),
-                aster_forge_tasks::TaskRetryClass::Manual,
-                "{key}: {error}"
-            );
-            // Different size: the size check fails first.
-            driver.put(key, b"short").await.unwrap();
-            let error = verify_target_object(&context, &driver, key, &expected_hash, 500)
-                .await
-                .expect_err("a truncated target must fail verification");
-            assert_eq!(
-                <super::super::retry::DefaultRetryPolicy as super::super::retry::TaskRetryPolicy>::retry_class(
-                    &error,
-                ),
-                aster_forge_tasks::TaskRetryClass::Manual,
-                "{key}: {error}"
-            );
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn hashing_reader_stops_when_shutdown_is_requested() {
-        let context = TestTaskExecution::stopping(42, TaskStop::Shutdown);
-
-        let mut reader =
-            HashingReader::new(Box::new(tokio::io::repeat(1).take(1)), context.clone());
-        let mut buffer = [0_u8; 1];
-
-        let error = reader
-            .read(&mut buffer)
-            .await
-            .expect_err("cancelled context should stop migration stream reads");
-        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
-
-        let shutdown_error = context
-            .ensure_active()
-            .map_err(AsterError::from)
-            .expect_err("cancelled context should remain visible as a task shutdown");
-        assert!(is_task_worker_shutdown_requested(&shutdown_error));
-    }
-}
+mod tests;

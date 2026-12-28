@@ -304,11 +304,13 @@ impl AsterDavFs {
         let file_id = file.id;
         let scope = self.scope;
         let access_constraints = self.access_constraints.clone();
+        let clock = self.state.clock().clone();
         aster_forge_db::transaction::with_transaction_retrying(
             self.state.writer_db(),
             &aster_forge_db::retry::RetryConfig::deadlock(),
             move |aster_forge_db::transaction::Attempt { txn, .. }| {
                 let constraints = access_constraints.clone();
+                let attempt_clock = clock.clone();
                 Box::pin(async move {
                     let access =
                         crate::services::workspace::scope::authorize_workspace_mutation_on(
@@ -320,7 +322,16 @@ impl AsterDavFs {
                         .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;
                     access.file(&file).await?;
-                    revision_repo::activate_deltav(txn, file_id).await
+                    revision_repo::activate_deltav(
+                        txn,
+                        file_id,
+                        attempt_clock.now_unlocked(
+                            aster_forge_db::clock::WaitBound::RowLocksOf(
+                                "a revision activation transaction",
+                            ),
+                        )?,
+                    )
+                    .await
                 })
             },
             |error: &crate::errors::AsterError| {

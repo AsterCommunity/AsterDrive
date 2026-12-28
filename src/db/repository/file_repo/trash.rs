@@ -133,14 +133,14 @@ pub async fn delete_many<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> 
 }
 
 /// 软删除：标记 deleted_at
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub async fn soft_delete<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: chrono::DateTime<Utc>,
+) -> Result<()> {
     let f = find_by_id(db, id).await?;
     let mut active: file::ActiveModel = f.into();
-    active.deleted_at = Set(Some(Utc::now()));
+    active.deleted_at = Set(Some(now));
     active.update(db).await.map_err(AsterError::from)?;
     Ok(())
 }
@@ -321,7 +321,7 @@ mod cursor_budget_tests {
     #[tokio::test]
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
     )]
     async fn purge_cursors_handle_equal_timestamps_without_counting_remaining_trash() {
         let mut db = Database::connect("sqlite::memory:").await.unwrap();
@@ -333,7 +333,7 @@ mod cursor_budget_tests {
         db.execute(&schema.create_table_from_entity(folder::Entity))
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         for id in 1..=5 {
             file::ActiveModel {
                 id: Set(id),

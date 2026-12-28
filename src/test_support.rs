@@ -1,5 +1,7 @@
 use std::{collections::BTreeSet, path::Path};
 
+pub(crate) use crate::runtime::test_support::test_now;
+
 pub(crate) mod allocations {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;

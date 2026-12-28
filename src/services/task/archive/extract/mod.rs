@@ -9,7 +9,6 @@ use aster_forge_tasks::{
     TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
     TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
-use chrono::Utc;
 
 use super::ArchiveExtractRetryPolicy;
 use super::common::{build_folder_display_path, create_unique_folder_in_scope};
@@ -83,10 +82,6 @@ impl TaskHandler for ArchiveExtractHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -97,7 +92,11 @@ impl TaskHandler for ArchiveExtractHandler {
         let payload = task.payload();
         let scope = task_scope(state, view).await?;
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -149,7 +148,11 @@ impl TaskHandler for ArchiveExtractHandler {
             TASK_STEP_DOWNLOAD_SOURCE,
             Some("Source archive downloaded"),
             None,
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         let steps_for_worker = steps.clone();
 
@@ -199,7 +202,11 @@ impl TaskHandler for ArchiveExtractHandler {
         .await?;
 
         ctx.ensure_active()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_IMPORT_RESULT,
@@ -246,7 +253,11 @@ impl TaskHandler for ArchiveExtractHandler {
             TASK_STEP_IMPORT_RESULT,
             Some(&format!("Imported into {}", created_root.name)),
             Some((staged.total_bytes, staged.total_bytes)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
 
         let result = ArchiveExtractTaskResult {
@@ -333,17 +344,21 @@ fn resolve_extract_output_folder_name(
     Ok(candidate)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn default_extract_output_folder_name(source_file_name: &str) -> String {
     if let Some(stripped) = ArchiveFormat::Zip.strip_extension(source_file_name)
         && !stripped.is_empty()
     {
         return stripped.to_string();
     }
-    format!("extracted-{}", Utc::now().format("%Y%m%d-%H%M%S"))
+    {
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "failed to read clock for archive name");
+                chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+            });
+        format!("extracted-{}", now.format("%Y%m%d-%H%M%S"))
+    }
 }
 
 fn ensure_source_archive_allowed(
