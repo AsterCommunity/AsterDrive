@@ -33,7 +33,7 @@ flowchart TB
     RestApi["REST API<br/>/api/v1"]
     PublicShare["公开分享 / 直链<br/>/api/v1/s / /d / /pv"]
     WebDav["WebDAV"]
-    RuntimeConfig["运行时配置<br/>system_config"]
+    RuntimeConfig["运行时配置<br/>aster_forge_system_config"]
     Services["业务服务层<br/>auth / file / folder / team / share / task"]
     Tasks["后台任务<br/>清理 / 缩略图 / 归档 / 迁移"]
     DriverRegistry["存储驱动注册表"]
@@ -101,7 +101,7 @@ flowchart TB
 | 资源类别 | 典型内容 | 所有权和一致性 |
 | --- | --- | --- |
 | 每实例运行资源 | HTTP listener、连接池、内存快照、driver registry、SSE 连接、进程内 broadcast、reverse tunnel registry | 只属于当前进程；实例退出后不保留，其他 primary 不能直接读取 |
-| 数据库协调资源 | `runtime_leases`、scheduled task claim、普通 task processing token/heartbeat、mail outbox claim、业务元数据 | 由共享 PostgreSQL/MySQL 提供权威状态、原子 claim、lease 和 fencing |
+| 数据库协调资源 | `aster_forge_runtime_leases`、scheduled task claim、普通 task processing token/heartbeat、mail outbox claim、业务元数据 | 由共享 PostgreSQL/MySQL 提供权威状态、原子 claim、lease 和 fencing |
 | 跨实例控制面 | Redis cache、config sync Pub/Sub、storage event notification、数据库 tunnel owner directory | 只传递失效、刷新、owner discovery 等小消息；断线恢复后回到权威数据库 reconcile |
 | 跨实例数据面 | S3/Azure/OneDrive/SFTP、direct follower internal API、tunnel owner streaming proxy | 运输或保存文件 body；Redis Pub/Sub 和数据库 lease 只负责控制面，不搬运文件内容 |
 
@@ -278,7 +278,7 @@ AsterDrive 有两层配置，不要混在一起改：
 | 配置层 | 存放位置 | 适合控制什么 | 何时生效 |
 | --- | --- | --- | --- |
 | 静态配置 | `data/config.toml` 和 `ASTER__...` 环境变量 | 监听地址、端口、数据库、日志、缓存、节点模式、WebDAV prefix | 通常重启后生效 |
-| 运行时配置 | 数据库 `system_config` | 站点公开地址、注册、Cookie、安全策略、邮件、后台任务间隔、回收站、版本、WOPI、审计等 | 管理后台或 API 热更新 |
+| 运行时配置 | 数据库 `aster_forge_system_config` | 站点公开地址、注册、安全策略、邮件、后台任务间隔、回收站、版本、WOPI、审计等 | 管理后台或 API 热更新 |
 
 存储策略和策略组也在数据库中管理。它们决定文件实际写到哪个存储策略后端，以及某些上传模式、大小限制和迁移行为。
 
@@ -301,11 +301,11 @@ primary 会运行两类后台工作：
 | 现象 | 优先检查 |
 | --- | --- |
 | 页面打不开 | 反向代理、primary 监听地址、前端资源、HTTPS 和浏览器控制台 |
-| 登录失败 | 认证配置、Cookie secure / site URL、外部认证回调、数据库用户状态 |
+| 登录失败 | 认证配置、公开站点地址 / 代理传递的协议（决定 Cookie `Secure` / `__Host-`）、外部认证回调、数据库用户状态 |
 | 上传失败 | 上传模式、反向代理 body 限制、S3 CORS / 预签名、上传会话、配额、临时目录 |
 | 下载失败 | 分享状态、权限、Blob 元数据、当前存储策略后端的对象可读性、Range 请求 |
 | WebDAV 异常 | WebDAV 开关、prefix、Basic / Bearer 认证、反向代理头部、客户端兼容性 |
 | 远程节点异常 | 节点绑定、direct / reverse tunnel 模式、follower 健康检查、内部存储 API |
-| 后台任务堆积 | `background_tasks` 状态、dispatcher 间隔、并发配置、任务错误日志 |
+| 后台任务堆积 | `aster_forge_tasks` 状态、dispatcher 间隔、并发配置、任务错误日志 |
 
 如果你不知道从哪开始，先跑 [运维 CLI](/ops/cli/) 里的 `doctor`，再按 [故障排查](/ops/troubleshooting/) 对照具体症状。

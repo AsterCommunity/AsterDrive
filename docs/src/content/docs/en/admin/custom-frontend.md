@@ -67,7 +67,7 @@ Typical usage:
 
 ## Use "Custom Configuration" to Persist Global Variables
 
-Your frontend will probably need some site-wide persistent configuration: theme colors, brand name, third-party credentials, switches, and so on. AsterDrive provides `custom configuration` (entries in the `system_config` table with `source="custom"`) as the **officially recommended persistence layer**.
+Your frontend will probably need some site-wide persistent configuration: theme colors, brand name, third-party credentials, switches, and so on. AsterDrive provides `custom configuration` (entries in the `aster_forge_system_config` table with `source="custom"`) as the **officially recommended persistence layer**.
 
 **Naming convention**: `{namespace}.{name}`
 
@@ -107,7 +107,7 @@ Response example:
 }
 ```
 
-This endpoint only returns entries with `source="custom"`, and only exposes key/value pairs under `entries`. Internal `system_config` fields such as `id`, `source`, and `updated_by` are not exposed to the frontend. Responses use `Cache-Control: public, max-age=60`.
+This endpoint only returns entries with `source="custom"`, and only exposes key/value pairs under `entries`. Internal `aster_forge_system_config` fields such as `id`, `source`, and `updated_by` are not exposed to the frontend. Responses use `Cache-Control: public, max-age=60`.
 
 Custom configuration has three visibility levels:
 

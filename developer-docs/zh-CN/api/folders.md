@@ -25,19 +25,18 @@
 
 当前 REST 目录列表按数据库中的真实条目返回，不会在 API 层额外过滤 `._*`、`~$*`、`.DS_Store` 这类名字。
 
-`GET /folders` 和 `GET /folders/{id}` 还支持当前实现的分页 / 排序参数：
+`GET /folders` 和 `GET /folders/{id}` 支持以下分页 / 排序参数：
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
+- `folder_limit`：默认 `200`，最大 `1000`；传 `0` 跳过文件夹查询
+- `folder_after_value` / `folder_after_id`：文件夹 cursor，值为上一页最后一条文件夹的排序字段值和 id
+- `file_limit`：默认 `100`，最大 `1000`；传 `0` 跳过文件查询
+- `file_after_value` / `file_after_id`：文件 cursor，值为上一页最后一条文件的排序字段值和 id
 - `sort_by` / `sort_order`
-- `file_after_value` / `file_after_id`
 
-也就是说，文件夹列表是 offset 分页，文件列表是 cursor 分页。
-
-补两条现在前端已经依赖的细节：
+文件夹和文件都使用 `(sort_value, id)` cursor 分页，不再支持 offset。补几条现在前端已经依赖的细节：
 
 - `folder_limit = 0` 或 `file_limit = 0` 可以显式跳过其中一类查询
-- 返回体里会带 `next_file_cursor`；只要它非空，就可以继续翻下一页文件
+- 返回体带 `next_folder_cursor` 和 `next_file_cursor`；每个 cursor 是 `{ "value": "...", "id": ... }`，非空时把其中两个字段原样作为对应 `*_after_value` / `*_after_id` 传回即可继续翻页
 - 列表接口里的 `folders` / `files` 条目会刻意裁掉一部分不必要字段；如果你需要某个目录自己的完整信息，应改用 `/folders/{id}/info`
 - `GET /folders/{id}/info` 和团队空间的 `GET /teams/{team_id}/folders/{id}/info` 会返回 `storage_used`，表示该目录树下所有未删除文件的递归配额占用，包括当前文件大小和历史版本大小
 

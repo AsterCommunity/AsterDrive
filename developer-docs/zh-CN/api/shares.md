@@ -36,7 +36,7 @@
 - `max_downloads = 0` 表示不限次数；下载次数约束下载与打包导出（视频流式按首个播放会话计一次），在线预览不消耗次数
 - 预览不计次是产品语义：下载次数耗尽后仍允许预览。该限制不是防复制保护，无法阻止接收方保存已交付的预览内容。
 - 空密码等价于不设密码
-- `GET /shares` 现在是分页接口，支持 `limit` 和 `offset`
+- `GET /shares` 是分页接口：使用 `limit`（默认 `50`，最大 `100`）和 `(created_at, id)` cursor；请求参数是 `after_created_at` 与 `after_id`，响应为 `items` / `total` / `limit` / `next_cursor`（cursor 为 `{ "value": "<created_at>", "id": <id> }` 或 `null`）
 - 创建和更新响应的 `ShareInfo.target_name` 返回可用文件或文件夹的名称；与管理列表一致，目标已删除或缺失时为 `null`。公开 token 响应继续使用原有 `name` 字段。
 
 编辑请求示例：
@@ -146,7 +146,7 @@
 - stream session 默认 3 小时过期，由运行时配置 `share_stream_session_ttl_secs` 控制；允许范围是 5 分钟到 24 小时
 - `path` 可能是相对路径，也可能在配置了 `public_site_url` 后返回绝对 URL
 - stream session 读取支持 `Range`，返回的是原始文件流，不走统一 JSON 包装
-- 同一个 stream session 只会对分享下载计数做一次占用；如果响应构建失败，会尝试回滚计数
+- 同一个 stream session 只在初始化成功时对分享下载计数占用一次；后续失败、取消或断连不退还
 - 创建 session 和消费 session 都会校验分享密码 Cookie；消费流时会忽略下载次数上限的二次校验，避免 session 已发出后播放中途被重复拦截
 
 分享归档下载请求示例：
@@ -161,14 +161,13 @@
 
 创建和消费 ticket 都受分享密码 Cookie、分享范围、下载次数和 `archive_download_share_enabled` 约束；关闭开关时返回 `archive_download.share_disabled`。ticket 会绑定到创建它的分享 token，不能换到另一个 `/s/{token}` 下消费。受密码保护的分享必须先调用 `/verify`，包括 ancestors 和归档下载接口。
 
-文件夹分享的两个内容接口还支持和普通目录列表一致的参数：
+文件夹分享的两个内容接口还支持和普通目录列表一致的分页参数：
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
+- `folder_limit` / `folder_after_value` / `folder_after_id`
+- `file_limit` / `file_after_value` / `file_after_id`
 - `sort_by` / `sort_order`
-- `file_after_value` / `file_after_id`
 
-返回体同样会带 `next_file_cursor`。
+返回体同样会带 `next_folder_cursor` 和 `next_file_cursor`；文件夹与文件都使用 cursor 分页，完整参数语义见[文件夹 API](./folders.md)。
 
 当前边界直接记一句就够：
 

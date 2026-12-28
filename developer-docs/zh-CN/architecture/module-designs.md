@@ -308,22 +308,26 @@ REST 创建分享时使用 `target: { type, id }` 描述目标；服务层会把
 对应代码主要在：
 
 - `src/services/task/mod.rs`
-- `src/services/task/spec/`
-- `src/services/task/registry.rs`
+- `src/services/task/kinds.rs`
+- `src/services/task/queue.rs`
+- `src/services/task/owner.rs`
 - `src/services/task/dispatch/`
-- `src/services/task/runtime.rs`
 - `src/services/task/offline_download/`
 - `src/services/task/storage_policy_cleanup.rs`
 - `src/services/task/storage_migration.rs`
-- `src/db/repository/background_task_repo/`
+- `src/services/task/storage_policy_forced_purge.rs`
+- `src/services/task/folder_tree.rs`
+- `src/services/task/blob_maintenance.rs`
 - `src/db/repository/storage_migration_checkpoint_repo.rs`
+
+队列存储、生命周期执行器、claim、lease、重试和保留期由 AsterForge 的 `aster_forge_tasks` 拥有（表 `aster_forge_tasks`）。
 
 ### 设计目标
 
 后台任务系统当前承担两类事情：
 
 - 用户可见、可能较耗时的业务任务，例如归档压缩、解压、缩略图生成
-- 系统周期任务的执行记录，例如清理、派发和巡检
+- 周期维护任务与 Forge 领域 upkeep 的调度（状态记录在 `aster_forge_scheduled_tasks`）
 
 它不是一个独立的任务服务，也不是外部消息队列，而是产品持久化任务子系统。通用执行机制由 `aster_forge_tasks` 提供，并支持多实例协调。
 
@@ -335,25 +339,20 @@ REST 创建分享时使用 `target: { type, id }` 描述目标；服务层会把
 
 ### 任务类型契约
 
-每种业务任务都先在 `src/services/task/spec/` 实现 `BackgroundTaskSpec`，再由 `src/services/task/registry.rs` 注册。这个 spec 是任务类型的单一契约，集中声明：
+每种业务任务在所属 service 模块实现 Forge 的 `TaskKind` + `TaskHandler`，声明 `BackgroundTaskKind`、强类型 payload / result 编解码、初始 steps、lane、max attempts 和重试策略以及执行入口。`src/services/task/kinds.rs` 集中做 wire kind 解码并把 handler 对应到 kind，`src/services/task/queue.rs` 组装 lane consumer，`src/services/task/owner.rs` 维护产品 ownership side table。
 
-- `BackgroundTaskKind`
-- 强类型 payload / result 编解码
-- 初始 steps
-- lane
-- max attempts 和 retry class
-- process 入口
+创建任务应走 typed create helper，不要直接手写 `payload_json` / `result_json`。否则调度、展示层、重试策略和创建路径很容易各自维护一份不一致的 `kind` 分支。
 
-创建任务应走 typed create helper，不要直接拼 `background_task::ActiveModel` 或手写 `payload_json` / `result_json`。否则 dispatcher、展示层、重试策略和创建路径很容易各自维护一份不一致的 `kind` 分支。
+### 为什么 `aster_forge_tasks` 表既是队列也是历史表
 
-### 为什么 `background_tasks` 表既是队列也是历史表
-
-当前没有额外引入“队列表 + 历史表”双模型，而是让 `background_tasks` 同时承担：
+Forge 没有额外引入“队列表 + 历史表”双模型，而是让 `aster_forge_tasks` 同时承担：
 
 - 待执行任务队列
 - 处理中任务租约状态
 - 已完成 / 已失败任务记录
 - UI 展示所需的进度、步骤、错误和结果摘要
+
+产品侧只额外维护 `background_task_owners`，按 Forge task id 保存创建者、团队和分享归属，并随任务行级联删除。
 
 这个设计的优点是：
 
@@ -363,16 +362,16 @@ REST 创建分享时使用 `target: { type, id }` 描述目标；服务层会把
 
 代价是表结构字段会比较重，但对当前单体规模是可接受的。
 
-`background_tasks.dedupe_key` 是 nullable unique 字段。普通用户任务保持 `NULL`；系统计划任务使用 Forge `scheduled_task_dedupe_key(...)`，确保同一 scheduled firing 最多产生一条历史记录。
+`aster_forge_tasks.dedupe_key` 是 nullable unique 字段。普通用户任务保持 `NULL`；系统计划任务使用 Forge `scheduled_task_dedupe_key(...)`，确保同一 scheduled firing 最多产生一条历史记录。
 
 ### 多实例周期任务协调
 
 周期任务不再由每个进程各自启动本地 timer。`aster_forge_tasks::LeasedScheduledRuntimeConfig` 组合两层数据库协调：
 
-- `runtime_leases`：选出当前 primary scheduler group owner。
-- `scheduled_tasks`：保存每个任务的 next run、claim owner 和 claim 过期时间。
+- `aster_forge_runtime_leases`：选出当前 primary scheduler group owner。
+- `aster_forge_scheduled_tasks`：保存每个任务的 next run、claim owner 和 claim 过期时间。
 
-runtime lease 降低重复执行概率，scheduled claim 决定某次触发由谁执行，`background_tasks.dedupe_key` 负责最终写入幂等。三层缺一不可，不能把 lease 当成 exactly-once 保证。
+runtime lease 降低重复执行概率，scheduled claim 决定某次触发由谁执行，`aster_forge_tasks.dedupe_key` 负责最终写入幂等。三层缺一不可，不能把 lease 当成 exactly-once 保证。
 
 ### 认领模型：租约 + fencing token
 
@@ -389,36 +388,36 @@ runtime lease 降低重复执行概率，scheduled claim 决定某次触发由�
 
 只要旧 worker 的 token 过期，它后续的数据库写回就应该全部失败，不能再把状态覆写成“成功”或“失败”。
 
-### 为什么还需要进程内 `TaskLeaseGuard`
+### 为什么还需要 heartbeat 与协作取消
 
 单靠 fencing token 只能阻止旧 worker 回写数据库，不能阻止旧 worker 继续在本地做副作用。
 
 例如压缩 / 解压这种可能跑在 `spawn_blocking` 里的长任务，如果只知道“最终写库会失败”，但业务逻辑继续往临时目录里写文件，依然会产生资源浪费甚至冲突。
 
-因此当前又加了一层 `TaskLeaseGuard`：
+因此 worker 侧还有心跳与协作取消：
 
-- 只要心跳或状态写库成功，就刷新本地 lease
-- 如果 lease 丢失或连续太久没续上，就要求执行流主动终止
+- 心跳成功会刷新数据库里的 lease 过期时间
+- lease 丢失或停止续期时，业务执行上下文会观察到并让执行流协作终止
 
 所以这里有两层保护：
 
-- `processing_token` 负责防止旧 worker 回写数据库
-- `TaskLeaseGuard` 负责让旧 worker 尽快停下本地执行
+- `processing_token` 防止旧 worker 回写数据库
+- worker 侧心跳与 `TaskContext` 的停止检查让旧 worker 尽快停下本地执行
 
 ### 执行上下文和关闭语义
 
-业务任务入口不直接接收 `TaskLeaseGuard`，而是接收 `TaskExecutionContext`。这个上下文把两件事绑在一起：
+业务任务入口接收 Forge 的 `TaskContext`（Drive 的 `TaskHandler` 通过它取得运行时能力）。这个上下文把两件事绑在一起：
 
-- 当前 processing token 对应的 lease guard
+- 当前 processing token 对应的 lease / 心跳状态
 - 进程 graceful shutdown 的 cancellation token
 
-任务实现和长耗时 helper 应该调用 `context.ensure_active()`、`context.sleep_or_shutdown()` 或 `context.shutdown_requested()`。这样无论任务是在普通 async 流程、下载轮询，还是 `spawn_blocking` 里的压缩 / 解压循环中运行，只要服务开始关闭，执行流都能主动停下来。
+任务实现和长耗时 helper 应该调用 `context.ensure_active()`、`context.sleep_or_stop()` 或 `context.stop_requested()`。这样无论任务是在普通 async 流程、下载轮询，还是 `spawn_blocking` 里的压缩 / 解压循环中运行，只要服务开始关闭，执行流都能主动停下来。
 
-需要注意，Tokio 不能强行中断已经开始执行的 `spawn_blocking` 闭包。runtime shutdown 的 grace 期只是在等待 worker 协作退出；如果阻塞闭包内部没有周期性检查 `TaskExecutionContext`，超过 grace 后 abort 的也只是外层 async handle，已经进入执行中的阻塞工作仍可能继续占用线程直到自然返回。因此压缩、解压、批量复制等阻塞长循环必须在循环内部放置 `context.ensure_active()` 检查点，不能只依赖外层 future 被取消。
+需要注意，Tokio 不能强行中断已经开始执行的 `spawn_blocking` 闭包。runtime shutdown 的 grace 期只是在等待 worker 协作退出；如果阻塞闭包内部没有周期性检查 `TaskContext`，超过 grace 后 abort 的也只是外层 async handle，已经进入执行中的阻塞工作仍可能继续占用线程直到自然返回。因此压缩、解压、批量复制等阻塞长循环必须在循环内部放置 `context.ensure_active()` 检查点，不能只依赖外层 future 被取消。
 
-`TaskLeaseGuard` 仍然存在，但它是较底层的 fencing / 心跳实现细节。进度写库、runtime metadata 写库、完成写库这类需要 processing token 的 helper 可以继续接收 guard；新业务任务和会等待 I/O、sleep、长循环的 helper 不应该把裸 guard 当作执行上下文。
+进度写库、runtime state（`aster_forge_tasks.state_json`）写库和完成写库都通过 `TaskContext` 完成，不需要单独的 guard 类型。
 
-graceful shutdown 不是业务失败。worker 因 `TaskExecutionContext` 收到 shutdown 而退出时，dispatcher 会用当前 processing token 把任务从 `Processing` 释放回 `Retry`，同时清空本次 lease 字段并唤醒 dispatcher。这个释放不会增加 `attempt_count`，也不会写入 `last_error`。如果 token 已经不匹配，释放会被 fencing 条件挡住，旧 worker 不会覆盖新 worker 的状态。
+graceful shutdown 不是业务失败。worker 因 `TaskContext` 收到 shutdown 而退出时，dispatcher 会用当前 processing token 把任务从 `Processing` 释放回 `Retry`，同时清空本次 lease 字段并唤醒 dispatcher。这个释放不会增加 `attempt_count`，也不会写入 `last_error`。如果 token 已经不匹配，释放会被 fencing 条件挡住，旧 worker 不会覆盖新 worker 的状态。
 
 ### 心跳和 stale reclaim
 
@@ -459,8 +458,8 @@ dispatcher 不是用一个全局并发池无差别捞所有任务，而是按任
 - `Archive`：`archive_compress`、`archive_extract`、`archive_preview_generate`，并发上限来自 `background_task_archive_max_concurrency`
 - `Thumbnail`：`thumbnail_generate`、`image_preview_generate`、`media_metadata_extract`，并发上限来自 `background_task_thumbnail_max_concurrency`
 - `OfflineDownload`：`offline_download`，并发上限来自 `offline_download_max_concurrency`
-- `StorageMigration`：`storage_policy_migration`，并发上限来自 `background_task_storage_migration_max_concurrency`
-- `Fallback`：`storage_policy_temp_cleanup`、`trash_purge_all`、`blob_maintenance` 和系统运行记录的兜底 lane，并发上限来自 `background_task_max_concurrency`
+- `StorageMigration`：`storage_policy_migration`、`storage_policy_forced_purge`，并发上限来自 `background_task_storage_migration_max_concurrency`
+- `Fallback`：`storage_policy_temp_cleanup`、`trash_purge_all`、`folder_tree_mutation`、`blob_maintenance`，并发上限来自 `background_task_max_concurrency`
 
 归档预览虽然是只读扫描，但也会触达对象存储和 ZIP 解析，所以和压缩 / 解压共享 archive 并发预算。图片预览生成和媒体元数据解析也会读取原始对象并进行 CPU 解析，因此和缩略图共享 thumbnail lane。
 
@@ -476,7 +475,7 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 ### 为什么计划任务有独立的 catalog
 
-周期性维护和每个 Forge 领域的 upkeep 都在租约调度组里运行，运行状态保存在 Forge 的 `aster_forge_scheduled_tasks` catalog。`statuses` 为每个任务展示一行，包含最近一次摘要、错误码和下次到期时间；`events` 保存状态变化和真正做了事的运行。旧的 `system_runtime` 任务 kind 已退役，导入的历史记录仍可读取。
+周期性维护和每个 Forge 领域的 upkeep 都在租约调度组里运行，运行状态保存在 Forge 的 `aster_forge_scheduled_tasks` catalog。`statuses` 为每个任务展示一行，包含最近一次摘要、错误码和下次到期时间；`events` 保存状态变化和真正做了事的运行。`system_runtime` 任务 kind 已退役，升级导入不会保留这类历史记录；计划任务状态改由 `aster_forge_scheduled_tasks` 展示，其他历史任务行导入 `aster_forge_tasks`。
 
 ### 步骤和结果为什么存 JSON
 
@@ -517,7 +516,7 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 ### 为什么有 checkpoint
 
-迁移任务可能很长，不能只靠 `background_tasks` 一行记录表示进度。当前实现会在 `storage_migration_checkpoints` 表里为每个迁移任务写一条记录：
+迁移任务可能很长，不能只靠 `aster_forge_tasks` 一行记录表示进度。当前实现会在 `storage_migration_checkpoints` 表里为每个迁移任务写一条记录：
 
 - `task_id` 绑定对应后台任务
 - `source_policy_id` / `target_policy_id` 固定迁移方向
@@ -544,7 +543,7 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 灾害恢复继续使用 `storage_policy_migration` task 和现有 checkpoint；`mode`、source probe、policy revision 与 plan hash 固化在 payload。对象缺失时 recovery mode 推进失败计数并继续迁移其他对象，普通迁移仍按原失败/重试语义处理。最终结果记录 remaining blob 数、源策略是否删除以及删除阻塞原因。
 
-永久清除使用独立 `storage_policy_forced_purge` kind，但仍落在统一 `background_tasks` 表：不可变 impact digest 和选填原因放在 payload，文件游标与累计计数放在 `runtime_json`，lease 和 `processing_token` 防止旧 worker 覆盖新 worker。任务按 file history 找出任意 revision 引用源策略 blob 的文件，再按 user/team scope 复用 canonical purge 事务，统一处理 revision、share、trash、quota 和事件；所有文件与 revision 引用都清零后才删除 blob 元数据和策略。
+永久清除使用独立 `storage_policy_forced_purge` kind，但仍落在统一 `aster_forge_tasks` 表：不可变 impact digest 和选填原因放在 payload，文件游标与累计计数放在 Forge 任务内部状态列 `state_json`，lease 和 `processing_token` 防止旧 worker 覆盖新 worker。任务按 file history 找出任意 revision 引用源策略 blob 的文件，再按 user/team scope 复用 canonical purge 事务，统一处理 revision、share、trash、quota 和事件；所有文件与 revision 引用都清零后才删除 blob 元数据和策略。
 
 普通 force delete 继续尝试严格清理远端 upload 副作用。已确认的灾害清除则调用专用 abandon 路径，只删除该策略的本地 upload session 和临时目录，不访问已经判定失效的数据面；completed session 不属于活动上传，placement target 才是永久清除前必须解除的路由阻塞。
 
@@ -633,7 +632,7 @@ archive 和 thumbnail lane 会在单轮 dispatch 里快速继续捞下一批，�
 
 很多漂移问题无法靠单条业务请求即时发现，比如：
 
-- `users.storage_used` 和真实文件占用不一致
+- `account_profiles.storage_used` 和真实文件占用不一致
 - `file_blobs.ref_count` 和真实引用数不一致
 - 存储里有孤儿对象，但数据库里已经没有记录
 - 目录树出现跨工作空间父子关系或环
@@ -792,13 +791,13 @@ apply 模式在连接目标库前按服务相同的配置路径（默认 `data/c
 
 这个顺序必须和外键关系一起维护。新增表时，别只加 migration 和 entity，还要评估它是否应该进入 `PRODUCT_TABLE_ORDER`，以及应该插在哪个位置。
 
-`runtime_leases` 和 `scheduled_tasks` 都参与复制。旧 runtime 不会在目标数据库续租，复制过来的 lease 最多保留到原 `expires_at`，随后由目标 runtime 正常接管；这段短暂 fence 还能避免切库窗口中源、目标 scheduler 同时取得所有权。将两张表纳入复制计划也意味着目标 migration history 即使被错误标记为完整，只要物理表或列缺失，迁移就会明确失败而不是假报可切换。
+`aster_forge_runtime_leases` 和 `aster_forge_scheduled_tasks` 都参与复制。旧 runtime 不会在目标数据库续租，复制过来的 lease 最多保留到原 `expires_at`，随后由目标 runtime 正常接管；这段短暂 fence 还能避免切库窗口中源、目标 scheduler 同时取得所有权。将两张表纳入复制计划也意味着目标 migration history 即使被错误标记为完整，只要物理表或列缺失，迁移就会明确失败而不是假报可切换。
 
 ### 0.5 存储升级中间态
 
 0.5 升级在运行配置和加密密钥可用后，把旧策略列中的明文静态凭据导入独立凭据表。导入成功后会清空 `access_key` / `secret_key` 的旧值，并删除两个 deprecated credential store 中已经转换的行，但 0.5.x 保留旧列、旧表和相关索引。为了让已经不再包含 legacy 字段的 current entity 仍能写入这套兼容 schema，0.5 migration 只给遗留 `driver_type` 增加空默认值，并将 MySQL 上没有 TEXT 默认值的遗留 `options` 放宽为 nullable；这不是物理清理。物理 schema 清理已由 `m20260820_000001_remove_storage_policy_legacy` 实现：先拒绝未转换凭据，再删除旧列、索引、外键和旧凭据表。历史导入步骤继续保留用于升级。
 
-`database-migrate` 在目标完成复制和校验后加载运行配置，并在 migration lock 下执行同一个幂等 importer。这样尚未启动过 0.5.x runtime 的源数据库也能在目标端完成重加密；已经完成 importer 的数据库会得到空迁移报告。复制 MySQL 兼容 schema 时，CLI 会把 nullable 的遗留 `storage_policies.options` 规范化为历史空对象 `{}`，以便写入仍保持 `NOT NULL` 的 SQLite/PostgreSQL 目标。当前 CLI 复制已经完成升级的 schema；后续 `m20261105_000001_remove_expired_storage_compat` 还会移除旧 placement item 投影和远端目标扁平列，并要求上传会话持有 profile/revision。旧库应先使用对应旧版本完成导入、排空旧会话并升级。
+`database-migrate` 在目标完成复制和校验后加载运行配置，并在 migration lock 下执行同一个幂等 importer。这样尚未启动过 0.5.x runtime 的源数据库也能在目标端完成重加密；已经完成 importer 的数据库会得到空迁移报告。复制 MySQL 兼容 schema 时，CLI 会把 nullable 的遗留 `storage_policies.options` 规范化为历史空对象 `{}`，以便写入仍保持 `NOT NULL` 的 SQLite/PostgreSQL 目标。当前 CLI 复制已经完成升级的 schema；`m20261105_000001_remove_expired_storage_compat` 已移除旧 placement item 投影和远端目标扁平列，并要求上传会话持有 profile/revision。旧库应先使用对应旧版本完成导入、排空旧会话并升级。
 
 ### 断点续传模型
 

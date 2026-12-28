@@ -57,7 +57,7 @@ AsterDrive 会在派发任务前做基础防护：
 }
 ```
 
-任务详情会展示实际完成任务的下载器；aria2 引擎运行时还会把 GID 写入内部 `runtime_json`，用于诊断和恢复边界。
+任务详情会展示实际完成任务的下载器；aria2 引擎运行时会把 GID 写入 Forge 任务的内部状态列 `aster_forge_tasks.state_json`（经 `save_state`），用于诊断和恢复边界，不进入公开字段。
 
 ## 运行时设置
 

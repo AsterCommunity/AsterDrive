@@ -1,5 +1,5 @@
 ---
-description: "The Mail Delivery group of System Settings: SMTP, sender, test mail, and the registration, password reset, email change, external login verification, and login email code templates."
+description: "The Mail Delivery group of System Settings: SMTP, sender, test mail, and templates for registration, password reset, email change, external login verification, login email codes, invitations, and security notices."
 title: "Mail Delivery"
 ---
 
@@ -11,12 +11,12 @@ This group decides whether registration activation, password reset, and email ad
 - Sender address and sender name
 - Whether to enable SMTP encryption
 - Test mail
-- Registration activation, password reset, email address change, external login email verification, and login email code mail templates
+- Mail templates for registration activation, password reset, email address change, second-factor removal, address taken/in-use notices, external login email verification, new external sign-in method, login email code, and user invitation
 
 :::caution[Check before enabling registration]
 If the site will allow registration, password recovery, or email address changes, check mail configuration and `Public Site URL` **together**. Do not configure only one of them.
 
-If external authentication allows users to continue binding or account creation through email verification, it also depends on this mail configuration group.
+If external authentication allows users to continue binding or account creation through email verification, or an administrator creates user invitations, it also depends on this mail configuration group.
 :::
 
 See [mail](/en/admin/mail/) for detailed guidance.

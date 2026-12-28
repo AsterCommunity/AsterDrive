@@ -33,7 +33,7 @@ flowchart TB
     RestApi["REST API<br/>/api/v1"]
     PublicShare["Public Shares / Direct Links<br/>/api/v1/s / /d / /pv"]
     WebDav["WebDAV"]
-    RuntimeConfig["Runtime Config<br/>system_config"]
+    RuntimeConfig["Runtime Config<br/>aster_forge_system_config"]
     Services["Service Layer<br/>auth / file / folder / team / share / task"]
     Tasks["Background Tasks<br/>cleanup / thumbnails / archives / migration"]
     DriverRegistry["Storage Driver Registry"]
@@ -101,7 +101,7 @@ Three boundaries matter most in this diagram:
 | Resource class | Typical contents | Ownership and consistency |
 | --- | --- | --- |
 | Per-instance runtime resources | HTTP listeners, connection pools, in-memory snapshots, driver registries, SSE connections, process-local broadcast channels, reverse tunnel registries | Owned by one process only; they disappear with that process and cannot be read directly by another primary |
-| Database-coordinated resources | `runtime_leases`, scheduled-task claims, background-task processing tokens and heartbeats, mail-outbox claims, business metadata | Shared PostgreSQL/MySQL provides authoritative state, atomic claims, leases, and fencing |
+| Database-coordinated resources | `aster_forge_runtime_leases`, scheduled-task claims, background-task processing tokens and heartbeats, mail-outbox claims, business metadata | Shared PostgreSQL/MySQL provides authoritative state, atomic claims, leases, and fencing |
 | Cross-instance control plane | Redis cache, config-sync Pub/Sub, storage-event notifications, and the database tunnel-owner directory | Carries small invalidation, refresh, and owner-discovery messages; recovery reconciles from the authoritative database |
 | Cross-instance data plane | S3/Azure/OneDrive/SFTP, direct follower internal APIs, and the tunnel-owner streaming proxy | Stores or transports file bodies; Redis Pub/Sub and database leases carry control state only |
 
@@ -278,7 +278,7 @@ AsterDrive has two configuration layers. Do not mix them up:
 | Layer | Location | Good for | Effective time |
 | --- | --- | --- | --- |
 | Static configuration | `data/config.toml` and `ASTER__...` environment variables | Listen address, port, database, logging, cache, node mode, WebDAV prefix | Usually after restart |
-| Runtime configuration | Database `system_config` | Public site URL, registration, cookies, security policy, mail, background task intervals, trash, versions, WOPI, audit | Updated through admin console or API |
+| Runtime configuration | Database `aster_forge_system_config` | Public site URL, registration, security policy, mail, background task intervals, trash, versions, WOPI, audit | Updated through admin console or API |
 
 Storage policies and policy groups are also managed in the database. They decide which storage policy backend receives file content, and they affect upload modes, size limits, and migration behavior.
 
@@ -301,11 +301,11 @@ The operations CLI and the HTTP service use the same binary. Common entry points
 | Symptom | Check first |
 | --- | --- |
 | Page cannot open | Reverse proxy, primary listen address, frontend assets, HTTPS, browser console |
-| Login fails | Auth config, Cookie secure / site URL, external-auth callback, database user state |
+| Login fails | Auth config, public site URL / proxy-forwarded protocol (which decide cookie `Secure` / `__host-`), external-auth callback, database user state |
 | Upload fails | Upload mode, reverse-proxy body limit, S3 CORS / presigned URL, upload session, quota, temporary directory |
 | Download fails | Share state, permissions, Blob metadata, object readability on the current storage policy backend, Range requests |
 | WebDAV behaves incorrectly | WebDAV switch, prefix, Basic / Bearer auth, reverse-proxy headers, client compatibility |
 | Follower node fails | Node binding, direct / reverse tunnel mode, follower health check, internal storage API |
-| Background tasks pile up | `background_tasks` status, dispatcher interval, concurrency config, task error logs |
+| Background tasks pile up | `aster_forge_tasks` status, dispatcher interval, concurrency config, task error logs |
 
 If you do not know where to start, run `doctor` from [Operations CLI](/en/ops/cli/), then compare the specific symptom with [Troubleshooting](/en/ops/troubleshooting/).

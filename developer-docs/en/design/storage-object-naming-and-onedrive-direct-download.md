@@ -12,7 +12,7 @@ Object naming is a connector capability. It is not inferred from the upload tran
 
 The capability is defined in:
 
-- `src/storage/connector_descriptor.rs`
+- `crates/aster_drive_storage/src/connector_descriptor.rs`
 - `src/storage/connectors/`
 
 ```rust
@@ -29,8 +29,12 @@ pub enum StorageConnectorObjectNamingMode {
 | OneDrive | `original_filename` | `files/{upload_uuid}/{filename}` |
 | Local | `opaque_uuid` | `files/{upload_uuid}` |
 | S3-compatible | `opaque_uuid` | `files/{upload_uuid}` |
+| Alibaba OSS | `opaque_uuid` | `files/{upload_uuid}` |
+| Huawei OBS | `opaque_uuid` | `files/{upload_uuid}` |
 | Azure Blob | `opaque_uuid` | `files/{upload_uuid}` |
 | Tencent COS | `opaque_uuid` | `files/{upload_uuid}` |
+| Qiniu Kodo | `opaque_uuid` | `files/{upload_uuid}` |
+| Google Drive | `opaque_uuid` | `files/{upload_uuid}` |
 | Remote | `opaque_uuid` | `files/{upload_uuid}` |
 | SFTP | `opaque_uuid` | `files/{upload_uuid}` |
 
@@ -41,7 +45,7 @@ The OpenAPI wire values are stable:
 "original_filename"
 ```
 
-Backend code resolves the capability with `resolve_policy_object_naming(policy)`. Production path generation must not infer naming from `DriverType::OneDrive`, `ProviderResumable`, or another upload-mode enum.
+Backend code resolves the capability with `resolve_policy_object_naming(registry, policy)`. Production path generation must not infer naming from `DriverType::OneDrive`, `ProviderResumable`, or another upload-mode enum.
 
 ## Path Generation
 

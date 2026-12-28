@@ -191,7 +191,7 @@ JOIN files ON files_name_fts.rowid = files.id
 JOIN file_blobs ON file_blobs.id = files.blob_id
 WHERE files_name_fts MATCH '\"needle\"'
   AND files.deleted_at IS NULL
-  AND files.user_id = 1
+  AND files.owner_user_id = 1
   AND files.team_id IS NULL
 ORDER BY files.name ASC
 LIMIT 50 OFFSET 0;

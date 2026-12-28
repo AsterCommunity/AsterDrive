@@ -40,9 +40,11 @@ Entry point:
 Admin -> System Settings -> WebDAV
 ```
 
-There are three settings:
+There are five settings:
 
 - **Enable WebDAV**: the global switch. After it is disabled, desktop clients can no longer access files. **No restart is required.**
+- **WebDAV active lock limit**: maximum active locks each user may hold, default `1024`; new `LOCK` requests are rejected above it.
+- **WebDAV download audit window**: coalesces repeated download audit records for the same account, file, request type, and client within this window, default `30` seconds; `0` records every read.
 - **Block WebDAV System Files**: enabled by default. Blocks operating-system metadata files automatically created by Finder, Windows Explorer, and sync tools.
 - **Blocked WebDAV System-File Patterns**: matches file or directory basenames, ignores case, and supports simple `*` wildcards.
 

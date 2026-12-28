@@ -24,7 +24,7 @@ AsterDrive 的配置分得很清楚。先把这些层分开，后续就能更容
 flowchart TD
   Start["启动服务"]
   Start --> Static["config.toml / ASTER__ 环境变量<br/>监听地址、数据库、日志、WebDAV 前缀、节点模式"]
-  Start --> Runtime["数据库里的系统设置<br/>站点、注册、Cookie、邮件、分享流播放、压缩包预览、回收站、WOPI、审计"]
+  Start --> Runtime["数据库里的系统设置<br/>站点、注册、邮件、分享流播放、压缩包预览、回收站、WOPI、审计"]
   Start --> Auth["外部认证提供商<br/>OIDC / 通用 OAuth2 / SSO 登录入口、外部身份和本地账号绑定规则"]
   Start --> Storage["存储策略 + 策略组<br/>文件落点、上传方式、用户/团队分流"]
   Start --> Environment["外部环境<br/>HTTPS、反向代理、对象存储 CORS、WebDAV 方法透传"]
@@ -40,8 +40,8 @@ flowchart TD
 | --- | --- |
 | 改监听地址、端口、线程数、临时目录、primary / follower 模式 | [服务器](/reference/config/server/) |
 | 改数据库地址、连接池、启动重试 | [数据库](/reference/config/database/) |
-| 固定登录签名密钥、MFA 加密密钥、第一次纯 HTTP 引导 | [登录与会话](/reference/config/auth/) |
-| 公开站点地址、品牌、注册、Cookie、Token、调度、分享流播放、压缩包预览、回收站、版本、配额、WOPI、WebDAV、审计 | [系统设置](/reference/config/runtime/) |
+| 固定登录签名密钥、MFA / 存储凭据加密密钥与 Cookie 行为 | [登录与会话](/reference/config/auth/) |
+| 公开站点地址、品牌、注册、Token、调度、分享流播放、压缩包预览、回收站、版本、配额、WOPI、WebDAV、审计 | [系统设置](/reference/config/runtime/) |
 | 接 OIDC / 通用 OAuth2 / SSO 外部登录，管理外部身份提供商 | [外部认证](/reference/config/external-auth/) / [登录与会话](/reference/config/auth/) |
 | 配 SMTP、发测试邮件、改邮件模版 | [邮件](/admin/mail/) |
 | 配链接导入、内置下载器或 aria2 离线下载 | [离线下载](/admin/offline-download/) |
@@ -56,7 +56,7 @@ flowchart TD
 
 ## `config.toml` 在哪、怎么写
 
-首次启动时，如果当前工作目录里没有 `data/config.toml`，AsterDrive 会自动生成一份默认配置（含随机的 `jwt_secret`、`share_cookie_secret`、`direct_link_secret` 和 `mfa_secret_key`）。
+首次启动时，如果当前工作目录里没有 `data/config.toml`，AsterDrive 会自动生成一份默认配置（含随机的 `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key` 和 `webdav_auth_cache_secret`）。
 
 :::tip[只写要覆盖的项]
 不需要把整份默认配置全抄出来，`config.toml` 里只写你要改的项即可，其他保留默认。
@@ -104,13 +104,13 @@ AsterDrive 只读取 `config.toml` 和 `ASTER__*` 环境变量，不会加载 `.
 | [deployment](/reference/config/deployment/) | 单实例或多 primary 集群部署声明，以及共享依赖检查 |
 | [server](/reference/config/server/) | 监听地址、端口、线程数、临时目录、节点模式、follower 接收根目录 |
 | [database](/reference/config/database/) | 数据库连接、连接池、启动重试 |
-| [auth](/reference/config/auth/) | 登录签名密钥、MFA 加密密钥、首次纯 HTTP 引导 |
+| [auth](/reference/config/auth/) | 登录签名密钥、MFA / 存储凭据加密密钥与 Cookie 安全规则 |
 | [cache](/reference/config/cache/) | 内存缓存 / Redis |
 | [config_sync](/reference/config/config-sync/) | 多实例运行时配置 reload 通知，默认关闭 |
 | [logging](/reference/config/logging/) | 日志级别、格式、输出文件、轮转 |
 | [webdav](/reference/config/webdav/) | WebDAV 路径前缀、上传体积硬上限 |
 | `[network_trust]` | 受信任的反向代理地址，影响真实客户端 IP 判定 |
-| [rate_limit](/reference/config/rate-limit/) | 登录、公开分享和一般访问的限流规则 |
+| [rate_limit](/reference/config/rate-limit/) | 登录、公开分享、一般访问和高成本写操作的限流规则 |
 | `[frontend]` | 自定义前端覆盖 `index.html` 的 `Content-Security-Policy` 覆盖；默认空 = 内置基线 |
 
 ## 后台系统设置当前的分组
@@ -134,7 +134,7 @@ AsterDrive 只读取 `config.toml` 和 `ASTER__*` 环境变量，不会加载 `.
 - 对外上线前，先填 `公开站点地址`；多个公开域名逐项添加，默认来源放在最前面
 - 准备开放注册、找回密码或邮箱改绑前，先把邮件发通
 - 准备开放外部认证前，先填对 `公开站点地址`，再到 `管理 -> 外部认证` 复制重定向 URI；详细步骤见 [外部认证](/reference/config/external-auth/)
-- 新安装为 HTTP 首次登录默认关闭 Cookie 的 HTTPS 要求；正式通过 HTTPS 上线前确认它已经开启
+- Cookie 的 `Secure` 与 `__Host-` 属性由请求来源和 `公开站点地址` 自动决定；正式通过 HTTPS 上线前确认反向代理传递外部协议，并已填写实际使用的 `公开站点地址`
 - 容量紧张时，缩短回收站、历史版本、任务产物保留时间
 - 缩略图不符合预期时，检查 `文件处理 -> 媒体处理`
 - 需要压缩包清单预览时，检查 `文件处理 -> 压缩包预览`

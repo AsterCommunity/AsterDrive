@@ -104,9 +104,9 @@ HTTP 和数据库：
 | `file_downloads_total` | `source`, `outcome`, `range` | 文件下载结果，区分登录下载、公开分享、直链、预览链接和 share stream |
 | `upload_sessions_total` | `mode` | 创建的上传 session 数量 |
 | `upload_session_events_total` | `mode`, `event`, `status` | 上传 session 生命周期事件，例如 complete / cancel |
-| `background_tasks_total` | `kind`, `status` | 后台任务状态转换统计 |
-| `background_task_retries_total` | `kind` | 后台任务 retry 次数 |
-| `background_tasks_pending` | 无 | 当前 `Pending` / `Retry` 后台任务积压量 |
+| `aster_task_transitions_total` | `kind`, `status` | 后台任务状态转换统计 |
+| `aster_task_retries_total` | `kind` | 后台任务 retry 次数 |
+| `aster_task_pending` | 无 | 当前 `Pending` / `Retry` 后台任务积压量 |
 
 存储驱动：
 
@@ -119,7 +119,7 @@ HTTP 和数据库：
 
 | 指标 | 标签 | 说明 |
 | --- | --- | --- |
-| `process_memory_rss_bytes` | 无 | 当前进程 RSS 内存，单位 bytes |
+| `process_memory_usage_bytes` | 无 | 当前进程 RSS 内存，单位 bytes |
 | `process_cpu_milliseconds_total` | 无 | 当前进程累计 CPU time，单位 milliseconds |
 | `process_uptime_seconds` | 无 | 当前进程从 metrics 初始化开始计算的运行时长，单位 seconds |
 

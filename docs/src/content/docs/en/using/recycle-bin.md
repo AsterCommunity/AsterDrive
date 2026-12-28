@@ -1,5 +1,5 @@
 ---
-description: "AsterDrive recycle bin and version history: restore and permanent deletion after deleting, the empty-trash background task, and viewing, restoring, and truncation semantics of file versions."
+description: "AsterDrive recycle bin and version history: restore and permanent deletion after deleting, the empty-trash background task, and viewing and restoring file versions."
 title: "Recycle Bin and Versions"
 ---
 
@@ -44,8 +44,8 @@ In version history you can:
 - Restore a specific version
 - Delete versions you no longer need
 
-:::caution[Restoring truncates later versions]
-After restoring an old version, all newer versions after it are truncated together. Confirm before restoring.
+:::tip[Restoring appends a new current version]
+Restoring an old version appends a new current head; the previous current version, the target version, and all intermediate history are kept, not truncated.
 :::
 
 If a conflict prompt appears when saving, someone else changed the file after you opened it. Refresh the content first, then decide whether to continue saving.

@@ -28,7 +28,7 @@ A write that exceeds the workspace quota answers `507 Insufficient Storage` with
 - `Depth: infinity` on a collection returns `403 Forbidden` with `DAV:propfind-finite-depth`; the server does not perform unbounded recursive enumeration.
 - `Depth: infinity` on a file is handled as a single-resource request.
 - `/webdav/` is a virtual mount root, not a persisted folder row. It supports `PROPFIND`, but `PROPPATCH` on the root returns `403 Forbidden`.
-- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server; attempting to modify a protected property makes `PROPPATCH` answer `403` with the `DAV:cannot-modify-protected-property` precondition for that property, while other writable properties in the same request still report their results.
+- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server; attempting to modify a protected property fails the whole `PROPPATCH` atomically: the protected property answers `403` with the `DAV:cannot-modify-protected-property` precondition, other properties in the same request answer `424 Failed Dependency`, and nothing is persisted.
 
 Clients should use `Depth: 1` to list a directory. Do not use the WebDAV mount as an unbounded recursive workspace-enumeration API.
 
@@ -59,8 +59,8 @@ A collection lock created with `Depth: infinity` covers descendant resources. Wh
 AsterDrive supports a restricted subset of RFC 3253 core versioning, with version content kept in the product's canonical revision ledger:
 
 - **Capability declaration**: file resources advertise the `version-control` extension. An uncontrolled file is `versionable`; after `VERSION-CONTROL` activates it, it is `checked-in` with the `checkout-checkin` auto-version policy. Version resources also advertise `version-control`. The mount root and collections do not advertise `version-control`.
-- **Version resources**: activated versions live under `/webdav/.asterdrive-deltav/versions/<uuid>` (following the actual WebDAV prefix) and are read-only and immutable. `PUT`, `PROPPATCH`, `MOVE`, and `DELETE` on a version resource return the versioning precondition error (`cannot-modify-version`, `cannot-rename-version`, `no-version-delete`).
-- **Allowed methods**: a `versionable` file allows `OPTIONS`, `GET`, `PUT`, `DELETE`, `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH`, `LOCK`, `UNLOCK`, and `VERSION-CONTROL`; a `checked-in` file additionally allows `REPORT`; a version resource allows `OPTIONS`, `GET`, `COPY`, `PROPFIND`, and `REPORT`.
+- **Version resources**: activated versions live under `/webdav/.asterdrive-deltav/versions/<uuid>` (following the actual WebDAV prefix) and are read-only and immutable. `PUT`, `MOVE`, and `DELETE` on a version resource return the versioning precondition error (`cannot-modify-version`, `cannot-rename-version`, `no-version-delete`); `PROPPATCH` and `LOCK` are not in its allowed methods and answer `405`.
+- **Allowed methods**: a `versionable` file allows `OPTIONS`, `GET`, `PUT`, `DELETE`, `COPY`, `MOVE`, `PROPFIND`, `PROPPATCH`, `LOCK`, `UNLOCK`, and `VERSION-CONTROL`; a `checked-in` file additionally allows `REPORT`; a version resource allows `OPTIONS`, `GET`, `HEAD`, `PUT`, `DELETE`, `MOVE`, `COPY`, `PROPFIND`, and `REPORT`.
 - **Reports**: `REPORT` supports `version-tree` and `expand-property`, exposing a file's versions, version properties, `checked-in`, and `predecessor-set` / `successor-set` links.
 - **Out of scope**: RFC 3253 methods such as `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`, `MKWORKSPACE`, `UPDATE`, `LABEL`, `MERGE`, `BASELINE-CONTROL`, and `MKACTIVITY`, along with workspace, baseline, and mutable working-resource workflows.
 

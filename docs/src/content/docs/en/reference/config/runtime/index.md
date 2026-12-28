@@ -107,7 +107,7 @@ Admin -> System Settings
 | Media processor switches, commands, extension bindings | Applied to files entering thumbnail and image-preview tasks later |
 | Media metadata switch, size limit, processor binding | Applied to files entering media metadata tasks later; existing caches are not automatically rescanned because configuration changed |
 | Mail dispatch, background tasks, periodic cleanup, follower node health check frequency | Applied to later background polling |
-| Background task lane concurrency and maximum attempts | Applied to background tasks scheduled or retried later |
+| Background task lane concurrency and cluster-wide limits | Applied to background tasks scheduled or retried later |
 | Share streaming playback session TTL | Applied to audio/video playback sessions created later on share pages |
 | WebDAV switch, system-file blocking rules, CORS | New requests respond with the new rules immediately |
 

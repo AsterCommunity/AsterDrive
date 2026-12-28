@@ -2,17 +2,17 @@
 
 ## MFA
 
-账号级预算由 writer 数据库保存，不依赖可选的 HTTP/IP 限流。登录与敏感操作分别计数：15 分钟固定窗口内第 5 次失败进入 15 分钟冷却；新 flow、换会话、换敏感操作不会刷新同一用途的预算。冷却期间拒绝请求不写入、不延长截止时间。成功验证只清除对应用途预算；管理员重置 MFA 可解除全部 MFA 预算。
+账号级 MFA 尝试预算由 Forge `SecondFactorBudget` 在 cache 的 GCRA 限流器上维护，不依赖可选的 HTTP/IP 限流。登录与敏感操作使用独立 scope（`com.astercosm.drive.mfa-login` / `com.astercosm.drive.mfa-sensitive`），阈值直接取 `[rate_limit].auth`（默认 `seconds_per_request = 2`、`burst_size = 5`）。每次验证（包括成功）在进入 store 前先消耗一次，GCRA 没有重置，预算按速率自行补充；缓存为 memory 时按进程计数，为 Redis 时跨实例共享。Drive 传入 `GcraFallback::Local`，Redis 故障期间降级为每实例预算并记录计数。超出预算返回 `429` 和 `Retry-After`，不触碰因子或恢复码。
 
-删除因子与重建恢复码共用敏感操作预算。失败计数必须提交后再向调用方返回验证码错误，不能随业务失败一同回滚。恢复码的昂贵哈希准备留在事务外；账号锁内再次检查预算和当前因子／恢复码状态，成功消费与业务修改同事务提交。
+MFA 锁顺序遵循 Forge 契约 account → flow → mfa → cooldown → token → identity。账号最多一个 TOTP factor；恢复码的昂贵哈希准备留在事务外，因子消费、flow 消费与业务修改同事务提交。管理员重置 MFA 删除 Forge TOTP factor、恢复码和旧版恢复码并结束该账号会话。
 
-邮件验证码发送独立保留账号级发送资格。读取冷却、预留发送资格、替换验证码在同一账号锁内完成；发送资格提交后再执行邮件投递。验证码被消费或投递失败都不刷新冷却。每个账号最多三个固定用途的预算记录，不为每次猜测创建历史记录。
+邮件验证码的发送冷却与验证码状态由 Forge verification 存储维护（`aster_forge_auth_verification_tokens`，冷却在 `aster_forge_auth_verification_cooldowns`）。发送资格预留、冷却与替换验证码在同一流程内完成；验证码被消费或投递失败都不刷新冷却。
 
 ## 一次性认证状态
 
 Passkey 注册／登录 challenge 使用 `auth_once_states` 的唯一键与消费 CAS；内部签名请求 nonce 使用独立的 `remote_request_nonces` 表，保持一次预留语义和过期清理。key 以 SHA-256 存储，状态带绝对到期时间；写入或消费失败向上返回错误，不能退回独立内存副本。Passkey challenge 在凭据验证前消费，失败也不能重放。缓存恢复或残留旧 challenge 不重新获得认证权。
 
-每次写入最多按到期索引回收 128 行，payload 最大 256 KiB、key 最大 1024 字节，避免全表 materialization。新增表需同时升级 Primary 与 Follower；切换后升级前仅在缓存中的 Passkey 流程需要重新发起。普通内容缓存继续保留原来的可用性降级语义。
+每次写入最多按到期索引回收 128 行，payload 最大 256 KiB、key 最大 1024 字节，避免全表 materialization。新增表需同时升级 Primary 与 Follower；升级迁移 `m20261227_000002_discard_legacy_auth_state` 会清除 `auth_once_states` 中已有的 Passkey challenge，升级后需要重新发起。普通内容缓存继续保留原来的可用性降级语义。
 
 ## 最终授权
 

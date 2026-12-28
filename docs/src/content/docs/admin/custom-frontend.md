@@ -67,7 +67,7 @@ Docker 里最省事的做法是挂卷：`-v /path/to/my-dist:/frontend-override:
 
 ## 用"自定义配置"持久化全局变量
 
-你的前端多半需要一些全站级别的持久化配置——主题色、品牌名、第三方凭据、开关等。AsterDrive 提供了 `自定义配置`（`system_config` 表里 `source="custom"` 的条目）作为**官方推荐的持久化层**。
+你的前端多半需要一些全站级别的持久化配置——主题色、品牌名、第三方凭据、开关等。AsterDrive 提供了 `自定义配置`（`aster_forge_system_config` 表里 `source="custom"` 的条目）作为**官方推荐的持久化层**。
 
 **命名约定**：`{namespace}.{name}`
 
@@ -107,7 +107,7 @@ Docker 里最省事的做法是挂卷：`-v /path/to/my-dist:/frontend-override:
 }
 ```
 
-这条接口只返回 `source="custom"` 的条目，并且只暴露 `entries` 里的 key/value，不会把 `system_config` 的 `id`、`source`、`updated_by` 等后台字段发给前端。响应带 `Cache-Control: public, max-age=60`。
+这条接口只返回 `source="custom"` 的条目，并且只暴露 `entries` 里的 key/value，不会把 `aster_forge_system_config` 的 `id`、`source`、`updated_by` 等后台字段发给前端。响应带 `Cache-Control: public, max-age=60`。
 
 自定义配置有三种可见度：
 

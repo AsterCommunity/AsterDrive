@@ -114,10 +114,10 @@ Operations scripts can use `ASTER_CLI_*` to supply defaults for the correspondin
 
 | Environment variable | Corresponding argument | Applicable commands |
 | --- | --- | --- |
-| `ASTER_CLI_DATABASE_URL` | `--database-url` | `doctor`, `config`, `node enroll` |
+| `ASTER_CLI_DATABASE_URL` | `--database-url` | `doctor`, `config`, `audit reconcile`, `node enroll` |
 | `ASTER_CLI_CONFIG_FILE` | `--config-file` | server startup and CLI commands |
 | `ASTER_CLI_DATA_DIR` | `--data-dir` | server startup and CLI commands |
-| `ASTER_CLI_OUTPUT_FORMAT` | `--output-format` | `doctor`, `config`, `node`, `database-migrate` |
+| `ASTER_CLI_OUTPUT_FORMAT` | `--output-format` | `doctor`, `config`, `audit reconcile`, `node`, `database-migrate` |
 | `ASTER_CLI_MASTER_URL` | `node enroll --master-url` | `node enroll` |
 | `ASTER_CLI_ENROLLMENT_TOKEN` | `node enroll --token` | `node enroll` |
 | `ASTER_CLI_SOURCE_DATABASE_URL` | `database-migrate --source-database-url` | `database-migrate` |
@@ -200,7 +200,7 @@ If you suspect existing "data and storage inconsistency" in the database, run a 
 
 `--deep` adds these checks:
 
-- `storage-usage`: compares `users.storage_used` / `teams.storage_used` with actual usage from files and historical versions
+- `storage-usage`: compares `account_profiles.storage_used` / `teams.storage_used` with actual usage from files and historical versions
 - `blob-ref-counts`: compares `file_blobs.ref_count` with real references from `files` / non-current `file_revisions`
 - `storage-objects`: scans object paths under each storage policy to find missing blobs, untracked objects, and orphan thumbnails
 - `folder-tree`: checks missing parent folders, cross-workspace parent folders, and folder cycles

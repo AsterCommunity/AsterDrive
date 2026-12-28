@@ -20,10 +20,11 @@ AsterDrive 当前**不提供统一的 `backup` / `restore` CLI**。
 - 当前数据库
 - 所有本地持久化目录
 
-`config.toml` 里包含登录签名密钥和 MFA/TOTP 加密密钥。恢复时必须使用同一份配置文件，不能只新建一份默认配置再接旧数据库。
+`config.toml` 里包含 6 个首次启动生成或自动回填的密钥：`jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key` 和 `webdav_auth_cache_secret`。恢复时必须使用同一份配置文件，不能只新建一份默认配置再接旧数据库。
 
-:::caution[不要丢失 `auth.mfa_secret_key`]
+:::caution[不要丢失 `auth.mfa_secret_key` 和 `auth.storage_credential_secret_key`]
 如果已有用户启用了 MFA，`auth.mfa_secret_key` 丢失或被替换后，原有认证器密钥无法解密。用户会无法用原认证器完成二次验证，只能由管理员逐个重置 MFA 后重新绑定。
+如果存储策略保存过 connector 凭据，`auth.storage_credential_secret_key` 丢失或被替换后，已加密的静态密钥、授权应用 secret 和 OAuth token 都无法解密，需要重新填写静态凭据或重新走 OneDrive 授权。
 :::
 
 这里的“本地持久化目录”通常包括：

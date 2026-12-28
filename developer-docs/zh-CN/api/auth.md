@@ -26,9 +26,12 @@
 | `GET` | `/auth/external-auth/{kind}/{provider}/callback` | 兼容旧版外部认证回调入口（TODO：1.0.0 删除） |
 | `POST` | `/auth/external-auth/email-verification/start` | 为外部认证补验邮箱发送邮件 |
 | `POST` | `/auth/external-auth/email-verification/confirm` | 完成外部认证邮箱补验并重定向前端 |
-| `POST` | `/auth/external-auth/password-link` | 用本地密码把外部身份绑定到已有账号 |
+| `GET` | `/auth/external-auth/link` | 读取已登录账号待确认的外部身份绑定信息 |
+| `POST` | `/auth/external-auth/link` | 把待绑定外部身份关联到当前登录账号 |
+| `POST` | `/auth/external-auth/link/decline` | 拒绝待绑定外部身份 |
 | `POST` | `/auth/refresh` | 使用 refresh Cookie 轮换 access/refresh token |
 | `POST` | `/auth/logout` | 清除认证 Cookie |
+| `POST` | `/auth/access-review/finish` | 完成密码重置触发的访问检查并续期当前会话 |
 | `GET` | `/auth/me` | 读取当前登录用户信息 |
 | `GET` | `/auth/sessions` | 列出当前用户的活跃登录会话 |
 | `DELETE` | `/auth/sessions/others` | 吊销除当前 refresh session 外的其他会话 |
@@ -150,7 +153,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。
 
-`GET /auth/me` 支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。
+`GET /auth/me` 始终返回账号基础字段，包括 `pending_email`、`access_review_required` 和 `reverify_method`（`password`、`passkey`、`totp`、`provider_only` 或 `unavailable`）。它还支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。部分响应中的基础字段仍包含 `pending_email`、`access_review_required` 和 `reverify_method`。
 
 如果用户的 `must_change_password` 标记为 `true`，且 `auth_password_login_enabled` 仍然启用，成功完成登录后不会直接获得普通应用访问权限，而是返回：
 
@@ -188,13 +191,15 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 }
 ```
 
-`methods` 是当前登录 flow 实际可用的验证方式，不是固定列表：
+`flow_token` 是公开的 pending sign-in id；响应还会写入 `<prefix>-pending-sign-in-<flow_token>`（HTTPS 下带 `__Host-`）HttpOnly Cookie（5 分钟），`verify` 与 `email-code/send` 必须由同一浏览器携带这个 Cookie，服务端从 Cookie 找到并原子消费待完成登录。请求体里的 `flow_token` 字段仅为兼容保留，当前不用于查找 flow。
+
+`methods` 是当前账号实际可用的验证方式，不是固定列表：
 
 - `totp`：用户已启用 TOTP factor
 - `recovery_code`：用户已启用 TOTP，且还有未使用的恢复码
-- `email_code`：用户邮箱已验证，`auth_email_code_login_enabled = true`，且 SMTP 发信配置可用；如果用户已经启用 TOTP，还要求 `auth_email_code_login_allow_totp_fallback = true`
+- `email_code`：用户邮箱已验证，`auth_email_code_login_enabled = true`，且 SMTP 发信配置可用；当前不检查 `auth_email_code_login_allow_totp_fallback`，已启用 TOTP 的用户也会提供邮箱验证码
 
-随后前端调用 `POST /auth/mfa/challenge/verify`：
+随后前端调用 `POST /auth/mfa/challenge/verify`（带上 pending sign-in Cookie）：
 
 ```json
 {
@@ -218,7 +223,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 }
 ```
 
-成功后服务端会给用户已验证邮箱发送 8 位数字验证码，并返回：
+（`flow_token` 同样可省略，实际以 pending sign-in Cookie 为准。）成功后服务端会给用户已验证邮箱发送 8 位数字验证码，并返回：
 
 ```json
 {
@@ -246,7 +251,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 }
 ```
 
-同时会写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。MFA 登录 flow 默认 5 分钟过期，最多允许 5 次错误尝试；过期、被消费或超过尝试次数后都必须重新完成第一因子登录。
+同时会写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。pending sign-in 默认 5 分钟过期；MFA 尝试使用账号级 GCRA 预算（`com.astercosm.drive.mfa-login`，阈值取自 `[rate_limit].auth`，默认 `seconds_per_request = 2`、`burst_size = 5`），每次验证（包括成功）消耗一次，不按 flow 重置，超限返回 `429` 和 `Retry-After`。过期、被消费、Cookie 缺失或不匹配后都必须重新完成第一因子登录。
 
 ## Passkey 登录与管理
 
@@ -269,11 +274,11 @@ Passkey 使用 WebAuthn 两段式流程。所有 challenge 响应和 credential 
 
 `auth_passkey_login_enabled = false` 会关闭匿名 Passkey 登录，并让当前前端启动配置隐藏 Passkey 登录入口，但不会删除已经注册的凭证。已登录用户仍可管理自己保存的 Passkey。
 
-`auth_password_login_enabled = false` 会在用户查询前拒绝本地密码第一因子登录，并关闭公开注册、激活重发、基于密码的邀请接受、密码重置和外部身份密码绑定。首次 setup、管理员设密和已登录改密仍然可用；账号、密码哈希和已有会话不会因此删除。密码第一因子的 MFA flow 在完成时会重新检查策略，`must_change_password` 也只在密码登录启用时生效。
+`auth_password_login_enabled = false` 会在用户查询前拒绝本地密码第一因子登录，并关闭公开注册、激活重发、基于密码的邀请接受和密码重置。首次 setup、管理员设密和已登录改密仍然可用；账号、密码哈希和已有会话不会因此删除。密码第一因子的 MFA flow 在完成时会重新检查策略，`must_change_password` 也只在密码登录启用时生效。
 
 ## MFA 管理
 
-MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP；登录挑战允许用 TOTP、一次性恢复码或邮箱验证码完成。邮箱验证码不是持久化 factor，只在登录 flow 中按需发送并记录到 `mfa_email_codes` 表。
+MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP；登录挑战允许用 TOTP、一次性恢复码或邮箱验证码完成。邮箱验证码不是持久化 factor，只在登录 flow 中按需发送并记录到 Forge verification token 存储 `aster_forge_auth_verification_tokens`。
 
 `GET /auth/mfa` 返回当前用户 MFA 状态：
 
@@ -300,9 +305,9 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 启用 TOTP 是两段式流程：
 
 - `POST /auth/mfa/totp/setup/start`：返回 `flow_token`、`expires_in`、Base32 `secret` 和 `otpauth_uri`
-- `POST /auth/mfa/totp/setup/finish`：请求体是 `{ "flow_token": "...", "code": "123456", "name": "Phone" }`
+- `POST /auth/mfa/totp/setup/finish`：请求体是 `{ "flow_token": "...", "code": "123456" }`（可选 `name` 当前不改变固定名称）
 
-完成设置成功后返回新 factor 和一组恢复码：
+每个账号只有一个 TOTP factor：`factor.id` 等于账号 id，`factor.name` 固定为 `Authenticator app`。完成设置成功后返回新 factor 和一组恢复码：
 
 ```json
 {
@@ -312,7 +317,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
     "factor": {
       "id": 7,
       "method": "totp",
-      "name": "Phone",
+      "name": "Authenticator app",
       "enabled_at": "2026-05-24T12:00:00Z",
       "last_used_at": null
     },
@@ -321,7 +326,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 }
 ```
 
-删除因子和重新生成恢复码都属于敏感操作，必须带一个当前可用的 MFA code：
+删除因子和重新生成恢复码都属于敏感操作，必须带一个当前有效的 TOTP 验证码：
 
 ```json
 {
@@ -329,7 +334,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 }
 ```
 
-`code` 可以是 TOTP，也可以是未使用过的恢复码。删除最后一个 TOTP factor 会同时清理该用户的恢复码、待处理 MFA 登录 flow、待处理邮箱验证码和待处理 TOTP setup flow；重新生成恢复码会替换旧恢复码，旧码立即失效。
+`code` 只接受 TOTP 验证码，不接受恢复码。删除 TOTP factor 会删除该账号的 Forge TOTP factor、恢复码和旧版恢复码；重新生成恢复码会替换旧恢复码，旧码立即失效。
 
 ## 外部认证
 
@@ -364,7 +369,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 - `POST /auth/external-auth/email-verification/start`：请求体 `{ "pending": "...", "email": "alice@example.com" }`
 - `POST /auth/external-auth/email-verification/confirm`：请求体 `{ "pending": "...", "token": "..." }`；新建账号时写 Cookie 并重定向，已有账号时重定向到绑定页
 
-如果外部身份需要绑定已有本地账号，先登录该账号，再通过绑定页接口完成：
+AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被本地账号占用时，必须先登录该账号，再通过绑定页接口手工确认：
 
 - `GET /auth/external-auth/link?pending=...`：读取待绑定身份信息
 - `POST /auth/external-auth/link`：请求体 `{ "pending": "..." }`，绑定到当前账号
@@ -443,7 +448,7 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 }
 ```
 
-密码重置成功后，不需要当前登录态；接口会直接校验 token、写入新密码并记审计日志。
+密码重置成功后不需要当前登录态：接口校验 token、写入新密码并直接登录，返回和登录相同的响应（或按策略进入 MFA）。新会话会带上访问检查状态：`GET /auth/me` 返回 `access_review_required = true` 时，受限会话只能访问 `GET /auth/me`、`POST /auth/logout` 和 `POST /auth/access-review/finish`，其他接口返回 `403 auth.access_review_pending`；完成 `POST /auth/access-review/finish` 会结束该账号其他会话并为当前会话签发新凭据。如果重置前邮箱从未确认，账号的通行密钥、关联登录和需要认证的凭据也会被移除。
 
 ## 头像
 

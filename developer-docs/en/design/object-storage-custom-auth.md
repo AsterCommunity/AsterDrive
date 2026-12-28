@@ -31,8 +31,8 @@ native protocol compatibility.
 
 ## Verified AWS SDK Extension Points
 
-The current repository locks `aws-sdk-s3 1.140.0`, `aws-runtime 1.9.1`, and
-`aws-smithy-runtime-api 1.14.0`. An isolated mock spike verified the following
+The current repository locks `aws-sdk-s3 1.166.0`, `aws-runtime 1.12.0`, and
+`aws-smithy-runtime-api 1.23.0` (plus `aws-smithy-types 1.10.0`). An isolated mock spike verified the following
 behavior for these versions:
 
 1. `Config::builder().interceptor(...)` can register a
@@ -82,10 +82,11 @@ Generated S3 `.presigned()` operations install
 It does not select a different `AuthScheme` or replace the active one. A
 provider signer can read `SigV4OperationSigningConfig`, use `signature_type` to
 distinguish ordinary header signing from presigning, and read the effective
-expiration. When these types are used in production code, the currently
-transitive `aws-runtime`, `aws-smithy-runtime-api`, and `aws-smithy-types`
-dependencies must be declared directly instead of relying on Cargo's
-transitive dependency implementation details.
+expiration. These types are already direct dependencies:
+`aws-runtime`, `aws-smithy-runtime-api`, `aws-smithy-types`,
+`aws-smithy-http`, and `aws-smithy-http-client` are declared explicitly in the
+root `Cargo.toml` instead of relying on Cargo's transitive dependency
+implementation details.
 
 ## COS Migration Boundary
 
@@ -152,19 +153,20 @@ namespaced `ConnectorConfigEnvelope`:
   UI metadata; the connector owns normalization and runtime decoding.
 - Core services do not match provider field names or maintain a
   `DriverType`-to-options matrix.
-- `StoragePolicyOptions` and its provider-specific enums are
-  transitional legacy code and must be deleted after all built-in connectors
-  are migrated.
+- `StoragePolicyOptions` and its provider-specific enums were removed in the
+  storage refactor; storage policies now store only the connector id, connector
+  config, credentials, and core policy behavior.
 - Cross-connector product behavior, such as media processing limits, belongs
   to a separate core policy behavior contract rather than a connector
   namespace.
 - Unknown connector envelopes remain inspectable as unavailable policy data;
   they are not silently converted to another connector or discarded.
 
-### Legacy option ownership map
+### Historical legacy option ownership map
 
-The following legacy fields are the deletion checklist for
-StoragePolicyOptions:
+`StoragePolicyOptions` and the legacy `storage_policies.options` column were
+removed by `m20260820_000001_remove_storage_policy_legacy`; the table below is
+kept as the historical migration mapping:
 
 | Legacy fields | New owner |
 | --- | --- |
@@ -176,8 +178,8 @@ StoragePolicyOptions:
 | content_dedup | Local connector config |
 | storage_native_thumbnail_enabled, storage_native_thumbnail_extensions, storage_native_media_metadata_enabled, storage_native_media_metadata_extensions | Core storage policy behavior |
 
-The provider enum types move with their connector or become private parser
-types. They must not remain in the shared model facade after the migration.
+The provider enum types moved with their connectors or became private parser
+types and no longer export from the shared model facade.
 
 ## Verification Requirements
 

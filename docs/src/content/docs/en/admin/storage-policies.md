@@ -69,8 +69,8 @@ When migrating existing data, do not edit the old policy's path, bucket, endpoin
 | Item | Purpose |
 | --- | --- |
 | Name | Display name in the console |
-| Driver type | `local`, `s3`, `alibaba_oss`, `huawei_obs`, `azure_blob`, `tencent_cos`, `one_drive`, `sftp`, or `remote` |
-| Connection info | Local directory / S3 endpoint, bucket, keys / OSS public endpoint, optional server-side endpoint, region, bucket, CNAME, keys / Huawei OBS endpoint, bucket, region or custom domain, addressing mode, keys / Azure Blob endpoint, container, account keys / COS endpoint, bucket, keys / OneDrive Microsoft Graph target and authorization / SFTP endpoint, SSH credentials, host key fingerprint / bound remote node |
+| Driver type | `asterdrive.storage.local`, `asterdrive.storage.s3`, `asterdrive.storage.alibaba_oss`, `asterdrive.storage.huawei_obs`, `asterdrive.storage.azure_blob`, `asterdrive.storage.tencent_cos`, `asterdrive.storage.google_drive`, `asterdrive.storage.qiniu`, `asterdrive.storage.onedrive`, `asterdrive.storage.sftp`, or `asterdrive.storage.remote` |
+| Connection info | Local directory / S3 endpoint, bucket, keys / OSS public endpoint, optional server-side endpoint, region, bucket, CNAME, keys / Huawei OBS endpoint, bucket, region or custom domain, addressing mode, keys / Azure Blob endpoint, container, account keys / COS endpoint, bucket, keys / Google Drive root folder, shared drive, app-data folder and OAuth config / Qiniu Kodo config and keys / OneDrive Microsoft Graph target and authorization / SFTP endpoint, SSH credentials, host key fingerprint / bound remote node |
 | Base path | Directory, prefix, or remote relative path used when writing through this policy |
 | Max single-file size | Largest allowed upload; `0` = unlimited |
 | Chunk size | Size of each part for large-file uploads |
@@ -119,9 +119,10 @@ The storage policy edit dialog shows current capacity observation:
 | Policy type | Capacity observation behavior |
 | --- | --- |
 | `local` | Reads total, available, and used space of the filesystem holding the policy's base directory |
-| `s3` / `alibaba_oss` / `tencent_cos` | Returns "unsupported"; these object-storage APIs have no uniform, reliable bucket free-space interface |
+| `s3` / `alibaba_oss` / `huawei_obs` / `tencent_cos` / `qiniu` | Returns "unsupported"; these object-storage APIs have no uniform, reliable bucket free-space interface |
 | `azure_blob` | Returns "unsupported"; the Blob data API offers no uniform storage-account capacity observation |
-| `one_drive` | Reads Microsoft Graph drive quota; if Graph returns no quota, shows "unavailable" |
+| `google_drive` | Reads capacity from `about.storageQuota`; shared-drive capacity boundaries cannot be fully observed |
+| `onedrive` | Reads Microsoft Graph drive quota; if Graph returns no quota, shows "unavailable" |
 | `sftp` | Returns "unsupported"; the SFTP protocol has no uniform, reliable remote filesystem capacity interface |
 | `remote` | Asks the remote storage target bound to the policy via the internal remote storage protocol; a local target usually reports filesystem capacity, an S3 target again shows "unsupported" |
 

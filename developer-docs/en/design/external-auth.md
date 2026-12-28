@@ -12,14 +12,17 @@ Generic provider drivers, descriptors, the registry, OIDC / OAuth2 protocol impl
 
 | Area | Path | Notes |
 | --- | --- | --- |
-| Route | `src/api/routes/auth/external_auth.rs` | Anonymous provider list, login start, callback, email verification fallback, password linking, user unbinding |
+| Route | `src/api/routes/auth/external_auth.rs` | Anonymous provider list, login start, callback, email verification fallback, link page, and user unbinding |
 | Admin route | `src/api/routes/admin/external_auth.rs` | Provider kind list, provider CRUD, draft testing, saved provider testing |
-| Service | `src/services/auth/external/` | Drive provider persistence, login flow, identity binding, account provisioning, MFA completion, and audit integration |
-| Entity / repo | `crates/aster_drive_model/src/entities/external_auth_*`, `src/db/repository/external_auth_*` | Persistent provider and identity storage |
+| Service | `src/services/auth/external/` | Drive provider persistence, login start/callback, verification, link page, and audit integration |
+| Account resolution and pending flows | Forge `aster_forge_auth::external::sign_in::ExternalFlows` (called through `kernel.external()`) | Identity matching, email evidence, mail verification, link intent, provisioning, and account policy (allowed domains, registration switch) |
+| Entity / repo | `crates/aster_drive_model/src/entities/external_auth_provider.rs`, `src/db/repository/external_auth_provider_repo.rs` | Drive-owned provider rows; identities and flows live in Forge tables |
 | Driver trait / descriptor / registry | `aster_forge_external_auth` | Shared provider interfaces, `default_registry()`, kind descriptors, and normalization |
 | OIDC / Generic OAuth2 drivers | `aster_forge_external_auth` | Discovery, PKCE, nonce, ID token validation, token exchange, and UserInfo claim mapping |
 | GitHub / QQ / Google / Microsoft drivers | `aster_forge_external_auth` | Provider-specific endpoints, claim / issuer semantics, and test support |
 | Drive provider adapter | `src/services/auth/external/providers.rs` | Converts DB models to Forge provider config, handles options compatibility and secret redaction, and presents admin responses |
+
+Drive owns `external_auth_providers`. Forge owns `aster_forge_external_auth_identities`, `aster_forge_external_auth_login_flows`, and `aster_forge_external_auth_pending_flows`. The upgrade imports and drops the legacy `external_auth_identities` table and discards the legacy `external_auth_login_flows` / `external_auth_email_verification_flows` tables. Login flow TTL is 600 seconds; pending (email verification / link) flow TTL defaults to 900 seconds with a 3600-second cap; the browser sign-in cookie lives at most 70 minutes. Expiry cleanup runs through Forge's `com.astercosm.forge.auth.external.upkeep` scheduled task.
 
 ## Supported provider kinds
 
@@ -47,7 +50,7 @@ The admin provider-kind endpoint reads descriptors from Forge `default_registry(
 
 ## Provider Options Persistence
 
-The `external_auth_providers` table has an `options` JSON text column for provider-kind-specific settings. The server reads and writes it through the strongly typed `ExternalAuthProviderOptions`; invalid stored JSON falls back to an empty config and emits a warning.
+The `external_auth_providers` table has an `options` JSON text column for provider-kind-specific settings. The server reads and writes it through the strongly typed `ExternalAuthProviderOptions`; stored JSON that is corrupted or structurally invalid fails fast, so sign-in with that provider fails until an administrator re-saves valid options.
 
 Currently only Microsoft uses provider options:
 
@@ -74,12 +77,12 @@ Important details:
 2. The login page reads the enabled public summary and shows the corresponding entry.
 3. The user starts the external login flow.
 4. The provider redirects back to the callback endpoint.
-5. The service resolves the returned identity.
-6. Depending on provider settings and account state, the user is either:
-   - signed in directly
-   - linked to an existing local account
-   - asked to complete email verification
-   - asked to bind the external identity with a local password
+5. The service resolves the returned identity through Forge `ExternalFlows`.
+6. Depending on provider-only evidence and account state, the user is either:
+   - signed in directly (or through local MFA policy)
+   - asked to sign in to an existing local account and confirm linking on the link page (no automatic email binding)
+   - asked to complete email verification (when the provider does not prove the email)
+   - provisioned immediately or after mail verification according to `auto_provision_enabled`
 
 ## Important provider behaviors
 
@@ -127,7 +130,7 @@ Fixed behavior:
 - `/user.email` is not trusted
 - email is accepted only from `/user/emails` where `primary=true` and `verified=true`
 
-If GitHub does not return a verified primary email, the driver returns `email=None` and `email_verified=false`. The login service has a GitHub-specific boundary: when the provider enables `require_email_verified` and no verified primary email is returned, login is rejected with forbidden instead of falling back to local email verification.
+If GitHub does not return a verified primary email, the driver returns `email=None` and `email_verified=false`; Forge sends the unproven email to the mail verification flow and never uses local email verification to bypass GitHub's verification semantics for direct sign-in.
 
 The admin UI also has GitHub-specific behavior:
 
@@ -189,7 +192,7 @@ Microsoft v2 multi-tenant discovery may expose a template-like issuer, while rea
 
 Microsoft App Registration should add a Web redirect URI because AsterDrive performs the authorization-code token exchange on the backend. Do not register the callback URL under a public/native client platform and then send a Client Secret, otherwise Microsoft returns `AADSTS90023`. The Client Secret must be the generated `Value` shown when creating a secret in Azure / Entra, not the `Secret ID`; `AADSTS7000215` usually means this value was copied incorrectly.
 
-Microsoft may omit the email claim, and the email claim should not be treated as verified by default. When the identity cannot be resolved directly, the login service continues through the existing email-verification / password-binding flow.
+Microsoft may omit the email claim, and the email claim should not be treated as verified by default. When the identity cannot be resolved directly, the login service continues through the email-verification / signed-in linking flow.
 
 The admin UI also has Microsoft-specific behavior:
 
@@ -218,7 +221,7 @@ Fixed behavior:
 - email is not returned and `email_verified` is not declared
 - `require_email_verified` defaults to false
 
-When QQ callbacks do not include email, the existing missing-email path applies: existing external identity bindings may still sign in, while unbound identities enter email verification / password binding. QQ should not trigger verified-email auto-linking.
+When QQ callbacks do not include email, the existing missing-email path applies: existing external identity bindings may still sign in, while unbound identities enter email verification / signed-in linking. QQ does not trigger verified-email auto-linking.
 
 The admin UI also has QQ-specific behavior:
 
@@ -242,25 +245,25 @@ New providers use `/api/v1/auth/external-auth/callback` by default. Existing pro
 
 ## Account provisioning and binding
 
-Current provider policy applies before returning an already bound account:
+Account resolution and pending flows are implemented by Forge `aster_forge_auth::external::sign_in::ExternalFlows`; Drive's `hooks.rs` supplies the provider policy (enabled state, allowed domains, registration switch, mail availability, and the account-creation timing selected by `auto_provision_enabled`):
 
 - Re-read the writer's provider after external exchange. Concurrent settings changes require a fresh login rather than mixing configurations.
-- Enforce current verified-email and allowed-domain requirements for existing identities too. Missing-email existing identities remain supported where the current policy permits them. Unbound identities can still use the supported local-email recovery path, with GitHub's verified-primary-email rule preserved.
+- Allowed email domains apply to both new identities and linked identities.
 - Match identity using `identity_namespace + subject`; an email change does not create a new identity.
-- Verified-email automatic association to an existing account, local-email confirmation and password association produce a pending intent. If the account requires MFA, create the permanent identity only after the second factor, together with recovery consumption and session insertion.
-- New-account provisioning retains registration, email and domain rules. If an account or identity appears concurrently during new-account email recovery, fail and restart rather than silently switching to an existing-account association.
+- When a new identity's email is not proven by the provider (missing, unverified, or a provider without verification semantics such as QQ / Microsoft), Forge always creates a mail verification pending flow; it is refused without mail or with registration closed.
+- When the provider-reported email already belongs to a local account, Forge always returns `SignInToLink`: the user signs in to that account and confirms the link on the link page. There is no automatic email association and no password-link endpoint.
+- When no local account uses the email and the provider proves it, `auto_provision_enabled = true` creates the account immediately while `false` creates it after mail verification; both retain registration, email and domain rules.
+- MFA, when required, completes before the session is issued. If another request creates the target account or identity concurrently, the pending flow fails and restarts rather than silently switching to an unauthenticated association.
 
-When auto-provisioning a user, the system creates a random internal password. The user can still later manage the account through normal local password reset / change flows.
-
-The GitHub `require_email_verified` missing-email rejection lives in `login.rs`, not in the generic `resolution.rs` path. If another provider has non-substitutable external email-verification semantics, add and test that boundary explicitly.
+`require_email_verified` and `auto_link_verified_email_enabled` are still persisted and returned by the admin API, but Forge's `ProviderPolicy` does not read them and the sign-in policy does not change on those fields. When auto-provisioning a user, the system creates a random internal password; the user can still later manage the account through normal local password reset / change flows.
 
 ## Browser binding, MFA and upgrade
 
-The initial login browser proof remains HttpOnly and is stored only as a hash. Recovery issues a per-flow `aster_external_recovery_<flow hash>` cookie for the same proof, scoped to `/api/v1/auth/external-auth`, `SameSite=Lax`, runtime-controlled Secure and at most 1800 seconds. A URL flow or email token never substitutes for this proof. Open confirmation links in the initiating browser. Another browser cannot link, issue a session or consume that browser's valid recovery.
+External sign-in binds the browser with one `[__Host-]drive-external-sign-in-<suffix>` HttpOnly cookie per sign-in (`SameSite=Lax`, `Path=/`, `__Host-` and `Secure` over HTTPS, at most 70 minutes); the database stores only the matching hash. A URL state, pending token, or email confirmation token never substitutes for this proof. Open confirmation links in the initiating browser; another browser cannot link, issue a session, or consume that browser's valid flow.
 
-Association challenges bind the recovery flow ID and browser hash to `mfa_login_flows`. Their `aster_mfa_binding_<flow hash>` cookie is limited to authentication paths and 300 seconds; both MFA email-code send and challenge verification check it. Ordinary MFA retains its existing behavior. Abandoning MFA creates no permanent association. Completion rechecks account generation/status, current provider and email/domain scope. Identity creation, recovery and factor consumption, required security audit and session insertion commit or roll back together.
+Pending MFA sign-in uses the `[__Host-]drive-pending-sign-in-<id>` HttpOnly cookie (5 minutes) and shares Forge pending sign-in storage, second-factor budgets, and lock order with ordinary local login. Abandoning MFA creates no permanent association. Completion rechecks account generation/status, current provider and allowed email domains; identity creation, flow/factor consumption, required security audit and session insertion commit or roll back together.
 
-Migration `m20261107_000001_bind_external_recovery` adds nullable fields only; existing accounts, identities and files are unchanged. Old unbound recovery flows require a new external login. Existing ordinary MFA flows keep NULL fields and remain supported. Upgrade all authentication writers before accepting the new security contract; mixed old/new writers do not establish it.
+The upgrade discards the legacy external login and email verification flow tables; unfinished external sign-ins, mail verification, and linking flows must restart. Old `aster_external_recovery_*` / `aster_mfa_binding_*` cookies are no longer read. Upgrade all authentication writers before accepting the new security contract; mixed old/new writers do not establish it.
 
 ## API entry points
 
@@ -279,7 +282,7 @@ Key tests cover:
 - email verification fallback
 - password binding
 - unlinking external identities
-- GitHub verified-primary-email handling and `/user.email` bypass prevention
+- GitHub verified-primary-email handling, mail-verification fallback for missing primary email, and `/user.email` bypass prevention
 - Google fixed descriptor defaults, `sub` stability, email changes not creating new identities, and `email_verified=false` / missing / non-boolean rejection
 - Microsoft fixed descriptor defaults, tenant / issuer normalization, multi-tenant issuer validation, concrete-tenant issuer exact matching, missing-email local verification flow, and default no verified-email requirement
 
@@ -287,9 +290,8 @@ Useful commands:
 
 - `cargo nextest run --test auth oauth2::`
 - `cargo nextest run --test auth oidc::`
-- `cargo nextest run --lib external_auth::providers::github`
-- `cargo nextest run --lib external_auth::providers::google`
-- `cargo nextest run --lib external_auth::providers::microsoft`
+- `cargo nextest run --test auth provider_boundary::`
+- `cargo nextest run --lib services::auth::external::providers`
 - `cargo clippy --lib --tests -- -D warnings`
 
 Frontend provider-kind, form, summary, and stale-request tests live under:

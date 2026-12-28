@@ -36,15 +36,15 @@ WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
 - 创建或通过 `PATCH` 更新账号时如果传了 `root_folder_id`，服务端会校验该文件夹未进入回收站且确实属于账号所在的个人或团队工作空间（跨空间目录会被拒绝）
 - `PATCH` 只更新传入的字段，且至少需要提供 `root_folder_id`、`access_mode`、`is_active` 之一。省略 `root_folder_id` 保留现有范围，传 `null` 放开到整个工作空间，传文件夹 ID 限制到该目录。省略 `access_mode` 保留当前访问模式；省略 `is_active` 保留当前启用状态（传 `false` 立即停用账号）。响应包含只读的 `username`，不返回密码或密码哈希。用户名和密码均不能通过此接口修改。
 - 原目录被彻底删除后，账号仍保留 `root_folder_id`，列表中的 `root_folder_path` 为 `null`。此时不会自动放开访问范围，仍可通过 `PATCH` 指定新目录或明确清空限制。
-- 访问范围（`root_folder_id`）、访问模式或启用状态变更后立即清除该账号的认证缓存并在 WebDAV 协议入口即时生效，同时记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）
+- 访问范围（`root_folder_id`）、访问模式或启用状态变更在 WebDAV 协议入口即时生效：密码验证缓存保留不清空，但缓存凭据路径在每次请求重载账号行并重新执行 workspace 授权；变更会记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）
 - 创建账号时的 `access_mode` 可选 `read_write`（默认）或 `read_only`；随时可用 `PATCH` 传 `{"access_mode": "read_only"}` 切换
 - `read_only` 账户的 `PUT` / `MKCOL` / `DELETE` / `COPY` / `MOVE` / `PROPPATCH` / `LOCK` / `UNLOCK` 一律返回 `403` 且不产生任何副作用；`PROPFIND` / `GET` / `HEAD` / `OPTIONS` 正常；只读策略不会额外禁止 `REPORT`，但 `REPORT` 的响应取决于报告类型与资源能力（已支持的报告执行查询，未知报告返回 `422`，已知但不可用的报告返回 `409`）。有效权限始终是所有者当前产品权限与账户访问模式的交集，模式变更立即生效，不因认证缓存保留旧权限
 - `/settings` 会返回两个字段：
   - `prefix`：服务端当前实际启用的挂载前缀
   - `endpoint`：面向客户端的可访问地址；如果配置了 `public_site_url`，这里会是绝对 URL，否则返回相对路径。多来源配置下，服务端会用当前请求 Origin（scheme + host[:port]）精确匹配 `public_site_url` 列表。命中时返回对应来源下的 WebDAV 地址，未命中时回退第一项。
 - `/test` 用来先验账号密码，不必真的挂载客户端
-- `GET /webdav-accounts` 是分页接口，支持 `limit` 和 `offset`
-- `GET /teams/{team_id}/webdav-accounts` 也是分页接口，支持 `limit` 和 `offset`
+- `GET /webdav-accounts` 是 cursor 分页接口：支持 `limit`（默认 `50`，最大 `100`）和 `after_id`，响应为 `items` / `total` / `limit` / `next_cursor`（cursor 为 `{ "id": <id> }` 或 `null`）
+- `GET /teams/{team_id}/webdav-accounts` 使用同样的 `limit` 与 `after_id` cursor 分页
 - 团队成员可以创建团队 WebDAV 账号；普通成员只能列出、编辑、删除自己创建的账号，团队 `owner` / `admin` 可以列出和管理该团队的全部 WebDAV 账号
 - 团队 WebDAV 账号必须通过 `/teams/{team_id}/webdav-accounts/*` 管理；个人 `/webdav-accounts/{id}` 接口遇到团队账号会返回无权操作
 

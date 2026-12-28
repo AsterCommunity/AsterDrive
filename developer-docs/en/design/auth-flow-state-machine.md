@@ -14,7 +14,7 @@ HTTP route
   -> cookie, redirect, mail, and audit side effects
 ```
 
-- `src/services/auth/flow/` defines `AuthFlowKind`, `AuthFlowState`, commands, snapshots, and transition rules.
+- `src/services/auth/flow/` defines Drive's `AuthFlowKind`, `AuthFlowState`, commands, snapshots, and transition rules; Forge's `AccountFlows`, `ExternalFlows`, and `Sessions` own the corresponding auth stores and atomic flows.
 - MFA, external-auth, local recovery, Passkey, and session services retain product guards, runtime policy checks, and side-effect ordering.
 - Repositories only perform atomic conditional updates. `rows_affected == 0` or cache `take == None` is a no-result outcome that may represent conflict, replay, expiry, or cache eviction; services inspect authoritative fields and map the final state, while repositories do not choose UI behavior.
 - Routes preserve the existing API envelope, cookie, and redirect contracts.
@@ -24,15 +24,15 @@ HTTP route
 | Flow | Payload owner | Identity | Atomic advance | Terminal / cleanup |
 | --- | --- | --- | --- | --- |
 | Password primary | local auth service | request-local | password verification, then MFA/password-change/session result | request completion |
-| MFA login | `mfa_login_flows` | `mfa-login:<id>` | transactional flow guard plus conditional attempt/consume | consumed/expired; runtime cleanup |
-| Passkey login/registration | typed cache envelope | public flow UUID | cache atomic `take` | consumed/TTL eviction |
-| External login | `external_auth_login_flows` | `external-login:<id>` | state plus browser-binding conditional consume | consumed/expired; runtime cleanup |
-| External email recovery | `external_auth_email_verification_flows` | `external-recovery:<id>` | browser binding, pending MFA association, conditional consume | consumed/expired; runtime cleanup |
-| Registration/password reset/email change | `contact_verification_tokens` | `contact-verification:<id>` | transaction plus purpose-scoped single-use token | consumed/expired cleanup |
-| Invitation | `aster_forge_auth_invitations` | `invitation:<id>` | status-scoped conditional update (Forge) | accepted/expired/revoked |
-| Session | `auth_sessions` | session UUID | conditional refresh-JTI rotation | revoked/expired cleanup |
+| MFA login | `aster_forge_auth_pending_sign_ins` | public pending sign-in id + `[__Host-]drive-pending-sign-in-<id>` cookie | lock account in transaction, consume pending sign-in, issue session | consumed/expired; Forge upkeep |
+| Passkey login/registration | `auth_once_states` | database primary key (SHA-256 key) | unique insert + atomic delete CAS | consumed/expired; 300-second TTL |
+| External login | `aster_forge_external_auth_login_flows` | state hash + `[__Host-]drive-external-sign-in-<suffix>` cookie | state plus browser-binding conditional consume | consumed/expired; Forge external upkeep |
+| External email recovery / link | `aster_forge_external_auth_pending_flows` | pending flow token hash + browser binding | browser binding then conditional consume | consumed/expired; Forge external upkeep |
+| Registration/password reset/email change | `aster_forge_auth_verification_tokens` | subject + purpose | transaction plus purpose-scoped single-use token | consumed/expired cleanup |
+| Invitation | `aster_forge_auth_invitations` | invitation id | status-scoped conditional update (Forge) | accepted/expired/revoked |
+| Session | `aster_forge_auth_sessions` (Drive `auth_session_extras` stores display device data) | session UUID (`sid`) | conditional refresh-JTI rotation | revoked/expired cleanup |
 
-Identities use only database primary keys or public flow UUIDs. The request-local identity of a password primary is an explicit exception: it ends with the request and must not enter cross-request shared snapshots, logs, or errors. Raw tokens, provider state, browser bindings, verification codes, refresh JTIs, and their hashes never enter shared snapshots, logs, or errors.
+Identities use only database primary keys, public flow ids, or random token hashes carried in cookies. The request-local identity of a password primary is an explicit exception: it ends with the request and must not enter cross-request shared snapshots, logs, or errors. Raw tokens, provider state, browser bindings, verification codes, refresh JTIs, and their hashes never enter shared snapshots, logs, or errors.
 
 ## Transition rules
 
@@ -48,7 +48,7 @@ Identities use only database primary keys or public flow UUIDs. The request-loca
 
 Protected requests query the writer for current account authorization; they can wait when the writer pool is saturated. Read-only file/folder queries still use the reader after authorization. A cached snapshot never bypasses a pending writer-side revocation decision.
 
-`aster_forge_auth` owns JWT issuance and strict verification, refresh classification, and bounded process coordination. Drive implements its store in `local/tokens/refresh.rs`, retaining writer transactions, account policy, SQL, security audit, and error mapping. Account generations advance atomically within the transaction; exhaustion fails and rolls back.
+`aster_forge_auth` owns JWT issuance and strict verification, refresh rotation, and bounded process coordination. Drive wraps Forge `Sessions` / `BrowserSessions` in `src/services/auth/local/session.rs`, retaining writer transactions, account policy, session extras, security audit, and error mapping. Account generations (session versions) advance atomically within the transaction; exhaustion fails and rolls back.
 
 JWTs require `sub/sid/session_version/token_type/restriction/iat/exp/iss/aud`; only refresh credentials carry a required JTI. Existing JWT formats are rejected, so deployment requires users to sign in again. Cookie names, CSRF, and API envelopes stay unchanged. Individual session revocation immediately blocks access and refresh. Each access authorization checks the signed subject/sid against the writer for a live, unexpired session. Account generation and disabled-state checks read the writer, bypassing cached authorization.
 
@@ -63,7 +63,7 @@ Rotation CAS, reuse revocation, and required audit commit together; failed commi
 
 ## Concurrent MFA budgets and logout races
 
-MFA verification locks the flow in its writer transaction before reading attempts, consumption or expiry. PostgreSQL/MySQL use a locking read; SQLite acquires writer admission with a same-value update before transactional snapshot reads. The clock is refreshed after waiting. Both failure increments and successful consumption conditionally match the admitted attempt count, budget and live deadline. Expensive recovery/email hash preparation can precede the transaction but grants no admission. Factor consumption, flow consumption and session creation commit or roll back together. Concurrent guesses cannot exceed the existing five-failure budget.
+MFA verification follows Forge's fixed lock order (account → flow → mfa → cooldown → token → identity) to lock the account and pending sign-in before reading consumption state and expiry. PostgreSQL/MySQL use a locking read; SQLite acquires writer admission with a same-value update before transactional snapshot reads. The clock is refreshed after waiting. Every verification first spends one attempt from an account-level GCRA budget (`com.astercosm.drive.mfa-login` / `com.astercosm.drive.mfa-sensitive`, thresholds from `[rate_limit].auth`, default 1 per 2 seconds, burst 5); successful verification also spends an attempt and there is no per-flow reset. An exhausted budget returns 429 with `Retry-After` without touching factors or recovery codes. Expensive recovery/email hash preparation can precede the transaction but grants no admission. Factor consumption, flow consumption and session creation commit or roll back together. There is no fixed per-flow wrong-attempt limit.
 
 Logout revokes the strictly verified subject/sid, including a refresh credential superseded by rotation. It affects one session and preserves other devices. The revocation update and rotation CAS fence the same row, so neither database ordering leaves usable rotated credentials. Writer failure returns an error instead of reporting successful logout.
 
@@ -75,7 +75,7 @@ External association follows the [external-auth contract](./external-auth.md): r
 
 - Domain: every allowed transition, cross-context rejection, terminal replay, revision conflict, attempt boundaries, saturation, and expiry/cancel ordering.
 - Repository/integration: single conditional consume, concurrent loser, no session on failure, runtime policy changes, and expired cleanup.
-- Passkey cache: flow isolation, single `take`, TTL envelope, and registration/login kind isolation.
+- Passkey once-state: `auth_once_states` unique key, single-consume CAS, TTL, and registration/login kind isolation.
 - Frontend: one top-level flow, URL recovery precedence, partial provider failure, stale generations, hostile return paths, TTL limits, unknown/duplicate methods, and query cleanup.
 
 ## Schema boundary

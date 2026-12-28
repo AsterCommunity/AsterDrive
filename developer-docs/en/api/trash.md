@@ -13,11 +13,12 @@ The following paths are relative to `/api/v1` and require authentication.
 
 `entity_type` can only be `file` or `folder`.
 
-`GET /trash` currently supports these pagination parameters:
+`GET /trash` supports these pagination parameters:
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
-- `file_after_expires_at` / `file_after_id`
+- `folder_limit`: default `200`, max `1000`
+- `folder_after_expires_at` / `folder_after_id`: folder cursor
+- `file_limit`: default `100`, max `1000`
+- `file_after_expires_at` / `file_after_id`: file cursor
 
 The response includes:
 
@@ -25,9 +26,10 @@ The response includes:
 - `files`
 - `folders_total`
 - `files_total`
+- `next_folder_cursor`
 - `next_file_cursor`
 
-So trash paging works like normal directory listing: folders use offset pagination, files use cursor pagination. Each trash item also includes `expires_at`, which is the automatic cleanup time computed from the current `trash_retention_days`.
+Both folders and files use `(expires_at, id)` cursor pagination; offset is no longer supported. Each cursor is `{ "expires_at": "...", "id": ... }`, and a non-null cursor's two fields can be passed back as the matching `*_after_expires_at` / `*_after_id` pair. Each trash item also includes `expires_at`, which is the automatic cleanup time computed from the current `trash_retention_days`.
 
 ## Restore and purge rules
 
