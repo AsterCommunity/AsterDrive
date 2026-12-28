@@ -84,12 +84,12 @@ Configuration synchronization does not replicate local SQLite files. Multiple in
 
 ## How the Channels Are Derived
 
-`[config_sync].topic` has been removed. The reload channel is derived from the product namespace and the Redis database number in `config_sync.endpoint`:
+`[config_sync].topic` has been removed. Both the reload and Storage SSE channels are derived from the product namespace `com.astercosm.drive` and the Redis database number in `config_sync.endpoint`:
 
 | Purpose | Topic | Redis channel |
 | --- | --- | --- |
 | Configuration reload | `com.astercosm.drive.config_reload` | `com:astercosm:drive:config_reload:db<N>` |
-| Storage SSE | `aster_drive.storage_events` | `aster_drive:storage_events:db<N>` |
+| Storage SSE | `com.astercosm.drive.storage_events` | `com:astercosm:drive:storage_events:db<N>` |
 
 `<N>` is the logical Redis database number selected in the endpoint URL (for example `2` in `redis://redis:6379/2`, or `0` when omitted). Configuration reloads and file/folder change events do not share a Redis channel.
 

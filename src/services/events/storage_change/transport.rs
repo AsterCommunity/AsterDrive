@@ -9,10 +9,13 @@ use super::{
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, StorageChangeRuntimeState};
 
-/// Redis topic for cross-instance storage change events. Stable across deployments: changing it
-/// splits a rolling upgrade into two channels that cannot see each other.
+/// Redis topic for cross-instance storage change events, under Drive's product namespace
+/// (`com.astercosm.drive`). Together with `config_sync.endpoint`'s logical database number it
+/// yields the channel `com:astercosm:drive:storage_events:db<N>`. It stays distinct from the
+/// config-reload topic; changing it splits a rolling upgrade into channels that cannot see each
+/// other.
 const STORAGE_CHANGE_TOPIC: aster_forge_utils::reverse_dns::ReverseDns =
-    aster_forge_utils::reverse_dns::ReverseDns::new("aster_drive.storage_events");
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.storage_events");
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StorageChangeTransportMessage {
@@ -164,8 +167,50 @@ mod tests {
     use aster_forge_utils::url::CredentialedUrl;
 
     #[test]
-    fn storage_topic_stays_off_the_config_reload_channel() {
-        assert_eq!(STORAGE_CHANGE_TOPIC.as_str(), "aster_drive.storage_events");
+    fn storage_topic_is_under_the_product_namespace_and_off_config_reload() {
+        assert_eq!(
+            STORAGE_CHANGE_TOPIC.as_str(),
+            "com.astercosm.drive.storage_events"
+        );
+        assert_eq!(
+            aster_drive_migration::PRODUCT_NAMESPACE
+                .join("storage_events")
+                .unwrap(),
+            STORAGE_CHANGE_TOPIC
+        );
+        assert_ne!(
+            aster_drive_migration::PRODUCT_NAMESPACE
+                .join("config_reload")
+                .unwrap(),
+            STORAGE_CHANGE_TOPIC
+        );
+    }
+
+    #[test]
+    fn storage_channel_carries_the_endpoint_database() {
+        for (endpoint, channel) in [
+            (
+                "redis://127.0.0.1:6379",
+                "com:astercosm:drive:storage_events:db0",
+            ),
+            (
+                "redis://127.0.0.1:6379/2",
+                "com:astercosm:drive:storage_events:db2",
+            ),
+        ] {
+            let config = ConfigSyncConfig {
+                backend: ConfigSyncBackend::Redis,
+                endpoint: endpoint.into(),
+            };
+            let bus = build_storage_change_bus(&config).expect("valid Redis config");
+            assert_eq!(
+                bus.transport()
+                    .expect("Redis backend should create a transport")
+                    .channel(),
+                channel,
+                "{endpoint}"
+            );
+        }
     }
 
     #[test]
@@ -265,7 +310,13 @@ mod tests {
                 .expect("Redis backend should create a transport")
                 .topic()
                 .as_str(),
-            "aster_drive.storage_events"
+            "com.astercosm.drive.storage_events"
+        );
+        assert_eq!(
+            bus.transport()
+                .expect("Redis backend should create a transport")
+                .channel(),
+            "com:astercosm:drive:storage_events:db0"
         );
     }
 
@@ -302,7 +353,7 @@ mod tests {
                 .expect("Redis backend should create a transport")
                 .topic()
                 .as_str(),
-            "aster_drive.storage_events"
+            "com.astercosm.drive.storage_events"
         );
     }
 

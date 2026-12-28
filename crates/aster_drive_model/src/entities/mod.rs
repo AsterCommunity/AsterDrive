@@ -1,7 +1,6 @@
-//! SeaORM 实体模块导出。
+//! SeaORM 实体模块导出，以及仍由产品投影使用的账户与会话模型。
 
 pub mod account_profile;
-pub mod audit_log;
 pub mod auth_session;
 pub mod auth_session_extras;
 pub mod background_task_owner;

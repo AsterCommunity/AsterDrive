@@ -1,28 +1,28 @@
-//! SeaORM 实体定义：`user`。
+//! Read model combining a Forge account with its `account_profiles` row.
+//!
+//! The legacy `users` table was reshaped into `account_profiles`, and account identity fields
+//! live in Forge's `aster_forge_auth_accounts` (read through Forge's `AccountStore`). This is the
+//! product projection that existing product code consumes, not a SeaORM entity.
 
-use sea_orm::entity::prelude::*;
+use sea_orm::entity::prelude::DateTimeUtc;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
 use crate::types::{StoredUserConfig, UserRole, UserStatus};
 
-/// User account row: identity, authentication state, storage accounting and
+/// User account projection: identity, authentication state, storage accounting and
 /// routing to a storage policy profile.
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(as = UserInfo))]
-#[sea_orm(table_name = "users")]
 pub struct Model {
     /// Primary key.
-    #[sea_orm(primary_key)]
     pub id: i64,
     /// Login name, unique across the instance.
-    #[sea_orm(unique)]
     pub username: String,
     /// Email address, unique across the instance; used for contact
     /// verification and notifications.
-    #[sea_orm(unique)]
     pub email: String,
     /// Local password hash (algorithm-tagged string); never serialized to
     /// API responses.
@@ -65,23 +65,3 @@ pub struct Model {
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
     pub config: Option<StoredUserConfig>,
 }
-
-/// SeaORM relation definitions for this entity.
-#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {
-    /// Storage policy profile routing this user (FK `policy_group_id`).
-    #[sea_orm(
-        belongs_to = "super::storage_policy_group::Entity",
-        from = "Column::PolicyGroupId",
-        to = "super::storage_policy_group::Column::Id"
-    )]
-    StoragePolicyGroup,
-}
-
-impl Related<super::storage_policy_group::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::StoragePolicyGroup.def()
-    }
-}
-
-impl ActiveModelBehavior for ActiveModel {}
