@@ -2366,8 +2366,7 @@ pub async fn rename_test_account(
     use aster_forge_auth::accounts::lifecycle::AdminChange;
     use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
     use aster_forge_auth::{AccountId, AuthConnection};
-    use aster_forge_db::transaction::with_transaction;
-
+    use aster_forge_db::transaction::with_transaction_effects;
     let username = aster_drive::services::auth::kernel::USERNAME_POLICY
         .parse(username)
         .expect("renamed test username should satisfy the product policy");
@@ -2376,9 +2375,10 @@ pub async fn rename_test_account(
         ip_address: None,
         user_agent: None,
     };
-    with_transaction(
+    with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> aster_drive::errors::Result<()> {
+        aster_forge_mail::MailOutboxWake::new(state.mail_wakeup().cloned().unwrap_or_default()),
+        async |auth, wake| -> aster_drive::errors::Result<()> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
@@ -2389,7 +2389,7 @@ pub async fn rename_test_account(
             };
             let outcome = kernel
                 .flows()
-                .administer_in(held, &[AdminChange::Rename(&username)], &info)
+                .administer_in(held, &[AdminChange::Rename(&username)], &info, wake)
                 .await
                 .map_err(aster_drive::services::auth::kernel::map_flow_error)?;
             assert!(

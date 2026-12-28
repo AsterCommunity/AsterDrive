@@ -187,6 +187,10 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
 
     /// Shared metrics recorder.
     fn metrics(&self) -> &SharedMetricsRecorder;
+    /// Wakeup signal of the hosted mail outbox dispatcher; `None` without one.
+    fn mail_wakeup(&self) -> Option<&aster_forge_tasks::TaskWakeup> {
+        None
+    }
 }
 
 /// Runtime contract for mail-sending workflows.
@@ -196,9 +200,6 @@ pub trait MailRuntimeState: SharedRuntimeState {
 
     /// Forge-owned mail outbox store.
     fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore;
-
-    /// Wakeup signal for the mail outbox dispatcher.
-    fn mail_outbox_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
 
 /// Runtime contract for workflows that publish storage change events.
@@ -455,6 +456,9 @@ impl SharedRuntimeState for PrimaryAppState {
     fn metrics(&self) -> &SharedMetricsRecorder {
         &self.metrics
     }
+    fn mail_wakeup(&self) -> Option<&aster_forge_tasks::TaskWakeup> {
+        Some(self.mail_outbox.wakeup())
+    }
 }
 
 impl MailRuntimeState for PrimaryAppState {
@@ -464,10 +468,6 @@ impl MailRuntimeState for PrimaryAppState {
 
     fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore {
         &self.mail_outbox_store
-    }
-
-    fn mail_outbox_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
-        self.mail_outbox.wakeup()
     }
 }
 

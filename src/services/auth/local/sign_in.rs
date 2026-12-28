@@ -19,7 +19,7 @@ use aster_forge_auth::sign_in::{
     ContinuedLock, FirstFactor, SecondFactorInput, SignInDecision, SignInLock,
 };
 use aster_forge_auth::tokens::TokenLifetimes;
-use aster_forge_db::transaction::with_transaction;
+use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use aster_forge_middleware::browser::BrowserHeaders;
 use aster_forge_validation::identity::login::LoginIdentifier;
 
@@ -33,6 +33,7 @@ use crate::errors::{
 };
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::types::MfaMethod;
 
@@ -514,9 +515,10 @@ pub async fn send_pending_email_code<S: MailRuntimeState>(
         NotOffered,
         SignInAgain(Option<CookieIntent>),
     }
-    let attempt = with_transaction(
+    let attempt = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<Attempt> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<Attempt> {
             let pending = match kernel
                 .accounts()
                 .continue_sign_in(auth, &found)
@@ -530,7 +532,7 @@ pub async fn send_pending_email_code<S: MailRuntimeState>(
             };
             match kernel
                 .flows()
-                .send_email_code_in(pending, context)
+                .send_email_code_in(pending, context, effects.mail_wake())
                 .await
                 .map_err(map_flow_error)?
             {
@@ -544,7 +546,6 @@ pub async fn send_pending_email_code<S: MailRuntimeState>(
     .await?;
     match attempt {
         Attempt::Sent(expires_at) => {
-            state.mail_outbox_wakeup().notify();
             let policy = RuntimeEmailCodeLoginPolicy::from_runtime_config(state.runtime_config());
             let now = state
                 .clock()

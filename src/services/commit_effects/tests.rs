@@ -360,3 +360,41 @@ async fn storage_delta_events_refresh_quota_on_unknown_outcome() {
         assert_eq!(published, expected, "{ending:?}: storage change events");
     }
 }
+
+/// The mail outbox wake rides the CommitEffects boundary: a committed or unknown-outcome
+/// transaction notifies the dispatcher, a known rollback does not.
+#[tokio::test]
+async fn mail_outbox_wake_notifies_only_when_the_outcome_may_have_committed() {
+    let (state, _root, _policy, _user) = build_test_state().await;
+    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
+        let mut observer = state.mail_outbox().wakeup().observe();
+        let result = with_transaction_effects(
+            state.writer_db(),
+            CommitEffects::new(&*state),
+            async |txn, effects| -> Result<()> {
+                let request = aster_forge_mail::MailOutboxCreate {
+                    idempotency_key: format!("commit-effects-wake-{ending:?}").to_ascii_lowercase(),
+                    template_code: aster_forge_mail::MailTemplateCode::new("register_activation"),
+                    to_address: "wake@example.com".to_string(),
+                    to_name: None,
+                    payload_json: aster_forge_mail::StoredMailPayload::cleared(),
+                    supersede: aster_forge_mail::MailSupersede::Never,
+                };
+                let _ = state
+                    .mail_outbox_store()
+                    .create_in(txn, request, effects.mail_wake())
+                    .await
+                    .map_err(|error| AsterError::database_operation(error.to_string()))?;
+                ending.apply(txn).await
+            },
+        )
+        .await;
+
+        ending.assert_result(&result);
+        assert_eq!(
+            observer.take(),
+            ending.may_have_committed(),
+            "{ending:?}: mail outbox wake"
+        );
+    }
+}

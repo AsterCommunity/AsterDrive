@@ -1373,9 +1373,10 @@ async fn create_due_invitation_mail(store: &MailOutboxStore, database: &Database
         payload_json: payload,
         supersede: MailSupersede::Never,
     };
-    aster_forge_db::transaction::with_transaction(database, async |txn| {
+    let wake = aster_forge_mail::MailOutboxWake::new(aster_forge_tasks::TaskWakeup::default());
+    aster_forge_db::transaction::with_transaction_effects(database, wake, async |txn, wake| {
         store
-            .create_in(txn, request)
+            .create_in(txn, request, wake)
             .await
             .map_err(|error| aster_drive::errors::AsterError::database_operation(error.to_string()))
             .map(|outcome| outcome.into_entry().id)
@@ -1383,7 +1384,6 @@ async fn create_due_invitation_mail(store: &MailOutboxStore, database: &Database
     .await
     .expect("create E2E mail outbox row")
 }
-
 async fn wait_for_mail_outbox_sent(
     store: &MailOutboxStore,
     outbox_id: i64,

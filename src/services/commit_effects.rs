@@ -40,6 +40,8 @@ use crate::services::auth::kernel::AccountKernel;
 use aster_drive_model::entities::{account_profile, upload_session};
 use aster_forge_auth::accounts::AccountStore;
 use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
+use aster_forge_mail::MailOutboxWake;
+use aster_forge_tasks::TaskWakeup;
 use futures::{StreamExt, stream};
 
 use std::sync::Arc;
@@ -62,10 +64,22 @@ const BLOB_CLEANUP_CONCURRENCY: usize = 8;
 /// that did not change, is harmless. Effects run in the order they were
 /// recorded, which matters for storage topology reloads (a driver must be
 /// invalidated before the policy snapshot is reloaded).
-#[derive(Clone)]
 pub(crate) struct CommitEffects {
     handles: EffectHandles,
     effects: Vec<SharedEffect>,
+    mail_wakeup: TaskWakeup,
+    mail_wake: MailOutboxWake,
+}
+
+impl Clone for CommitEffects {
+    fn clone(&self) -> Self {
+        Self {
+            handles: self.handles.clone(),
+            effects: self.effects.clone(),
+            mail_wakeup: self.mail_wakeup.clone(),
+            mail_wake: MailOutboxWake::new(self.mail_wakeup.clone()),
+        }
+    }
 }
 
 /// Owned handles the effects run against once the transaction has ended.
@@ -307,10 +321,19 @@ impl StorageTopologyReload {
 impl CommitEffects {
     /// Starts an empty collector whose effects run against `state`'s handles.
     pub(crate) fn new(state: &impl SharedRuntimeState) -> Self {
+        let mail_wakeup = state.mail_wakeup().cloned().unwrap_or_default();
         Self {
             handles: EffectHandles::new(state),
             effects: Vec::new(),
+            mail_wake: MailOutboxWake::new(mail_wakeup.clone()),
+            mail_wakeup,
         }
+    }
+
+    /// The transaction's mail outbox wake, for Forge flows and outbox enqueues that can send
+    /// mail; the boundary notifies the dispatcher only when the outcome may have committed.
+    pub(crate) fn mail_wake(&mut self) -> &mut MailOutboxWake {
+        &mut self.mail_wake
     }
 
     /// Evicts a member's cached team access.
@@ -426,6 +449,7 @@ impl TransactionEffects for CommitEffects {
             ))
             .await;
         }
+        TransactionEffects::finish(self.mail_wake, outcome).await;
     }
 }
 
@@ -689,6 +713,8 @@ impl TransactionEffects for StorageCommitEffects {
             // Boxed: blob cleanup makes this future large, and it would
             // otherwise be inlined into every storage transaction's future.
             Box::pin(self.apply(outcome)).await;
+        } else {
+            TransactionEffects::finish(self.shared.mail_wake, outcome).await;
         }
     }
 }
@@ -696,11 +722,14 @@ impl TransactionEffects for StorageCommitEffects {
 impl StorageCommitEffects {
     async fn apply(self, outcome: TransactionOutcome) {
         let has_physical_cleanup = self.has_physical_cleanup();
-        let state = &self
-            .shared
-            .handles
-            .with_storage_change_bus(self.storage_change_bus);
-        apply_shared_effects(state, self.shared.effects, outcome.is_committed()).await;
+        let CommitEffects {
+            handles,
+            effects,
+            mail_wakeup: _,
+            mail_wake,
+        } = self.shared;
+        let state = &handles.with_storage_change_bus(self.storage_change_bus);
+        apply_shared_effects(state, effects, outcome.is_committed()).await;
         let committed = outcome.is_committed();
         for event in self.storage_changes {
             // A byte delta is only true if the commit happened; when unsure,
@@ -721,6 +750,7 @@ impl StorageCommitEffects {
                     "commit outcome unknown; physical cleanup deferred to the maintenance sweeps"
                 );
             }
+            TransactionEffects::finish(mail_wake, outcome).await;
             return;
         }
         stream::iter(self.blob_cleanups)
@@ -743,6 +773,7 @@ impl StorageCommitEffects {
         for profile in &self.avatar_uploads {
             crate::services::user::profile::delete_avatar_upload(state, profile).await;
         }
+        TransactionEffects::finish(mail_wake, outcome).await;
     }
 }
 

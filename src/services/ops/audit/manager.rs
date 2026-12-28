@@ -1,6 +1,6 @@
-use aster_forge_audit::{AuditLogCreate, AuditRecordError, AuditWriter};
+use aster_forge_audit::{AuditLogDraft, AuditRecordError, AuditWriter};
 use aster_forge_db::transaction::InTransaction;
-use aster_forge_utils::idempotency_key::{IdempotencyKey, IdempotencyKeyError};
+use aster_forge_utils::idempotency_key::IdempotencyKey;
 
 use crate::config::RuntimeConfig;
 use crate::runtime::SharedRuntimeState;
@@ -52,10 +52,9 @@ pub struct AuditLogInput<'a> {
     pub entity_name: Option<&'a str>,
 }
 
-/// Builds one audit request, minting the key that identifies this event across writer retries.
-///
-/// The key is random per call: callers never retry a best-effort event themselves, and the
-/// writer reuses the key for every retry of the same queued batch.
+/// Builds one audit draft: the key-less fields of an event. The audit writer mints the key
+/// once when it accepts a best-effort record; atomic writers attach their own key with
+/// [`AuditLogDraft::with_key`].
 pub(crate) fn audit_log_request(
     ctx: &AuditContext,
     action: AuditAction,
@@ -63,9 +62,8 @@ pub(crate) fn audit_log_request(
     entity_id: Option<i64>,
     entity_name: Option<&str>,
     details: Option<serde_json::Value>,
-) -> Result<AuditLogCreate, IdempotencyKeyError> {
-    Ok(AuditLogCreate {
-        idempotency_key: IdempotencyKey::parse(&uuid::Uuid::new_v4().to_string())?,
+) -> AuditLogDraft {
+    AuditLogDraft {
         user_id: ctx.user_id,
         action: action.as_str().to_string(),
         entity_type: entity_type.as_str().to_string(),
@@ -74,7 +72,7 @@ pub(crate) fn audit_log_request(
         details: details.map(|value| value.to_string()),
         ip_address: ctx.ip_address.clone(),
         user_agent: ctx.user_agent.clone(),
-    })
+    }
 }
 
 async fn record_prechecked(
@@ -86,18 +84,11 @@ async fn record_prechecked(
     entity_name: Option<&str>,
     details: Option<serde_json::Value>,
 ) {
-    let request = match audit_log_request(ctx, action, entity_type, entity_id, entity_name, details)
-    {
-        Ok(request) => request,
-        Err(error) => {
-            tracing::warn!(?error, action = action.as_str(), "audit record key refused");
-            return;
-        }
-    };
+    let draft = audit_log_request(ctx, action, entity_type, entity_id, entity_name, details);
 
     // Best effort: a rejected record was never accepted; direct failures remain owned
     // by the writer. Neither case may fall back to a second, potentially duplicate write.
-    if let Err(error) = writer.record(request).await {
+    if let Err(error) = writer.record(draft).await {
         match error {
             AuditRecordError::Invalid { field, problem } => {
                 tracing::warn!(
@@ -266,7 +257,7 @@ where
         input.entity_name,
         details(),
     )
-    .map_err(|_| crate::errors::AsterError::internal_error("generate audit idempotency key"))?;
+    .with_key(IdempotencyKey::mint());
     let _created = state
         .audit_store()
         .create_in(txn, request)
@@ -290,13 +281,7 @@ pub async fn log_required<S: SharedRuntimeState>(
         input.entity_name,
         Some(details),
     )
-    .map_err(|_| {
-        audit_unavailable(input.action);
-        crate::errors::auth_forbidden_with_code(
-            crate::api::api_error_code::ApiErrorCode::AdminContentAuditUnavailable,
-            "content access audit unavailable",
-        )
-    })?;
+    .with_key(IdempotencyKey::mint());
     let _created = state
         .audit_store()
         .create_in(txn, request)

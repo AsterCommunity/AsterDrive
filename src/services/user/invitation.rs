@@ -14,7 +14,7 @@ use aster_forge_auth::accounts::lifecycle::invitation::State as InvitationState;
 use aster_forge_auth::accounts::{Invitation, InvitationId};
 use aster_forge_auth::flows::{InvitationAcceptance, InvitationIssue, InvitationRevoke};
 use aster_forge_auth::sessions::Actor;
-use aster_forge_db::transaction::with_transaction;
+use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use aster_forge_utils::url::RequestOrigin;
 use aster_forge_validation::email::NormalizedEmail;
 use chrono::{DateTime, Utc};
@@ -29,6 +29,7 @@ use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error};
 use crate::services::auth::local;
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::types::{UserInvitationStatus, UserRole};
 
@@ -182,11 +183,12 @@ where
     let flows = state.account_kernel().flows();
     // An address with an account keeps the allowance slot its issue took, and a refusal keeps
     // its audit: both commit before the answer.
-    let issued = with_transaction(
+    let issued = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<InvitationIssue> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<InvitationIssue> {
             flows
-                .issue_invitation_in(auth, &actor, &email, origin, info)
+                .issue_invitation_in(auth, &actor, &email, origin, info, effects.mail_wake())
                 .await
                 .map_err(map_flow_error)
         },
@@ -194,7 +196,6 @@ where
     .await?;
     match issued {
         InvitationIssue::Issued(invitation) => {
-            state.mail_outbox_wakeup().notify();
             Ok(AdminUserInvitationInfo::from_invitation(&invitation, true))
         }
         InvitationIssue::EmailTaken => Err(validation_error_with_code(

@@ -272,7 +272,7 @@ fn http_service_component(
 pub(crate) fn server_lifecycle_audit<S: SharedRuntimeState>(
     state: &S,
     event: aster_forge_audit::ServerLifecycle,
-) -> Option<aster_forge_audit::AuditLogCreate> {
+) -> Option<aster_forge_audit::AuditLogDraft> {
     let action = match event {
         aster_forge_audit::ServerLifecycle::Start => {
             crate::services::ops::audit::AuditAction::ServerStart
@@ -284,22 +284,14 @@ pub(crate) fn server_lifecycle_audit<S: SharedRuntimeState>(
     if !crate::services::ops::audit::should_record(state, action) {
         return None;
     }
-    crate::services::ops::audit::audit_log_request(
+    Some(crate::services::ops::audit::audit_log_request(
         &crate::services::ops::audit::AuditContext::system(),
         action,
         crate::services::ops::audit::AuditEntityType::SystemConfig,
         None,
         None,
         None,
-    )
-    .inspect_err(|error| {
-        tracing::warn!(
-            ?error,
-            action = action.as_str(),
-            "lifecycle audit idempotency key refused"
-        );
-    })
-    .ok()
+    ))
 }
 
 #[cfg(test)]

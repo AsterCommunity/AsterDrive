@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::common;
 
 use actix_web::test;
-use aster_drive::runtime::{MailRuntimeState, PrimaryAppState};
+use aster_drive::runtime::{PrimaryAppState, SharedRuntimeState};
 use aster_drive::services::auth::local;
 use aster_drive::services::ops::audit::AuditRequestInfo;
 use aster_drive::services::user::account::{UpdateUserInput, update as update_user};
@@ -19,7 +19,8 @@ use aster_forge_auth::accounts::lifecycle::AdminChange;
 use aster_forge_auth::flows::AdminOutcome;
 use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
 use aster_forge_auth::{AccountId, AuthConnection};
-use aster_forge_db::transaction::{begin_write, commit, with_transaction};
+use aster_forge_db::transaction::{begin_write, commit, with_transaction_effects};
+use aster_forge_mail::MailOutboxWake;
 use aster_forge_validation::email::NormalizedEmail;
 use serde_json::{Value, json};
 
@@ -84,9 +85,16 @@ async fn move_account_email(state: &PrimaryAppState, user_id: i64, email: &str) 
         ip_address: None,
         user_agent: None,
     };
-    with_transaction(
+    let wake = MailOutboxWake::new(
+        state
+            .mail_wakeup()
+            .expect("primary state hosts the mail outbox")
+            .clone(),
+    );
+    with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> aster_drive::errors::Result<()> {
+        wake,
+        async |auth, wake| -> aster_drive::errors::Result<()> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
@@ -99,7 +107,7 @@ async fn move_account_email(state: &PrimaryAppState, user_id: i64, email: &str) 
             };
             let administered = kernel
                 .flows()
-                .administer_in(held, &[AdminChange::Email(&email)], &info)
+                .administer_in(held, &[AdminChange::Email(&email)], &info, wake)
                 .await
                 .map_err(aster_drive::services::auth::kernel::map_flow_error)?;
             assert!(matches!(
@@ -111,7 +119,6 @@ async fn move_account_email(state: &PrimaryAppState, user_id: i64, email: &str) 
     )
     .await
     .unwrap();
-    state.mail_outbox_wakeup().notify();
 }
 
 #[actix_web::test]

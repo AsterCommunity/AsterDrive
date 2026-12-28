@@ -24,7 +24,7 @@ use aster_forge_auth::mfa::{
 use aster_forge_auth::sessions::{Actor, AdminLock, Recency, SessionLock, SessionProof};
 use aster_forge_auth::sign_in::{ReverifyInput, ReverifyLock, SignInDecision};
 use aster_forge_db::clock::WaitBound;
-use aster_forge_db::transaction::with_transaction;
+use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use chrono::{DateTime, Utc};
 use sea_orm::IntoActiveModel;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,7 @@ use crate::services::auth::kernel::map_flow_error;
 use crate::services::auth::local::{
     self, MfaVerifyOutcome, SessionDelivery, verify_pending_second_factor,
 };
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::{self, AuditContext};
 
 pub use self::legacy::migrate_legacy_mfa_envelopes;
@@ -818,9 +819,10 @@ pub async fn reset_user_mfa(
     let recovery_code_count =
         usize::try_from(status.recovery_codes_remaining).unwrap_or(usize::MAX);
     let changes = [AdminChange::RemoveSecondFactor];
-    let (refused, username) = with_transaction(
+    let (refused, username) = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<(bool, String)> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<(bool, String)> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(
@@ -837,7 +839,7 @@ pub async fn reset_user_mfa(
             let username = held.target().username().to_owned();
             let administered = kernel
                 .flows()
-                .administer_in(held, &changes, &context)
+                .administer_in(held, &changes, &context, effects.mail_wake())
                 .await
                 .map_err(map_flow_error)?;
             match administered.outcome() {

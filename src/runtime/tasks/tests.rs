@@ -204,24 +204,32 @@ async fn seed_old_rows(state: &PrimaryAppState, suffix: &str) {
     )
     .await;
 
-    let mail_id = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
-        state
-            .mail_outbox_store()
-            .create_in(
-                txn,
-                aster_forge_mail::MailOutboxCreate {
-                    idempotency_key: format!("upkeep-mail-{suffix}"),
-                    template_code: aster_forge_mail::MailTemplateCode::new("register_activation"),
-                    to_address: "upkeep@example.com".to_string(),
-                    to_name: None,
-                    payload_json: aster_forge_mail::StoredMailPayload::cleared(),
-                    supersede: aster_forge_mail::MailSupersede::Never,
-                },
-            )
-            .await
-            .map(|outcome| outcome.into_entry().id)
-            .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))
-    })
+    let wake = aster_forge_mail::MailOutboxWake::new(state.mail_outbox().wakeup().clone());
+    let mail_id = aster_forge_db::transaction::with_transaction_effects(
+        state.writer_db(),
+        wake,
+        async |txn, wake| {
+            state
+                .mail_outbox_store()
+                .create_in(
+                    txn,
+                    aster_forge_mail::MailOutboxCreate {
+                        idempotency_key: format!("upkeep-mail-{suffix}"),
+                        template_code: aster_forge_mail::MailTemplateCode::new(
+                            "register_activation",
+                        ),
+                        to_address: "upkeep@example.com".to_string(),
+                        to_name: None,
+                        payload_json: aster_forge_mail::StoredMailPayload::cleared(),
+                        supersede: aster_forge_mail::MailSupersede::Never,
+                    },
+                    wake,
+                )
+                .await
+                .map(|outcome| outcome.into_entry().id)
+                .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))
+        },
+    )
     .await
     .expect("the mail outbox fixture should insert");
     execute_sql(
