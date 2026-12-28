@@ -1,6 +1,7 @@
 //! 集成测试：`services`。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use aster_drive::services::files::file::StoreFromTempRequest;
 use std::collections::BTreeSet;
@@ -1510,12 +1511,8 @@ async fn test_version_restore_appends_head_and_preserves_history_blobs() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() {
-    use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
+    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
     let user = common::create_test_account(
@@ -1578,7 +1575,7 @@ async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() 
     let db = state.writer_db();
     match db.get_database_backend() {
         sea_orm::DbBackend::Sqlite => {
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "CREATE TRIGGER fail_restore_file_update BEFORE UPDATE ON files \
                  WHEN OLD.id = {} BEGIN SELECT RAISE(ABORT, 'forced restore failure'); END",
                 file.id
@@ -1587,7 +1584,7 @@ async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() 
             .unwrap();
         }
         sea_orm::DbBackend::Postgres => {
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "CREATE FUNCTION fail_restore_file_update_fn() RETURNS trigger AS $$ BEGIN \
                  IF OLD.id = {} THEN RAISE EXCEPTION 'forced restore failure'; END IF; \
                  RETURN NEW; END; $$ LANGUAGE plpgsql",
@@ -1595,7 +1592,7 @@ async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() 
             ))
             .await
             .unwrap();
-            db.execute_unprepared(
+            db.execute_sql(
                 "CREATE TRIGGER fail_restore_file_update BEFORE UPDATE ON files \
                  FOR EACH ROW EXECUTE FUNCTION fail_restore_file_update_fn()",
             )
@@ -1603,11 +1600,11 @@ async fn test_version_restore_failure_keeps_thumbnail_and_rolls_back_revision() 
             .unwrap();
         }
         sea_orm::DbBackend::MySql => {
-            db.execute_unprepared(&format!(
+            db.execute_unprepared_sql(&format!(
                 "CREATE TRIGGER fail_restore_file_update BEFORE UPDATE ON files FOR EACH ROW \
                  BEGIN IF OLD.id = {} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'forced restore failure'; END IF; END",
                 file.id
-            ))
+            ), None)
             .await
             .unwrap();
         }
@@ -3380,13 +3377,7 @@ async fn test_team_service_clamps_negative_default_storage_quota() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_team_service_rejects_create_without_default_policy_group() {
-    use sea_orm::ConnectionTrait;
-
     let state = common::setup().await;
     let owner = common::create_test_account(
         &state,
@@ -3399,7 +3390,7 @@ async fn test_team_service_rejects_create_without_default_policy_group() {
 
     state
         .writer_db()
-        .execute_unprepared("UPDATE storage_policy_groups SET is_default = FALSE;")
+        .execute_sql("UPDATE storage_policy_groups SET is_default = FALSE;")
         .await
         .unwrap();
     state

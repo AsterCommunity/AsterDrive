@@ -21,15 +21,24 @@ use aster_drive_model::entities::{
 #[derive(Default)]
 struct PolicySnapshotData {
     generation: u64,
+    reload_revision: u64,
     policies_by_id: HashMap<i64, storage_policy::Model>,
     policy_groups_by_id: HashMap<i64, storage_policy_group::Model>,
     placement_profiles_by_id: HashMap<i64, CompiledPlacementProfile>,
     user_policy_group_by_user_id: HashMap<i64, i64>,
+    user_policy_group_revisions: HashMap<i64, u64>,
     team_policy_group_by_team_id: HashMap<i64, i64>,
     enabled_remote_node_ids: HashSet<i64>,
     remote_node_id_by_policy_id: HashMap<i64, Option<i64>>,
     system_default_policy_group_id: Option<i64>,
     system_default_policy_id: Option<i64>,
+}
+
+/// Version of one user's policy-group assignment read from the snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UserPolicyGroupRevision {
+    reload: u64,
+    write: u64,
 }
 
 /// Compiled routing facts with versioned publication of committed assignment updates.
@@ -71,12 +80,29 @@ impl PolicySnapshot {
             return false;
         }
         next.generation = generation.wrapping_add(1);
+        next.reload_revision = snapshot.reload_revision.wrapping_add(1);
         *snapshot = next;
         true
     }
 }
 
 impl PolicySnapshotData {
+    fn user_policy_group_revision(&self, user_id: i64) -> UserPolicyGroupRevision {
+        UserPolicyGroupRevision {
+            reload: self.reload_revision,
+            write: self
+                .user_policy_group_revisions
+                .get(&user_id)
+                .copied()
+                .unwrap_or(0),
+        }
+    }
+
+    fn bump_user_policy_group_revision(&mut self, user_id: i64) {
+        let revision = self.user_policy_group_revisions.entry(user_id).or_insert(0);
+        *revision = revision.wrapping_add(1);
+    }
+
     /// Read and compile a replacement without holding the shared snapshot lock.
     async fn load(
         db: &DatabaseConnection,
@@ -297,10 +323,12 @@ impl PolicySnapshotData {
             .collect();
         Ok(Self {
             generation: 0,
+            reload_revision: 0,
             policies_by_id,
             policy_groups_by_id,
             placement_profiles_by_id,
             user_policy_group_by_user_id,
+            user_policy_group_revisions: HashMap::new(),
             team_policy_group_by_team_id,
             enabled_remote_node_ids,
             remote_node_id_by_policy_id,
@@ -492,12 +520,18 @@ impl PolicySnapshot {
         self.get_policy_group(group_id)
     }
 
+    /// Version of a user's assignment for a read that publishes later.
+    pub(crate) fn user_policy_group_revision(&self, user_id: i64) -> UserPolicyGroupRevision {
+        self.snapshot.read().user_policy_group_revision(user_id)
+    }
+
     /// Publish a committed user assignment and invalidate older database reads.
     pub fn set_user_policy_group(&self, user_id: i64, group_id: i64) {
         let mut snapshot = self.snapshot.write();
         snapshot
             .user_policy_group_by_user_id
             .insert(user_id, group_id);
+        snapshot.bump_user_policy_group_revision(user_id);
         snapshot.generation = snapshot.generation.wrapping_add(1);
     }
 
@@ -510,10 +544,37 @@ impl PolicySnapshot {
         snapshot.generation = snapshot.generation.wrapping_add(1);
     }
 
+    /// Publish a user assignment read only while no newer write or full reload won.
+    pub(crate) fn replace_user_policy_group_if_current(
+        &self,
+        user_id: i64,
+        revision: UserPolicyGroupRevision,
+        assignment: Option<i64>,
+    ) -> bool {
+        let mut snapshot = self.snapshot.write();
+        if snapshot.user_policy_group_revision(user_id) != revision {
+            return false;
+        }
+        match assignment {
+            Some(group_id) => {
+                snapshot
+                    .user_policy_group_by_user_id
+                    .insert(user_id, group_id);
+            }
+            None => {
+                snapshot.user_policy_group_by_user_id.remove(&user_id);
+            }
+        }
+        snapshot.bump_user_policy_group_revision(user_id);
+        snapshot.generation = snapshot.generation.wrapping_add(1);
+        true
+    }
+
     /// Remove a committed user assignment without allowing an older read to restore it.
     pub fn remove_user_policy_group(&self, user_id: i64) {
         let mut snapshot = self.snapshot.write();
         snapshot.user_policy_group_by_user_id.remove(&user_id);
+        snapshot.bump_user_policy_group_revision(user_id);
         snapshot.generation = snapshot.generation.wrapping_add(1);
     }
 
@@ -598,6 +659,7 @@ mod tests {
     use crate::config::DatabaseConfig;
     use crate::db;
     use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo};
+    use crate::runtime::SharedRuntimeState;
     use crate::services::storage_policy::policy::placement::{
         PlacementMatcher, PlacementPayloadEnvelope, StorageAdmissionConstraints,
         StoragePlacementContext,
@@ -1072,6 +1134,103 @@ mod tests {
                 expected_user
             );
         }
+    }
+
+    /// Two policy-group refreshes for one user: the older read finishes last
+    /// and must not overwrite the assignment published by the newer read.
+    #[tokio::test]
+    async fn older_user_policy_group_refresh_does_not_overwrite_newer_refresh() {
+        let state = crate::runtime::test_support::primary_state().await;
+        let db = state.writer_db().clone();
+        let policy = create_policy(&db, "Refresh Policy", "/tmp/refresh-policy", true).await;
+        let group_a = create_group(&db, "Group A", policy.id, true, 0, 0).await;
+        let group_b = create_group(&db, "Group B", policy.id, false, 0, 0).await;
+        let user = create_user(&state, "refresh-user", "refresh-user@example.test").await;
+        set_user_policy_group(&db, user.id, Some(group_a.id)).await;
+        let snapshot = state.policy_snapshot();
+        let connectors = builtin_storage_connector_registry().unwrap();
+        snapshot.reload(&db, &connectors).await.unwrap();
+        assert_eq!(
+            snapshot.resolve_default_policy_group_id(user.id),
+            Some(group_a.id)
+        );
+
+        let scenario = aster_forge_db::testing::interleave::Scenario::new();
+        let paused_point = scenario
+            .arm("user_policy_group.refresh.before_publish")
+            .expect("refresh pause point should arm");
+        let first_state = state.clone();
+        let first = scenario.spawn("older-refresh", async move {
+            crate::services::ops::config::runtime::refresh_user_policy_group(&first_state, user.id)
+                .await
+        });
+        let held = paused_point
+            .reached()
+            .await
+            .expect("older refresh should pause after reading the assignment");
+
+        // The writer row moves while the older read is held, then a second
+        // refresh publishes the newer assignment.
+        set_user_policy_group(&db, user.id, Some(group_b.id)).await;
+        paused_point.pass(1);
+        let second_state = state.clone();
+        let second = scenario.spawn("newer-refresh", async move {
+            crate::services::ops::config::runtime::refresh_user_policy_group(&second_state, user.id)
+                .await
+        });
+        second
+            .join()
+            .await
+            .expect("newer refresh should join")
+            .expect("newer refresh should succeed");
+        assert_eq!(
+            snapshot.resolve_default_policy_group_id(user.id),
+            Some(group_b.id)
+        );
+
+        paused_point.disarm();
+        held.release();
+        first
+            .join()
+            .await
+            .expect("older refresh should join")
+            .expect("older refresh should retry and succeed");
+        assert_eq!(
+            snapshot.resolve_default_policy_group_id(user.id),
+            Some(group_b.id),
+            "the older read must not overwrite the newer assignment"
+        );
+
+        // A direct committed assignment, a removal and a full reload each advance
+        // the version so an earlier read can no longer publish over them.
+        let before_direct = snapshot.user_policy_group_revision(user.id);
+        snapshot.set_user_policy_group(user.id, group_a.id);
+        assert!(!snapshot.replace_user_policy_group_if_current(
+            user.id,
+            before_direct,
+            Some(group_b.id)
+        ));
+
+        let before_remove = snapshot.user_policy_group_revision(user.id);
+        snapshot.remove_user_policy_group(user.id);
+        assert!(!snapshot.replace_user_policy_group_if_current(
+            user.id,
+            before_remove,
+            Some(group_a.id)
+        ));
+        assert_eq!(snapshot.resolve_default_policy_group_id(user.id), None);
+
+        let before_reload = snapshot.user_policy_group_revision(user.id);
+        snapshot.reload(&db, &connectors).await.unwrap();
+        assert!(!snapshot.replace_user_policy_group_if_current(
+            user.id,
+            before_reload,
+            Some(group_a.id)
+        ));
+        assert_eq!(
+            snapshot.resolve_default_policy_group_id(user.id),
+            Some(group_b.id)
+        );
     }
 
     /// Two reads may proceed concurrently, but a late older publication must

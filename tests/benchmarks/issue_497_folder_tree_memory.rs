@@ -4,6 +4,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+use aster_forge_db::ExecuteSql as _;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,9 +17,7 @@ use aster_drive::db::repository::{file_repo, folder_repo, policy_repo, user_repo
 use aster_drive_model::entities::{file, file_blob, folder};
 use aster_forge_file_classification::FileCategory;
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 
 struct MeasuringAllocator;
@@ -247,14 +246,10 @@ impl DiskMonitor {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn checkpoint(state: &aster_drive::runtime::PrimaryAppState) {
     state
         .writer_db()
-        .execute_unprepared("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute_sql("PRAGMA wal_checkpoint(TRUNCATE)")
         .await
         .expect("SQLite checkpoint should succeed");
 }

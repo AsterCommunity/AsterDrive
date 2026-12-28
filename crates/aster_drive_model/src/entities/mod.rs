@@ -49,7 +49,6 @@ pub mod team_member;
 pub mod upload_session;
 pub mod upload_session_part;
 pub mod user;
-pub mod user_email_claim;
 pub mod webdav_account;
 pub mod wopi_session;
 

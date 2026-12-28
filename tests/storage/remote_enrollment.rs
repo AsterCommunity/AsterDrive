@@ -1,6 +1,7 @@
 //! 远程节点接入测试。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::{body::to_bytes, test};
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -466,18 +467,12 @@ async fn test_master_binding_insert_conflicts_read_as_not_created() {
 /// name) is reported as `remote_node.unique_conflict` on create and update; other write
 /// failures keep their database error.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn test_remote_node_unique_conflicts_map_to_the_unique_conflict_code() {
-    use sea_orm::ConnectionTrait;
-
     let state = common::setup().await;
     let db = state.writer_db();
     create_remote_node(&state, "node-a").await;
     let node_b = create_remote_node(&state, "node-b").await;
-    db.execute_unprepared(
+    db.execute_sql(
         "CREATE UNIQUE INDEX test_managed_followers_unique_name ON managed_followers (name)",
     )
     .await

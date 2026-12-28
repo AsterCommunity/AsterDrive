@@ -2,6 +2,7 @@
 //! receipts. Forge owns the queue engine (claims, leases, heartbeats, CAS and
 //! retention), so tests here drive the product consumers through Forge's queue.
 
+use aster_forge_db::ExecuteSql as _;
 use std::time::Duration;
 
 use aster_drive_model::entities::{file, file_blob, folder};
@@ -707,12 +708,8 @@ async fn folder_tree_task_blocks_membership_changes_and_cleans_up() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn folder_tree_cancellation_cleans_staging_and_locks() {
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     let state = build_dispatch_test_state().await;
     let fixture = seed_folder_tree_fixture(&state, 4).await;
     let scope = WorkspaceStorageScope::Personal {
@@ -741,7 +738,7 @@ async fn folder_tree_cancellation_cleans_staging_and_locks() {
     };
     state
         .writer_db()
-        .execute_unprepared(&trigger)
+        .execute_unprepared_sql(&trigger, None)
         .await
         .unwrap();
     let stats = super::maintenance::drain(&state)
@@ -749,11 +746,11 @@ async fn folder_tree_cancellation_cleans_staging_and_locks() {
         .expect("drain should succeed");
     state
         .writer_db()
-        .execute_unprepared(if state.writer_db().get_database_backend() == DbBackend::Postgres {
+        .execute_unprepared_sql(if state.writer_db().get_database_backend() == DbBackend::Postgres {
             "DROP TRIGGER cancel_folder_tree_staging ON folder_tree_operation_members; DROP FUNCTION cancel_folder_tree_staging();"
         } else {
             "DROP TRIGGER cancel_folder_tree_staging"
-        })
+        }, None)
         .await
         .unwrap();
     assert_eq!(stats.canceled, 1);

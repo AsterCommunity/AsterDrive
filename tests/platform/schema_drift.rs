@@ -32,8 +32,7 @@ use aster_drive_model::entities::{
     share, storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
     storage_policy_connector_credential, storage_policy_group, storage_policy_group_rule,
     storage_policy_group_rule_target, tag, task_resource_publication, team, team_member,
-    upload_session, upload_session_part, user_email_claim, webdav_account, wopi_session,
-    workspace_activity,
+    upload_session, upload_session_part, webdav_account, wopi_session, workspace_activity,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityName, EntityTrait, IdenStatic, Iterable,
@@ -113,7 +112,6 @@ fn mapped_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(team_member::Entity),
         entity_schema!(upload_session::Entity),
         entity_schema!(upload_session_part::Entity),
-        entity_schema!(user_email_claim::Entity),
         entity_schema!(webdav_account::Entity),
         entity_schema!(wopi_session::Entity),
         entity_schema!(workspace_activity::Entity),

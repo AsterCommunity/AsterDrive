@@ -314,19 +314,18 @@ pub async fn find_all_by_team_paginated<C: ConnectionTrait>(
 mod cursor_budget_tests {
     use super::*;
     use aster_drive_model::entities::folder;
+    use aster_forge_db::ExecuteSql as _;
     use sea_orm::{ActiveModelTrait, Database, DbBackend, Schema, Set};
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`), unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "legacy wall-clock read (`chrono::Utc::now`) and schema DDL (`sea_orm::Schema::create_table_from_entity`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
     )]
     async fn purge_cursors_handle_equal_timestamps_without_counting_remaining_trash() {
         let mut db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = OFF")
-            .await
-            .unwrap();
+        db.execute_sql("PRAGMA foreign_keys = OFF").await.unwrap();
         let schema = Schema::new(DbBackend::Sqlite);
         db.execute(&schema.create_table_from_entity(file::Entity))
             .await

@@ -430,6 +430,95 @@ async fn finish_callback_exchanges_code_fetches_userinfo_and_issues_cookies() {
 }
 
 #[actix_web::test]
+async fn external_auto_provision_wins_over_a_pending_email_change() {
+    let (mock_provider, server) = start_mock_oauth2_provider().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
+    configure_oauth2_public_site_url(&state);
+    let app = create_test_app!(state.clone());
+    let (admin_token, _) = register_and_login!(app);
+    admin_create_user!(
+        app,
+        admin_token,
+        "alice",
+        "alice@example.com",
+        "password123"
+    );
+    let (alice_access, _) = login_user!(app, "alice", "password123");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change")
+            .insert_header(("Cookie", common::access_cookie_header(&alice_access)))
+            .insert_header(common::csrf_header_for(&alice_access))
+            .set_json(serde_json::json!({
+                "new_email": "oauth2-user@example.com"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
+    let token = common::extract_token_from_mail_message(
+        &mailbox.last_message().expect("email change mail"),
+        "/login#token=",
+    )
+    .expect("email change mail should carry its link");
+
+    let created = create_oauth2_provider_with(
+        &app,
+        &admin_token,
+        TestOAuth2ProviderOptions {
+            auto_provision_enabled: true,
+            ..TestOAuth2ProviderOptions::mock(&mock_provider.base_url)
+        },
+    )
+    .await;
+    let provider_key = created_provider_key(&created);
+    let state_value = start_oauth2_login(&app, &mock_provider, &provider_key, "/").await;
+    let resp = finish_oauth2_callback(&app, &provider_key, &state_value).await;
+    assert_eq!(resp.status(), 302);
+    assert!(common::extract_cookie(&resp, "drive-access").is_some());
+
+    let provisioned = aster_drive::db::repository::user_repo::find_by_email(
+        state.writer_db(),
+        state.account_store(),
+        "oauth2-user@example.com",
+    )
+    .await
+    .expect("users should query")
+    .expect("external auto-provisioning should own the address");
+    assert_ne!(provisioned.username, "alice");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change/confirm")
+            .insert_header(("Cookie", common::access_cookie_header(&alice_access)))
+            .insert_header(common::csrf_header_for(&alice_access))
+            .set_json(serde_json::json!({ "token": token }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"], "choose_another");
+
+    let alice = aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "alice",
+    )
+    .await
+    .expect("users should query")
+    .expect("alice should exist");
+    assert_eq!(alice.email, "alice@example.com");
+
+    server.stop(true).await;
+}
+
+#[actix_web::test]
 async fn local_email_policy_does_not_apply_to_oauth2_auto_provision() {
     let (mock_provider, server) = start_mock_oauth2_provider().await;
     let state = common::setup().await;

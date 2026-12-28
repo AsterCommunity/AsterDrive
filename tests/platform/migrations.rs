@@ -1,6 +1,7 @@
 //! 集成测试：`migration`。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use sea_orm::{
@@ -63,6 +64,7 @@ const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
 const REMOTE_REQUEST_NONCES_MIGRATION: &str = "m20261227_000005_remote_request_nonces";
 const IMPORT_TOTP_MIGRATION: &str = "m20261227_000006_import_totp_factors";
 const DROP_USER_INVITATIONS_MIGRATION: &str = "m20261227_000007_drop_user_invitations";
+const DROP_USER_EMAIL_CLAIMS_MIGRATION: &str = "m20261228_000001_drop_user_email_claims";
 
 #[expect(
     clippy::disallowed_methods,
@@ -267,10 +269,6 @@ async fn external_auth_callback_mode_upgrades_mysql() {
 
 /// Verify storage placement migration preserves legacy rule semantics.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn storage_placement_migration_preserves_legacy_rule_semantics() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -294,7 +292,7 @@ async fn storage_placement_migration_preserves_legacy_rule_semantics() {
         .expect("legacy placement policy should exist")
         .try_get_by_index(0)
         .expect("legacy placement policy id should decode");
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO storage_policy_groups \
          (id, name, description, is_enabled, is_default, created_at, updated_at) \
          VALUES (4441, 'Legacy placement group', '', 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP); \
@@ -377,7 +375,7 @@ async fn storage_placement_migration_preserves_legacy_rule_semantics() {
         .expect("legacy compatibility count should decode");
     assert_eq!(legacy_count, 1);
     // Cleanup preserves imported rules/targets and replaces only the obsolete generated description.
-    db.execute_unprepared("UPDATE storage_policy_group_rules SET description = 'Materialized from storage_policy_group_items; TODO remove in 0.6.0' WHERE id = 4442").await.unwrap();
+    db.execute_sql("UPDATE storage_policy_group_rules SET description = 'Materialized from storage_policy_group_items; TODO remove in 0.6.0' WHERE id = 4442").await.unwrap();
     CurrentMigrator::up(&db, None).await.unwrap();
     let manager = aster_drive_migration::SchemaManager::new(&db);
     assert!(
@@ -411,10 +409,6 @@ async fn storage_placement_migration_preserves_legacy_rule_semantics() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing_contract() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -438,7 +432,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
         .expect("policy should exist")
         .try_get_by_index(0)
         .expect("policy id should decode");
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO file_blobs \
          (id, hash, size, policy_id, storage_path, ref_count, created_at, updated_at) \
          VALUES (401, 'legacy-stored-hash', 3, {policy_id}, 'objects/legacy.bin', 3, \
@@ -519,7 +513,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
     );
 
     let empty_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO file_blobs \
          (hash, size, policy_id, storage_path, backing, ref_count, created_at, updated_at) \
          VALUES ('{empty_hash}', 0, {policy_id}, 'objects/stored-empty', 'stored', 1, \
@@ -533,7 +527,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
     .expect("stored and virtual empty blobs should occupy distinct unique namespaces");
 
     let invalid = db
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "INSERT INTO file_blobs \
              (hash, size, policy_id, storage_path, backing, ref_count, created_at, updated_at) \
              VALUES ('invalid-virtual', 1, {policy_id}, NULL, 'virtual_empty', 1, \
@@ -545,7 +539,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
         "backing CHECK should reject invalid virtual blobs"
     );
 
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO file_create_idempotencies \
          (actor_user_id, workspace_kind, workspace_id, key_hash, request_fingerprint, \
           result_file_id, created_at, expires_at) \
@@ -555,7 +549,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
     .await
     .expect("idempotency claim should allow a transaction-local null result");
     let duplicate = db
-        .execute_unprepared(
+        .execute_sql(
             "INSERT INTO file_create_idempotencies \
              (actor_user_id, workspace_kind, workspace_id, key_hash, request_fingerprint, \
               result_file_id, created_at, expires_at) \
@@ -572,7 +566,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn canonical_revision_ledger_backfills_history_head_and_user_properties() {
     let db = Database::connect("sqlite::memory:")
@@ -589,7 +583,7 @@ async fn canonical_revision_ledger_backfills_history_head_and_user_properties() 
 
     let created = "2026-08-01T00:00:00Z";
     let updated = "2026-08-03T00:00:00Z";
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO users (id, username, email, password_hash, role, status, storage_quota, storage_used, created_at, updated_at) \
          VALUES (101, 'revision-owner', 'revision-owner@example.test', 'hash', 'user', 'active', 1000, 60, '{created}', '{updated}'); \
          INSERT INTO storage_policies (id, name, driver_type, created_at, updated_at) \
@@ -728,7 +722,7 @@ async fn canonical_revision_ledger_backfills_history_head_and_user_properties() 
         .expect("foreign key check should run");
     assert!(foreign_key_violations.is_empty());
 
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO file_blobs (id, hash, storage_path, size, ref_count, policy_id, created_at, updated_at) \
          VALUES (204, 'revision-post-migration', 'revision-post-migration', 40, 1, 1, '{created}', '{updated}'); \
          INSERT INTO files (id, name, folder_id, team_id, blob_id, size, owner_user_id, created_by_user_id, created_by_username, mime_type, extension, compound_extension, file_category, created_at, updated_at, deleted_at) \
@@ -975,7 +969,7 @@ async fn canonical_revision_ledger_upgrades_mysql() {
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn canonical_revision_ledger_mysql_downgrade_rejects_case_collisions_before_schema_changes() {
     let database_url = common::mysql_empty_test_database_url().await;
@@ -986,7 +980,7 @@ async fn canonical_revision_ledger_mysql_downgrade_rejects_case_collisions_befor
     )
     .await
     .expect("current MySQL schema should apply");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO entity_properties \
          (entity_type, entity_id, namespace, name, value) VALUES \
          ('file', 99101, 'urn:Case', 'name', 'upper'), \
@@ -1022,7 +1016,7 @@ async fn canonical_revision_ledger_mysql_downgrade_rejects_case_collisions_befor
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn resource_lock_migration_backfills_workspace_and_typed_root() {
     let db = Database::connect("sqlite::memory:")
@@ -1036,7 +1030,7 @@ async fn resource_lock_migration_backfills_workspace_and_typed_root() {
     .expect("legacy resource-lock schema should apply");
 
     let now = "2026-08-03T00:00:00Z";
-    db.execute_unprepared(&format!(
+    db.execute_sql(&format!(
         "INSERT INTO users (id, username, email, password_hash, role, status, storage_quota, storage_used, created_at, updated_at) \
          VALUES (101, 'lock-owner', 'lock-owner@example.test', 'hash', 'user', 'active', 0, 0, '{now}', '{now}'); \
          INSERT INTO storage_policies (id, name, driver_type, created_at, updated_at) \
@@ -1175,10 +1169,6 @@ async fn resource_lock_migration_backfills_workspace_and_typed_root() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn resource_lock_migration_rejects_unresolved_legacy_target() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -1189,7 +1179,7 @@ async fn resource_lock_migration_rejects_unresolved_legacy_target() {
     )
     .await
     .expect("legacy resource-lock schema should apply");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO resource_locks (token, entity_type, entity_id, path, owner_id, owner_info, timeout_at, shared, deep, created_at) \
          VALUES ('orphan-token', 'file', 999999, '/orphan', NULL, NULL, NULL, 0, 0, datetime('now'))",
     )
@@ -1221,11 +1211,11 @@ async fn resource_lock_migration_rejects_unresolved_legacy_target() {
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn resource_lock_migration_rejects_unrepresentable_downgrade() {
     let db = setup_historical_schema_before_compat_cleanup().await;
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO users (id, username, email, password_hash, role, status, storage_quota, storage_used, created_at, updated_at) \
          VALUES (102, 'root-lock-owner', 'root-lock-owner@example.test', 'hash', 'user', 'active', 0, 0, datetime('now'), datetime('now')); \
          INSERT INTO resource_lock_namespaces (id, workspace_type, workspace_id, generation, created_at, updated_at) \
@@ -1375,10 +1365,6 @@ async fn required_upload_session_kind_migration_rolls_back_and_reapplies() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn required_upload_session_kind_migration_rejects_null_rows_without_deleting_them() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -1388,10 +1374,10 @@ async fn required_upload_session_kind_migration_rejects_null_rows_without_deleti
         .await
         .expect("0.4.x-compatible migrations should apply");
 
-    db.execute_unprepared("PRAGMA foreign_keys = OFF")
+    db.execute_sql("PRAGMA foreign_keys = OFF")
         .await
         .expect("foreign keys should disable for isolated legacy fixture");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO upload_sessions (\
             id, user_id, team_id, frontend_client_id, filename, total_size, chunk_size, \
             total_chunks, received_count, folder_id, policy_id, status, session_kind, \
@@ -1405,7 +1391,7 @@ async fn required_upload_session_kind_migration_rejects_null_rows_without_deleti
     )
     .await
     .expect("legacy null-kind upload session should insert");
-    db.execute_unprepared("PRAGMA foreign_keys = ON")
+    db.execute_sql("PRAGMA foreign_keys = ON")
         .await
         .expect("foreign keys should re-enable");
 
@@ -1430,10 +1416,6 @@ async fn required_upload_session_kind_migration_rejects_null_rows_without_deleti
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn required_upload_session_kind_migration_rejects_invalid_values_without_deleting_them() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -1443,10 +1425,10 @@ async fn required_upload_session_kind_migration_rejects_invalid_values_without_d
         .await
         .expect("0.4.x-compatible migrations should apply");
 
-    db.execute_unprepared("PRAGMA foreign_keys = OFF")
+    db.execute_sql("PRAGMA foreign_keys = OFF")
         .await
         .expect("foreign keys should disable for isolated legacy fixture");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO upload_sessions (\
             id, user_id, team_id, frontend_client_id, filename, total_size, chunk_size, \
             total_chunks, received_count, folder_id, policy_id, status, session_kind, \
@@ -1460,7 +1442,7 @@ async fn required_upload_session_kind_migration_rejects_invalid_values_without_d
     )
     .await
     .expect("legacy invalid-kind upload session should insert");
-    db.execute_unprepared("PRAGMA foreign_keys = ON")
+    db.execute_sql("PRAGMA foreign_keys = ON")
         .await
         .expect("foreign keys should re-enable");
 
@@ -2045,10 +2027,6 @@ async fn storage_policy_compatibility_migration_keeps_legacy_schema_writable_and
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn production_sqlite_migrator_rebuilds_referenced_storage_policy_parent_table() {
     let (db, _database_guard) =
         file_backed_sqlite_migration_database("storage-policy-parent-rebuild").await;
@@ -2077,7 +2055,7 @@ async fn production_sqlite_migrator_rebuilds_referenced_storage_policy_parent_ta
     CurrentMigrator::up(&db, Some(2))
         .await
         .expect("connector config and credential schema migrations should apply");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO file_blobs (id, hash, storage_path, size, policy_id, ref_count, created_at, updated_at) \
          VALUES (401, 'compatibility-blob', 'compatibility-blob', 1, 301, 1, \
                  '2026-08-05T00:00:00Z', '2026-08-05T00:00:00Z')",
@@ -2129,10 +2107,6 @@ async fn production_sqlite_migrator_rebuilds_referenced_storage_policy_parent_ta
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_restores_fk_state() {
     let (db, _database_guard) =
         file_backed_sqlite_migration_database("storage-policy-rebuild-rollback").await;
@@ -2144,13 +2118,13 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
     )
     .await
     .expect("pre-compatibility migrations should apply");
-    db.execute_unprepared("DROP INDEX idx_storage_policies_remote_node_id")
+    db.execute_sql("DROP INDEX idx_storage_policies_remote_node_id")
         .await
         .expect("fixture should release the production index name");
-    db.execute_unprepared("CREATE TABLE migration_index_name_guard (id INTEGER PRIMARY KEY)")
+    db.execute_sql("CREATE TABLE migration_index_name_guard (id INTEGER PRIMARY KEY)")
         .await
         .expect("fixture should create an unrelated index owner");
-    db.execute_unprepared(
+    db.execute_sql(
         "CREATE INDEX idx_storage_policies_remote_node_id ON migration_index_name_guard (id)",
     )
     .await
@@ -2195,10 +2169,6 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_existing_violation() {
     let (db, _database_guard) =
         file_backed_sqlite_migration_database("storage-policy-foreign-key-check").await;
@@ -2210,17 +2180,17 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
     )
     .await
     .expect("pre-compatibility migrations should apply");
-    db.execute_unprepared("PRAGMA foreign_keys = OFF")
+    db.execute_sql("PRAGMA foreign_keys = OFF")
         .await
         .expect("fixture should temporarily disable foreign keys");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO file_blobs (id, hash, storage_path, size, policy_id, ref_count, created_at, updated_at) \
          VALUES (402, 'orphaned-blob', 'orphaned-blob', 1, 999, 1, \
                  '2026-08-05T00:00:00Z', '2026-08-05T00:00:00Z')",
     )
     .await
     .expect("fixture should create an existing foreign-key violation");
-    db.execute_unprepared("PRAGMA foreign_keys = ON")
+    db.execute_sql("PRAGMA foreign_keys = ON")
         .await
         .expect("fixture should restore foreign-key enforcement before migration");
 
@@ -2297,10 +2267,6 @@ async fn file_backed_sqlite_migration_database(
     file_backed_sqlite_migration_database_with_max_connections(name, 1).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn file_backed_sqlite_migration_database_with_max_connections(
     name: &str,
     max_connections: u32,
@@ -2324,7 +2290,7 @@ async fn file_backed_sqlite_migration_database_with_max_connections(
         .await
         .expect("file-backed SQLite migration database should connect");
     database
-        .execute_unprepared("PRAGMA foreign_keys = ON")
+        .execute_sql("PRAGMA foreign_keys = ON")
         .await
         .expect("file-backed SQLite migration database should enforce foreign keys");
     (database, guard)
@@ -2361,7 +2327,7 @@ async fn migration_is_applied(db: &DatabaseConnection, migration_name: &str) -> 
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn storage_policy_compatibility_migration_tolerates_already_slim_schema() {
     let db = Database::connect("sqlite::memory:")
@@ -2375,7 +2341,7 @@ async fn storage_policy_compatibility_migration_tolerates_already_slim_schema() 
     )
     .await
     .expect("pre-compatibility migrations should apply");
-    db.execute_unprepared("ALTER TABLE storage_policies DROP COLUMN driver_type")
+    db.execute_sql("ALTER TABLE storage_policies DROP COLUMN driver_type")
         .await
         .expect("test fixture should emulate an early slim-schema snapshot");
 
@@ -2708,10 +2674,6 @@ fn steps_before_migration(migration_name: &str) -> u32 {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn storage_policy_legacy_cleanup_rejects_unmigrated_static_secrets_before_ddl() {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -2724,7 +2686,7 @@ async fn storage_policy_legacy_cleanup_rejects_unmigrated_static_secrets_before_
     )
     .await
     .expect("schema before storage cleanup should apply");
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO storage_policies (name, driver_type, endpoint, bucket, access_key, secret_key, base_path, max_file_size, allowed_types, options, is_default, chunk_size, created_at, updated_at, connector_id, storage_config) VALUES ('legacy', 's3', '', '', 'SECRET', '', '', 0, '[]', '{}', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'asterdrive.storage.s3', '{}')",
     )
     .await
@@ -3592,6 +3554,7 @@ async fn forge_import_migrations_are_one_way_and_drop_legacy_tables() {
         "users",
         "user_profiles",
         "user_invitations",
+        "user_email_claims",
         "auth_sessions",
     ] {
         assert!(
@@ -3883,10 +3846,6 @@ async fn allow_shared_webdav_locks_down_reports_duplicate_entity_locks() {
 const EXPIRED_STORAGE_COMPAT_MIGRATION: &str = "m20261105_000001_remove_expired_storage_compat";
 
 /// Seed the pre-cleanup schema with a bound upload, a part receipt and a converted encrypted target.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn expired_storage_compat_fixture(db: &DatabaseConnection) {
     CurrentMigrator::up(
         db,
@@ -3902,14 +3861,14 @@ async fn expired_storage_compat_fixture(db: &DatabaseConnection) {
         "INSERT INTO remote_storage_targets (id, master_binding_id, target_key, name, driver_type, endpoint, bucket, access_key, secret_key, base_path, connector_id, connector_config, last_error, created_at, updated_at) VALUES (61105, 61105, 'converted', 'Converted', 'local', '', '', '', '', 'old-prefix', 'asterdrive.storage.local', '{\"format_version\":1,\"connector_id\":\"asterdrive.storage.local\",\"schema_version\":1,\"values\":{\"base_path\":\"old-prefix\"}}', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
         "INSERT INTO remote_storage_target_credentials (id, target_id, connector_id, schema_version, ciphertext, created_at, updated_at) VALUES (61105, 61105, 'asterdrive.storage.local', 1, 'encrypted-credential-kept', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
     ] {
-        db.execute_unprepared(sql).await.unwrap();
+        db.execute_sql(sql).await.unwrap();
     }
 }
 
 /// Verify physical cleanup preserves session parts, connector state and credentials across backends.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn assert_expired_storage_compat_cleanup(db: &DatabaseConnection) {
     expired_storage_compat_fixture(db).await;
@@ -3979,7 +3938,7 @@ async fn assert_expired_storage_compat_cleanup(db: &DatabaseConnection) {
     Migrator::up(db, None).await.unwrap();
     for column in ["placement_profile_id", "placement_revision"] {
         assert!(
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "UPDATE upload_sessions SET {column} = NULL WHERE id = 'compat-upload'"
             ))
             .await
@@ -4024,10 +3983,6 @@ async fn assert_expired_storage_compat_cleanup(db: &DatabaseConnection) {
 }
 
 /// Verify incomplete bindings and plaintext credentials stop upgrade before destructive DDL.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
     expired_storage_compat_fixture(db).await;
     let manager = aster_drive_migration::SchemaManager::new(db);
@@ -4048,7 +4003,7 @@ async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
             "plaintext credentials",
         ),
     ] {
-        db.execute_unprepared(invalid_sql).await.unwrap();
+        db.execute_sql(invalid_sql).await.unwrap();
         let error = Migrator::run(
             db,
             aster_drive_migration::MigrationContext::without_mfa_key(
@@ -4077,7 +4032,7 @@ async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
                 .await
                 .unwrap()
         );
-        db.execute_unprepared(repair_sql).await.unwrap();
+        db.execute_sql(repair_sql).await.unwrap();
     }
     CurrentMigrator::up(db, None).await.unwrap();
 }
@@ -4134,14 +4089,10 @@ async fn expired_storage_compat_preflight_mysql() {
 
 /// Verify expired storage compat sqlite ddl failure rolls back rebuild and restores foreign keys.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn expired_storage_compat_sqlite_ddl_failure_rolls_back_rebuild_and_restores_foreign_keys() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     expired_storage_compat_fixture(&db).await;
-    db.execute_unprepared("CREATE INDEX test_legacy_endpoint ON remote_storage_targets(endpoint)")
+    db.execute_sql("CREATE INDEX test_legacy_endpoint ON remote_storage_targets(endpoint)")
         .await
         .unwrap();
     assert!(CurrentMigrator::up(&db, None).await.is_err());
@@ -4189,7 +4140,7 @@ async fn expired_storage_compat_sqlite_ddl_failure_rolls_back_rebuild_and_restor
         .unwrap()
         .unwrap();
     assert_eq!(mode.try_get_by_index::<i64>(0).unwrap(), 1);
-    db.execute_unprepared("DROP INDEX test_legacy_endpoint")
+    db.execute_sql("DROP INDEX test_legacy_endpoint")
         .await
         .unwrap();
     CurrentMigrator::up(&db, None).await.unwrap();
@@ -4222,16 +4173,10 @@ async fn expired_storage_compat_rejects_outer_transaction_with_foreign_keys_enab
 
 /// Rebuilds preserve a caller's disabled FK mode instead of unconditionally enabling it.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn expired_storage_compat_preserves_disabled_foreign_key_mode() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     expired_storage_compat_fixture(&db).await;
-    db.execute_unprepared("PRAGMA foreign_keys = OFF")
-        .await
-        .unwrap();
+    db.execute_sql("PRAGMA foreign_keys = OFF").await.unwrap();
     CurrentMigrator::up(&db, None).await.unwrap();
     let mode = db
         .query_one_raw(Statement::from_string(
@@ -4253,22 +4198,14 @@ async fn expired_storage_compat_preserves_disabled_foreign_key_mode() {
 
 /// Existing orphan rows reject cleanup in both standalone and outer-transaction entry paths.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_rows() {
     for outer_transaction in [false, true] {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         expired_storage_compat_fixture(&db).await;
-        db.execute_unprepared("PRAGMA foreign_keys = OFF")
+        db.execute_sql("PRAGMA foreign_keys = OFF").await.unwrap();
+        db.execute_sql("UPDATE upload_sessions SET user_id = 999999 WHERE id = 'compat-upload'")
             .await
             .unwrap();
-        db.execute_unprepared(
-            "UPDATE upload_sessions SET user_id = 999999 WHERE id = 'compat-upload'",
-        )
-        .await
-        .unwrap();
         let migration = CurrentMigrator::migrations()
             .into_iter()
             .find(|migration| migration.name() == EXPIRED_STORAGE_COMPAT_MIGRATION)
@@ -4324,7 +4261,7 @@ async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_
 /// while a key holds more than one row.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy migration rollback (`sea_orm_migration::MigratorTrait::down`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection) {
     CurrentMigrator::up(
@@ -4334,7 +4271,7 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
     .await
     .expect("schema before the dedup key migration should apply");
     let backend = db.get_database_backend();
-    db.execute_unprepared(
+    db.execute_sql(
         "INSERT INTO storage_policies (\
             name, connector_id, storage_config, max_file_size, allowed_types, \
             is_default, chunk_size, created_at, updated_at\
@@ -4365,7 +4302,7 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
         insert(81130, "live-hash", 1),
         insert(81131, "claimed-hash", -1),
     ] {
-        db.execute_unprepared(&statement)
+        db.execute_sql(&statement)
             .await
             .expect("pre-migration blob should insert");
     }
@@ -4388,12 +4325,12 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
     assert_eq!(adoptable(81131).await, None);
 
     // A new live generation next to the claimed one is accepted ...
-    db.execute_unprepared(&insert(81132, "claimed-hash", 1))
+    db.execute_sql(&insert(81132, "claimed-hash", 1))
         .await
         .expect("a live generation must coexist with a claimed one");
     // ... but a second live generation of a key still conflicts.
     assert!(
-        db.execute_unprepared(&insert(81133, "live-hash", 1))
+        db.execute_sql(&insert(81133, "live-hash", 1))
             .await
             .is_err()
     );
@@ -4402,7 +4339,7 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
         CurrentMigrator::down(db, Some(1)).await.is_err(),
         "rollback must refuse while a key holds a claimed and a live row"
     );
-    db.execute_unprepared("DELETE FROM file_blobs WHERE id = 81131")
+    db.execute_sql("DELETE FROM file_blobs WHERE id = 81131")
         .await
         .unwrap();
     CurrentMigrator::down(db, Some(1))
@@ -4413,7 +4350,7 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
 
     // MySQL commits each DDL statement, so a failed upgrade can leave the
     // column without the index swap. Rerunning `up` must resume from there.
-    db.execute_unprepared("ALTER TABLE file_blobs ADD COLUMN adoptable BOOLEAN NULL DEFAULT TRUE")
+    db.execute_sql("ALTER TABLE file_blobs ADD COLUMN adoptable BOOLEAN NULL DEFAULT TRUE")
         .await
         .expect("partial upgrade fixture should add the column");
     CurrentMigrator::up(db, Some(1))
@@ -4520,6 +4457,21 @@ impl MigratorTrait for MigratorBeforeDropUserInvitations {
             .iter()
             .position(|migration| migration.name() == DROP_USER_INVITATIONS_MIGRATION)
             .expect("drop user_invitations migration should be registered");
+        migrations.truncate(position);
+        migrations
+    }
+}
+
+/// The product migrations before the legacy `user_email_claims` table is dropped.
+struct MigratorBeforeDropUserEmailClaims;
+
+impl MigratorTrait for MigratorBeforeDropUserEmailClaims {
+    fn migrations() -> Vec<Box<dyn aster_drive_migration::MigrationTrait>> {
+        let mut migrations = CurrentMigrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|migration| migration.name() == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+            .expect("drop user_email_claims migration should be registered");
         migrations.truncate(position);
         migrations
     }
@@ -4927,24 +4879,9 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
         1,
         "internal request nonce row should stay"
     );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM user_email_claims WHERE email = 'stale@legacy.example'"
-        )
-        .await,
-        0,
-        "stale email claim should be rebuilt away"
-    );
-    assert_eq!(
-        migration_scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM user_email_claims WHERE kind = 'email' \
-             AND email IN ('alice@legacy.example', 'bob@legacy.example')"
-        )
-        .await,
-        2,
-        "claims should be rebuilt from the imported accounts"
+    assert!(
+        !sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table should be gone"
     );
     let imported_identity = db
         .query_one_raw(Statement::from_string(
@@ -4972,6 +4909,89 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
     );
 }
 
+/// The legacy `user_email_claims` table is dropped after the adoption migrations; the adoption
+/// no longer rebuilds claims, and the drop leaves an upgraded database current and idempotent.
+#[tokio::test]
+async fn drop_user_email_claims_migration_drops_table_after_adoption_and_is_idempotent() {
+    let names = aster_drive_migration::current_migration_names();
+    let claims_position = names
+        .iter()
+        .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+        .expect("drop user_email_claims migration should be registered");
+    assert_eq!(
+        claims_position + 1,
+        names.len(),
+        "the email-claims drop must follow every adoption migration"
+    );
+
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("SQLite migration fixture should connect");
+    aster_forge_db_migration::run_product_migrations::<PreAccountAdoptionMigrator>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("legacy Drive schema should apply");
+    seed_legacy_account_adoption_fixture(&db).await;
+
+    aster_forge_db_migration::run_product_migrations::<MigratorBeforeDropUserEmailClaims>(
+        &db,
+        aster_drive_migration::forge_migrations(),
+        &aster_drive_migration::database_migration_lock_options(),
+        aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("adoption migrations before the email-claims drop should apply");
+    assert!(
+        sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table stays until its own drop migration"
+    );
+    assert_eq!(
+        migration_scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM user_email_claims WHERE email = 'stale@legacy.example'"
+        )
+        .await,
+        1,
+        "the adoption must not rebuild email claims before the drop"
+    );
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("the email-claims drop should apply");
+    assert!(
+        !sqlite_table_exists(&db, "user_email_claims").await,
+        "the legacy email-claims table should be gone"
+    );
+    let history = aster_drive_migration::inspect_migration_history(&db)
+        .await
+        .expect("migrated history should inspect");
+    assert_eq!(
+        history.track,
+        aster_drive_migration::MigrationTrack::Current
+    );
+    assert!(history.pending_current.is_empty());
+    assert_eq!(history.applied, names);
+
+    Migrator::run(
+        &db,
+        aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::system_clock(),
+        ),
+    )
+    .await
+    .expect("re-running on an upgraded database should be a no-op");
+    assert!(!sqlite_table_exists(&db, "user_email_claims").await);
+}
+
 /// The legacy `user_invitations` table is dropped after the adoption migrations and the drop
 /// leaves an upgraded database current and idempotent.
 #[tokio::test]
@@ -4981,18 +5001,21 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
         .iter()
         .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
         .expect("drop user_invitations migration should be registered");
-    assert_eq!(
-        drop_position + 1,
-        names.len(),
-        "the legacy invitation drop must follow every adoption migration"
-    );
-    let discard_position = names
+    let claims_position = names
         .iter()
-        .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
-        .expect("legacy auth state cleanup should be registered");
+        .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
+        .expect("drop user_email_claims migration should be registered");
     assert!(
-        drop_position > discard_position,
-        "the drop must run after the pending-invitation cleanup"
+        drop_position
+            > names
+                .iter()
+                .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
+                .expect("legacy auth state cleanup should be registered"),
+        "the invitation drop must run after the pending-invitation cleanup"
+    );
+    assert!(
+        claims_position > drop_position,
+        "the email-claims drop must follow the invitation drop"
     );
 
     let db = Database::connect("sqlite::memory:")

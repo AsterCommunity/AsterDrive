@@ -9,6 +9,7 @@ use aster_forge_audit::{
     AuditLogBufferConfig, AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey,
     AuditWriter,
 };
+use aster_forge_db::ExecuteSql as _;
 use aster_forge_runtime::{BufferedWriterState, OverflowPolicy, WriteFailureClass};
 use sea_orm::ConnectionTrait;
 use std::{sync::Arc, time::Duration};
@@ -48,10 +49,6 @@ async fn audit_count(state: &PrimaryAppState) -> u64 {
 
 /// Installs a DB-level insert rejection for one entity id on the Forge audit
 /// table: portable across the supported backends.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn install_audit_reject_trigger(state: &PrimaryAppState, entity_id: i64) {
     let trigger = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Sqlite => format!(
@@ -74,15 +71,11 @@ async fn install_audit_reject_trigger(state: &PrimaryAppState, entity_id: i64) {
     };
     state
         .writer_db()
-        .execute_unprepared(&trigger)
+        .execute_unprepared_sql(&trigger, None)
         .await
         .unwrap();
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn drop_audit_reject_trigger(state: &PrimaryAppState) {
     let statement = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Postgres => {
@@ -92,7 +85,7 @@ async fn drop_audit_reject_trigger(state: &PrimaryAppState) {
     };
     state
         .writer_db()
-        .execute_unprepared(&statement)
+        .execute_unprepared_sql(&statement, None)
         .await
         .unwrap();
 }
@@ -182,17 +175,13 @@ async fn best_effort_admission_rejection_preserves_folder_creation() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn query_and_export_reject_incomplete_persistence_without_exposing_payload() {
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
     // A deterministic DB-level rejection is portable across supported databases.
     state
         .writer_db()
-        .execute_unprepared(&format!("DROP TABLE {AUDIT_LOGS_TABLE}"))
+        .execute_sql(&format!("DROP TABLE {AUDIT_LOGS_TABLE}"))
         .await
         .unwrap();
     state.audit_writer = Arc::new(AuditWriter::new(state.audit_store().clone()));
@@ -229,22 +218,18 @@ async fn query_and_export_reject_incomplete_persistence_without_exposing_payload
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
     let state = common::setup().await;
     state
         .writer_db()
-        .execute_unprepared("CREATE TABLE audit_atomic_probe (id BIGINT PRIMARY KEY)")
+        .execute_sql("CREATE TABLE audit_atomic_probe (id BIGINT PRIMARY KEY)")
         .await
         .unwrap();
     let transaction = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     transaction
-        .execute_unprepared("INSERT INTO audit_atomic_probe (id) VALUES (1)")
+        .execute_sql("INSERT INTO audit_atomic_probe (id) VALUES (1)")
         .await
         .unwrap();
     // A negative actor id is rejected by the Forge audit store, without

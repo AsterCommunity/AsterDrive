@@ -546,12 +546,35 @@ async fn test_root_binary_config_delete_rejects_system_config_key() {
     let err_json: Value = serde_json::from_str(&stderr).expect("error output json");
     assert_eq!(err_json["ok"], false);
     assert_eq!(err_json["error"]["code"], "E013");
-    assert!(
-        err_json["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("cannot delete system configuration")
+    assert_eq!(
+        err_json["error"]["message"],
+        "cannot delete system configuration"
     );
+}
+
+#[tokio::test]
+async fn test_root_binary_config_delete_reports_exact_missing_key() {
+    let database_url = setup_database_url().await;
+    let key = "missing.'\"漢字";
+
+    let output = run_aster_drive(&[
+        "config",
+        "--database-url",
+        &database_url,
+        "delete",
+        "--key",
+        key,
+    ]);
+    assert!(
+        !output.status.success(),
+        "deleting an unknown key should fail"
+    );
+
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be utf-8");
+    let err_json: Value = serde_json::from_str(&stderr).expect("error output json");
+    assert_eq!(err_json["ok"], false);
+    assert_eq!(err_json["error"]["code"], "E006");
+    assert_eq!(err_json["error"]["message"], format!("config key '{key}'"));
 }
 
 #[tokio::test]

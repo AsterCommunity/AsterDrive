@@ -2,6 +2,7 @@
 
 use crate::common;
 use crate::common::task_support;
+use aster_forge_db::ExecuteSql as _;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
@@ -13,7 +14,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
 use parking_lot::Mutex;
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::Value;
 use testcontainers::{GenericImage, ImageExt, runners::AsyncRunner};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -1194,10 +1195,6 @@ async fn recovery_mode_probes_and_moves_content_without_deleting_source_policy()
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn recovery_mode_moves_only_virtual_empty_without_resolving_source_driver() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1210,7 +1207,7 @@ async fn recovery_mode_moves_only_virtual_empty_without_resolving_source_driver(
     // recoverability should still produce a no-stored-objects plan without resolving it.
     state
         .writer_db()
-        .execute_unprepared(&format!(
+        .execute_sql(&format!(
             "UPDATE storage_policies SET connector_id = 'asterdrive.storage.unknown', storage_config = '{{}}' WHERE id = {}",
             source.id
         ))

@@ -536,10 +536,10 @@ pub(crate) async fn authorize_workspace_mutation_on<'db, C: InTransaction>(
             actor_user_id,
         } => {
             team_repo::lock_active_by_id(db, team_id).await?;
-            // 持有 team guard 后再作 current/locking read，避免 MySQL RR 的旧快照。
-            // 成员移除/归档持同一行锁，因此撤权与发布有确定的数据库先后顺序。
+            // 持有 team guard 后再读成员关系；成员移除/归档持同一行锁，且写事务在
+            // READ COMMITTED 下读取当前已提交行，因此撤权与发布有确定的数据库先后顺序。
             let membership =
-                team_member_repo::lock_by_team_and_user(db, team_id, actor_user_id).await?;
+                team_member_repo::find_by_team_and_user(db, team_id, actor_user_id).await?;
             ensure_team_member(membership)?;
         }
     }

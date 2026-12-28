@@ -1,6 +1,7 @@
 //! Remote-target audit names migrate logs and action selection as one DML transaction.
 use crate::common;
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
+use aster_forge_db::ExecuteSql as _;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
 
@@ -393,20 +394,16 @@ async fn audit_names_preserve_empty_selection_and_merge_duplicate_names() {
 
 /// Verify audit names update failure rolls back logs and action selection.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn audit_names_update_failure_rolls_back_logs_and_action_selection() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     let config = r#"["admin_create_remote_ingress_profile"]"#;
     fixture(&db, config).await;
     let before = logs(&db).await;
-    db.execute_unprepared("CREATE TRIGGER reject_audit_update BEFORE UPDATE ON audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END").await.unwrap();
+    db.execute_sql("CREATE TRIGGER reject_audit_update BEFORE UPDATE ON audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END").await.unwrap();
     assert!(Migrator::up(&db, None).await.is_err());
     assert_eq!(logs(&db).await, before);
     assert_eq!(read_config(&db).await, config);
-    db.execute_unprepared("DROP TRIGGER reject_audit_update")
+    db.execute_sql("DROP TRIGGER reject_audit_update")
         .await
         .unwrap();
     Migrator::up(&db, None).await.unwrap();

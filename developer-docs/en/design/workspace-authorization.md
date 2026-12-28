@@ -31,7 +31,7 @@ File/directory deletion no longer accepts an `allow_locked` boolean bypass. Prot
 
 ## Concurrency and authority
 
-Mutations acquire the workspace namespace before owner/team, membership/actor/credential and resource rows, preserving quota, revision, lease and ordered-resource requirements. Team removal/archive uses the same team row as publication. Membership reads under that guard use current/locking reads, including on MySQL REPEATABLE READ.
+Mutations acquire the workspace namespace before owner/team, membership/actor/credential and resource rows, preserving quota, revision, lease and ordered-resource requirements. Team removal/archive uses the same team row as publication. READ COMMITTED keeps each statement on current rows but leaves row locks and foreign-key parent locks in place, so the acquisition order still prevents deadlocks. Membership reads under that guard run at READ COMMITTED, so they see the latest committed membership.
 
 Writer owns permission and revocation facts. WebDAV caches only the verifier associated with expensive password verification; every request checks current account, verifier, owner and team facts. Cache invalidation is an optimization: republishing a stale cache entry after revocation cannot restore authority.
 

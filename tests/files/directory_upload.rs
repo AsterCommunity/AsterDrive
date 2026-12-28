@@ -476,27 +476,29 @@ async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_paren
     let personal_txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    let personal_result = folder_repo::create_or_find_by_name_in_parent(
-        &personal_txn,
-        folder::ActiveModel {
-            name: Set(personal.name.clone()),
-            owner_user_id: Set(Some(owner.id)),
-            created_by_user_id: Set(Some(owner.id)),
-            created_by_username: Set(owner.username.clone()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-        owner.id,
-        None,
-        &personal.name,
-    )
-    .await
-    .expect("personal conflict should reload the existing parent");
+    let (personal_result, personal_created) =
+        folder_repo::create_or_find_by_name_in_parent_with_created(
+            &personal_txn,
+            folder::ActiveModel {
+                name: Set(personal.name.clone()),
+                owner_user_id: Set(Some(owner.id)),
+                created_by_user_id: Set(Some(owner.id)),
+                created_by_username: Set(owner.username.clone()),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+            owner.id,
+            None,
+            &personal.name,
+        )
+        .await
+        .expect("personal conflict should reload the existing parent");
     aster_forge_db::transaction::rollback(personal_txn)
         .await
         .unwrap();
     assert_eq!(personal_result.id, personal.id);
+    assert!(!personal_created);
 
     let team = team::create_team(
         &state,
@@ -523,27 +525,29 @@ async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_paren
     let team_txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
-    let team_result = folder_repo::create_or_find_by_name_in_team_parent(
-        &team_txn,
-        folder::ActiveModel {
-            name: Set(team_folder.name.clone()),
-            team_id: Set(Some(team.id)),
-            created_by_user_id: Set(Some(owner.id)),
-            created_by_username: Set(owner.username),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-        team.id,
-        None,
-        &team_folder.name,
-    )
-    .await
-    .expect("team conflict should reload the existing parent");
+    let (team_result, team_created) =
+        folder_repo::create_or_find_by_name_in_team_parent_with_created(
+            &team_txn,
+            folder::ActiveModel {
+                name: Set(team_folder.name.clone()),
+                team_id: Set(Some(team.id)),
+                created_by_user_id: Set(Some(owner.id)),
+                created_by_username: Set(owner.username),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+            team.id,
+            None,
+            &team_folder.name,
+        )
+        .await
+        .expect("team conflict should reload the existing parent");
     aster_forge_db::transaction::rollback(team_txn)
         .await
         .unwrap();
     assert_eq!(team_result.id, team_folder.id);
+    assert!(!team_created);
 }
 
 #[actix_web::test]

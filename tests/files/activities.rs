@@ -3,9 +3,8 @@ use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{file_repo, folder_repo, workspace_activity_repo};
 use aster_drive_model::entities::{file, workspace_activity};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
-};
+use aster_forge_db::ExecuteSql as _;
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde_json::{Value, json};
 
 macro_rules! request {
@@ -144,10 +143,6 @@ async fn activity_is_mandatory_when_optional_audit_is_disabled() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
@@ -173,7 +168,7 @@ async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
     let mut changes = state.storage_change_bus.subscribe();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE workspace_activities")
+        .execute_sql("DROP TABLE workspace_activities")
         .await
         .unwrap();
     let (status, _) = request!(
@@ -598,10 +593,6 @@ async fn activity_export_is_authorized_formula_safe_and_snapshot_bounded() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database helper adoption; migrate in the owning flow"
-)]
 async fn tags_are_atomic_idempotent_metadata_changes() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -634,7 +625,7 @@ async fn tags_are_atomic_idempotent_metadata_changes() {
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE workspace_activities")
+        .execute_sql("DROP TABLE workspace_activities")
         .await
         .unwrap();
     let (status, _) = request!(
@@ -748,7 +739,7 @@ async fn display_names_match_details_listing_search_and_fall_back_when_cleared()
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn properties_record_only_real_changes_and_activity_failure_rolls_back() {
     let state = common::setup().await;
@@ -780,7 +771,7 @@ async fn properties_record_only_real_changes_and_activity_failure_rolls_back() {
     // Removing the required table injects a real persistence failure across every backend.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE workspace_activities")
+        .execute_sql("DROP TABLE workspace_activities")
         .await
         .unwrap();
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();

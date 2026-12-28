@@ -1,6 +1,7 @@
 //! 集成测试：`auth`。
 
 use crate::common;
+use aster_forge_db::ExecuteSql as _;
 
 use actix_web::body::MessageBody;
 use actix_web::cookie::SameSite;
@@ -802,13 +803,7 @@ async fn test_failed_setup_releases_initialization_claim() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture resets the default policy group directly with unprepared SQL to exercise both deployment profiles"
-)]
 async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
-    use sea_orm::ConnectionTrait;
-
     for (index, profile) in [
         aster_drive::config::DeploymentProfile::Single,
         aster_drive::config::DeploymentProfile::Cluster,
@@ -819,7 +814,7 @@ async fn test_setup_state_machine_is_identical_across_deployment_profiles() {
         let mut state = common::setup().await;
         state
             .writer_db()
-            .execute_unprepared("UPDATE storage_policy_groups SET is_default = FALSE;")
+            .execute_sql("UPDATE storage_policy_groups SET is_default = FALSE;")
             .await
             .unwrap();
         state
@@ -5231,12 +5226,8 @@ async fn test_avatar_switch_to_none_deletes_uploaded_objects() {
 /// A unique conflict at INSERT time (stood in for by an extra unique index the credential-id
 /// pre-check does not know about) is a client error, not a database error, and stores nothing.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture adds a unique index the credential-id pre-check does not know about to exercise insert-conflict mapping"
-)]
 async fn test_passkey_registration_insert_conflict_is_a_validation_error() {
-    use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
     let state = common::setup_with_memory_cache().await;
     configure_passkey_public_site_url(&state);
@@ -5246,7 +5237,7 @@ async fn test_passkey_registration_insert_conflict_is_a_validation_error() {
     let db = state.writer_db();
 
     register_test_passkey(&app, &access, "Laptop").await;
-    db.execute_unprepared("CREATE UNIQUE INDEX test_passkeys_unique_user ON passkeys (user_id)")
+    db.execute_sql("CREATE UNIQUE INDEX test_passkeys_unique_user ON passkeys (user_id)")
         .await
         .unwrap();
 

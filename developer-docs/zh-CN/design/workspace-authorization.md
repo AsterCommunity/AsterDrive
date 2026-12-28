@@ -34,7 +34,7 @@ Repository 仍只提供事实查询、锁定读取和原子 SQL。类型和模�
 
 ## 并发与数据库一致性
 
-写入统一先取得 workspace lock namespace，再锁 owner/team、成员/actor/credential 及实际资源。具体 use case 仍需遵守现有配额、revision、task lease 和有序资源锁约束。成员移除/团队归档持有同一 team 行；发布持 guard 后再作 current membership read，不能在 MySQL REPEATABLE READ 下依赖较早建立的普通快照。
+写入统一先取得 workspace lock namespace，再锁 owner/team、成员/actor/credential 及实际资源。具体 use case 仍需遵守现有配额、revision、task lease 和有序资源锁约束。READ COMMITTED 只改变语句可见行，不改变行锁和外键父行锁，因此下面的加锁顺序仍用于避免死锁。成员移除/团队归档持有同一 team 行；发布持 guard 后在 READ COMMITTED 下读取最新已提交的成员关系。
 
 授权资格、撤权和资源范围来自 writer；reader 仅服务允许滞后的 projection。WebDAV 认证缓存只保留昂贵密码验证对应的 verifier 指纹，每次请求核对当前账号、verifier、owner 和团队资格。删除缓存只是优化，撤销后并发回填旧值仍必须失败。
 

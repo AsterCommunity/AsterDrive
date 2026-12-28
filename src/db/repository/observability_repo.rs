@@ -143,6 +143,7 @@ pub async fn remote_node_counts<C: ConnectionTrait>(db: &C) -> Result<Vec<Remote
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql as _;
     use sea_orm::{Database, DbBackend, QueryTrait, Statement};
 
     #[test]
@@ -173,22 +174,22 @@ mod tests {
     #[tokio::test]
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) and unprepared SQL (`sea_orm::ConnectionTrait::execute_unprepared`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
     )]
     async fn sqlite_aggregates_expiration_states_reservations_and_cleanup_claims() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE upload_sessions (id TEXT PRIMARY KEY, session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)").await.unwrap();
-        db.execute_unprepared(
+        db.execute_sql("CREATE TABLE upload_sessions (id TEXT PRIMARY KEY, session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)").await.unwrap();
+        db.execute_sql(
             "CREATE TABLE file_blobs (id BIGINT PRIMARY KEY, ref_count INTEGER, updated_at TEXT, backing TEXT DEFAULT 'stored')",
         )
         .await
         .unwrap();
-        db.execute_unprepared(
+        db.execute_sql(
             "CREATE TABLE managed_followers (id BIGINT PRIMARY KEY, is_enabled BOOLEAN, last_probe_at TEXT, last_probe_error TEXT DEFAULT '')",
         )
         .await
         .unwrap();
-        db.execute_unprepared("INSERT INTO file_blobs (id, ref_count, updated_at) VALUES (10, 0, '2000-01-01 00:00:00+00:00'), (11, -1, '2000-01-01 00:00:00+00:00'), (12, 1, '2000-01-01 00:00:00+00:00')").await.unwrap();
+        db.execute_sql("INSERT INTO file_blobs (id, ref_count, updated_at) VALUES (10, 0, '2000-01-01 00:00:00+00:00'), (11, -1, '2000-01-01 00:00:00+00:00'), (12, 1, '2000-01-01 00:00:00+00:00')").await.unwrap();
         use aster_drive_migration::MigratorTrait;
         // 按名字定位：append 新 migration 不能再破坏本 fixture 的假设。
         let migration = aster_drive_migration::Migrator::migrations()
@@ -211,9 +212,7 @@ mod tests {
         let active = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
             "SELECT COUNT(*) AS count FROM file_blobs WHERE ref_count > 0 AND cleanup_pending_since IS NULL".to_owned())).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
         assert_eq!(active, 1);
-        db.execute_unprepared("DELETE FROM file_blobs")
-            .await
-            .unwrap();
+        db.execute_sql("DELETE FROM file_blobs").await.unwrap();
         let now = Utc::now();
         let statement = upload_backlog_query(DbBackend::Sqlite, now).build(DbBackend::Sqlite);
         let plan = db
@@ -280,7 +279,7 @@ mod tests {
         let blobs = blob_backlog(&db).await.unwrap();
         assert_eq!(blobs.count, 2);
         assert_eq!(blobs.oldest.unwrap().timestamp(), before.timestamp());
-        db.execute_unprepared(
+        db.execute_sql(
             "INSERT INTO managed_followers (id, is_enabled) VALUES (1, true), (2, false), (3, true)",
         )
         .await
@@ -302,9 +301,7 @@ mod tests {
                 .count,
             1
         );
-        db.execute_unprepared("DELETE FROM upload_sessions")
-            .await
-            .unwrap();
+        db.execute_sql("DELETE FROM upload_sessions").await.unwrap();
         assert!(upload_backlog(&db, now).await.unwrap().is_empty());
         migration.down(&manager).await.unwrap();
         let count = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,

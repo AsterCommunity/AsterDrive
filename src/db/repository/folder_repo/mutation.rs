@@ -127,8 +127,9 @@ async fn insert_without_conflict<C: ConnectionTrait>(
 ) -> Result<Option<folder::Model>> {
     model.initialize_attribution();
     // The live folder-name index is an expression index, so it cannot be named as a portable
-    // PostgreSQL conflict target. PostgreSQL/SQLite accept an unqualified DO NOTHING. MySQL
-    // uses LAST_INSERT_ID(id) so the duplicate winner remains visible under REPEATABLE READ.
+    // PostgreSQL conflict target. PostgreSQL/SQLite accept an unqualified DO NOTHING. MySQL has
+    // no unqualified DO NOTHING; a no-op duplicate-key update leaves LAST_INSERT_ID unset so
+    // `try_insert` reports the conflict and the caller reloads the winner with a current read.
     match Folder::insert(model)
         .on_conflict(folder_insert_conflict(db.get_database_backend()))
         .try_insert()
@@ -149,9 +150,9 @@ async fn insert_without_conflict<C: ConnectionTrait>(
 
 fn folder_insert_conflict(backend: DbBackend) -> OnConflict {
     if backend == DbBackend::MySql {
-        let mut on_conflict = OnConflict::columns([folder::Column::Id]);
-        on_conflict.value(folder::Column::Id, Expr::cust("LAST_INSERT_ID(id)"));
-        on_conflict
+        OnConflict::new()
+            .do_nothing_on([folder::Column::Id])
+            .to_owned()
     } else {
         OnConflict::new().do_nothing().to_owned()
     }
@@ -306,8 +307,9 @@ mod tests {
 
         let mysql = insert_sql(DbBackend::MySql);
         assert!(
-            mysql.contains("ON DUPLICATE KEY UPDATE `id` = LAST_INSERT_ID(id)"),
+            mysql.contains("ON DUPLICATE KEY UPDATE `id` = `id`"),
             "{mysql}"
         );
+        assert!(!mysql.contains("LAST_INSERT_ID"), "{mysql}");
     }
 }

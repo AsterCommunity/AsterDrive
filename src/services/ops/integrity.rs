@@ -1215,7 +1215,8 @@ pub(crate) async fn reconcile_blob_reference_count(
     intent: BlobReconcileIntent,
 ) -> Result<Option<ReconciledBlob>> {
     aster_forge_db::transaction::with_transaction(db, async |txn| {
-        // Lock before the first consistent read, including MySQL REPEATABLE READ.
+        // Lock the blob before recounting so adoption and cleanup serialize on the row;
+        // the write transaction reads current committed references under READ COMMITTED.
         let mut blob = match file_repo::lock_blob_by_id(txn, blob_id).await {
             Ok(blob) => blob,
             Err(AsterError::RecordNotFound(_)) => return Ok(None),
