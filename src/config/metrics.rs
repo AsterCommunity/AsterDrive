@@ -49,7 +49,15 @@ pub fn create_provider(
             // The OTLP exporter connects directly; no product outbound policy applies to it.
             None,
         )
-        .map_err(|error| AsterError::config_error(error.to_string()))
+        .map_err(|error| {
+            let message = match &error {
+                aster_forge_metrics::MetricError::Config(source) => {
+                    source.operator_detail().to_string()
+                }
+                _ => error.to_string(),
+            };
+            AsterError::config_error(message)
+        })
 }
 
 #[cfg(test)]

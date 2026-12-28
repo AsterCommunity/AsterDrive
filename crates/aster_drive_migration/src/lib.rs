@@ -115,7 +115,11 @@ mod m20261227_000005_remote_request_nonces;
 mod m20261227_000006_import_totp_factors;
 mod m20261227_000007_drop_user_invitations;
 mod m20261228_000001_drop_user_email_claims;
+mod m20261228_000003_add_name_keys;
+mod m20261228_000004_byte_exact_columns;
 mod migration_context;
+mod name_keys;
+mod preflight;
 mod totp_import;
 
 /// Migration name of the merged baseline schema; the anchor every supported
@@ -330,6 +334,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000006_import_totp_factors::Migration),
             Box::new(m20261227_000007_drop_user_invitations::Migration),
             Box::new(m20261228_000001_drop_user_email_claims::Migration),
+            Box::new(m20261228_000003_add_name_keys::Migration),
+            Box::new(m20261228_000004_byte_exact_columns::Migration),
         ]
     }
 }

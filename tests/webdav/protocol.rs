@@ -1793,18 +1793,22 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
     .expect("large lockdiscovery parent folder should insert");
 
     let children = (0..520)
-        .map(|index| folder::ActiveModel {
-            name: Set(format!("child-{index:04}")),
-            parent_id: Set(Some(parent.id)),
-            team_id: Set(None),
-            owner_user_id: Set(Some(owner.id)),
-            created_by_user_id: Set(Some(owner.id)),
-            created_by_username: Set(owner.username.clone()),
-            policy_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            deleted_at: Set(None),
-            ..Default::default()
+        .map(|index| {
+            let mut child = folder::ActiveModel {
+                name: Set(format!("child-{index:04}")),
+                parent_id: Set(Some(parent.id)),
+                team_id: Set(None),
+                owner_user_id: Set(Some(owner.id)),
+                created_by_user_id: Set(Some(owner.id)),
+                created_by_username: Set(owner.username.clone()),
+                policy_id: Set(None),
+                created_at: Set(now),
+                updated_at: Set(now),
+                deleted_at: Set(None),
+                ..Default::default()
+            };
+            child.sync_name_key();
+            child
         })
         .collect::<Vec<_>>();
     folder::Entity::insert_many(children)

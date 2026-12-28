@@ -85,6 +85,7 @@ fn dashboard_selectors_use_registered_names_and_supported_labels() {
         .build()
         .unwrap();
     let _recorder = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+    let _db_metrics = aster_forge_metrics::DbClientMetrics::new(&provider).unwrap();
     let mut schema = BTreeMap::new();
     for descriptor in provider.descriptors() {
         let name = descriptor.prometheus_name();
@@ -361,6 +362,7 @@ fn published_catalog_matches_actual_schema() {
         .build()
         .unwrap();
     let _recorder = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+    let _db_metrics = aster_forge_metrics::DbClientMetrics::new(&provider).unwrap();
     let actual = provider.descriptors();
     assert_eq!(
         catalog["schema"],

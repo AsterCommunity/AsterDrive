@@ -157,6 +157,7 @@ mod tests {
         folder::Model {
             id: 1,
             name: "docs".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("docs").key(),
             parent_id: None,
             team_id: None,
             owner_user_id: Some(1),
@@ -178,6 +179,7 @@ mod tests {
         file::Model {
             id: 7,
             name: "report.txt".to_string(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("report.txt").key(),
             folder_id: None,
             team_id: None,
             blob_id: 11,

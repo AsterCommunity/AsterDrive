@@ -5,6 +5,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -52,7 +53,7 @@ async fn truncate_existing_display_names(manager: &SchemaManager<'_>) -> Result<
 
     manager
         .get_connection()
-        .execute_unprepared(&statement)
+        .execute_sql(&statement)
         .await
         .map_err(|error| {
             DbErr::Migration(format!(

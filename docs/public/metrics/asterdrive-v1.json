@@ -1097,6 +1097,18 @@
         "exporter"
       ],
       "buckets": [],
+      "description": "aster.telemetry.export.dropped_data_points under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "ObservableCounter",
+      "name": "aster.telemetry.export.dropped_data_points",
+      "prometheus": "aster_telemetry_export_dropped_data_points_total",
+      "unit": "{data_point}"
+    },
+    {
+      "attributes": [
+        "exporter"
+      ],
+      "buckets": [],
       "description": "aster.telemetry.export.failures under astercosm-metrics/v1.",
       "integer_attributes": [],
       "kind": "ObservableCounter",

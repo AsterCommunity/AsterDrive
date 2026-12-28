@@ -18,6 +18,9 @@ pub struct Model {
     /// Display name including the extension; unique among live siblings within the same
     /// workspace folder.
     pub name: String,
+    /// Case- and Unicode-form-independent key of `name`: `FoldedName::new(&name).key()`.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(ignore))]
+    pub name_key: aster_forge_validation::name_key::NameKey,
     /// Parent folder; references `folders.id`. `None` places the file at the workspace
     /// root level outside any folder row.
     pub folder_id: Option<i64>,
@@ -139,6 +142,7 @@ impl ActiveModelBehavior for ActiveModel {
         if insert {
             self.initialize_attribution();
         }
+        self.sync_name_key();
         if self.name.is_set() || self.mime_type.is_set() {
             let mut name = active_string_value(&self.name).map(ToOwned::to_owned);
             let mut mime_type = active_string_value(&self.mime_type).map(ToOwned::to_owned);
@@ -183,6 +187,13 @@ fn active_i64_value(value: &ActiveValue<i64>) -> Option<i64> {
 }
 
 impl ActiveModel {
+    /// Keep `name_key` in step with a set `name`; direct entity inserts bypass `before_save`.
+    pub fn sync_name_key(&mut self) {
+        if let ActiveValue::Set(name) = &self.name {
+            self.name_key = Set(aster_forge_validation::name_key::FoldedName::new(name).key());
+        }
+    }
+
     /// Initialize attribution only for genuinely new resources, never for migrated rows.
     pub fn initialize_attribution(&mut self) {
         self.modified_by_user_id = self.created_by_user_id.clone();

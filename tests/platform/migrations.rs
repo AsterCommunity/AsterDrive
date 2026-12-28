@@ -5,8 +5,7 @@ use aster_forge_db::ExecuteSql as _;
 
 use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr,
-    FromQueryResult, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement,
 };
 
 const ALLOW_SHARED_WEBDAV_LOCKS_MIGRATION: &str = "m20260604_000001_allow_shared_webdav_locks";
@@ -730,9 +729,7 @@ async fn canonical_revision_ledger_backfills_history_head_and_user_properties() 
     ))
     .await
     .expect("post-migration file fixture should insert");
-    let post_migration_file = aster_drive_model::entities::file::Model::find_by_statement(Statement::from_string(DbBackend::Sqlite,"SELECT *, NULL AS modified_by_user_id, NULL AS modified_by_username, NULL AS modified_at FROM files WHERE id = 302")).one(&db)
-        .await
-        .expect("post-migration file should load").expect("post-migration file should exist");
+    let post_migration_file = super::name_key_migration::load_file_before_name_key(&db, 302).await;
     let post_migration_revision = aster_drive::db::repository::revision_repo::create_initial(
         &db,
         &post_migration_file,
@@ -894,9 +891,7 @@ async fn assert_canonical_revision_ledger_upgrade_on_backend(db: &DatabaseConnec
             .await
             .expect("post-upgrade fixture statement should execute");
     }
-    let file = aster_drive_model::entities::file::Model::find_by_statement(Statement::from_string(db.get_database_backend(),"SELECT *, NULL AS modified_by_user_id, NULL AS modified_by_username, NULL AS modified_at FROM files WHERE id = 9302")).one(db)
-        .await
-        .expect("post-upgrade file should load").expect("post-upgrade file should exist");
+    let file = super::name_key_migration::load_file_before_name_key(db, 9302).await;
     let revision = aster_drive::db::repository::revision_repo::create_initial(
         db,
         &file,
@@ -4918,9 +4913,12 @@ async fn drop_user_email_claims_migration_drops_table_after_adoption_and_is_idem
         .iter()
         .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
         .expect("drop user_email_claims migration should be registered");
-    assert_eq!(
-        claims_position + 1,
-        names.len(),
+    let last_adoption_position = names
+        .iter()
+        .rposition(|name| name.starts_with("m20261227_"))
+        .expect("adoption migrations should be registered");
+    assert!(
+        claims_position > last_adoption_position,
         "the email-claims drop must follow every adoption migration"
     );
 
@@ -5001,16 +4999,24 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
         .iter()
         .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
         .expect("drop user_invitations migration should be registered");
+    let last_adoption_position = names
+        .iter()
+        .rposition(|name| name.starts_with("m20261226_") || name.starts_with("m20261227_"))
+        .expect("adoption migrations should be registered");
+    assert_eq!(
+        last_adoption_position, drop_position,
+        "the legacy invitation drop must follow every adoption migration"
+    );
+    let discard_position = names
+        .iter()
+        .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
+        .expect("legacy auth state cleanup should be registered");
     let claims_position = names
         .iter()
         .position(|name| name == DROP_USER_EMAIL_CLAIMS_MIGRATION)
         .expect("drop user_email_claims migration should be registered");
     assert!(
-        drop_position
-            > names
-                .iter()
-                .position(|name| name == DISCARD_LEGACY_AUTH_STATE_MIGRATION)
-                .expect("legacy auth state cleanup should be registered"),
+        drop_position > discard_position,
         "the invitation drop must run after the pending-invitation cleanup"
     );
     assert!(

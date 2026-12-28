@@ -8,6 +8,7 @@
     reason = "shipped migration: its DDL is released"
 )]
 
+use aster_forge_db::ExecuteSql as _;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseExecutor, DbBackend, Statement};
 
@@ -149,7 +150,7 @@ async fn cleanup_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             return Err(DbErr::Migration("SQLite storage cleanup requires foreign keys disabled before its outer transaction".into()));
         }
         for sql in statements {
-            connection.execute_unprepared(&sql).await?;
+            connection.execute_sql(&sql).await?;
         }
         if !connection
             .query_all_raw(Statement::from_string(

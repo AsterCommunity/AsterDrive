@@ -1,14 +1,6 @@
 //! One-time Kodo S3 -> native configuration gate. Never guesses a bucket mapping.
 //! TODO(qiniu-native-0.8.0): remove this upgrade bridge when the released V1 upgrade window closes.
 
-#![cfg_attr(
-    test,
-    expect(
-        clippy::disallowed_methods,
-        reason = "shipped migration: its DDL is released"
-    )
-)]
-
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::Value;
@@ -174,6 +166,7 @@ fn upgrade(config: &mut Value) -> Result<bool, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql as _;
     use serde_json::json;
 
     #[test]
@@ -215,7 +208,7 @@ mod tests {
                 "CREATE TABLE remote_storage_targets(id INTEGER,connector_id TEXT,connector_config TEXT)",
                 "CREATE TABLE background_tasks(id INTEGER,kind TEXT,status TEXT,payload_json TEXT)",
             ] {
-                db.execute_unprepared(sql).await.unwrap();
+                db.execute_sql(sql).await.unwrap();
             }
             let mut insert = Query::insert();
             insert.into_table(Alias::new(table));

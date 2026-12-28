@@ -32,6 +32,7 @@ fn publication_folder_snapshot() -> folder::Model {
     folder::Model {
         id: 99,
         name: "published".into(),
+        name_key: aster_forge_validation::name_key::FoldedName::new("published").key(),
         parent_id: None,
         team_id: None,
         owner_user_id: None,
@@ -105,6 +106,7 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
         let file = file::Model {
             id: 99,
             name: "published.zip".into(),
+            name_key: aster_forge_validation::name_key::FoldedName::new("published.zip").key(),
             folder_id: None,
             team_id: match scope {
                 WorkspaceStorageScope::Team { team_id, .. } => Some(team_id),
