@@ -29,7 +29,7 @@ AsterDrive 不内置 TLS 终端。
 - 代理层不要拦掉 WebDAV 的 `PROPFIND`、`MOVE`、`COPY`、`LOCK`、`UNLOCK`
 - 代理层不要覆盖缩略图接口返回的 `ETag` / `Cache-Control`
 - 代理层必须保留真实 `Host`，并正确传递公网协议。AsterDrive 会用请求 Host 在 `公开站点地址` 列表里做精确匹配，生成对应域名的分享、WebDAV 和 WOPI URL
-- 如果你希望 AsterDrive 识别真实客户端 IP，前置反向代理链上**每一跳**都要列进 `network_trust.trusted_proxies`。AsterDrive 只在连接来源命中 `trusted_proxies` 时读取 `X-Forwarded-For`，从右往左跳过可信地址，第一个不可信地址就是客户端；否则忽略转发头，按实际连接来源处理。放在 CDN（例如 Cloudflare）后面时，按 [trusted proxies 与 CDN](#trusted-proxies-与-cdn) 填完整链路，不要只填最后一跳
+- 缺省 `network_trust.trusted_proxies` 是 `["private"]`，已覆盖私网反向代理、Docker 网桥和平台转发面；但预设不含 loopback（`127.0.0.0/8`、`::1`），宿主机代理经 loopback 连接时要显式写 `["private", "127.0.0.1", "::1"]`。AsterDrive 只在连接来源命中 `trusted_proxies` 时读取 `X-Forwarded-For`，从右往左跳过可信地址，第一个不可信地址就是客户端；否则忽略转发头，按实际连接来源处理。放在 CDN（例如 Cloudflare）后面时，按 [trusted proxies 与 CDN](#trusted-proxies-与-cdn) 填完整链路，不要只填最后一跳
 - 只认 `X-Forwarded-For`。`Forwarded`、`CF-Connecting-IP` 和 `X-Real-IP` 都不会读取，也不能当成用户身份凭据
 - 这组地址同时决定限流、审计和会话上下文里的客户端 IP。完整规则见下文 [trusted proxies 与 CDN](#trusted-proxies-与-cdn) 和 [访问限流](/reference/config/rate-limit/)
 
@@ -381,9 +381,13 @@ AsterDrive 的缩略图接口已经返回了：
 
 ## trusted proxies 与 CDN
 
-AsterDrive 按客户端 IP 做限流、记录审计并判断会话来源。服务直接暴露在公网时，客户端 IP 就是 TCP 连接的对端地址，`trusted_proxies` 保持为空即可。服务放在反向代理或 CDN 后面时，对端变成代理，必须把这条链上的每一跳代理都列进 `network_trust.trusted_proxies`，服务才会从 `X-Forwarded-For` 里取出真实客户端地址。
+AsterDrive 按客户端 IP 做限流、记录审计并判断会话来源。`network_trust.trusted_proxies` 缺省为 `["private"]`，展开为 RFC 1918（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）、RFC 6598 共享地址（`100.64.0.0/10`）和 RFC 4193 唯一本地地址（`fc00::/7`），所以私网里的反向代理、Docker 网桥网关和平台转发面默认就能从 `X-Forwarded-For` 取出真实客户端地址。预设不包含 loopback（`127.0.0.0/8`、`::1`），宿主机代理经 loopback 连接时写 `["private", "127.0.0.1", "::1"]`。服务直接暴露在公网时公网对端不在预设里，行为与旧默认一致，默认即可，想显式表达可写 `[]`。放在 CDN 后面时要和反向代理一起把 CDN 公布的网段和代理地址列进 `trusted_proxies`。
 
-:::caution[没配对的后果]
+:::tip[共享内网或容器网络]
+私网预设信任所有私网对端，同一网络里的其他机器也能写 `X-Forwarded-For`，会让客户端共用一个限流桶、审计 IP 不准。一般 NAT 或内网场景很少见；如果监听端口所在网络里有不可信对端，建议写 `[]` 或只列自己的代理地址。`["private", "10.0.0.0/8"]` 这类与预设范围重复的写法会以 Forge 的 `CoveredByPreset` 拒绝启动，改用其中一种写法即可。
+:::
+
+:::caution[代理不在 trusted_proxies 里时]
 所有客户端会被当成代理出口的那一个（或几个）地址，共用同一个限流桶，审计日志里记录的也都是代理地址。管理页面一次加载多个列表时还可能很快触发限流。
 :::
 
@@ -404,19 +408,20 @@ AsterDrive 按客户端 IP 做限流、记录审计并判断会话来源。服�
 
 ### 日志里的转发头警告
 
-当对端不在 `trusted_proxies` 里，请求却带着 `X-Forwarded-For`、`Forwarded`、`X-Forwarded-Proto` 或 `X-Forwarded-Host` 时，服务会记录一条 `WARN`，提示转发头被忽略、客户端地址取的是对端地址，并列出出现的请求头名称和对端地址类别（环回、私有或公网，不含具体地址）。每个进程在每份 `trusted_proxies` 配置下只记录一次，不是每个请求都记。
+当对端不在 `trusted_proxies` 里，请求却带着 `X-Forwarded-For`、`Forwarded`、`X-Forwarded-Proto` 或 `X-Forwarded-Host` 时，服务会记录一条 `WARN`，提示转发头被忽略、客户端地址和请求来源都取对端地址，并列出出现的请求头名称和对端地址类别（环回、私有或公网，不含具体地址）；警告也会提示可用 `private` 关键字覆盖私网代理。每个进程在每份 `trusted_proxies` 配置下只记录一次，不是每个请求都记。
 
-看到这条警告时，检查是不是漏了某一跳代理：如果这个对端确实是你自己的代理、网关或 CDN，把它的地址或网段加进 `trusted_proxies`；如果对端是普通客户端，它本来就不该发送这些头，保持忽略即可。
+看到这条警告时，检查是不是漏了某一跳代理：如果这个对端确实是你自己的代理、网关或 CDN，把它的地址或网段加进 `trusted_proxies`（私网对端可以直接用 `private`，loopback 写 `127.0.0.1` / `::1`）；如果对端是普通客户端，它本来就不该发送这些头，保持忽略即可。
 
 ### 按部署方式填写
 
 | 部署方式 | 服务看到的对端 | `trusted_proxies` |
 | --- | --- | --- |
-| 直连公网，没有代理 | 客户端 | `[]` |
-| 反向代理和服务都在宿主机上，经 loopback 通信 | `127.0.0.1` 或 `::1` | `["127.0.0.1", "::1"]` |
-| 服务在 Docker 容器里，反向代理在宿主机上 | Docker 网络的网关，例如 `172.17.0.1` | 网关地址 |
-| 反向代理也在容器里，与服务在同一 Docker 网络 | 代理容器的地址（重建后会变） | 该网络的网段 |
-| Cloudflare 回源到反向代理，再到服务 | 反向代理 | 反向代理的地址，加上 Cloudflare 全部网段 |
+| 直连公网，没有代理 | 客户端（公网） | 默认即可（`["private"]` 不含公网）；想显式表达可写 `[]` |
+| 反向代理和服务都在宿主机上，经 loopback 通信 | `127.0.0.1` 或 `::1` | `["private", "127.0.0.1", "::1"]`（预设不含 loopback），或只写 `["127.0.0.1", "::1"]` |
+| 服务在 Docker 容器里，反向代理在宿主机上 | Docker 网络的网关，例如 `172.17.0.1` | 默认即可，或写网关地址 |
+| 反向代理也在容器里，与服务在同一 Docker 网络 | 代理容器的地址（重建后会变） | 默认即可，或写该网络的网段 |
+| 共享内网、VPC 或集群网络，不可信对端可直连监听端口 | 私网地址 | 建议 `[]` 或只列自己的代理地址 |
+| Cloudflare 回源到反向代理，再到服务 | 反向代理 | 反向代理的地址，加上 Cloudflare 全部网段（默认不含公网 CDN 网段） |
 | Cloudflare 直接回源到服务 | Cloudflare 节点 | Cloudflare 全部网段 |
 
 `127.0.0.1` 只适合最后一种 loopback 情况。服务在 Docker bridge 网络里时，宿主机上的代理连进来，容器看到的是网关地址，不是 `127.0.0.1`。
@@ -430,7 +435,7 @@ docker inspect <容器名> --format '{{range $name, $net := .NetworkSettings.Net
 docker network inspect <网络名> --format '{{range .IPAM.Config}}{{.Gateway}} {{.Subnet}}{{"\n"}}{{end}}'
 ```
 
-宿主机上的代理连到发布端口时，填网关地址即可，例如：
+默认的 `private` 预设已覆盖 Docker 网关；需要显式收紧时也可以只填网关地址，例如：
 
 ```toml
 [network_trust]

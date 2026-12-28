@@ -40,7 +40,7 @@ title: "升级到 AsterForge 运行时"
 
    另外：日志文件打不开、`RUST_LOG` 无效或已安装订阅器现在会拒绝启动（以前只警告）；`RUST_LOG` 只接受 `target=level`，不支持 span/字段过滤或正则。
 8. **删除 `[config_sync].topic` 和 `ASTER__CONFIG_SYNC__TOPIC`。** reload 通道由产品命名空间和 `config_sync.endpoint` 中的 Redis 数据库号派生（reload 为 `com.astercosm.drive.config_reload`，Storage SSE 为 `com.astercosm.drive.storage_events`，实际 Redis channel 为 `com:astercosm:drive:<name>:db<N>`）。配置文件里的旧 `topic` 会在启动时自动删除并保留 `config.toml.bak-*`；环境变量设置它会拒绝启动。两个部署共用同一个 Redis 时，改用不同的数据库号区分。见 [配置同步](/reference/config/config-sync/#通道怎么派生)。
-9. **检查 `network_trust.trusted_proxies`。** 无效条目（包括前后带空白）现在会拒绝启动并指出第几条无效，不再只是跳过并警告。反向代理或 CDN 后面要列出从 AsterDrive 看到的整条代理链；对端不在列表里却携带转发头时，每个进程会记录一条 `WARN` 提示漏了代理跳。配置方法见 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
+9. **检查 `network_trust.trusted_proxies`。** 无效条目（包括前后带空白）现在会拒绝启动并指出第几条无效，不再只是跳过并警告。未写 `trusted_proxies` 的配置现在默认使用 `["private"]`（RFC 1918、`100.64.0.0/10`、`fc00::/7`，不含 loopback），显式写 `[]` 仍然谁都不信；原来由旧模板写出的 `trusted_proxies = []` 会保持不信任。反向代理或 CDN 后面要列出从 AsterDrive 看到的整条代理链（loopback 代理补 `127.0.0.1`/`::1`，CDN 另列 CDN 网段）；共享内网中不可信对端能直连监听端口时建议写 `[]` 或只列自己的代理地址。对端不在列表里却携带转发头时，每个进程会记录一条 `WARN` 提示漏了代理跳。配置方法见 [反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
 10. **检查主密钥和存储凭据加密密钥。** `auth.mfa_secret_key` 和 `auth.storage_credential_secret_key` 现在按 Forge 主密钥规则校验：**32 到 1024 个可打印 ASCII 字符，首尾不能有空白，至少 8 个不同字符**。不满足的密钥会拒绝启动并指出问题，不会自动修剪。
     - storage credential 密钥：旧版本加密前会先去掉首尾空白，所以如果配置里的值带了空白，删掉空白即可保持已有存储凭据可解密。
     - MFA 密钥：旧版本既不修剪也没有长度检查。用带空白或过短密钥封存的旧 MFA 密文无法用新的封装器打开，需要按迁移步骤保留旧密钥完成转换，否则受影响的用户必须重新绑定 MFA。升级时如果存在旧 MFA 密文而缺少可用的旧密钥，启动会拒绝并指出需要处理的数量（不输出密钥）。

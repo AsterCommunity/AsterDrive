@@ -6,14 +6,11 @@ use std::rc::Rc;
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
-use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavFileSystem, DavIfResourceState,
-    DavIfStateResolver, DavLockSystem, DavMetaData, DavRequestResource, DavResolve,
-    DavResolveError, DavTarget,
+    DavDownloadOpenError, DavLockSystem, DavMetaData, DavRequestResource, DavResolve, DavTarget,
 };
 use aster_forge_webdav::ports::credential::DavPrincipal;
-use aster_forge_webdav::wire::headers::{DavIfEvaluationError, enforce_if_header};
+use aster_forge_webdav::wire::headers::enforce_if_header_with_representation;
 use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_webdav::wire::response::{
     DavDownloadMethod, DavMultiRangeLimits, DavMultiRangePolicy, DavRangeLimitBehavior,
@@ -21,7 +18,7 @@ use aster_forge_webdav::wire::response::{
 };
 use futures::StreamExt;
 
-use crate::webdav::backend::{AsterDavFs, AsterDavRepresentation, DriveDavTarget};
+use crate::webdav::backend::{AsterDavFs, DriveDavTarget};
 use crate::webdav::responses;
 
 const MULTI_RANGE_MAXIMUM_HEADER_BYTES: usize = 8 * 1024;
@@ -61,85 +58,6 @@ pub(crate) fn apply_browser_content_isolation(
             http::HeaderValue::from_static(crate::services::files::file::inline_sandbox_csp()),
         );
     }
-}
-
-/// Evaluates a WebDAV `If` header against the representation GET/HEAD already selected, so the
-/// entity tag and the bytes of the response come from one lookup (RFC 4918 §10.4.3, RFC 9110
-/// §8.8.1).
-pub(crate) struct RepresentationIfResolver<'a, L> {
-    filesystem: &'a AsterDavFs,
-    lock_system: &'a L,
-    representation: &'a AsterDavRepresentation,
-    target_path: &'a DavPath,
-}
-
-impl<'a, L> RepresentationIfResolver<'a, L> {
-    pub(crate) const fn new(
-        filesystem: &'a AsterDavFs,
-        lock_system: &'a L,
-        representation: &'a AsterDavRepresentation,
-        target_path: &'a DavPath,
-    ) -> Self {
-        Self {
-            filesystem,
-            lock_system,
-            representation,
-            target_path,
-        }
-    }
-}
-
-impl<L: Sync> DavResolve for RepresentationIfResolver<'_, L> {
-    type Target = DriveDavTarget;
-
-    async fn resolve(&self, path: &DavPath) -> Result<DriveDavTarget, DavResolveError> {
-        self.filesystem.resolve(path).await
-    }
-}
-
-impl<L: DavLockSystem<Target = DriveDavTarget>> DavIfStateResolver
-    for RepresentationIfResolver<'_, L>
-{
-    async fn resolve_if_state(
-        &self,
-        target: &DriveDavTarget,
-    ) -> Result<DavIfResourceState, DavBackendError> {
-        let etag = if target.path() == self.target_path {
-            self.representation.etag()
-        } else {
-            match self.filesystem.metadata(target).await {
-                Ok(metadata) => metadata.etag(),
-                Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            }
-        };
-        let now = self.lock_system.now()?;
-        let lock_tokens = self
-            .lock_system
-            .discover(target)
-            .await?
-            .into_iter()
-            .filter(|lock| lock.timeout_at.is_none_or(|timeout_at| timeout_at > now))
-            .map(|lock| lock.token)
-            .collect();
-        Ok(DavIfResourceState { etag, lock_tokens })
-    }
-}
-
-pub(crate) async fn enforce_get_if<L: DavLockSystem<Target = DriveDavTarget>>(
-    resource: &DavRequestResource<'_, DriveDavTarget>,
-    representation: &AsterDavRepresentation,
-    dav_fs: &AsterDavFs,
-    lock_system: &L,
-    prefix: &str,
-) -> Result<(), DavIfEvaluationError> {
-    let resolver = RepresentationIfResolver::new(
-        dav_fs,
-        lock_system,
-        representation,
-        resource.target().path(),
-    );
-    enforce_if_header(&resolver, resource, prefix).await
 }
 
 enum DownloadAttempt {
@@ -239,7 +157,14 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
     };
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
-    if let Err(error) = enforce_get_if(resource, &representation, dav_fs, lock_system, prefix).await
+    if let Err(error) = enforce_if_header_with_representation(
+        dav_fs,
+        lock_system,
+        resource,
+        &representation,
+        prefix,
+    )
+    .await
     {
         return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
             if_evaluation_error_response(&error),

@@ -1429,13 +1429,13 @@ pub async fn create_test_account(
     }
 }
 
-async fn create_test_account_at_api_endpoint<S, B, E>(
+async fn post_account_at_api_endpoint<S, B, E>(
     app: &S,
     endpoint: &str,
     username: &str,
     email: &str,
     password: &str,
-) -> i64
+) -> serde_json::Value
 where
     S: actix_web::dev::Service<
             actix_http::Request,
@@ -1462,9 +1462,7 @@ where
     let status = response.status();
     let body: serde_json::Value = actix_web::test::read_body_json(response).await;
     assert_eq!(status, 201, "account creation should return 201: {body}");
-    body["data"]["id"]
-        .as_i64()
-        .expect("account creation response should contain user id")
+    body
 }
 
 /// Creates the initial administrator through the public setup endpoint.
@@ -1484,7 +1482,11 @@ where
     B::Error: std::fmt::Debug,
     E: std::fmt::Debug,
 {
-    create_test_account_at_api_endpoint(app, "/api/v1/auth/setup", username, email, password).await
+    let body =
+        post_account_at_api_endpoint(app, "/api/v1/auth/setup", username, email, password).await;
+    body["data"]["id"]
+        .as_i64()
+        .expect("setup response should contain user id")
 }
 
 /// Creates an empty personal-workspace file through the canonical HTTP lifecycle.
@@ -1557,20 +1559,22 @@ where
         "test account helper requires storage setup to be complete"
     );
 
-    let user_id = create_test_account_at_api_endpoint(
-        app,
-        "/api/v1/auth/register",
-        username,
-        email,
-        password,
-    )
-    .await;
+    let body =
+        post_account_at_api_endpoint(app, "/api/v1/auth/register", username, email, password).await;
     if let Some(token) =
         extract_verification_token_from_mail_sender_or_outbox(db, mail_sender).await
     {
         activate_registered_account(app, &token, password).await;
     }
-    user_id
+    if let Some(user_id) = body["data"]["id"].as_i64() {
+        return user_id;
+    }
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(db).await;
+    aster_drive::db::repository::user_repo::find_by_username(db, &forge.account_store, username)
+        .await
+        .expect("registered account lookup should succeed")
+        .expect("registered account should exist")
+        .id
 }
 
 /// Activates a freshly registered account with its mailed activation link and password.

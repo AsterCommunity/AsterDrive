@@ -5,7 +5,6 @@ use crate::runtime::PrimaryAppState;
 use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::kernel::{AccountKernel, AccountKernelInputs, FlowWorker};
 use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
-use aster_forge_utils::time::SystemClock;
 use std::sync::{Arc, Mutex};
 
 /// 准备主节点运行时（配置和日志应在此之前初始化）
@@ -77,7 +76,7 @@ pub async fn prepare_primary(
         tasks: common.stores.task_queue.clone(),
         runtime_id: common.config_sync.runtime_id().clone(),
         clock: common.stores.clock.clone(),
-        time_source: Arc::new(SystemClock),
+        time_source: common.stores.clock.time_source(),
         rate_limiter: None,
         hooks_runtime,
     })

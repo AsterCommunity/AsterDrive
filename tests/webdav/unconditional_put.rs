@@ -291,10 +291,13 @@ async fn test_conditional_put_keeps_its_precondition_during_upload() {
         .await
         .expect("target");
     let metadata = dav_fs.metadata(&target).await.expect("metadata");
+    let version = dav_fs
+        .version(&metadata)
+        .expect("file metadata should carry a write version");
     let mut handle = dav_fs
         .open_write(
             &target,
-            DavWriteMode::ReplaceUnchanged(&metadata),
+            DavWriteMode::ReplaceUnchanged(version),
             DavWriteOptions {
                 expected_length: None,
                 credentials: credentials(user_id),

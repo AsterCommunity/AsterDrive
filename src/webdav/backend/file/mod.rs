@@ -809,7 +809,7 @@ fn map_store_error_to_write(error: crate::errors::AsterError) -> DavWriteError {
         crate::errors::AsterError::ResourceLocked(_) => {
             DavWriteError::Locked(DavLockRefusal::NotUsable {
                 lock_root: aster_forge_webdav::path::DavPath::root(),
-                checked: aster_forge_webdav::path::DavPath::root(),
+                checked: None,
             })
         }
         error => DavWriteError::Backend(super::to_backend_error(error)),

@@ -69,9 +69,11 @@ payload_limit = 10737418240  # 10 GiB
 xml_payload_limit = 1048576  # 1 MiB，仅限制 PROPFIND/PROPPATCH/REPORT/LOCK 等 XML 控制请求
 
 [network_trust]
-# 代理链上从 AsterDrive 看到的每一跳代理 IP 或 CIDR 都要列出；CDN 回源场景同时列出 CDN 公布的网段和反向代理地址。
-# 无效条目（含首尾空白）会拒绝启动。详见 docs/deploy/reverse-proxy.md。
-trusted_proxies = []
+# 默认信任私网预设（RFC 1918、100.64.0.0/10、fc00::/7），适合私网反代、Docker 网桥和平台转发面。
+# 预设不含 loopback：宿主机代理经 127.0.0.1 / ::1 连接时写 ["private", "127.0.0.1", "::1"]。
+# 与服务同处共享内网/容器网络且其他机器能直连端口时，建议写 [] 或只列自己的代理地址；CDN 回源需另列 CDN 网段和反向代理地址。
+# 条目无效，或与 private 预设重复（如 ["private", "10.0.0.0/8"]）会拒绝启动。详见 docs/deploy/reverse-proxy.md。
+trusted_proxies = ["private"]
 
 # Rate limiting 配置：默认只开启 auth 档，其余档位默认关闭。
 # 使用 Redis 作为 cache 时限流器在实例间共享计数，并在启动时检查 Redis 5.0+ 和驱逐策略。

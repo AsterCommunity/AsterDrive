@@ -243,12 +243,8 @@ impl RemoteTunnelOwnerDirectory {
             .await
             .map_err(map_lease_error)?
         {
-            RuntimeLeaseAcquire::Acquired { generation } => {
-                let fence = RuntimeLeaseFence {
-                    lease_id,
-                    owner_id: self.runtime_id.clone(),
-                    generation,
-                };
+            RuntimeLeaseAcquire::Acquired { owner } => {
+                let fence = owner.fence();
                 self.remember_fence(remote_node_id, fence.clone());
                 aster_forge_db::pause_point!("remote_tunnel_owner.before_persist");
                 match self.persist_owner(remote_node_id, &fence).await? {
@@ -415,8 +411,8 @@ impl RemoteTunnelOwnerDirectory {
         else {
             return Ok(None);
         };
-        if owner.runtime_id != holder.owner_id
-            || owner.fencing_token != holder.owner_id
+        if owner.runtime_id != holder.owner_id.as_str()
+            || owner.fencing_token != holder.owner_id.as_str()
             || owner.internal_endpoint.trim().is_empty()
         {
             return Ok(None);
@@ -511,14 +507,10 @@ impl RemoteTunnelOwnerDirectory {
         else {
             return Ok(None);
         };
-        if holder.owner_id != self.runtime_id.as_str() {
+        if holder.owner_id != self.runtime_id {
             return Ok(None);
         }
-        Ok(Some(RuntimeLeaseFence {
-            lease_id,
-            owner_id: self.runtime_id.clone(),
-            generation: holder.generation,
-        }))
+        Ok(Some(holder.fence()))
     }
 
     /// Writes the owner directory row in the same transaction as a lease fence check, reading the
@@ -588,6 +580,9 @@ fn map_lease_error(error: RuntimeLeaseStoreError) -> AsterError {
         }
         RuntimeLeaseStoreError::Clock(problem) => {
             AsterError::internal_error(format!("runtime lease clock error: {problem}"))
+        }
+        RuntimeLeaseStoreError::StoredOwnerNotRuntimeId(error) => {
+            AsterError::internal_error(format!("runtime lease owner id is invalid: {error}"))
         }
         RuntimeLeaseStoreError::Database(error) => AsterError::from(error),
     }
