@@ -540,7 +540,8 @@ mod tests {
             .to_string(MysqlQueryBuilder);
 
         assert!(
-            sql.as_str().contains("LOWER(`name`) LIKE '%report%' ESCAPE"),
+            sql.as_str()
+                .contains("LOWER(`name`) LIKE '%report%' ESCAPE"),
             "{sql}"
         );
         assert!(!sql.as_str().contains("MATCH("), "{sql}");

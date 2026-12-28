@@ -121,4 +121,3 @@ async fn all_folders_after_id_query_includes_deleted_without_crossing_scope() {
     .unwrap();
     assert_eq!(ids(&files), [2, 3, 5, 6, 8]);
 }
-

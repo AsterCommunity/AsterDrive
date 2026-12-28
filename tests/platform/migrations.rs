@@ -4981,9 +4981,12 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
         .iter()
         .position(|name| name == DROP_USER_INVITATIONS_MIGRATION)
         .expect("drop user_invitations migration should be registered");
+    let last_adoption_position = names
+        .iter()
+        .rposition(|name| name.starts_with("m20261226_") || name.starts_with("m20261227_"))
+        .expect("adoption migrations should be registered");
     assert_eq!(
-        drop_position + 1,
-        names.len(),
+        last_adoption_position, drop_position,
         "the legacy invitation drop must follow every adoption migration"
     );
     let discard_position = names

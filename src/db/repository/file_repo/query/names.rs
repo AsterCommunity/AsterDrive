@@ -230,9 +230,7 @@ async fn resolve_unique_filename_in_scope<C: ConnectionTrait>(
 ) -> Result<String> {
     let normalized_name = aster_forge_validation::filename::normalize_validate_name(name)?;
     let candidates = build_unique_filename_candidates(&normalized_name)?;
-    if let Some(candidate) =
-        first_available_candidate(db, scope, folder_id, candidates).await?
-    {
+    if let Some(candidate) = first_available_candidate(db, scope, folder_id, candidates).await? {
         return Ok(candidate);
     }
 
@@ -249,8 +247,7 @@ async fn resolve_unique_filename_in_scope<C: ConnectionTrait>(
             next_copy_number,
             UNIQUE_FILENAME_CANDIDATE_BATCH_SIZE,
         )?;
-        if let Some(candidate) =
-            first_available_candidate(db, scope, folder_id, candidates).await?
+        if let Some(candidate) = first_available_candidate(db, scope, folder_id, candidates).await?
         {
             return Ok(candidate);
         }

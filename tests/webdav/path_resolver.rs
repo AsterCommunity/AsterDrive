@@ -1077,8 +1077,7 @@ async fn test_path_resolution_statement_count_is_constant_with_depth() {
     ));
     let depth2_statements = statements.lock().unwrap().len();
 
-    let depth8_path =
-        DavPath::new("/d8-0/d8-1/d8-2/d8-3/d8-4/d8-5/d8-6/d8-7").unwrap();
+    let depth8_path = DavPath::new("/d8-0/d8-1/d8-2/d8-3/d8-4/d8-5/d8-6/d8-7").unwrap();
     statements.lock().unwrap().clear();
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &depth8_path, None)
@@ -1106,14 +1105,10 @@ async fn test_path_lookup_and_rename_use_folded_name_keys() {
     use aster_forge_api::NullablePatch;
 
     let state = common::setup().await;
-    let user = common::create_test_account(
-        &state,
-        "davnamekeys",
-        "davnamekeys@example.com",
-        "pass1234",
-    )
-    .await
-    .unwrap();
+    let user =
+        common::create_test_account(&state, "davnamekeys", "davnamekeys@example.com", "pass1234")
+            .await
+            .unwrap();
 
     let strasse = folder::create(&state, user.id, "Straße", None)
         .await
@@ -1157,7 +1152,8 @@ async fn test_path_lookup_and_rename_use_folded_name_keys() {
         ResolvedNode::Folder(found) => assert_eq!(found.id, cafe.id),
         other => panic!("expected folded child folder, got {other:?}"),
     }
-    let folded_file_path = DavPath::new("/STRASSE/CAFE\u{0301}/RE\u{0301}SUME\u{0301}.TXT").unwrap();
+    let folded_file_path =
+        DavPath::new("/STRASSE/CAFE\u{0301}/RE\u{0301}SUME\u{0301}.TXT").unwrap();
     match resolve_path(state.writer_db(), user.id, &folded_file_path, None)
         .await
         .unwrap()

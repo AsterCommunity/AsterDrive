@@ -41,7 +41,7 @@ This release gives file and folder names one uniqueness rule across databases: `
 
 The upgrade runs a preflight before changing any schema. If live rows in the same root or folder of one workspace share a folded name (ignoring case and Unicode form), the upgrade is refused without changing anything and the report lists every conflicting group's table, scope, row ids and stored names. Rename the listed rows and start again; nothing is renamed automatically, and rows in the trash do not take part in the check.
 
-On MySQL, the `name` collation change and the `entity_properties` index rebuild can rebuild tables. Reserve a maintenance window for large `files` tables and rehearse with the production row count on a staging copy. For 1,000,000 `files` rows the migration computes and writes one 16-byte key per row and then rebuilds the unique index; use the rehearsal timing to size the downtime rather than upgrading during peak traffic.
+On MySQL, the `name` collation change and the `entity_properties` index rebuild can rebuild tables. Reserve a maintenance window for large `files` tables and rehearse with the production row count on a staging copy. For 1,000,000 `files` rows the migration computes and writes one 16-byte key per row and then rebuilds the unique index; measured on a local in-memory SQLite database the migration step took about 10 seconds (excluding table creation). MySQL adds the column collation and index rebuild time, so use the rehearsal timing to size the downtime rather than upgrading during peak traffic.
 
 ## Docker Upgrade
 

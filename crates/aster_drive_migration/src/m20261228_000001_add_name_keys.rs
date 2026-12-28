@@ -11,9 +11,7 @@
     reason = "expression indexes and index drops need raw DDL: sea-query's SQLite index builder cannot express expression columns and MySQL has no DROP INDEX IF EXISTS"
 )]
 
-use aster_forge_db_migration::{
-    ByteExactColumns, ddl, drop_index_if_exists,
-};
+use aster_forge_db_migration::{ByteExactColumns, ddl, drop_index_if_exists};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend, DbBackend, Statement};
 
@@ -100,13 +98,9 @@ impl MigrationTrait for Migration {
     }
 }
 
-
 /// SQLite has no `ALTER COLUMN SET NOT NULL`: rebuild `table` from its catalog definition with
 /// `name_key` NOT NULL, then recreate the saved indexes and triggers.
-async fn enforce_not_null_sqlite(
-    manager: &SchemaManager<'_>,
-    table: &str,
-) -> Result<(), DbErr> {
+async fn enforce_not_null_sqlite(manager: &SchemaManager<'_>, table: &str) -> Result<(), DbErr> {
     let db = manager.get_connection();
     let backend = DbBackend::Sqlite;
     let table_sql: String = query_one_string(
@@ -170,7 +164,8 @@ async fn enforce_not_null_sqlite(
         columns.push(format!("\"{name}\""));
     }
 
-    let mut foreign_keys: std::collections::BTreeMap<i64, Vec<(String, String, String, String, String, String)>> =
+    type ForeignKeyParts = Vec<(String, String, String, String, String)>;
+    let mut foreign_keys: std::collections::BTreeMap<i64, ForeignKeyParts> =
         std::collections::BTreeMap::new();
     let fk_rows = db
         .query_all_raw(Statement::from_string(
@@ -191,11 +186,10 @@ async fn enforce_not_null_sqlite(
             to,
             on_update,
             on_delete,
-            String::new(),
         ));
     }
     for rows in foreign_keys.values() {
-        let (referenced_table, _, _, on_update, on_delete, _) = &rows[0];
+        let (referenced_table, _, _, on_update, on_delete) = &rows[0];
         let from = rows
             .iter()
             .map(|row| format!("\"{}\"", row.1))
@@ -206,9 +200,8 @@ async fn enforce_not_null_sqlite(
             .map(|row| format!("\"{}\"", row.2))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut definition = format!(
-            "FOREIGN KEY ({from}) REFERENCES \"{referenced_table}\" ({to})"
-        );
+        let mut definition =
+            format!("FOREIGN KEY ({from}) REFERENCES \"{referenced_table}\" ({to})");
         if !on_update.eq_ignore_ascii_case("NO ACTION") {
             definition.push_str(&format!(" ON UPDATE {on_update}"));
         }
@@ -233,10 +226,8 @@ async fn enforce_not_null_sqlite(
     .await?;
     db.execute_unprepared(&format!("DROP TABLE \"{table}\""))
         .await?;
-    db.execute_unprepared(&format!(
-        "ALTER TABLE \"{rebuilt}\" RENAME TO \"{table}\""
-    ))
-    .await?;
+    db.execute_unprepared(&format!("ALTER TABLE \"{rebuilt}\" RENAME TO \"{table}\""))
+        .await?;
     for statement in extras {
         db.execute_unprepared(&statement).await?;
     }
@@ -279,7 +270,10 @@ async fn create_unique_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr>
     let backend = manager.get_database_backend();
     if backend == DatabaseBackend::Sqlite {
         for statement in sqlite_unique_index_sql() {
-            manager.get_connection().execute_unprepared(statement).await?;
+            manager
+                .get_connection()
+                .execute_unprepared(statement)
+                .await?;
         }
         return Ok(());
     }
@@ -313,7 +307,10 @@ async fn create_legacy_unique_indexes(manager: &SchemaManager<'_>) -> Result<(),
     match backend {
         DatabaseBackend::Sqlite => {
             for statement in legacy_sqlite_unique_index_sql() {
-                manager.get_connection().execute_unprepared(statement).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(statement)
+                    .await?;
             }
         }
         DatabaseBackend::Postgres | DatabaseBackend::MySql => {

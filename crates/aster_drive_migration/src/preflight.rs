@@ -2,7 +2,8 @@
 //! change.
 
 use aster_forge_db_migration::{
-    PendingProductMigrations, PreflightConnection, PreflightFuture, PreflightRefusal, ProductContext,
+    PendingProductMigrations, PreflightConnection, PreflightFuture, PreflightRefusal,
+    ProductContext,
 };
 
 use crate::name_keys::{ADD_NAME_KEYS_MIGRATION, live_name_key_columns};

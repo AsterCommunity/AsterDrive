@@ -695,7 +695,10 @@ pub async fn resolve_path_chain<C: ConnectionTrait>(
         return Ok(vec![]);
     }
 
-    let wanted: Vec<FoldedName> = segments.iter().map(|segment| FoldedName::new(segment)).collect();
+    let wanted: Vec<FoldedName> = segments
+        .iter()
+        .map(|segment| FoldedName::new(segment))
+        .collect();
     // The recursive walk keeps hitting idx_folders_owner_deleted_parent_name instead of issuing
     // one query per path segment.
     let rows = Folder::find()

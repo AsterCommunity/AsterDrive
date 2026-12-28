@@ -1,6 +1,8 @@
 //! Integration tests: the live-name name key migration and its upgrade preflight.
 
-use aster_drive_migration::{Alias, CurrentMigrator, Expr, ExprTrait as _, MigratorTrait, SchemaManager};
+use aster_drive_migration::{
+    Alias, CurrentMigrator, Expr, ExprTrait as _, MigratorTrait, SchemaManager,
+};
 use aster_forge_db_migration::{
     ForgeMigrationsErrorKind, NameKeyColumns, NameKeyTable, PreflightConnection,
     run_product_migrations,
@@ -109,7 +111,8 @@ async fn name_key_preflight_lists_root_nested_and_trash_groups_then_migrates() {
         .await
         .expect("name key check should run")
         .expect("fixture duplicates should be refused");
-    let groups: Vec<(&str, Vec<i64>, Vec<i64>, Vec<String>)> = refusal
+    type CollisionGroup<'a> = (&'a str, Vec<i64>, Vec<i64>, Vec<String>);
+    let groups: Vec<CollisionGroup<'_>> = refusal
         .collisions
         .into_iter()
         .map(|collision| {
@@ -175,7 +178,9 @@ async fn name_key_preflight_lists_root_nested_and_trash_groups_then_migrates() {
         "UPDATE folders SET name = 'Docs-renamed' WHERE id = 2",
         "UPDATE folders SET name = 'cafe-renamed' WHERE id = 12",
     ] {
-        exec(&db, sql).await.expect("duplicate resolution should update");
+        exec(&db, sql)
+            .await
+            .expect("duplicate resolution should update");
     }
 
     run_product_migrations::<CurrentMigrator>(
@@ -251,7 +256,10 @@ async fn name_key_preflight_lists_root_nested_and_trash_groups_then_migrates() {
         "coalesce(parent_id, 0)",
         "deleted_at is null",
     ] {
-        assert!(index_sql.contains(fragment), "{fragment} missing: {index_sql}");
+        assert!(
+            index_sql.contains(fragment),
+            "{fragment} missing: {index_sql}"
+        );
     }
     assert!(!index_sql.contains(", name,"), "{index_sql}");
 

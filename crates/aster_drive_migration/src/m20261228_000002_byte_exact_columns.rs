@@ -34,10 +34,16 @@ impl MigrationTrait for Migration {
             .table("file_revisions", &["public_id", "content_sha256"])
             .table("file_revision_histories", &["public_id"])
             .table("file_revision_properties", &["namespace", "name"])
-            .table("file_create_idempotencies", &["key_hash", "request_fingerprint"])
+            .table(
+                "file_create_idempotencies",
+                &["key_hash", "request_fingerprint", "workspace_kind"],
+            )
             .table("file_blobs", &["hash"])
             .table("blob_media_metadata", &["blob_hash"])
-            .table("follower_enrollment_sessions", &["token_hash", "ack_token_hash"])
+            .table(
+                "follower_enrollment_sessions",
+                &["token_hash", "ack_token_hash"],
+            )
             .table("contact_verification_tokens", &["token_hash"])
             .table("auth_once_states", &["key_hash"])
             .table("remote_request_nonces", &["key_hash"])
@@ -46,13 +52,19 @@ impl MigrationTrait for Migration {
             .table("wopi_sessions", &["token_hash", "app_key"])
             .table("mfa_recovery_codes", &["code_hash"])
             .table("mfa_email_codes", &["code_hash"])
-            .table("mfa_login_flows", &["flow_token_hash", "browser_binding_hash"])
+            .table(
+                "mfa_login_flows",
+                &["flow_token_hash", "browser_binding_hash"],
+            )
             .table("mfa_totp_setup_flows", &["flow_token_hash"])
             .table("external_auth_providers", &["key"])
             .table("tags", &["normalized_name"])
             .table("user_email_claims", &["email"])
             .table("webdav_accounts", &["username"])
-            .table("workspace_activities", &["event_id", "operation_id", "entity_type"])
+            .table(
+                "workspace_activities",
+                &["event_id", "operation_id", "entity_type"],
+            )
             .table("task_resource_publications", &["entry_key"])
             .prepare(manager)
             .await?
