@@ -1,5 +1,6 @@
 //! 集成测试：`errors`。
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use actix_web::{App, HttpResponse, ResponseError, body::to_bytes, http::StatusCode, web};
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::errors::AsterError;

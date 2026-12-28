@@ -1,5 +1,12 @@
 //! 集成测试：`admin`。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use aster_drive::runtime::SharedRuntimeState;
 use aster_forge_db::ExecuteSql as _;

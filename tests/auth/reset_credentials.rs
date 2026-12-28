@@ -2,6 +2,7 @@
 //! an `Assumed` account's reset keeps its credentials, and a required password change ends a
 //! due access review.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::{common, external_auth};
 
 use actix_web::body::MessageBody;

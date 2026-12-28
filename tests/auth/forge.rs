@@ -1,4 +1,5 @@
 //! Forge account-kernel session regressions over the real Drive migration schema and HTTP router.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 
 use actix_web::test;

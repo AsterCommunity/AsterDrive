@@ -1,5 +1,11 @@
 //! Storage policy blob migration integration tests.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use crate::common::task_support;
 use aster_forge_db::ExecuteSql as _;

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use std::time::Duration as StdDuration;
 
 use super::{TEST_BROWSER_ORIGIN, TEST_CLIENT_ID};

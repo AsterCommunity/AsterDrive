@@ -1,4 +1,5 @@
 //! Root writes must authorize the actor independently of storage-placement lookup.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use aster_drive::services::workspace::team;

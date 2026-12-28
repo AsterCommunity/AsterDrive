@@ -1,5 +1,10 @@
 //! Large-fixture memory benchmark for issue #497 folder delete and restore.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 #[macro_use]
 #[path = "../common/mod.rs"]
 mod common;

@@ -1,4 +1,5 @@
 //! Exercise the released startup path from a genuinely empty database, without schema templates.
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
 use std::time::Duration;

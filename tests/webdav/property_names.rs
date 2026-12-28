@@ -1,5 +1,6 @@
 //! WebDAV dead-property names that the REST API and PROPFIND accept (#863).
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, folder_repo, property_repo};

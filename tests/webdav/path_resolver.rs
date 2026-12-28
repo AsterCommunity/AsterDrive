@@ -1,5 +1,10 @@
 //! 集成测试：`webdav_path_resolver`。
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use std::time::Duration;

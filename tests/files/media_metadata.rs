@@ -1,5 +1,11 @@
 //! 集成测试：`media_metadata`。
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use crate::common::task_support;

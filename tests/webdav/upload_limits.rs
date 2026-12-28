@@ -1,5 +1,6 @@
 //! Real HTTP acceptance for bounded PUT reception, including a sender that never sends EOF.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use super::*;
 use aster_drive_model::entities::{file_blob, storage_policy};
 use std::sync::Arc;

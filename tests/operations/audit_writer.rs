@@ -1,5 +1,11 @@
 //! Drive policy at the explicitly owned Forge audit boundary.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use actix_web::test;
 use aster_drive::runtime::PrimaryAppState;

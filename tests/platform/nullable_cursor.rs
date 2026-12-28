@@ -1,5 +1,9 @@
 //! 集成测试：nullable keyset ordering and cursor paging through repository lists.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 
 use aster_drive::db::repository::managed_follower_repo;

@@ -1,3 +1,4 @@
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 pub mod mock;
 
 pub use mock::{TokenAuthObservation, start_mock_oauth2_provider};

@@ -1,5 +1,13 @@
 //! 上传集成测试（分片 + presigned）
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    clippy::wildcard_enum_match_arm,
+    reason = "test code: a panic fails the test"
+)]
 use crate::common;
 use crate::common::task_support;
 use aster_forge_db::ExecuteSql as _;

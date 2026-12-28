@@ -1,3 +1,7 @@
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "test code: a panic fails the test"
+)]
 #[cfg(unix)]
 mod tests {
     use aster_drive::storage::drivers::local::{LocalDriver, upload_staging_path};

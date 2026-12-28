@@ -1,6 +1,7 @@
 //! Drive owns identity/session policy; Forge owns provider endpoints and wire normalization.
 //! Test doubles return the normalized provider boundary, never reimplement vendor protocols.
 
+#![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use crate::{common, external_auth};
 use actix_web::{body::MessageBody, dev::ServiceResponse, test};
 use aster_drive::runtime::PrimaryAppState;

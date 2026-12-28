@@ -5,6 +5,11 @@
 //! single-use, they are bound to the account and address they were issued for, and a changed or
 //! disabled account stops them.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use std::time::Duration;
 
 use crate::common;

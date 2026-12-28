@@ -1,5 +1,10 @@
 //! Helpers for reading and arranging Drive's Forge task-queue rows in integration tests.
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code: a panic fails the test"
+)]
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_api::PageLimit;
