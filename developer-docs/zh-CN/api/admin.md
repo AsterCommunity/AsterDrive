@@ -4,12 +4,21 @@
 
 这页只保留管理端最值得记住的接口分组；更偏使用体验的内容见 [管理面板](https://drive.docs.astercosm.com/admin/)。
 
-当前大多数“列表类”管理员接口都已经是 offset 分页：
+管理端列表接口使用 cursor 分页：通用参数是 `limit` 和对应 cursor 字段，响应统一为 `CursorPage`（`items`、`total`、`limit`、`next_cursor`），不再接受 `offset`：
+
+- 可按任意列排序的列表（策略、策略组、远端节点、用户、团队、成员、分享、文件、blob、锁、外部认证提供商、审计日志）：`limit` + `after_value` / `after_id`
+- 任务列表、配置列表、WebDAV 账号列表：`limit` + `after_id`
+- 邀请列表：`limit` + `after_created_at` / `after_id`
+- `next_cursor` 为 `null` 表示最后一页；否则把 cursor 对象里的字段原样作为对应 `after_*` 参数传回
+
+涉及的管理端列表包括：
 
 - `/admin/policies`
 - `/admin/policy-groups`
 - `/admin/remote-nodes`
+- `/admin/external-auth/providers`
 - `/admin/users`
+- `/admin/users/invitations`
 - `/admin/teams`
 - `/admin/teams/{id}/members`
 - `/admin/shares`
@@ -22,8 +31,8 @@
 
 这些分页接口的默认排序不完全一样，具体字段以 DTO 为准。常见默认值是：
 
-- 用户、团队、存储策略、策略组、远端节点、分享、审计日志：按 `created_at desc`
-- 后台任务：按 `updated_at desc`
+- 用户、团队、存储策略、策略组、远端节点、分享、文件、blob、审计日志、外部认证提供商：按 `created_at desc`
+- 后台任务：按 `id desc`
 - 锁：按 `id asc`
 - 团队成员：按 `role asc`
 
@@ -64,13 +73,16 @@
 | `PATCH` | `/admin/policies/{id}` | 更新策略 |
 | `DELETE` | `/admin/policies/{id}` | 删除策略 |
 | `GET` | `/admin/policies/storage-drivers` | 列出存储 connector descriptor |
-| `GET` | `/admin/policies/storage-credential-providers` | 列出存储 OAuth 凭据 provider |
+| `GET` | `/admin/policies/storage-drivers/localizations` | 列出存储 connector 本地化 catalog，可带 `locale` |
 | `POST` | `/admin/policies/{id}/test` | 测试已保存策略 |
+| `POST` | `/admin/policies/{id}/recovery-probe` | 只读抽样检查源策略是否有可恢复内容 |
+| `POST` | `/admin/policies/{id}/forced-purge-preview` | 生成永久清除的实时影响摘要、阻塞项和确认短语 |
+| `POST` | `/admin/policies/{id}/forced-purge` | 创建经过摘要与短语确认的永久清除任务 |
 | `POST` | `/admin/policies/{id}/action` | 对已保存策略执行存储 action |
-| `POST` | `/admin/policies/{id}/promote-s3-driver` | 把通用 S3-compatible 策略提升为受支持的专用驱动 |
+| `POST` | `/admin/policies/{id}/promote-connector` | 把策略的 connector 提升到 descriptor 声明的目标 connector |
 | `POST` | `/admin/policies/{id}/storage-authorization/start` | 为策略启动存储 OAuth 授权 |
 | `GET` | `/admin/policies/{id}/storage-credentials` | 列出策略已保存的存储 OAuth 凭据 |
-| `POST` | `/admin/policies/{id}/storage-credentials/{provider}/validate` | 验证策略已保存的存储 OAuth 凭据 |
+| `POST` | `/admin/policies/{id}/storage-credentials/validate` | 验证策略已保存的存储 OAuth 凭据 |
 | `GET` | `/admin/policies/storage-authorization/callback` | 存储 OAuth provider 回调入口，不要求管理员 JWT，处理后重定向到管理页 |
 | `POST` | `/admin/policies/test` | 用临时参数测试连接 |
 | `POST` | `/admin/policies/action` | 用草稿策略参数执行存储 action |
@@ -141,13 +153,13 @@
 - `driver_type = "huawei_obs"` 复用 AWS S3 SDK 的对象、流式和 multipart 序列化，但使用华为原生 OBS 签名；虚拟托管与自定义域名、marker-based 列表、普通请求和 generated presign 分别验证
 - 内置 Local、S3-compatible、Alibaba OSS、Huawei OBS、SFTP、Azure Blob、OneDrive 和 Remote driver 不提供存储原生缩略图、图片预览或媒体元数据能力
 - 旧配置 `{"presigned_upload":true}` 仍兼容，等价于 S3 预签名上传策略
-- `POST /admin/policies/{id}/promote-s3-driver` 当前支持把通用 `s3` 策略提升为 `tencent_cos`。请求体必须包含目标驱动和当前 endpoint / bucket，例如 `{ "target_driver_type": "tencent_cos", "endpoint": "https://bucket-1250000000.cos.ap-guangzhou.myqcloud.com", "bucket": "bucket-1250000000" }`。提升时不允许改变 bucket；若该策略还有活动上传 session，或目标驱动不能接受当前 endpoint / bucket 组合，会直接拒绝。
+- `POST /admin/policies/{id}/promote-connector` 把策略提升到目标 connector 声明的 promotion；请求体为 `{ "target_connector_id": "asterdrive.storage.tencent_cos", "promotion_id": "promote_from_s3" }`。只有当前 connector descriptor 声明了该 promotion 且策略满足其约束（例如无活动上传 session、endpoint / bucket 兼容）时才会接受
 - REST 已经可以通过 `allowed_types` 管理策略允许的 MIME / 类型列表；不传时创建会使用空列表，更新会保持原值
 - 新建 `driver_type = "remote"` 策略时必须同时提供 `remote_node_id` 和 `remote_storage_target_key`。target 必须属于所选节点的当前 binding、没有 `last_error`，并满足 `applied_revision >= desired_revision`
 - 策略创建 / 编辑 UI 会在选择节点后加载该节点的 target 列表和 driver descriptors；管理员可以在同一流程快速创建 target，成功后新 target 会被自动选中。字段和 capability 仍以后端 descriptor 为准
 - 每条 remote policy 都必须提供显式 `remote_storage_target_key`。旧版本创建但没有 target key 的策略，必须重新编辑并选择 target 后才能读写或查询容量
 - 当前 `PATCH` 不能修改 `driver_type`
-- `GET /admin/policies` 支持 `limit`、`offset`、`sort_by`、`sort_order`
+- `GET /admin/policies` 支持 `limit`（默认 `50`，最大 `100`）、`after_value` / `after_id`、`sort_by`、`sort_order`，响应为 `CursorPage`（`next_cursor` 是 `{ "value": "...", "id": <id> }`）
 - `GET /admin/policies/{id}/capacity` 返回 `StoragePolicyCapacityInfo`，其中 `capacity.status` 为 `supported` / `unsupported` / `unavailable`：
   - Local 驱动通过文件系统容量接口返回 `total_bytes`、`available_bytes`、`used_bytes`
   - S3-compatible 和 Azure Blob 驱动明确返回 `StorageErrorKind::Unsupported`，服务层转换成 `unsupported` 状态，不伪造 bucket / account 容量
@@ -187,28 +199,20 @@
 
 ### 存储 OAuth 凭据
 
-这组接口当前主要服务 OneDrive / Microsoft Graph connector：
-
-- `GET /admin/policies/storage-credential-providers` 会列出 provider。`microsoft_graph` 和 `google_drive` 均可用
+这组接口当前主要服务 OneDrive / Microsoft Graph 和 Google Drive connector；支持的授权 provider 由各 connector descriptor 声明，不再有单独的 provider 列表接口：
 
 Google Drive 使用 `asterdrive.storage.google_drive` connector（schema version 1）。连接配置为可选的 `root_folder_id`、`shared_drive_id` 和布尔值 `app_data_folder`；应用数据目录与前两个字段互斥。凭据使用 `authorization_application` 模式，包含 `client_id` 和 `client_secret`。保存策略后通过通用授权动作完成管理员 OAuth；token 使用现有加密凭据库和 revision CAS 刷新，不返回普通用户。上传固定使用服务端中继 resumable upload，下载与 Range 经过 AsterDrive。此功能是管理员托管的存储后端，不提供用户 Google Drive 导入、浏览或同步。
 
 - 创建或更新 OneDrive 策略时，先通过 `application_config.microsoft_graph` 保存 Microsoft Graph app 配置；client secret 会加密落库
-- `POST /admin/policies/{id}/storage-authorization/start` 只需要发送 provider，后端会复用已保存的 application config 发起授权
+- `POST /admin/policies/{id}/storage-authorization/start` 不需要请求体，服务端按策略的 connector 推导 provider，并复用已保存的 application config 发起授权
 - 授权成功后，回调入口会写入 `storage_policy_credentials` 并重定向到 `/admin/policies?storage_authorization=success&policy_id=...`；这条 callback 不要求管理员 JWT，因为它由 Microsoft Graph 等 provider 从浏览器跳回
 - `GET /admin/policies/{id}/storage-credentials` 返回凭据状态、租户、账号标签、scope、过期和刷新时间，不返回 access token / refresh token
-- `POST /admin/policies/{id}/storage-credentials/{provider}/validate` 会用已保存凭据验证实际可用性，并按结果更新 `authorized`、`reauth_required`、`permission_denied` 或 `invalid`
+- `POST /admin/policies/{id}/storage-credentials/validate` 不需要请求体，按策略 connector 验证已保存凭据的实际可用性，并按结果更新 `authorized`、`reauth_required`、`permission_denied` 或 `invalid`
 
 启动授权请求示例：
 
 ```http
 POST /api/v1/admin/policies/12/storage-authorization/start
-```
-
-```json
-{
-  "provider": "microsoft_graph"
-}
 ```
 
 成功响应里的 `authorization_url` 交给浏览器跳转：
@@ -406,7 +410,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `auto` 在 `base_url` 非空时按 direct 连接，`base_url` 为空时走 reverse tunnel
 - `base_url` 为空时通常走 enrollment 流程，由 follower 兑换绑定信息后再完成实际接入
 - `/enrollment-token` 返回给 CLI 使用的命令信息；follower 会再调用公开 enrollment 接口完成 redeem / ack
-- `GET /admin/remote-nodes` 支持 `limit`、`offset`、`sort_by`、`sort_order`
+- `GET /admin/remote-nodes` 支持 `limit`（默认 `50`，最大 `100`）、`after_value` / `after_id`、`sort_by`、`sort_order`，响应为 `CursorPage`
 - 远端节点详情会返回 `transport_mode`、`enrollment_status`、`last_probe_error`、`capabilities`、`last_probe_at` 和 `tunnel`
 - `last_probe_error` / `last_probe_at` 属于显式 capability probe 或 connection test；它们描述最近一次探测，不是 reverse tunnel 的运行态
 - `tunnel.status` 根据最近 poll / stream handshake 和在线 TTL 推导；`tunnel.last_handshake_at` 是 primary 最近一次成功握手时间
@@ -502,11 +506,12 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `options` 当前主要用于 provider 专用配置；非 Microsoft provider 传 `options.microsoft` 会被拒绝
 - provider kind 的能力、默认 scope 和字段要求来自 `GET /admin/external-auth/provider-kinds`
 - `client_secret` 在读取详情时会脱敏为 `***REDACTED***`，同时返回 `client_secret_configured`
-- `auto_provision_enabled` 允许外部身份自动创建本地用户；`allowed_domains` 可限制邮箱域名
-- `auto_link_verified_email_enabled` 允许用已验证邮箱自动绑定已有本地用户
-- `require_email_verified` 打开后，未验证邮箱的外部身份需要走 `/auth/external-auth/email-verification/*`
+- `auto_provision_enabled` 控制 provider 证明邮箱后首次登录何时创建本地用户：开=立即创建，关=邮件补验后创建；仍受公开注册开关和 `allowed_domains` 约束
+- `allowed_domains` 限制新身份和已有绑定登录可接受的邮箱域名
+- `auto_link_verified_email_enabled` 与 `require_email_verified` 仍会保存并在响应中返回，但当前登录策略不读取它们：邮箱已被本地账号占用时固定要求登录后绑定，邮箱未被 provider 证明时固定进入邮件补验
 - Generic OAuth2 有 `client_secret` 时使用 `client_secret_post` 发起一次 token exchange；不会为了探测认证方式重放 authorization code
 - 专用 provider 的行为细节见 [外部认证模块](../design/external-auth.md)
+- `GET /admin/external-auth/providers` 使用 `limit`（默认 `50`，最大 `100`）和 `after_value` / `after_id` cursor，响应为 `CursorPage`（`next_cursor` 为 `StringIdCursor`）
 - 创建、更新、删除和测试都会写管理员审计日志
 
 ## 文件与 Blob 管理
@@ -524,8 +529,8 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 当前实现注意点：
 
-- `GET /admin/files` 支持 `name`、`blob_id`、`policy_id`、`owner_user_id`、`team_id`、`deleted`、`limit`、`offset`、`sort_by`、`sort_order`
-- `GET /admin/file-blobs` 支持 `hash`、`policy_id`、`storage_path`、`ref_count_min`、`ref_count_max`、`size_min`、`size_max`、`uploader_user_id`、`health`、`hash_kind`、`limit`、`offset`、`sort_by`、`sort_order`
+- `GET /admin/files` 支持 `name`、`blob_id`、`policy_id`、`owner_user_id`、`team_id`、`deleted`、`limit`、`after_value` / `after_id`、`sort_by`、`sort_order`
+- `GET /admin/file-blobs` 支持 `hash`、`policy_id`、`storage_path`、`ref_count_min`、`ref_count_max`、`size_min`、`size_max`、`uploader_user_id`、`health`、`hash_kind`、`limit`、`after_value` / `after_id`、`sort_by`、`sort_order`
 - `uploader_user_id` 按引用文件的 `created_by_user_id` 过滤，与详情上传者口径一致；同一上传者多次引用不会重复返回 blob
 - `health` 可选 `healthy`、`orphan`、`ref_count_mismatch`、`cleanup_claimed`；实际引用为文件引用加有效非当前版本引用，清理认领状态优先于计数异常。过滤在 SQL 层执行，分页与 total 使用相同条件
 - `hash_kind` 可选 `content_sha256`、`opaque`：64 个 ASCII 十六进制字符（大小写均可）为 `content_sha256`，其余为 `opaque`；过滤与展示使用相同口径
@@ -546,6 +551,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 | `GET` | `/admin/policy-groups` | 列出全部存储策略组 |
 | `POST` | `/admin/policy-groups` | 创建策略组 |
 | `GET` | `/admin/policy-groups/{id}` | 读取策略组详情 |
+| `POST` | `/admin/policy-groups/{id}/simulate` | 按文件名、大小、MIME 和可选目录策略模拟落点 |
 | `PATCH` | `/admin/policy-groups/{id}` | 更新策略组 |
 | `DELETE` | `/admin/policy-groups/{id}` | 删除策略组 |
 | `POST` | `/admin/policy-groups/{id}/migrate-assignments` | 迁移用户与团队的策略组绑定（仅更新 `policy_group_id`），响应统计分别返回受影响用户数、团队数与总绑定数 |
@@ -582,7 +588,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `is_default = true` 的组必须保持启用
 - 已被用户或团队绑定的策略组不能直接删掉；被绑定时也不能随便禁用
 - `/migrate-assignments` 会同时迁移用户和团队的策略组绑定，仅更新各自的 `policy_group_id`；响应中的 `affected_users`、`affected_teams`、`migrated_assignments` 分别表示受影响用户数、团队数与总绑定数
-- `GET /admin/policy-groups` 支持 `limit`、`offset`、`sort_by`、`sort_order`
+- `GET /admin/policy-groups` 支持 `limit`（默认 `50`，最大 `100`）、`after_value` / `after_id`、`sort_by`、`sort_order`，响应为 `CursorPage`
 
 迁移请求体很简单：
 
@@ -611,13 +617,15 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `GET /admin/users` 现在支持：
 
-- `limit`
-- `offset`
+- `limit`：默认 `50`，最大 `100`
+- `after_value` / `after_id`：`(sort_value, id)` cursor
 - `keyword`
 - `role`
 - `status`
 - `sort_by`
 - `sort_order`
+
+响应为 `CursorPage`：`items`、`total`、`limit`、`next_cursor`（`{ "value": "...", "id": <id> }` 或 `null`）。
 
 `POST /admin/users` 的请求体与普通注册类似：
 
@@ -632,7 +640,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `password` 可省略或留空。此时服务端会生成 24 字符临时密码，自动设置 `must_change_password = true`，并且只在创建响应里返回一次 `generated_password`。如果请求里提供了密码，`must_change_password` 默认是 `false`，除非显式传 `true`。
 
-邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox；链接只通过邮件发给被邀请人，任何 API 响应都不返回链接。创建邀请要求已配置邮件投递和 public site URL，且关闭密码登录时拒绝邀请。列表按 `(issued_at, id)` 倒序使用游标分页（`after_created_at` / `after_id`）。状态包括 `pending`、`accepted`、`expired`、`revoked`；接受后 `email` 为 `null`（地址归接受该邀请的账号），撤销接口只接受仍为 pending 的邀请。
+邀请创建请求为 `{ "email": "new-user@example.com" }`，成功返回 `201`。同一邮箱已有 pending 邀请时，旧邀请会先被撤销；服务端随后创建新 pending 记录并把邀请邮件加入 outbox；链接只通过邮件发给被邀请人，任何 API 响应都不返回链接。创建邀请要求已配置邮件投递和 public site URL，且关闭密码登录时拒绝邀请。列表按 `(issued_at, id)` 倒序使用 cursor 分页：`limit`（默认 `20`，最大 `100`）和 `after_created_at` / `after_id`，响应为 `CursorPage`（`next_cursor` 为 `{ "value": "<issued_at>", "id": <id> }` 或 `null`）。状态包括 `pending`、`accepted`、`expired`、`revoked`；接受后 `email` 为 `null`（地址归接受该邀请的账号），撤销接口只接受仍为 pending 的邀请。
 
 ### 更新用户示例
 
@@ -649,15 +657,14 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 - `storage_quota = 0` 表示不限
 - `policy_group_id` 不传表示保持不变；当前实现明确拒绝 `null`
-- 当前实现禁止禁用初始管理员 `id = 1`
-- 当前实现也禁止把初始管理员 `id = 1` 降级为非管理员
+- 只有最后一个活跃管理员不能被禁用、降级或删除；存在其他活跃管理员时，初始管理员也可以被调整
 - `PATCH /admin/users/{id}` 支持 `must_change_password: true | false`。设为 `true` 会要求用户下次成功登录后先修改密码；设为 `false` 可在用户完成改密前清除这个要求。这个字段变化时会递增 `session_version`、删除该用户现有 refresh session，并在 `admin_update_user` 审计 details 中记录新的 `must_change_password` 值。
 - `must_change_password = true` 时，密码登录、MFA 完成、Passkey 登录完成和外部认证登录完成都会返回 `status = "password_change_required"`，并签发只能改密的受限 access token。这个 token 只能调用 `GET /auth/me`、`PUT /auth/password` 和 `POST /auth/logout`；普通认证接口会返回 `403` 和 `auth.password_change_required`。`POST /auth/refresh` 在强制改密状态或改密 token scope 下也会被拒绝。`PUT /auth/password` 仍然必须提供当前临时密码，成功后自动清除 `must_change_password`。
 - `PUT /admin/users/{id}/password` 使用 `{ "password": "new-secret" }`
-- `DELETE /admin/users/{id}/mfa` 会删除该用户全部 MFA factor、恢复码、待处理 MFA 登录 flow、邮箱验证码和 TOTP setup flow，并递增 `session_version`、删除该用户现有 refresh session；用户需要重新登录并重新配置 MFA
+- `DELETE /admin/users/{id}/mfa` 通过 Forge `AdminChange::RemoveSecondFactor` 删除该账号的 TOTP factor、恢复码和旧版恢复码，递增 session version 并结束全部会话与 pending sign-in；用户需要重新登录并重新配置 MFA
 - `POST /admin/users/{id}/sessions/revoke` 会让这个用户现有 JWT / Cookie 会话全部失效
 - `GET /admin/users/{id}/avatar/{size}` 只会返回“已上传头像”的二进制资源；Gravatar 应看用户详情里的 `profile.avatar.url_*`
-- `DELETE /admin/users/{id}` 是物理删除，不是软删除；当前也不允许删除管理员用户
+- `DELETE /admin/users/{id}` 仅拒绝删除最后一个活跃管理员；这是两步删除：账号的会话、通行密钥和关联登录立即结束，名字立即释放，随后由后台任务（`com.astercosm.forge.auth.account_purge`）分批清理该账号的文件、分享、WebDAV 账号等数据。接口返回时清理尚未完成，不再立即返回各项删除计数；清理结果写入日志
 
 ## 团队
 
@@ -678,12 +685,14 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `GET /admin/teams` 支持：
 
-- `limit`
-- `offset`
+- `limit`（默认 `50`，最大 `100`）
+- `after_value` / `after_id`：`(sort_value, id)` cursor
 - `keyword`
 - `archived`
 - `sort_by`
 - `sort_order`
+
+响应为 `CursorPage`（`next_cursor` 为 `StringIdCursor`）。
 
 创建示例：
 
@@ -701,24 +710,24 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `admin_user_id` 和 `admin_identifier` 二选一，不能同时传，也不能都不传
 - 创建团队时如果没传 `policy_group_id`，会退回系统默认策略组；如果系统没有默认组，创建会失败
 - 团队更新接口也支持 `policy_group_id`，但和用户一样，当前实现拒绝显式传 `null`
-- 团队成员列表支持 `keyword`、`role`、`status`、`limit`、`offset`、`sort_by`、`sort_order`
-- 团队审计接口支持 `user_id`、`action`、`entity_type`、`after`、`before`、`limit`、`offset`
+- 团队成员列表支持 `keyword`、`role`、`status`、`sort_by`、`sort_order`，分页使用 `limit`（默认 `20`，最大 `100`）和 `after_value` / `after_id` cursor；响应带 `items` / `total` / `limit` / `next_cursor`，以及团队级 `owner_count` 和 `manager_count`
+- 团队审计接口支持 `user_id`、`action`、`entity_type`、`entity_id`、`after`、`before` 筛选，分页使用 `limit`（默认 `20`，最大 `200`）和 `after_value` / `after_id` cursor，响应为 `CursorPage`
 
 ## 后台任务
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/admin/tasks` | 分页查看全站后台任务和系统运行任务 |
+| `GET` | `/admin/tasks` | 分页查看全站后台任务 |
 | `POST` | `/admin/tasks/cleanup` | 按条件清理已结束任务记录 |
 
 `GET /admin/tasks` 支持：
 
-- `limit`
-- `offset`
+- `limit`：默认 `20`，最大 `100`
+- `after_id`：上一页最后一条任务的 id
 - `kind`
 - `status`
-- `sort_by`
-- `sort_order`
+
+响应为 `CursorPage`（`items`、`total`、`limit`、`next_cursor` 为 `{ "id": <id> }` 或 `null`）；`items` 条目是 `{ "entry": "task", ...TaskInfo }` 或 `{ "entry": "undecodable", "id": <id> }`。
 
 清理请求体：
 
@@ -737,7 +746,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `status` 只能清理终态值：`succeeded`、`failed`、`canceled`
 - 清理接口只删除终态任务，响应返回 `{ "removed": 3 }`
 
-`GET /admin/tasks` 返回产品任务队列里的用户后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空；旧版本导入的 `system_runtime` 历史记录仍可读取，但该 kind 已退役。
+`GET /admin/tasks` 返回产品任务队列里的后台任务，例如归档、缩略图、媒体元数据、链接导入、回收站清空、目录树变更和存储策略清理。`system_runtime` 是已退役的历史 kind：升级导入不会保留这类历史记录，它只作为 API 过滤值存在。
 
 计划维护任务和 Forge 领域 upkeep 不在这个列表里，它们在计划任务 catalog 中记录状态（`statuses` / `events`）：
 
@@ -906,7 +915,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 ### 自定义配置可见度
 
-`system_config` 里的自定义配置支持 `visibility` 字段，用来控制消费侧是否能通过公开接口读取：
+`aster_forge_system_config` 里的自定义配置支持 `visibility` 字段，用来控制消费侧是否能通过公开接口读取：
 
 | 可见度 | 行为 |
 | --- | --- |
@@ -916,10 +925,12 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `visibility` 只对 `source = "custom"` 的条目生效。系统内置配置不会使用这字段，也不允许通过它改成公开条目。省略该字段时，新建自定义配置默认是 `private`。
 
-`GET /admin/config` 当前也支持：
+`GET /admin/config` 使用 cursor 分页：
 
-- `limit`
-- `offset`
+- `limit`：默认 `50`，最大 `100`
+- `after_id`：上一页最后一条配置项的 id
+
+响应为 `CursorPage`（`items`、`total`、`limit`、`next_cursor` 为 `{ "id": <id> }` 或 `null`）。
 
 ### 读取 schema
 
@@ -955,7 +966,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 和自定义前端相关的公开读取接口见 [公共接口](./public.md) 里的 `GET /public/custom-config`。那里只会返回当前身份可见的自定义配置条目，不会暴露管理端字段。
 
-旧的前端设置路径 `/admin/settings/general` 和 `/admin/settings/operations` 只保留为跳转兼容，不应再作为 `system_config.category` 写入。新增系统配置时必须使用已登记分区；如果确实需要新增分区，要同时补允许列表、前端路由 / 图标以及 zh/en 标题和描述文案。分类完整性测试会拦住未登记分区和缺少二级分区文案的配置。
+旧的前端设置路径 `/admin/settings/general` 和 `/admin/settings/operations` 只保留为跳转兼容，不应再作为 `aster_forge_system_config.category` 写入。新增系统配置时必须使用已登记分区；如果确实需要新增分区，要同时补允许列表、前端路由 / 图标以及 zh/en 标题和描述文案。分类完整性测试会拦住未登记分区和缺少二级分区文案的配置。
 
 ### 读取模板变量
 
@@ -1020,7 +1031,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 | `GET` | `/admin/shares` | 查看全站分享 |
 | `DELETE` | `/admin/shares/{id}` | 管理员删除任意分享 |
 
-`GET /admin/shares` 支持 `limit`、`offset`、`sort_by`、`sort_order`，以及可组合的 `target_type=file|folder` 和 `user_id`。过滤在 SQL 层执行，空结果正常返回空页，`total` 与过滤后的结果一致。
+`GET /admin/shares` 支持 `limit`（默认 `50`，最大 `100`）、`after_value` / `after_id` cursor、`sort_by`、`sort_order`，以及可组合的 `target_type=file|folder` 和 `user_id`。过滤在 SQL 层执行，空结果正常返回空页，`total` 与过滤后的结果一致；响应为 `CursorPage`。
 
 返回的 `ShareInfo.target_name` 是可选目标名称，按文件 / 文件夹 ID 批量装配；已删除或缺失的目标返回 `null`，面板显示“已删除 / 不可用”。公开分享的响应类型和访问行为保持不变。面板筛选同步 URL，修改筛选回到第一页。
 
@@ -1036,16 +1047,17 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `user_id`
 - `action`
 - `entity_type`
+- `entity_id`
 - `after`
 - `before`
-- `limit`
-- `offset`
+- `limit`（默认 `50`，最大 `200`）
+- `after_value` / `after_id` cursor（Forge 审计游标，对外是不透明字符串和 id）
 - `sort_by`
 - `sort_order`
 
-其中 `after` 和 `before` 使用 RFC3339 时间字符串。
+其中 `after` 和 `before` 使用 RFC3339 时间字符串，是时间过滤条件，不是分页位置。响应为 `CursorPage`（`next_cursor` 为 `StringIdCursor`）。
 
-导出接口忽略 `limit` 和 `offset`，使用 keyset 游标分批流式读取；匹配结果超过 100000 行时返回 `operation.resource_limit_exceeded`。CSV 默认 UTF-8，按 RFC 4180 转义，固定列顺序为：
+导出接口忽略 `limit` 和分页 cursor，使用 keyset 游标分批流式读取；匹配结果超过 100000 行时返回 `operation.resource_limit_exceeded`。CSV 默认 UTF-8，按 RFC 4180 转义，固定列顺序为：
 
 `id,created_at,actor_user_id,actor_username,action,entity_type,entity_id,entity_name,detail,ip_address,user_agent,member_user_id,member_username,role,previous_role,next_role`
 
@@ -1075,10 +1087,12 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 `GET /admin/locks` 支持：
 
-- `limit`
-- `offset`
+- `limit`（默认 `50`，最大 `100`）
+- `after_value` / `after_id`：`(sort_value, id)` cursor
 - `sort_by`
 - `sort_order`
+
+响应为 `CursorPage`（`next_cursor` 为 `StringIdCursor`）。
 
 `DELETE /admin/locks/expired` 会返回：
 
@@ -1109,7 +1123,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 
 访问上下文保存在 `admin_content_accesses`，有效期为 10 分钟，绑定实际管理员和登录 session。每次 Drive 请求重新检查 writer 侧开关、账号角色/状态、session 撤销与目标用户/团队状态。personal scope 不包含用户所属团队；目录祖先链、文件和 revision 必须始终属于明确的目标范围。过期上下文由认证会话维护任务回收。
 
-目录文件使用 cursor 分页，文件夹使用 offset 分页。管理员文件页左侧「回收站」使用同一访问上下文展示目标个人或团队空间的完整回收站，不按当前目录过滤；复用既有顶层删除资源规则，避免已删除目录与其子项重复展开。列表显示原位置与到期时间，文件按到期时间 cursor 分页。管理员回收站只读，不提供恢复、永久删除或清空；保留内容的逻辑文件仍可受控下载，被清除、退役或失去逻辑文件上下文的内容不开放 blob 旁路。原目录 listing 的 `deleted` 参数保留协议行为，但管理 UI 不再使用它实现回收站。
+目录列表的文件夹和文件都使用 cursor 分页；访问目录接口使用 `folder_limit`、`folder_after_value` / `folder_after_id` 与 `file_limit`、`file_after_value` / `file_after_id`，回收站使用相同的 `folder_after_expires_at` / `folder_after_id` 与 `file_after_expires_at` / `file_after_id` 参数，响应分别带 `next_folder_cursor` 和 `next_file_cursor`。管理员文件页左侧「回收站」使用同一访问上下文展示目标个人或团队空间的完整回收站，不按当前目录过滤；复用既有顶层删除资源规则，避免已删除目录与其子项重复展开。列表显示原位置与到期时间。管理员回收站只读，不提供恢复、永久删除或清空；保留内容的逻辑文件仍可受控下载，被清除、退役或失去逻辑文件上下文的内容不开放 blob 旁路。原目录 listing 的 `deleted` 参数保留协议行为，但管理 UI 不再使用它实现回收站。
 
 下载 init 从 writer 的一致快照固定 revision、blob、大小、MIME 和 ETag。附件资源句柄沿现有 connector 能力返回 presigned URL 或绑定该 revision 的同源流地址。**init 即内容访问边界**：presigned 交付时，初始化成功表示管理员已获得内容访问；之后关闭开关或撤销 session 不会撤回供应商已签发的 URL，它只受既有签名期限约束。后续 Drive 流请求仍执行当前授权检查。浏览器直接使用原生附件下载，不将整个响应转为 JavaScript Blob。
 

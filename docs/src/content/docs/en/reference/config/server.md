@@ -1,5 +1,5 @@
 ---
-description: "AsterDrive config.toml server fields: listen address, port, node mode (primary / follower), TLS, and common configurations."
+description: "AsterDrive config.toml server fields: listen address, port, node mode (primary / follower), temporary directories, and common configurations."
 title: "Server Configuration"
 ---
 
@@ -19,6 +19,7 @@ upload_temp_min_free_bytes = 268435456
 start_mode = "primary"
 
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "remote-storage-targets"
 ```
 
@@ -43,6 +44,7 @@ If `data/config.toml` was generated automatically, relative paths are resolved t
 | `upload_temp_dir` | `".uploads"` | Temporary directory for chunked uploads and upload recovery |
 | `upload_temp_min_free_bytes` | `268435456` | Free staging-disk bytes preserved after physical staged-upload allocation; `0` disables the extra margin |
 | `start_mode` | `"primary"` | Node startup role. `primary` is the normal controller; `follower` is a remote storage follower node. |
+| `follower.master_readiness_timeout_secs` | `90` | Maximum seconds a follower waits for the master to become ready; must be greater than `60` (reconcile interval plus control-plane timeout), invalid values are rejected |
 | `follower.remote_storage_target_local_root` | `"remote-storage-targets"` | Root directory for `local` remote storage targets managed by the primary on the follower |
 
 ## Where Temporary Directories Are Used
@@ -88,6 +90,7 @@ For example:
 
 ```toml
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "/data/remote-storage-targets"
 ```
 
@@ -149,6 +152,7 @@ upload_temp_dir = "/data/.uploads"
 start_mode = "follower"
 
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "/data/remote-storage-targets"
 ```
 
@@ -168,5 +172,6 @@ ASTER__SERVER__TEMP_DIR=/data/.tmp
 ASTER__SERVER__UPLOAD_TEMP_DIR=/data/.uploads
 ASTER__SERVER__UPLOAD_TEMP_MIN_FREE_BYTES=268435456
 ASTER__SERVER__START_MODE=follower
+ASTER__SERVER__FOLLOWER__MASTER_READINESS_TIMEOUT_SECS=90
 ASTER__SERVER__FOLLOWER__REMOTE_STORAGE_TARGET_LOCAL_ROOT=/data/remote-storage-targets
 ```

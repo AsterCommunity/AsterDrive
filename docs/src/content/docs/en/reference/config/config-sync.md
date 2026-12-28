@@ -89,7 +89,7 @@ Configuration synchronization does not replicate local SQLite files. Multiple in
 | Purpose | Topic | Redis channel |
 | --- | --- | --- |
 | Configuration reload | `com.astercosm.drive.config_reload` | `com:astercosm:drive:config_reload:db<N>` |
-| Storage SSE | `com.astercosm.drive.storage_events` | `com:astercosm:drive:storage_events:db<N>` |
+| Storage SSE | `aster_drive.storage_events` | `aster_drive:storage_events:db<N>` |
 
 `<N>` is the logical Redis database number selected in the endpoint URL (for example `2` in `redis://redis:6379/2`, or `0` when omitted). Configuration reloads and file/folder change events do not share a Redis channel.
 
@@ -134,7 +134,7 @@ System-setting notifications make receivers reload runtime configuration from th
 
 `[config_sync]` and `[cache]` have different failure behavior:
 
-- when `[cache].backend = "redis"` cannot connect during startup construction, the instance fails to start instead of falling back to in-process memory
+- when `[cache].backend = "redis"` cannot connect during startup construction: the `cluster` profile fails to start (`ReturnError`) instead of falling back to in-process memory, while the `single` profile starts with the local in-memory fallback (`FallbackToMemory`), reports the cache unavailable through `/health/ready`, and reconnects in the background
 - when the backend, endpoint URL, or another `[config_sync].backend = "redis"` value is invalid and the notification backend cannot be constructed, the instance fails to start
 - when the Redis URL is valid but the service is temporarily unreachable, the instance may finish startup; the subscription worker records the disconnect and reconnects automatically with backoff, so a process restart is not required
 - if an admin API or CLI database write succeeds but notification publishing then fails, the command returns an error; the local value is already stored, while other instances may remain stale until restart or a later successful notification

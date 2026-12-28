@@ -27,17 +27,18 @@ The REST folder listing returns real database rows. The API layer does not filte
 
 `GET /folders` and `GET /folders/{id}` support:
 
-- `folder_limit` / `folder_offset`
-- `file_limit`
+- `folder_limit`: default `200`, max `1000`; `0` skips the folder query
+- `folder_after_value` / `folder_after_id`: folder cursor — the sort value and id of the previous page's last folder
+- `file_limit`: default `100`, max `1000`; `0` skips the file query
+- `file_after_value` / `file_after_id`: file cursor — the sort value and id of the previous page's last file
 - `sort_by` / `sort_order`
-- `file_after_value` / `file_after_id`
 
-Folders use offset pagination, while files use cursor pagination.
+Both folders and files use `(sort_value, id)` cursor pagination; offset is no longer supported.
 
 Additional details:
 
 - `folder_limit = 0` or `file_limit = 0` can be used to skip one side of the query
-- `next_file_cursor` is returned for the file side
+- the response includes `next_folder_cursor` and `next_file_cursor`; each cursor is `{ "value": "...", "id": ... }`, and a non-null cursor can be passed back unchanged as the matching `*_after_value` / `*_after_id` pair
 - the list endpoints intentionally trim some fields from `folders` / `files`; use `/folders/{id}/info` when you need the complete folder model
 - `GET /folders/{id}/info` and `GET /teams/{team_id}/folders/{id}/info` include `storage_used`, the recursive quota-accounting bytes for all live files in the folder tree, including historical versions
 

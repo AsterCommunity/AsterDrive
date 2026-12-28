@@ -1,5 +1,5 @@
 ---
-description: "AsterDrive config.toml 服务器配置字段：监听地址、端口、节点模式（primary / follower）、TLS 和常见写法。"
+description: "AsterDrive config.toml 服务器配置字段：监听地址、端口、节点模式（primary / follower）、临时目录和常见写法。"
 title: "服务器配置"
 ---
 
@@ -19,6 +19,7 @@ upload_temp_min_free_bytes = 268435456
 start_mode = "primary"
 
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "remote-storage-targets"
 ```
 
@@ -43,6 +44,7 @@ remote_storage_target_local_root = "remote-storage-targets"
 | `upload_temp_dir` | `".uploads"` | 分片上传 / 上传恢复用的临时目录 |
 | `upload_temp_min_free_bytes` | `268435456` | staged 上传预分配后必须保留的临时盘字节数；`0` 表示不保留额外余量 |
 | `start_mode` | `"primary"` | 节点启动角色；`primary` 是普通主控，`follower` 是远程存储从节点 |
+| `follower.master_readiness_timeout_secs` | `90` | follower 判断主节点就绪的最长等待秒数；必须大于 `60`（reconcile 周期加控制面超时），超限配置会被拒绝 |
 | `follower.remote_storage_target_local_root` | `"remote-storage-targets"` | follower 上由主控管理的 `local` 远程存储目标根目录 |
 
 ## 临时目录会用在哪
@@ -88,6 +90,7 @@ follower 不是第二个登录站点，它只提供健康检查和内部远程�
 
 ```toml
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "/data/remote-storage-targets"
 ```
 
@@ -149,6 +152,7 @@ upload_temp_dir = "/data/.uploads"
 start_mode = "follower"
 
 [server.follower]
+master_readiness_timeout_secs = 90
 remote_storage_target_local_root = "/data/remote-storage-targets"
 ```
 
@@ -168,5 +172,6 @@ ASTER__SERVER__TEMP_DIR=/data/.tmp
 ASTER__SERVER__UPLOAD_TEMP_DIR=/data/.uploads
 ASTER__SERVER__UPLOAD_TEMP_MIN_FREE_BYTES=268435456
 ASTER__SERVER__START_MODE=follower
+ASTER__SERVER__FOLLOWER__MASTER_READINESS_TIMEOUT_SECS=90
 ASTER__SERVER__FOLLOWER__REMOTE_STORAGE_TARGET_LOCAL_ROOT=/data/remote-storage-targets
 ```

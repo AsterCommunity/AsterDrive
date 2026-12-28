@@ -8,6 +8,8 @@ title: "WebDAV（系统设置）"
 这里控制 WebDAV 的全站运行行为：
 
 - **`启用 WebDAV`**
+- **`WebDAV 活跃锁上限`**（`webdav_max_active_locks_per_user`，默认 `1024`）
+- **`WebDAV 下载审计合并窗口`**（`webdav_download_audit_coalesce_window_secs`，默认 `30` 秒；`0` 表示每次读取都记录）
 - **`阻止 WebDAV 系统文件`**
 - **`WebDAV 系统文件拦截规则`**
 

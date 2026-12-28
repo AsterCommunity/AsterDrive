@@ -251,24 +251,28 @@ If we ever introduce “immutable sharing” or “version-pinned public snapsho
 Main code paths:
 
 - `src/services/task/mod.rs`
-- `src/services/task/spec/`
-- `src/services/task/registry.rs`
+- `src/services/task/kinds.rs`
+- `src/services/task/queue.rs`
+- `src/services/task/owner.rs`
 - `src/services/task/dispatch/`
-- `src/services/task/runtime.rs`
 - `src/services/task/offline_download/`
 - `src/services/task/storage_policy_cleanup.rs`
 - `src/services/task/storage_migration.rs`
-- `src/db/repository/background_task_repo/`
+- `src/services/task/storage_policy_forced_purge.rs`
+- `src/services/task/folder_tree.rs`
+- `src/services/task/blob_maintenance.rs`
 - `src/db/repository/storage_migration_checkpoint_repo.rs`
+
+AsterForge's `aster_forge_tasks` owns the queue store (`aster_forge_tasks`), lifecycle executor, claims, leases, retries, and retention.
 
 ### Design goal
 
 The background-task system currently handles two classes of work:
 
 - user-visible and potentially slow business tasks, such as archive compression, extraction, and thumbnail generation
-- execution records for system periodic tasks, such as cleanup, dispatch, and health checks
+- scheduled maintenance tasks and Forge-domain upkeep (status recorded in `aster_forge_scheduled_tasks`)
 
-It is not an independent task service or an external queue. It is a persistent product task subsystem. Generic execution primitives come from `aster_forge_tasks`, including the typed spec contract, execution context, lane configuration, leases, and scheduled-task coordination.
+It is not an independent task service or an external queue. It is a persistent product task subsystem. Generic execution primitives come from `aster_forge_tasks`, including `TaskKind` / `TaskHandler`, execution context, lane configuration, leases, and scheduled-task coordination.
 
 The core goals are:
 
@@ -278,25 +282,20 @@ The core goals are:
 
 ### Task type contract
 
-Each business task first implements `BackgroundTaskSpec` under `src/services/task/spec/` and is then registered in `src/services/task/registry.rs`. The spec is the single type contract for:
+Each business task implements Forge's `TaskKind` + `TaskHandler` in its owning service module, declaring `BackgroundTaskKind`, strongly typed payload/result codecs, initial steps, lane, max attempts and retry policy, and the entry point. `src/services/task/kinds.rs` decodes wire kinds and maps handlers to kinds, `src/services/task/queue.rs` assembles lane consumers, and `src/services/task/owner.rs` maintains the product ownership side table.
 
-- `BackgroundTaskKind`
-- strongly typed payload / result codecs
-- initial steps
-- lane assignment
-- max attempts and retry class
-- process entry point
+Task creation must use the typed create helpers instead of hand-writing `payload_json` / `result_json`. Otherwise the dispatcher, presentation layer, retry policy, and creation path can drift into separate `kind` match tables.
 
-Task creation must use the typed create helpers instead of constructing `background_task::ActiveModel` or hand-writing `payload_json` / `result_json`. Otherwise the dispatcher, presentation layer, retry policy, and creation path can drift into separate `kind` match tables.
+### Why `aster_forge_tasks` is both a queue and a history table
 
-### Why `background_tasks` is both a queue and a history table
-
-The repository does not keep a separate queue table and history table. Instead, `background_tasks` carries:
+Forge does not keep a separate queue table and history table. Instead, `aster_forge_tasks` carries:
 
 - queued work
 - leased processing state
 - completed and failed records
 - progress, steps, error, and result summaries for the UI
+
+The product adds only `background_task_owners`, keyed by the Forge task id, for creator, team, and share ownership; it cascades with the task row.
 
 The benefits are:
 
@@ -319,7 +318,7 @@ Current flow:
 
 This is a standard fencing-token pattern. Once an old worker token expires, its later database writes must fail and cannot overwrite state with stale success or failure.
 
-### Why `TaskLeaseGuard` still exists
+### Why heartbeat and cooperative cancellation are still needed
 
 Fencing tokens alone stop stale database writes, but they do not stop stale local side effects.
 
@@ -327,28 +326,28 @@ For long tasks such as compression or extraction, work may continue inside `spaw
 
 So there is a second layer:
 
-- successful heartbeat or status write refreshes the local lease
-- if the lease is lost or not renewed for too long, the execution flow should terminate itself
+- a successful heartbeat renews the database lease expiry
+- if the lease is lost or renewals stop, the execution context observes it and the flow cooperatively terminates
 
 So the two protections are:
 
 - `processing_token` prevents stale database writes
-- `TaskLeaseGuard` makes stale workers stop local execution quickly
+- worker-side heartbeat and `TaskContext` stop checks make stale workers stop local execution quickly
 
 ### Execution context and shutdown semantics
 
-Business task entry points receive `TaskExecutionContext`, not a bare `TaskLeaseGuard`. The context ties together:
+Business task entry points receive Forge's `TaskContext` (Drive's `TaskHandler` gets its runtime capabilities through it). The context ties together:
 
-- the lease guard for the current processing token
+- the lease / heartbeat state for the current processing token
 - the cancellation token for process graceful shutdown
 
-Task implementations and long-running helpers should call `context.ensure_active()`, `context.sleep_or_shutdown()`, or `context.shutdown_requested()`. This keeps regular async flow, download polling, and `spawn_blocking` archive compression / extraction loops under the same cooperative shutdown contract.
+Task implementations and long-running helpers should call `context.ensure_active()`, `context.sleep_or_stop()`, or `context.stop_requested()`. This keeps regular async flow, download polling, and `spawn_blocking` archive compression / extraction loops under the same cooperative shutdown contract.
 
-Tokio cannot forcibly interrupt a `spawn_blocking` closure that has already started running. The runtime shutdown grace period only waits for workers to exit cooperatively; if blocking code does not check `TaskExecutionContext` periodically, aborting the outer async handle after the grace period does not stop already-running blocking work. Compression, extraction, bulk copy, and similar blocking loops must therefore place `context.ensure_active()` checkpoints inside the loop body instead of relying only on outer future cancellation.
+Tokio cannot forcibly interrupt a `spawn_blocking` closure that has already started running. The runtime shutdown grace period only waits for workers to exit cooperatively; if blocking code does not check `TaskContext` periodically, aborting the outer async handle after the grace period does not stop already-running blocking work. Compression, extraction, bulk copy, and similar blocking loops must therefore place `context.ensure_active()` checkpoints inside the loop body instead of relying only on outer future cancellation.
 
-`TaskLeaseGuard` still exists, but it is a lower-level fencing and heartbeat implementation detail. Helpers that write progress, runtime metadata, or final state still need the guard because those writes include the processing token. New business task code and helpers that wait on I/O, sleep, or run long loops should not treat a bare guard as their execution context.
+Progress writes, runtime state (`aster_forge_tasks.state_json`), and final state writes all go through `TaskContext`; there is no separate guard type.
 
-Graceful shutdown is not a business failure. When a worker exits because `TaskExecutionContext` observes shutdown, the dispatcher releases the row from `Processing` back to `Retry` with the current processing token, clears the lease fields, and wakes the dispatcher. This does not increment `attempt_count` and does not write `last_error`. If the token no longer matches, the release is blocked by the normal fencing condition so an old worker cannot overwrite a newer worker state.
+Graceful shutdown is not a business failure. When a worker exits because `TaskContext` observes shutdown, the dispatcher releases the row from `Processing` back to `Retry` with the current processing token, clears the lease fields, and wakes the dispatcher. This does not increment `attempt_count` and does not write `last_error`. If the token no longer matches, the release is blocked by the normal fencing condition so an old worker cannot overwrite a newer worker state.
 
 ### Heartbeats and stale reclaim
 
@@ -389,8 +388,8 @@ The dispatcher does not use one global pool for everything. It schedules by lane
 - `Archive`: `archive_compress`, `archive_extract`, `archive_preview_generate`, limited by `background_task_archive_max_concurrency`
 - `Thumbnail`: `thumbnail_generate`, `image_preview_generate`, `media_metadata_extract`, limited by `background_task_thumbnail_max_concurrency`
 - `OfflineDownload`: `offline_download`, limited by `offline_download_max_concurrency`
-- `StorageMigration`: `storage_policy_migration`, limited by `background_task_storage_migration_max_concurrency`
-- `Fallback`: `storage_policy_temp_cleanup`, `trash_purge_all`, `blob_maintenance`, and system runtime records, limited by `background_task_max_concurrency`
+- `StorageMigration`: `storage_policy_migration`, `storage_policy_forced_purge`, limited by `background_task_storage_migration_max_concurrency`
+- `Fallback`: `storage_policy_temp_cleanup`, `trash_purge_all`, `folder_tree_mutation`, `blob_maintenance`, limited by `background_task_max_concurrency`
 
 Archive preview is read-only, but it still touches object storage and ZIP parsing, so it shares the archive lane. Image preview generation and media metadata parsing also read raw objects and spend CPU time, so they share the thumbnail lane.
 
@@ -406,7 +405,7 @@ Archive and thumbnail lanes keep pulling the next batch within one dispatch roun
 
 ### Why scheduled tasks have their own catalog
 
-Periodic maintenance and each Forge domain's upkeep run through the leased scheduled group and keep their run status in Forge's `aster_forge_scheduled_tasks` catalog. `statuses` displays one row per task with its latest summary, failure code and next due time; `events` keeps the edges and runs that did work. The legacy `system_runtime` task kind is retired and imported history stays readable.
+Periodic maintenance and each Forge domain's upkeep run through the leased scheduled group and keep their run status in Forge's `aster_forge_scheduled_tasks` catalog. `statuses` displays one row per task with its latest summary, failure code and next due time; `events` keeps the edges and runs that did work. The legacy `system_runtime` task kind is retired and its history is not imported by the upgrade; scheduled-task state is shown from `aster_forge_scheduled_tasks`, while other historical task rows import into `aster_forge_tasks`.
 
 ### Why steps and results are stored as JSON
 
@@ -472,7 +471,7 @@ The source probe in `src/storage/read_probe.rs` depends only on `StorageDriver`:
 
 Recovery continues to use the `storage_policy_migration` task and existing checkpoint. Mode, source evidence, policy revisions, and plan hash are immutable payload data. A missing object increments recovery failures and scanning continues; routine migration retains its existing failure and retry semantics. The result records remaining source blobs, policy deletion, and finalization errors.
 
-Permanent destruction has a distinct `storage_policy_forced_purge` kind while remaining in the unified `background_tasks` table: the immutable impact digest and optional reason live in payload JSON, while the file cursor and counters live in runtime JSON under lease and processing-token fencing. The task finds complete file histories where any revision references a source-policy blob, groups files by user/team scope, and reuses canonical purge transactions for revisions, shares, trash, quota, and events. Blob metadata and the policy are deleted only after every file and revision reference is gone.
+Permanent destruction has a distinct `storage_policy_forced_purge` kind while remaining in the unified `aster_forge_tasks` table: the immutable impact digest and optional reason live in payload JSON, while the file cursor and counters live in the Forge task state column `state_json` under lease and processing-token fencing. The task finds complete file histories where any revision references a source-policy blob, groups files by user/team scope, and reuses canonical purge transactions for revisions, shares, trash, quota, and events. Blob metadata and the policy are deleted only after every file and revision reference is gone.
 
 Ordinary force deletion continues strict remote upload cleanup. A confirmed disaster purge uses a dedicated abandon path that removes local upload sessions and temporary directories without contacting the lost data plane. Completed sessions are not active uploads, and placement targets are the routing blockers that must be detached before permanent purge.
 
@@ -556,7 +555,7 @@ Deep checks are slower and may touch object storage, so they should not be the d
 
 Many drift problems cannot be found by a single business request, for example:
 
-- `users.storage_used` differs from actual file usage
+- `account_profiles.storage_used` differs from actual file usage
 - `file_blobs.ref_count` differs from actual references
 - orphan objects exist in storage but not in the database
 - the folder tree has cross-workspace parent-child links or cycles
@@ -711,7 +710,7 @@ This order must stay aligned with foreign-key dependencies. When adding a new ta
 
 The 0.5 upgrade imports plaintext static credentials from legacy policy columns after runtime configuration and the encryption key are available. A successful import clears the old `access_key` / `secret_key` values and deletes converted rows from the two deprecated credential stores, but the 0.5.x schema retains the legacy columns, tables, and indexes. To keep that compatibility schema writable by the current entity after legacy fields leave the model, a 0.5 migration only adds an empty default to retained `driver_type` and makes the retained MySQL `options` column nullable because its historical TEXT definition has no default; this is not physical cleanup. Physical cleanup is implemented by `m20260820_000001_remove_storage_policy_legacy`, which rejects unconverted credentials before removing legacy columns, indexes, foreign keys and credential tables. Historical import steps remain available for upgrades.
 
-After copy and verification, `database-migrate` loads runtime configuration and runs the same idempotent importer under the migration lock. A source database that has not started on 0.5.x can therefore finish credential encryption on the target, while an already imported source produces an empty migration report. When copying the MySQL compatibility schema, the CLI normalizes nullable legacy `storage_policies.options` values to the historical empty object `{}` before inserting into SQLite or PostgreSQL targets that still keep the column `NOT NULL`. The current CLI copies an already upgraded schema. `m20261105_000001_remove_expired_storage_compat` also removes the legacy placement-item projection and flattened remote-target columns and requires upload profile/revision bindings. Old databases must first complete imports, drain old sessions and upgrade using the applicable previous release.
+After copy and verification, `database-migrate` loads runtime configuration and runs the same idempotent importer under the migration lock. A source database that has not started on 0.5.x can therefore finish credential encryption on the target, while an already imported source produces an empty migration report. When copying the MySQL compatibility schema, the CLI normalizes nullable legacy `storage_policies.options` values to the historical empty object `{}` before inserting into SQLite or PostgreSQL targets that still keep the column `NOT NULL`. The current CLI copies an already upgraded schema. `m20261105_000001_remove_expired_storage_compat` has removed the legacy placement-item projection and flattened remote-target columns and requires upload profile/revision bindings. Old databases must first complete imports, drain old sessions and upgrade using the applicable previous release.
 
 ### Resumable model
 

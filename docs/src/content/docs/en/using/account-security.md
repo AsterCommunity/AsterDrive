@@ -53,9 +53,9 @@ When enabling MFA, the system asks you to:
 Recovery codes are displayed in plain text only when generated, and each can be used only once. Save them in a password manager, encrypted note, or another safe place. If you lose the authenticator, you can complete second-factor verification on the login page with a recovery code; regenerate the codes after logging in.
 :::
 
-With MFA enabled, both password login and external identity login require the second factor. Passkey login already completes user verification through device unlock or a security key, so it does not enter the TOTP challenge. Disabling MFA or regenerating recovery codes also requires entering the current TOTP code or an unused recovery code to confirm.
+With MFA enabled, both password login and external identity login require the second factor. Passkey login already completes user verification through device unlock or a security key, so it does not enter the TOTP challenge. Disabling MFA or regenerating recovery codes requires entering the current TOTP code to confirm (recovery codes are not accepted).
 
-If the administrator enabled email-code MFA and your email is verified, the login second-factor page may also show `Email Code`. After you click send, the system sends an 8-digit one-time code to your verified email. The code is valid for 10 minutes by default, but never longer than the remaining time of this login's second-factor flow; the same user cannot resend within 60 seconds by default. If you already enabled an authenticator, whether email codes work as a fallback depends on administrator configuration — high-security sites may disable this fallback.
+If the administrator enabled email-code MFA and your email is verified, the login second-factor page may also show `Email Code`. After you click send, the system sends an 8-digit one-time code to your verified email. The code is valid for 10 minutes by default, but never longer than the remaining time of this login's second-factor flow; the same user cannot resend within 60 seconds by default. In the current implementation, enabling email-code MFA with working mail gives email codes to users with an authenticator enabled as well; the `Allow TOTP Email Fallback` switch does not change this decision yet.
 
 If you lose both the authenticator and all recovery codes, and the site has no usable email-code method, contact the administrator to reset MFA from the user details page.
 
@@ -74,7 +74,7 @@ If you added a Passkey but the login page suddenly stops showing the Passkey ent
 
 ## External Identities
 
-The `External Identities` tab lists the external sign-in identities bound to your account. After unbinding, that identity can no longer sign in to this account directly; if the administrator enabled automatic binding by verified email, it may bind again later when the rules match.
+The `External Identities` tab lists the external sign-in identities bound to your account. After unbinding, that identity can no longer sign in to this account directly; the next sign-in with that external identity requires signing in to this account and confirming the link on the binding page.
 
 ## Login Devices
 

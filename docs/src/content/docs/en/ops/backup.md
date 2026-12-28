@@ -20,10 +20,11 @@ At minimum, preserve these together:
 - the current database
 - all local persistent directories
 
-`config.toml` contains the login signing key and MFA/TOTP encryption key. During restore, you must use the same configuration file. Do not create a fresh default config and attach it to an old database.
+`config.toml` contains six keys generated or backfilled on first startup: `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, `storage_credential_secret_key`, and `webdav_auth_cache_secret`. During restore, you must use the same configuration file. Do not create a fresh default config and attach it to an old database.
 
-:::caution[Do not lose `auth.mfa_secret_key`]
+:::caution[Do not lose `auth.mfa_secret_key` or `auth.storage_credential_secret_key`]
 If any users have MFA enabled, losing or replacing `auth.mfa_secret_key` makes existing authenticator secrets impossible to decrypt. Users will no longer be able to complete two-factor verification with their existing authenticator, and an administrator will need to reset MFA for each affected user before they can bind a new one.
+If any storage policy saved connector credentials, losing or replacing `auth.storage_credential_secret_key` makes the encrypted static keys, application secrets, and OAuth tokens impossible to decrypt; static credentials must be re-entered and OneDrive policies re-authorized.
 :::
 
 Here, "local persistent directories" usually include:

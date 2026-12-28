@@ -28,7 +28,7 @@ title: "WebDAV 协议兼容"
 - 对文件夹发送 `Depth: infinity` 会返回 `403 Forbidden` 和 `DAV:propfind-finite-depth`，服务端不会做无界递归枚举。
 - 文件上的 `Depth: infinity` 按单资源处理。
 - `/webdav/` 是虚拟挂载根，不是数据库中的真实文件夹。它支持 `PROPFIND`，但对根的 `PROPPATCH` 返回 `403 Forbidden`。
-- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制，尝试修改受保护属性时 `PROPPATCH` 对该属性返回 `403` 并带 `DAV:cannot-modify-protected-property` 前置条件，其他可写属性的结果照常返回。
+- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制，尝试修改受保护属性时整批 `PROPPATCH` 失败：受保护项返回 `403` 和 `DAV:cannot-modify-protected-property` 前置条件，同批其他属性返回 `424 Failed Dependency`，整批不持久化。
 
 客户端要列出目录时应使用 `Depth: 1`。不要把 WebDAV 挂载当作一次请求就能遍历整棵工作空间的无限递归 API。
 
@@ -59,8 +59,8 @@ AsterDrive 支持持久化的 exclusive/shared write lock，也会在移动、�
 AsterDrive 支持 RFC 3253 core versioning 的一个受限子集，版本内容保存在产品的规范版本账本里：
 
 - **能力声明**：文件资源都声明 `version-control` 扩展：未受控的文件状态是 `versionable`，执行 `VERSION-CONTROL` 激活后是 `checked-in`，自动版本策略为 `checkout-checkin`。版本资源也声明 `version-control`。挂载根和文件夹不声明 `version-control`。
-- **版本资源**：激活后的版本位于 `/webdav/.asterdrive-deltav/versions/<uuid>`（按实际 WebDAV 前缀），是只读不可变的资源。对版本资源的 `PUT`、`PROPPATCH`、`MOVE`、`DELETE` 返回版本控制前置条件错误（`cannot-modify-version`、`cannot-rename-version`、`no-version-delete`）。
-- **允许的方法**：`versionable` 文件允许 `OPTIONS`、`GET`、`PUT`、`DELETE`、`COPY`、`MOVE`、`PROPFIND`、`PROPPATCH`、`LOCK`、`UNLOCK` 和 `VERSION-CONTROL`；`checked-in` 文件在此基础上允许 `REPORT`；版本资源允许 `OPTIONS`、`GET`、`COPY`、`PROPFIND` 和 `REPORT`。
+- **版本资源**：激活后的版本位于 `/webdav/.asterdrive-deltav/versions/<uuid>`（按实际 WebDAV 前缀），是只读不可变的资源。对版本资源的 `PUT`、`MOVE`、`DELETE` 返回版本控制前置条件错误（`cannot-modify-version`、`cannot-rename-version`、`no-version-delete`）；`PROPPATCH` 和 `LOCK` 不在其允许方法中并返回 `405`。
+- **允许的方法**：`versionable` 文件允许 `OPTIONS`、`GET`、`PUT`、`DELETE`、`COPY`、`MOVE`、`PROPFIND`、`PROPPATCH`、`LOCK`、`UNLOCK` 和 `VERSION-CONTROL`；`checked-in` 文件在此基础上允许 `REPORT`；版本资源允许 `OPTIONS`、`GET`、`HEAD`、`PUT`、`DELETE`、`MOVE`、`COPY`、`PROPFIND` 和 `REPORT`。
 - **报告**：`REPORT` 支持 `version-tree` 和 `expand-property`，可以列出文件的版本、版本属性、`checked-in` 和 `predecessor-set` / `successor-set` 关系。
 - **不在当前范围**：`CHECKOUT`、`CHECKIN`、`UNCHECKOUT`、`MKWORKSPACE`、`UPDATE`、`LABEL`、`MERGE`、`BASELINE-CONTROL`、`MKACTIVITY` 等 RFC 3253 方法，以及 workspace、baseline 和可变 working resource 工作流。
 

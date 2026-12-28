@@ -114,10 +114,10 @@ docker exec -it asterdrive sh
 
 | 环境变量 | 对应参数 | 适用命令 |
 | --- | --- | --- |
-| `ASTER_CLI_DATABASE_URL` | `--database-url` | `doctor`、`config`、`node enroll` |
+| `ASTER_CLI_DATABASE_URL` | `--database-url` | `doctor`、`config`、`audit reconcile`、`node enroll` |
 | `ASTER_CLI_CONFIG_FILE` | `--config-file` | 服务启动、CLI 命令 |
 | `ASTER_CLI_DATA_DIR` | `--data-dir` | 服务启动、CLI 命令 |
-| `ASTER_CLI_OUTPUT_FORMAT` | `--output-format` | `doctor`、`config`、`node`、`database-migrate` |
+| `ASTER_CLI_OUTPUT_FORMAT` | `--output-format` | `doctor`、`config`、`audit reconcile`、`node`、`database-migrate` |
 | `ASTER_CLI_MASTER_URL` | `node enroll --master-url` | `node enroll` |
 | `ASTER_CLI_ENROLLMENT_TOKEN` | `node enroll --token` | `node enroll` |
 | `ASTER_CLI_SOURCE_DATABASE_URL` | `database-migrate --source-database-url` | `database-migrate` |
@@ -200,7 +200,7 @@ ASTER_CLI_COPY_BATCH_SIZE=100
 
 `--deep` 额外会做这些检查：
 
-- `storage-usage`：核对 `users.storage_used` / `teams.storage_used` 和文件、历史版本实际占用
+- `storage-usage`：核对 `account_profiles.storage_used` / `teams.storage_used` 和文件、历史版本实际占用
 - `blob-ref-counts`：核对 `file_blobs.ref_count` 与 `files` / 非 current `file_revisions` 的真实引用数
 - `storage-objects`：扫描每个存储策略下的对象路径，找出缺失 Blob、未追踪对象和孤儿缩略图
 - `folder-tree`：检查缺失父目录、跨工作空间父目录和目录循环引用

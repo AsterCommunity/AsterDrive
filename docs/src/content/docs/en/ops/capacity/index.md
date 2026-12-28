@@ -134,7 +134,7 @@ When tuning, change one lane at a time and keep before/after summaries. Focus on
 
 - Foreground REST download / upload / WebDAV GET p95, p99, and error rate.
 - Whether `aster_mixed_*_task_backlog` keeps accumulating, especially `retry`.
-- `background_tasks_pending`, `background_task_retries_total`, DB query latency, and storage operation latency.
+- `aster_task_pending`, `aster_task_retries_total`, DB query latency, and storage operation latency.
 - Whether `data/.tmp`, `data/.uploads`, RSS, and CPU keep growing.
 
 If background tasks finish faster but foreground WebDAV or upload p99 rises noticeably, that configuration is not suitable for production. For small teams, it is better to let background tasks queue than to make the file read/write path jitter in ways users can feel — configurations that "look like higher throughput" will come back to bite you.
@@ -205,7 +205,7 @@ If you need long audit retention, budget audit log growth separately instead of 
 Use this SQL as a first capacity inventory:
 
 ```sql
-SELECT 'users' AS table_name, COUNT(*) AS rows FROM users
+SELECT 'account_profiles' AS table_name, COUNT(*) AS rows FROM account_profiles
 UNION ALL SELECT 'teams', COUNT(*) FROM teams
 UNION ALL SELECT 'folders', COUNT(*) FROM folders
 UNION ALL SELECT 'files', COUNT(*) FROM files
@@ -214,8 +214,8 @@ UNION ALL SELECT 'file_revision_histories', COUNT(*) FROM file_revision_historie
 UNION ALL SELECT 'file_revisions', COUNT(*) FROM file_revisions
 UNION ALL SELECT 'shares', COUNT(*) FROM shares
 UNION ALL SELECT 'upload_sessions', COUNT(*) FROM upload_sessions
-UNION ALL SELECT 'background_tasks', COUNT(*) FROM background_tasks
-UNION ALL SELECT 'audit_logs', COUNT(*) FROM audit_logs;
+UNION ALL SELECT 'aster_forge_tasks', COUNT(*) FROM aster_forge_tasks
+UNION ALL SELECT 'aster_forge_audit_logs', COUNT(*) FROM aster_forge_audit_logs;
 ```
 
 If a table does not exist in your version, remove that row and rerun. Do not repeatedly run expensive statistics against large production tables during peak hours.
@@ -281,8 +281,8 @@ When you see these signals, expand capacity or adjust policy:
 | --- | --- |
 | Database file keeps growing and file count enters the hundreds of thousands | Evaluate PostgreSQL / MySQL and shorten task / audit retention |
 | Directory listing or search p95 keeps rising | Run benchmarks, check indexes, SQLite FTS, and database slow queries |
-| `background_tasks_pending` keeps piling up | Increase the relevant lane concurrency or reduce task generation; confirm memory and temporary space first |
-| `process_memory_rss_bytes` grows one-way and does not drop when idle | Run a soak test, keep logs and monitoring samples, investigate leak or excessive concurrency |
+| `aster_task_pending` keeps piling up | Increase the relevant lane concurrency or reduce task generation; confirm memory and temporary space first |
+| `process_memory_usage_bytes` grows one-way and does not drop when idle | Run a soak test, keep logs and monitoring samples, investigate leak or excessive concurrency |
 | `data/.uploads` or `data/.tmp` often approaches disk limit | Reduce concurrency, clean failed uploads, use object-storage multipart, or enlarge temporary directories |
 | Local storage free space drops below 20%-30% | Expand disk, migrate policies, shorten trash / version retention, or add S3 / follower storage |
 | Storage migration dry-run reports insufficient capacity | Do not force it; expand target capacity or migrate in batches |

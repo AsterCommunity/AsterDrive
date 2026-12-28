@@ -57,7 +57,7 @@ Typical configuration:
 }
 ```
 
-Task details show which downloader actually completed the task; the aria2 engine also writes the GID into the internal `runtime_json` for diagnostics and recovery boundaries.
+Task details show which downloader actually completed the task; the aria2 engine writes the GID into the Forge task's internal state column `aster_forge_tasks.state_json` (through `save_state`) for diagnostics and recovery boundaries; it is not exposed in public fields.
 
 ## Runtime Settings
 

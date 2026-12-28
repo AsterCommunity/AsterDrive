@@ -8,6 +8,8 @@ Entry point: `Admin -> System Settings -> WebDAV`. For other groups and when cha
 This group controls site-wide WebDAV runtime behavior:
 
 - **`Enable WebDAV`**
+- **`WebDAV active lock limit`** (`webdav_max_active_locks_per_user`, default `1024`)
+- **`WebDAV download audit window`** (`webdav_download_audit_coalesce_window_secs`, default `30` seconds; `0` records every read)
 - **`Block WebDAV System Files`**
 - **`Blocked WebDAV System-File Patterns`**
 

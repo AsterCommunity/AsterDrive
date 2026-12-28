@@ -12,7 +12,7 @@ OneDrive 的 Graph 原生下载地址由 provider item 自己决定响应文件�
 
 能力定义在：
 
-- `src/storage/connector_descriptor.rs`
+- `crates/aster_drive_storage/src/connector_descriptor.rs`
 - `src/storage/connectors/`
 
 ```rust
@@ -29,8 +29,12 @@ pub enum StorageConnectorObjectNamingMode {
 | OneDrive | `original_filename` | `files/{upload_uuid}/{filename}` |
 | Local | `opaque_uuid` | `files/{upload_uuid}` |
 | S3-compatible | `opaque_uuid` | `files/{upload_uuid}` |
+| Alibaba OSS | `opaque_uuid` | `files/{upload_uuid}` |
+| Huawei OBS | `opaque_uuid` | `files/{upload_uuid}` |
 | Azure Blob | `opaque_uuid` | `files/{upload_uuid}` |
 | Tencent COS | `opaque_uuid` | `files/{upload_uuid}` |
+| Qiniu Kodo | `opaque_uuid` | `files/{upload_uuid}` |
+| Google Drive | `opaque_uuid` | `files/{upload_uuid}` |
 | Remote | `opaque_uuid` | `files/{upload_uuid}` |
 | SFTP | `opaque_uuid` | `files/{upload_uuid}` |
 
@@ -41,7 +45,7 @@ descriptor 通过 OpenAPI 暴露给管理端和其他 API 消费方，wire 值�
 "original_filename"
 ```
 
-业务代码使用 `resolve_policy_object_naming(policy)` 读取能力。生产路径生成代码不应根据 `DriverType::OneDrive`、`ProviderResumable` 或其他上传模式自行推断命名方式。
+业务代码使用 `resolve_policy_object_naming(registry, policy)` 读取能力。生产路径生成代码不应根据 `DriverType::OneDrive`、`ProviderResumable` 或其他上传模式自行推断命名方式。
 
 ## 路径生成
 

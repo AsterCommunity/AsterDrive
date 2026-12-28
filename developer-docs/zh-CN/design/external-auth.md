@@ -8,31 +8,30 @@
 
 | 层 | 主要文件 | 职责 |
 | --- | --- | --- |
-| 路由 | `src/api/routes/auth/external_auth.rs` | 匿名 provider 列表、登录发起、回调、邮箱补验、密码绑定、用户解绑 |
+| 路由 | `src/api/routes/auth/external_auth.rs` | 匿名 provider 列表、登录发起、回调、邮箱补验、绑定页与用户解绑 |
 | 管理路由 | `src/api/routes/admin/external_auth.rs` | provider kind、provider CRUD、草稿测试、已保存 provider 测试 |
 | 服务聚合 | `src/services/auth/external/mod.rs` | Drive DTO、常量和产品服务导出；复用 Forge profile / provider 类型 |
 | Provider 管理 | `src/services/auth/external/providers.rs` | provider 创建、更新、列表、测试、driver descriptor 映射 |
-| 登录流程 | `src/services/auth/external/login.rs` | state flow、回调消费、driver 调用、邮箱补验分支 |
-| 账号解析 | `src/services/auth/external/resolution.rs` | 既有身份匹配、已验证邮箱自动绑定、自动创建本地用户 |
-| 邮箱补验 | `src/services/auth/external/verification.rs` | 临时 flow、邮件发送、确认后继续登录 |
-| 密码绑定 | `src/services/auth/external/password_link.rs` | 验证本地第一因子并建立待关联意图；完整认证后提交身份关联 |
+| 登录流程 | `src/services/auth/external/login.rs` | 发起登录、消费回调 flow、driver 调用与结果映射 |
+| 账号解析与待绑定流程 | Forge `aster_forge_auth::external::sign_in::ExternalFlows`（Drive 通过 `kernel.external()` 调用） | 身份匹配、邮箱证明判断、邮件补验/绑定意图、自动创建、账号策略（允许域名、注册开关） |
+| 邮箱补验 | `src/services/auth/external/verification.rs` | 触发 Forge pending flow 的邮件补验步骤、确认后继续登录 |
+| 绑定页与身份列表 | `src/services/auth/external/link_page.rs`、`links.rs` | 已登录账号读取/确认/拒绝待绑定身份，列出与解绑外部身份 |
 | Driver trait / descriptor / registry | `aster_forge_external_auth` | provider 统一接口、`default_registry()`、kind descriptor 和通用 normalization |
 | OIDC / Generic OAuth2 driver | `aster_forge_external_auth` | discovery、PKCE、nonce、ID Token 校验、token exchange 和 UserInfo claim 映射 |
 | GitHub / QQ / Google / Microsoft driver | `aster_forge_external_auth` | 专用 endpoint、provider-specific claim / issuer 语义和测试能力 |
 | Drive provider adapter | `src/services/auth/external/providers.rs` | DB model 与 Forge `ExternalAuthProviderConfig` 互转、options 兼容、secret redaction 和管理端响应 |
 
-持久化表来自 `crates/aster_drive_migration/src/m20260517_000001_add_external_auth.rs`：
+持久化拆分为 Drive 自有与 Forge 所有：
 
-- `external_auth_providers`
-- `external_auth_identities`
-- `external_auth_login_flows`
-- `external_auth_email_verification_flows`
+- Drive：`external_auth_providers`（由 `m20260517_000001_add_external_auth.rs` 创建）
+- Forge：`aster_forge_external_auth_identities`、`aster_forge_external_auth_login_flows`、`aster_forge_external_auth_pending_flows`
+- 升级时旧 `external_auth_identities` 被导入后删除，旧 `external_auth_login_flows` / `external_auth_email_verification_flows` 整表丢弃
 
-临时登录 flow 的 TTL 是 300 秒；邮箱补验 flow 的 TTL 是 1800 秒。过期清理由 Forge 的 `com.astercosm.forge.auth.external.upkeep` 计划任务执行。
+临时登录 flow 的 TTL 是 600 秒；pending flow（邮箱补验/绑定）默认 900 秒、上限 3600 秒；浏览器登录 Cookie 最长 70 分钟。过期清理由 Forge 的 `com.astercosm.forge.auth.external.upkeep` 计划任务执行。
 
 ## Provider options 持久化
 
-`external_auth_providers` 表当前有 `options` JSON 文本列，用于保存 provider kind 专用配置。服务端用强类型 `ExternalAuthProviderOptions` 读写这个 JSON，解析失败会降级为空配置并打 warn 日志。
+`external_auth_providers` 表当前有 `options` JSON 文本列，用于保存 provider kind 专用配置。服务端用强类型 `ExternalAuthProviderOptions` 读写这个 JSON；已保存的 JSON 损坏或结构非法时解析失败（fail-fast），该 provider 的登录会失败，直到管理员重新保存正确的 options。
 
 当前只有 Microsoft 使用 provider options：
 
@@ -78,12 +77,12 @@
 2. 前端调用 `POST /auth/external-auth/{kind}/{provider}/start`，可传 `return_path`。
 3. 服务端规范化 provider key，加载 provider，计算 callback redirect URI。
 4. Driver 生成授权 URL、state、PKCE verifier；OIDC 还会生成 nonce。
-5. 服务端把 state hash、nonce、PKCE verifier、redirect URI 和 return path 写入 `external_auth_login_flows`。
+5. 服务端把 state hash、浏览器绑定 hash、nonce、PKCE verifier、redirect URI 和 return path 写入 Forge 的 `aster_forge_external_auth_login_flows`，并设置 `[__Host-]drive-external-sign-in-<suffix>` HttpOnly Cookie。
 6. 用户在身份提供商授权后回调 login flow 开始时快照的 `redirect_uri`。统一路由从已校验并原子消费的 flow 解析 `provider_id`；只有兼容旧 URI `/auth/external-auth/{kind}/{provider}/callback` 才额外校验 URL 中的 kind/provider。旧 URI 仅在迁移期保留，TODO：1.0.0 删除。
 7. 服务端按 state hash 原子消费 flow；legacy 回调额外校验 URL 中的 kind/provider，一致后调用 driver exchange，统一回调则直接使用 flow 中的 provider 调用 driver。
-8. Driver 返回 `ExternalAuthProfile`，服务层按 `identity_namespace + subject` 解析本地用户。
-9. 找到或创建本地用户后，走 `mfa::complete_primary_login_or_start_mfa()`。
-10. 不需要 MFA 时写 Cookie 并重定向；需要 MFA 时重定向到登录页继续 challenge。
+8. Driver 返回 `ExternalAuthProfile`，Forge `ExternalFlows` 按 `identity_namespace + subject` 判定：已有绑定直接登录；邮箱被本地账号占用进入 `SignInToLink`（登录后绑定页）；邮箱未被 provider 证明进入 `VerificationRequired`（邮件补验）；否则按 `auto_provision_enabled` 立即创建或补验后创建。
+9. 需要创建或登录时由 Drive 的 `local::complete_first_factor` 复用本地登录/MFA 策略；需要 MFA 时写入 `[__Host-]drive-pending-sign-in-<id>` Cookie 并重定向到登录页继续 challenge。
+10. 不需要 MFA 时写 Cookie 并重定向。
 
 回调错误不会直接输出 JSON，而是重定向回登录页，并记录 `external auth callback failed` warn 日志。
 
@@ -144,7 +143,7 @@ UserInfo claim 默认：
 - 不信任 `/user.email`
 - 只接受 `/user/emails` 中 `primary=true` 且 `verified=true` 的邮箱
 
-如果 GitHub 没有返回已验证主邮箱，driver 返回的 `email=None`、`email_verified=false`。登录服务层有一个 GitHub 专用边界：当 provider 开启 `require_email_verified` 且没有已验证主邮箱时，直接返回 forbidden，不进入本地邮箱补验流程，避免把 GitHub 邮箱验证语义降级成本地补验。
+如果 GitHub 没有返回已验证主邮箱，driver 返回的 `email=None`、`email_verified=false`；Forge 将未受证明的邮箱固定送入邮件补验流程，不会用本地邮箱替代 GitHub 的验证语义直接登录。
 
 前端后台对 GitHub 做了特异性 UI：
 
@@ -202,7 +201,7 @@ Microsoft 多租户入口的 v2 discovery issuer 可能包含 tenant 模板，�
 
 Microsoft App Registration 侧应添加 Web redirect URI，因为 AsterDrive 后端执行 authorization code token exchange。不能把 callback URL 配到 Public client/native 平台后再发送 Client Secret，否则会触发 `AADSTS90023`。Client Secret 必须保存 Azure / Entra 创建 secret 时显示的 `Value`，不是 `Secret ID`；`AADSTS7000215` 通常就是填错了这个值。
 
-Microsoft 的邮箱 claim 可能缺失，且不应默认视为已验证邮箱。无法直接解析本地账号时，登录服务继续走现有邮箱补验 / 密码绑定流程。
+Microsoft 的邮箱 claim 可能缺失，且不应默认视为已验证邮箱。无法直接解析本地账号时，登录服务继续走邮箱补验 / 登录后绑定流程。
 
 前端后台对 Microsoft 做了特异性 UI：
 
@@ -231,7 +230,7 @@ Microsoft 的邮箱 claim 可能缺失，且不应默认视为已验证邮箱。
 - 不返回 email，也不声明 `email_verified`
 - `require_email_verified` 默认关闭
 
-QQ 回调缺邮箱时走现有缺邮箱分支：先尝试已有外部身份绑定；未绑定时进入邮箱补验 / 密码绑定流程。QQ provider 不应该触发 verified-email auto-link。
+QQ 回调缺邮箱时走现有缺邮箱分支：先尝试已有外部身份绑定；未绑定时进入邮件补验 / 登录后绑定流程。QQ provider 不应触发按已验证邮箱自动关联。
 
 前端后台对 QQ 做了特异性 UI：
 
@@ -281,25 +280,25 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 
 ## 账号解析策略
 
-账号解析在 `resolution.rs`，当前 provider 策略在返回已绑定用户之前也必须执行：
+账号解析与待处理流程由 Forge `aster_forge_auth::external::sign_in::ExternalFlows` 执行；Drive 的 `hooks.rs` 提供 provider 策略（启用状态、允许域名、注册开关、邮件可用性、`auto_provision_enabled` 对应的账号创建时机）：
 
 1. provider 交换返回后重读 writer 配置。交换期间配置发生变化时要求重新登录，不能混用两份配置。
-2. 检查当前已验证邮箱要求与允许的域名。缺邮箱的已有绑定只有在当前策略允许时才能登录；没有已有绑定时仍可进入产品支持的本地邮箱补验流程，GitHub 的外部已验证主邮箱要求保持原有特殊规则。
-3. 按 `identity_namespace + subject` 匹配已有绑定，身份本身不随邮箱变化重新创建。
-4. provider 已验证邮箱自动关联到已有账号、邮箱补验关联、密码关联均只产生待处理意图。账号要求 MFA 时，先完成对应 challenge，再在 writer 事务中创建永久绑定、消费 recovery flow 并创建 session。
-5. 自动创建新用户仍遵循注册开关、邮箱和域名规则。若事务执行期间目标用户或 identity 已由另一请求创建，当前补验流程失败并要求重新登录，不转为未经完整认证的已有账号关联。
+2. 允许的邮箱域名同时约束新身份和已有绑定的登录；不在允许列表中的邮箱被拒绝。
+3. 按 `identity_namespace + subject` 匹配已有绑定，身份本身不随邮箱变化重新创建；已有绑定登录前仍执行当前策略。
+4. 新身份的邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义，例如 QQ / Microsoft）时固定生成邮件补验 pending flow；没有可用邮件或注册关闭时拒绝。
+5. provider 报出的邮箱已被本地账号占用时固定生成 `SignInToLink` pending flow，用户必须先登录该本地账号再在绑定页手动确认；不会按邮箱自动关联，也没有密码绑定接口。
+6. 没有占用且邮箱已受证明时，`auto_provision_enabled = true` 立即创建本地账号，`false` 在邮件补验后创建；创建仍遵循注册开关、邮箱和域名规则。
+7. 需要 MFA 时先完成第二因子再签发 session。若事务执行期间目标用户或 identity 已由另一请求创建，当前补验流程失败并要求重新登录，不转为未经完整认证的已有账号关联。
 
-自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
-
-注意 GitHub 的 `require_email_verified` 缺失邮箱拒绝逻辑位于 `login.rs`，不是通用 `resolution.rs` 策略。新增类似 provider 时要明确它的“外部邮箱验证”是否允许被本地邮箱补验替代。
+当前 `require_email_verified` 与 `auto_link_verified_email_enabled` 字段仍会被持久化和管理 API 返回，但 Forge 的 `ProviderPolicy` 不读取它们，登录策略不按这两个字段改变判定。自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
 
 ## 浏览器绑定、MFA 与升级
 
-初始登录的 browser binding 由 HttpOnly Cookie 承载，只在数据库保存 hash。进入 recovery 时，用同一浏览器证明为独立 flow 设置 `aster_external_recovery_<flow hash>` Cookie，路径限于 `/api/v1/auth/external-auth`，`SameSite=Lax`，Secure 跟随运行时策略，最长 1800 秒。URL 中的 flow 和邮箱确认 token 不替代浏览器证明。邮箱链接应在发起外部登录的浏览器中打开；在其他浏览器打开不会创建关联或签发 session，也不会消费原浏览器的有效流程。
+外部登录的 browser binding 由每次登录一个的 `[__Host-]drive-external-sign-in-<suffix>` HttpOnly Cookie（`SameSite=Lax`、`Path=/`、HTTPS 下带 `__Host-` 和 `Secure`，最长 70 分钟）承载，只在数据库保存对应的 hash。URL 中的 state、pending token 或邮箱确认 token 不替代浏览器证明；邮箱链接应在发起外部登录的浏览器中打开，在其他浏览器打开不会创建关联、签发 session 或消费原浏览器的有效流程。
 
-需要 MFA 的身份关联将 recovery flow ID 与浏览器 hash 绑定到 `mfa_login_flows`。`aster_mfa_binding_<flow hash>` Cookie 只供认证路径使用，最长 300 秒；发送 MFA 邮箱码和验证 challenge 都检查该绑定。原有普通 MFA 流程维持既有行为。放弃 MFA 不改变身份关联，最终关联再次检查账号 generation、状态、provider 和邮箱域名，绑定、flow 消费、因子消费、必要审计及 session 写入共同提交或回滚。
+需要 MFA 时，pending sign-in 使用 `[__Host-]drive-pending-sign-in-<id>` HttpOnly Cookie（5 分钟），与普通本地登录共用 Forge pending sign-in 和第二因子预算/锁顺序。放弃 MFA 不改变身份关联；最终关联再次检查账号 generation、状态、provider 和允许邮箱域名，绑定、flow 消费、因子消费、必要审计及 session 写入共同提交或回滚。
 
-迁移 `m20261107_000001_bind_external_recovery` 只新增可空字段，不修改既有账号、身份或文件。旧 recovery 记录没有浏览器 hash，升级后要求重发起外部登录；普通旧 MFA flow 的新增字段为空，仍按原流程处理。全部认证 writer 应完成升级后再验收新契约，不能用新旧版本混跑宣称边界已经生效。
+升级会丢弃旧的外部登录与邮箱补验 flow 表；升级前未完成的外部登录、邮箱补验和绑定流程都需要用户重新发起。旧的 `aster_external_recovery_*` / `aster_mfa_binding_*` Cookie 不再被读取。全部认证 writer 应完成升级后再验收新契约，不能用新旧版本混跑宣称边界已经生效。
 
 ## API 文档入口
 
@@ -313,10 +312,8 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 
 - `cargo nextest run --test auth oauth2::`
 - `cargo nextest run --test auth oidc::`
-- `cargo nextest run --lib oauth2`
-- `cargo nextest run --lib external_auth::providers::github`
-- `cargo nextest run --lib external_auth::providers::google`
-- `cargo nextest run --lib external_auth::providers::microsoft`
+- `cargo nextest run --test auth provider_boundary::`
+- `cargo nextest run --lib services::auth::external::providers`
 - `cargo clippy --lib --tests -- -D warnings`
 
 相关 mock 在 `tests/external_auth/oauth2/mock.rs`。前端 provider kind、默认 scope、表单和陈旧请求保护相关测试在：
@@ -325,9 +322,9 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 - `frontend-panel/src/components/admin/admin-external-auth-page/*.test.tsx`
 
 改 driver 行为时至少跑后端 OAuth2 / OIDC 相关测试；改管理端 UI 时跑上述前端测试和 `bun run check`。
-GitHub 相关边界要覆盖 `/user/emails` 成功、无已验证主邮箱、`/user.email` 不能绕过、非法邮箱、emails API 失败、`require_email_verified` 缺失邮箱拒绝。
+GitHub 相关边界要覆盖 `/user/emails` 成功、无已验证主邮箱（进入邮件补验）、`/user.email` 不能绕过、非法邮箱和 emails API 失败。
 Google 相关边界要覆盖 descriptor 默认值、固定 discovery / issuer、`sub` 作为稳定身份、邮箱变化不新建身份、`email_verified=false`、缺失、非布尔值不能绕过验证。
-Microsoft 相关边界要覆盖 descriptor 默认值、tenant / issuer 规范化、多租户 issuer 校验、具体 tenant issuer 精确匹配、邮箱缺失进入本地邮箱补验流程，以及默认不要求已验证邮箱。
+Microsoft 相关边界要覆盖 descriptor 默认值、tenant / issuer 规范化、多租户 issuer 校验、具体 tenant issuer 精确匹配，以及邮箱缺失进入本地邮箱补验流程。
 
 ## 安全边界
 

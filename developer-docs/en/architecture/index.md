@@ -19,7 +19,7 @@ If you are new to the repository, read this page first and then [`module-designs
 - Frontend code lives in `frontend-panel/`, and production assets are served directly by the primary node
 - Configuration is split into two layers:
   - Static config: `data/config.toml` + `ASTER__...` environment variables
-  - Runtime config: database `system_config`, with `src/config/definitions.rs` as the single source of truth
+  - Runtime config: database `aster_forge_system_config`, with `src/config/definitions.rs` as the single source of truth
 
 ## Where to look first
 
@@ -71,7 +71,7 @@ The follower does not serve normal user APIs, WebDAV, or frontend pages. It only
 - Health checks: `/health*`
 - Internal object storage protocol: `/api/v1/internal/storage/*`
 
-This internal protocol is currently used for object writes, object assembly, object listing, binding synchronization, and remote storage target control between the primary node and managed remote nodes. The current protocol is `v5` with a `v4` compatibility floor, and the primary / follower supported ranges must overlap. Since `0.4.0`, the control plane only exposes `/targets`; the legacy `/ingress-profiles` compatibility routes have been removed.
+This internal protocol is currently used for object writes, object assembly, object listing, binding synchronization, and remote storage target control between the primary node and managed remote nodes. The current protocol is `v7` with a `v7` compatibility floor, and the primary / follower supported ranges must overlap. Since `0.4.0`, the control plane only exposes `/targets`; the legacy `/ingress-profiles` compatibility routes have been removed.
 
 The follower periodically calls the primary's `/api/v1/internal/remote-node-control/*` for every master binding and independently converges on the transport resolved by the primary. It starts a tunnel worker for `/api/v1/internal/remote-tunnel/*` only when the binding is enabled and the primary-provided `resolved_transport` is `reverse_tunnel`. Direct and disabled bindings keep control-plane synchronization running without starting tunnel data-plane workers.
 
@@ -158,8 +158,8 @@ WebDAV does not go through `src/api/routes/**`. Instead:
 │ Data layer                                  │
 │  - users / teams / team_members             │
 │  - folders / files / file_blobs / versions  │
-│  - shares / upload_sessions / tasks         │
-│  - webdav_accounts / system_config / locks  │
+│  - shares / upload_sessions / aster_forge_tasks │
+│  - webdav_accounts / aster_forge_system_config / locks │
 └─────────────────────────────────────────────┘
 ```
 
@@ -174,11 +174,13 @@ The practical rule of thumb in this repository remains:
 
 | Module | Current responsibility |
 | --- | --- |
-| `src/main.rs` | Process entry, node-mode selection, HTTP server startup, graceful shutdown |
-| `src/runtime/startup/common.rs` | Connect database, run migrations, prepare default policies and runtime config, load policy snapshot / driver registry / cache |
-| `src/runtime/startup/primary.rs` | Build the primary runtime: `RuntimeConfig`, mail sender, SSE broadcaster, and remote protocol runtime |
-| `src/runtime/startup/follower.rs` | Build the follower runtime: keep only the shared state needed by the follower |
-| `src/runtime/tasks.rs` | Register and shut down primary periodic tasks; metrics system tasks are injected through `MetricsRecorder` |
+| `src/main.rs` | Process and CLI entry; performs common bootstrap, selects the node mode, and hands prepared state to runtime assembly |
+| `src/runtime/assembly.rs` | Assembles the full Forge component graph for primary / follower; uses Forge factories directly without rename-forwarding layers |
+| `src/runtime/components.rs` | Builds the primary / follower HTTP and mail outbox components and Drive's component adapters |
+| `src/runtime/startup/common.rs` | Connects the database, runs migrations, prepares default policies and runtime config, loads policy snapshot / driver registry / cache |
+| `src/runtime/startup/primary.rs` | Builds the primary runtime: `RuntimeConfig`, mail sender, SSE broadcaster, and remote protocol runtime |
+| `src/runtime/startup/follower.rs` | Builds the follower runtime: keeps only the shared state needed by the follower |
+| `src/runtime/tasks.rs` | Declares Drive's primary/follower worker and periodic task bodies; Forge owns lifecycle, lease, scheduled claim, and shutdown |
 | `crates/aster_drive_metrics/` | Drive product metrics trait, `NoopMetrics`, and the `aster_forge_metrics` adapter; the root package does not expose the old metrics path |
 | `src/api/primary.rs` | Primary route registration |
 | `src/api/follower.rs` | Follower route registration |
@@ -211,31 +213,50 @@ The rough order in `src/main.rs` is currently:
 4. Initialize logging
 5. Clean runtime temp directories
 6. Choose `primary` or `follower` according to `config.server.start_mode`
+7. Hand prepared primary / follower state to `src/runtime/assembly.rs`, which uses `aster_forge_runtime::AsterRuntime` to assemble the HTTP, background task, mail outbox, audit, and database components; the startup audit runs as a required startup phase
 
-Prometheus metrics are not initialized directly in `main.rs`. `prepare_common()` creates the product `MetricsRecorder` through `aster_drive_metrics`:
+Graceful shutdown no longer has a hand-written call order in `main.rs`. `src/runtime/assembly.rs` declares dependencies through Forge component factories; component names are `background_tasks`, `task_consumers`, `task_scheduler`, `mail_outbox`, `account_flows`, `audit`, and `database`.
 
-- when the `metrics` feature is enabled, Prometheus registry initialization is performed and a Prometheus recorder is injected
-- when it is disabled, `NoopMetrics` is injected
+For task-consuming roles (`all` / `worker`) the graph is:
+
+```text
+background_tasks
+task_consumers
+task_scheduler
+mail_outbox    -> depends_on background_tasks, task_consumers, task_scheduler
+account_flows
+audit          -> depends_on mail_outbox
+database       -> depends_on background_tasks, task_consumers, task_scheduler,
+                  mail_outbox, account_flows, audit
+```
+
+API-only roles mount no `task_consumers`, `task_scheduler`, or `mail_outbox`; followers mount none of them either, and `audit` has no after-dependency there. `audit` is built with `aster_forge_audit::AuditComponent::new(...)`: task-consuming primary roles pass `&[MAIL_OUTBOX_COMPONENT]`, while API-only roles and followers pass `&[]`. `database` is built with `database::DatabaseRuntimeComponent::new(db_handles, dependencies)`, selecting `DB_DEPS_CONSUMING`, `DB_DEPS_API`, or `DB_DEPS_FOLLOWER` by role.
+
+Common startup builds `Arc<AuditWriter>` and holds it explicitly in state; construction does not start background tasks. The owned bundle starts the writer before product startup audit, drains with a timeout, cancels, and joins the worker after producers / mail drain and product shutdown audit. Database dependencies continue to keep the writer's stop phase without an outer timeout.
+
+Prometheus metrics are not initialized directly in `main.rs`. `prepare_common()` creates the product `MetricsRecorder` through `aster_drive_metrics`, after the config-sync runtime id exists:
+
+- the static configuration explicitly enables compiled Prometheus / OTLP metric readers; both are off by default and otherwise the recorder is no-op
+- `metrics` provides pull only, `otlp-metrics` push only; one typed schema records once and the two readers export independently; when disabled nothing samples, pushes, or registers an endpoint
 - business code, storage-driver wrappers, and background tasks depend directly on `aster_drive_metrics::MetricsRecorder`; Forge middleware and database runtime consumers receive the `aster_forge_metrics::MetricsRecorder` exposed by `forge_recorder()`
 
 ### `prepare_common()`
 
 `src/runtime/startup/common.rs` performs the shared preparation for all nodes:
 
-1. Create `MetricsRecorder`, so database connections and later runtime state can share the same recorder
+1. Build the config-sync runtime and generate a process-stable runtime id; then create `MetricsRecorder` so database connections and later runtime state share the same recorder
 2. Connect to the writer database
 3. Run all migrations
 4. Prepare SQLite search acceleration if the current backend supports it
 5. Keep product storage setup profile-independent; startup does not create a storage policy for either profile
 6. In primary mode, reconcile the default policy group only when an administrator-configured default policy exists; multiple Primaries serialize the reconciliation with a database lock
-7. Write `system_config` defaults and remove obsolete configuration keys
+7. Write `aster_forge_system_config` defaults and remove obsolete configuration keys
 8. In follower mode, optionally apply the enrollment bootstrap from environment variables
 9. In primary mode, validate the deployment topology stored in the database
 10. Create the reader database handles
 11. Reload `PolicySnapshot`
 12. Reload `DriverRegistry` according to the node mode
-13. Create the configured cache backend with the explicit `ReturnError` policy
-14. Build the config-sync runtime
+13. Create the configured cache backend: cluster requires `ReturnError`, single-profile keeps the local fallback path
 
 ### Database handles
 
@@ -246,7 +267,41 @@ Runtime state keeps both writer and reader handles through `DbHandles`. Their co
 - `state.reader_db()` may observe a state older than the latest commit. Treat it that way even though no deployment uses a replica today. Under PostgreSQL / MySQL or in-memory SQLite it is the writer pool itself; under SQLite file databases it is an independent reader pool opened after writer-side migration and bootstrap are complete, with WAL, `mode=ro`, and `PRAGMA query_only=ON`. Use it only for lists, details, search, upload progress, recoverable sessions, presign query stages, public runtime snapshots, and admin overview statistics that do not feed into authoritative write decisions.
 - Choosing a handle does not protect a write. A write's preconditions (existence, ownership, status, uniqueness, quota, pending value) are read inside the write transaction after locking the row, and re-checked there. A read outside the transaction, on either handle, is only an early rejection (time-of-check/time-of-use).
 - Multi-step mutations commit together: code that takes part in a larger operation accepts the caller's transaction (`*_on(txn)`) instead of opening its own.
-- Side effects outside the database follow the transaction outcome. Write paths run through Forge's `aster_forge_db::transaction::with_effects` (or `with_effects_retry`) with a collector from `services::commit_effects`: `CommitEffects` for flows that need only `SharedRuntimeState` (accounts, teams, shares, storage policies), `StorageCommitEffects` for file flows, which adds storage change events and physical cleanup. Cache invalidations, policy snapshot refreshes, reload broadcasts and storage change events run after a confirmed **or unknown** commit outcome. A confirmed commit publishes the user or team policy group it wrote; an unknown outcome re-reads the writer instead, since the value may never have committed, and turns storage change byte deltas into a quota refresh. Blob, upload-session and avatar object deletion runs only after a confirmed commit. A known rollback runs neither. Never invalidate after `with_transaction(..).await?` or `commit(txn).await?`: the `?` returns before the invalidation when the outcome is unknown. Composable steps take `(txn, effects)` (`purge_files_on`, `delete_tree_on`, `update_in_scope_on`, `force_delete_on`). Tests inject an unknown outcome with Forge's `transaction::test_support::fail_commit` (`test-support` dev-dependency feature; SQLite and PostgreSQL). Candidate objects staged *before* a retried publication transaction are the exception: `with_effects_retry` finishes every attempt, so their compensation on a known rollback follows the final error's commit-outcome flag. See [#782](https://github.com/AsterCommunity/AsterDrive/issues/782).
+- Side effects outside the database follow the transaction outcome. Write paths run through Forge's `aster_forge_db::transaction::with_transaction_effects` (or `with_transaction_effects_retrying`) with a collector from `services::commit_effects`: `CommitEffects` for flows that need only `SharedRuntimeState` (accounts, teams, shares, storage policies), `StorageCommitEffects` for file flows, which adds storage change events and physical cleanup. Cache invalidations, policy snapshot refreshes, reload broadcasts and storage change events run after a confirmed **or unknown** commit outcome. A confirmed commit publishes the user or team policy group it wrote; an unknown outcome re-reads the writer instead, since the value may never have committed, and turns storage change byte deltas into a quota refresh. Blob, upload-session and avatar object deletion runs only after a confirmed commit. A known rollback runs neither. Never invalidate after `with_transaction(..).await?` or `commit(txn).await?`: the `?` returns before the invalidation when the outcome is unknown. Composable steps take `(txn, effects)` (`purge_files_on`, `delete_tree_on`, `update_in_scope_on`, `force_delete_on`). Tests inject an unknown outcome with Forge's `aster_forge_db::testing::commit_failure::fail_commit` (`test-support` dev-dependency feature; PostgreSQL only — SQLite and MySQL cannot reproduce it). Candidate objects staged *before* a retried publication transaction are the exception: `with_transaction_effects_retrying` finishes every attempt, so their compensation on a known rollback follows the final error's commit-outcome flag. See [#782](https://github.com/AsterCommunity/AsterDrive/issues/782).
+
+Drive's action filtering, lazy detail construction, and best-effort policy stay in the audit service; rejected records and direct failures record explicit security metadata without implicit fallback or automatic retry. Mandatory audits continue through Forge DB helpers in the same transaction as product updates. Queries, exports, and retention cleanup wait for the current state's bounded flush; failures and timeouts return product errors, and audit queries use the writer DB so they do not read stale data from a reader after a flush.
+
+Runtime shutdown, startup cleanup, before-shutdown, and service-panic errors propagate to the process exit result. When unconfirmed records remain after cleanup, Drive stores an independent recovery file at `data/audit-recovery/audit-<UUID>.json` and returns failure; Unix file mode is `0600` and a new recovery directory is `0700`. The file keeps the original request, batch/direct counts, and failure classification without the raw driver error. A write failure also returns an error. A recovery record may already have committed to the database, so operators verify before replaying; the recovery directory is not part of temporary-directory cleanup.
+
+The mail outbox boundary has also converged on Forge:
+
+- `MailTemplateCode`, `StoredMailPayload`, `MailOutboxStatus`, dispatch stats, and retry policy use `aster_forge_mail`.
+- The `aster_forge_mail_outbox` entity, enqueue, claim/retry/sent/failed state machine, and active count are owned by `aster_forge_mail::MailOutboxStore`.
+- The shutdown drain component uses `aster_forge_mail::MAIL_OUTBOX_COMPONENT` / `MailOutboxConsumer`, built through `state.mail_outbox().component(...)` with `MAIL_OUTBOX_AFTER`.
+- SMTP sender, message/recipient models, rendered mail, and config normalizer use `aster_forge_mail`; Drive keeps only the dynamic runtime settings provider, product template payload/rendering, test-mail copy, and send audit hook.
+- Historical baselines are not edited; `m20260712_000004_align_forge_mail_outbox_contract` aligned `template_code` with the Forge schema contract, and `m20261226_000004_import_mail_outbox` imports legacy outbox rows into `aster_forge_mail_outbox`.
+
+Runtime config shares the same Forge boundary:
+
+- `ConfigValueType`, `ConfigSource`, `ConfigVisibility`, and `ConfigValue` use `aster_forge_config`.
+- The `aster_forge_system_config` entity, generic CRUD, and default seed are owned by `aster_forge_config::system::SystemConfigStore`.
+- The in-process `RuntimeConfig` snapshot uses `aster_forge_config::system::SyncRuntimeConfig`.
+- Cross-instance reload notifications use `aster_forge_config::system::ConfigSyncRuntime`. Static `[config_sync]` describes only the notification backend and endpoint; the reload channel is derived from the product namespace `com.astercosm.drive` and the Redis database number in the endpoint (`com:astercosm:drive:config_reload:db<N>`). The `topic` key is removed. `redis-pubsub` only carries reload hints; database values remain authoritative.
+- Both primary and follower run the subscription worker inside Forge's `background_tasks` component and reuse `AsterRuntime`'s root shutdown token. After another runtime's notification they reload the full snapshot from the writer DB, avoiding a stale reader.
+- The admin API publishes an `Api` notification after transaction commit and after updating the local snapshot / derived caches; `aster_drive config set/delete/import` publishes a `Cli` notification after the database commit. Notifications carry changed keys for observability and derived-cache invalidation, but receivers still load the authoritative full snapshot.
+- The default backend is `disabled`; single-instance deployments need no Redis. Multi-instance sync uses `backend = "redis"` and a shared Redis endpoint; a group must share one Redis database number, and deployments sharing a Redis isolate by database number.
+- `ConfigDefinition` registers normalizers and dependency validators directly; API / CLI writes go through `CONFIG_REGISTRY`, with no key-dispatch table or config-validation facade.
+- Drive keeps concrete keys, defaults, domain normalizers, media-processing environment bootstrap, preview-registry repair, permissions, audit, and API response shapes.
+- Published historical migrations are not edited; new Drive migrations align shared schema contracts with Forge table/index builders.
+
+Shared utilities and crypto also use Forge directly, with no Drive re-export or rename-forwarding layer:
+
+- UUID/token helpers, checked numeric conversion, loopback checks, temporary-file cleanup, RAII guards, and runtime/upload/task path builders use `aster_forge_utils`.
+- Password Argon2 hash/verify, SHA-256, and hex encoding use `aster_forge_crypto`; Drive only maps `CryptoError` to internal errors.
+- Static path defaults stay in `src/config/paths.rs`; relative paths and SQLite URL parsing use Forge, with Drive adapters mapping errors to config errors.
+- HTTP dates, strong `If-Match` comparison, and weak `If-None-Match` comparison use `aster_forge_utils::http_validators`; WebDAV / file routes map protocol status codes.
+- Resource-owner checks are Drive permission semantics in crate-private `src/ownership.rs`; `AsterDrive/<version>` outbound user-agent is product static config in `src/config/mod.rs`.
+- The old `src/utils/` directory is deleted. New shared helpers should go into the right Forge crate, product domain module, or protocol layer rather than restoring a generic utils directory.
 - Do not silently convert shared validation helpers to reader access unless every caller is confirmed to be read-only. Prefer choosing `reader_db()` or `writer_db()` explicitly at the service entry so the semantic choice is visible in code.
 
 ### Primary-specific startup
@@ -269,13 +324,13 @@ Then `src/api/follower.rs` registers only:
 - `/api/v1/internal/storage/*`
 - `/health*`
 
-`spawn_follower_background_tasks(state)` currently starts follower-safe shared metrics background work and the reverse-tunnel follower worker. It does not start primary business cleanup tasks or `background-task-dispatch`.
+`spawn_follower_background_tasks(state)` starts only follower-safe shared metrics background work and the reverse-tunnel follower worker. It does not start primary business cleanup tasks or scheduled maintenance in the lease group. Followers still mount `BACKGROUND_TASKS_COMPONENT` and `account_flows`, but no `task_consumers`, `task_scheduler`, or `mail_outbox`.
 
 ## Background Tasks
 
 The runtime graph in `src/runtime/assembly.rs` mounts the product's background components:
 
-- `background_tasks` (`BACKGROUND_TASKS_COMPONENT`): process maintenance that runs on every primary role — metrics sampling, runtime configuration reload and storage-change subscriptions. It does not run scheduled maintenance tasks.
+- `background_tasks` (`BACKGROUND_TASKS_COMPONENT`): process maintenance that runs on every role, including followers — metrics sampling, runtime configuration reload and storage-change subscriptions. It does not run scheduled maintenance tasks.
 - `task_consumers`: per-instance consumers for the product task queue (`aster_forge_tasks`) on task-consuming roles (`all` and `worker`).
 - `task_scheduler` (`TASK_SCHEDULER_COMPONENT`): the leased scheduled group on task-consuming roles. Only the runtime-lease holder runs its tasks, and each run's status is stored in Forge's `aster_forge_scheduled_tasks` catalog (`statuses` and `events`).
 - `mail_outbox` (`aster_forge_mail::MAIL_OUTBOX_COMPONENT`): Forge's `MailOutboxConsumer` on task-consuming roles. It sends due transactional mail, stops claiming at shutdown, and drains due mail after the background-task groups stopped and before the audit and database components shut down.
@@ -288,7 +343,7 @@ The leased scheduled group registers Drive's own maintenance tasks and each Forg
 
 Scheduled tasks read their interval and retention settings from the live runtime configuration on every run. The shared interval is `maintenance_cleanup_interval_secs` (60 seconds to one day, default one hour); retention settings are `audit_log_retention_days` (default 90), `mail_outbox_retention_days` (default 30) and `task_retention_days` (default 1), where 0 keeps rows forever. A run records `Worked`, `Idle` or `Failed` in the scheduled task status; a failed run keeps its stable error code, and an idle healthy run writes no event.
 
-User-visible tasks run on the product's Forge task queue through the task consumers. The queue currently uses five lanes:
+User-visible tasks run on the product's Forge task queue through the task consumers. The queue registers five product lanes and also mounts Forge's `maintenance` lane for account purge:
 
 - `Archive`: `archive_compress`, `archive_extract`, `archive_preview_generate`
 - `Thumbnail`: `thumbnail_generate`, `image_preview_generate`, `media_metadata_extract`
@@ -296,13 +351,13 @@ User-visible tasks run on the product's Forge task queue through the task consum
 - `StorageMigration`: `storage_policy_migration`, `storage_policy_forced_purge`
 - `Fallback`: `storage_policy_temp_cleanup`, `trash_purge_all`, `folder_tree_mutation`, `blob_maintenance`
 
-The first four business lanes have their own runtime concurrency settings. Fallback uses the generic `background_task_max_concurrency`. Lane assignment, payload/result codecs, steps, retry behavior, and execution entry points are declared centrally in `src/services/task/spec/` and `src/services/task/registry.rs`; new task kinds must not duplicate `kind` matches across the dispatcher, presentation, and creation paths.
+The first four business lanes have their own runtime concurrency settings. Fallback uses the generic `background_task_max_concurrency`. Each task kind implements Forge `TaskKind` + `TaskHandler` in its owning service module (lane, payload/result types, steps, retry budget, and entry point); `src/services/task/kinds.rs` centrally decodes wire kinds and maps handlers to kinds, `src/services/task/queue.rs` assembles lane consumers, and `src/services/task/owner.rs` maintains the product ownership side table `background_task_owners`. New task kinds must not duplicate `kind` matches across the dispatcher, presentation, and creation paths.
 
 Each lane has an independent Forge `TaskWakeup` subscription established before startup claiming. Enqueue/retry broadcasts reach all local consumers and remain unread while a claim is in flight. A shared competing `Notify::notify_one()` must not be used: it may wake a lane that cannot claim the new task. Startup claiming and bounded polling remain authoritative, including for writes from other processes.
 
 For local diagnostics, use `RUST_LOG=info,aster_drive::services::task=trace,aster_forge_tasks=trace,aster_forge_db::transaction=trace`. Enqueue logs distinguish row insertion from committed enqueue/retry. Consumer/wakeup IDs, lane, claim sequence, task ID and lease generation correlate the lifecycle. Drive logs quota-lock calls, quota capacity, candidate selection and CAS outcomes (`shared_quota_full`, `no_candidates`, `cas_miss`); Forge adds transaction phases and real callers. Database-call duration does not claim to isolate server-side lock time. Idle polling remains at TRACE; payloads, filenames and raw errors are omitted.
 
-After claiming a task, the dispatcher creates a `TaskExecutionContext` for business execution. The context carries both the processing-token lease and the graceful-shutdown token; `main.rs` injects the same token into the HTTP server, SSE, and background-task stack, so SIGINT / SIGTERM starts all of them winding down together. Task code, download polling, and blocking archive compression / extraction workers should use this context for activity checks. Only lower-level helpers that write progress, runtime metadata, or final state should receive `TaskLeaseGuard` directly. During service shutdown, the context makes execution exit cooperatively; the dispatcher then releases a still-matching processing token back to `Retry` without spending retry budget.
+After claiming a task, the dispatcher creates Forge's `TaskContext` for business execution. The context carries both the processing-token lease and the graceful-shutdown token; `AsterRuntime` owns the shutdown token and injects it through runtime components into the HTTP server, SSE, and background tasks, so SIGINT / SIGTERM starts all of them winding down together. Task code, download polling, and blocking archive compression / extraction workers should use `TaskContext`'s `ensure_active()`, `sleep_or_stop()`, or `stop_requested()` for activity checks. Progress writes, runtime state (`aster_forge_tasks.state_json`) writes, and final state writes all go through `TaskContext`. During service shutdown, the context makes execution exit cooperatively; the dispatcher then releases a still-matching processing token back to `Retry` without spending retry budget.
 
 ## CLI and Offline Operations
 
@@ -314,7 +369,7 @@ The default features in `Cargo.toml` include `operations-cli`, so the default `a
 | --- | --- | --- |
 | `serve all/api/worker` or no subcommand | `src/cli/app.rs` → `src/cli/dispatch.rs` → `src/main.rs` | Available without `operations-cli`; select process responsibilities and start the configured primary / follower service |
 | `doctor` | `src/cli/commands/doctor/` | Database, migration, runtime config, storage policy, and deep consistency audits |
-| `config` | `src/cli/commands/config/` | Offline read, set, import, export, and validation for `system_config` |
+| `config` | `src/cli/commands/config/` | Offline read, set, import, export, and validation for `aster_forge_system_config` |
 | `database-migrate` | `src/cli/commands/database_migration/` | Cross-database backend migration with dry-run, verify-only, and resume support |
 | `node enroll` | `src/cli/commands/node/` | Follower writes local master binding using an enrollment token issued by the primary |
 
@@ -342,7 +397,7 @@ The first startup creates `data/config.toml` automatically. Relative paths in th
 
 ### Runtime config
 
-Runtime config is stored in the database `system_config` table and hot-updated through admin APIs.
+Runtime config is stored in the database `aster_forge_system_config` table and hot-updated through admin APIs.
 
 The single source of truth is `src/config/definitions.rs`. Common keys include:
 
@@ -384,7 +439,7 @@ The single source of truth is `src/config/definitions.rs`. Common keys include:
 - `media_processing_registry_json`
 - `wopi_*`
 
-`system_config.category` only uses category constants registered in `src/config/definitions.rs`. Current categories include:
+`aster_forge_system_config.category` only uses category constants registered in `src/config/definitions.rs`. Current categories include:
 
 - `site` / `site.preview`: public site entry, branding, and preview apps
 - `user.registration_and_login` / `user.avatar`: registration, login, and avatars

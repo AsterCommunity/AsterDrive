@@ -26,9 +26,12 @@ All paths below are relative to `/api/v1`.
 | `GET` | `/auth/external-auth/{kind}/{provider}/callback` | Legacy external-auth callback (TODO: remove in 1.0.0) |
 | `POST` | `/auth/external-auth/email-verification/start` | Send email verification for external-auth fallback |
 | `POST` | `/auth/external-auth/email-verification/confirm` | Finish external-auth email verification and redirect |
-| `POST` | `/auth/external-auth/password-link` | Link external identity to an existing account using local password |
+| `GET` | `/auth/external-auth/link` | Read pending external-link details for the signed-in account |
+| `POST` | `/auth/external-auth/link` | Link a pending external identity to the signed-in account |
+| `POST` | `/auth/external-auth/link/decline` | Decline a pending external identity link |
 | `POST` | `/auth/refresh` | Rotate access / refresh token using refresh cookie |
 | `POST` | `/auth/logout` | Clear auth cookies |
+| `POST` | `/auth/access-review/finish` | Finish the access review opened by a password reset and renew the session |
 | `GET` | `/auth/me` | Read current user info |
 | `GET` | `/auth/sessions` | List current user's active login sessions |
 | `DELETE` | `/auth/sessions/others` | Revoke all sessions except the current refresh session |
@@ -187,13 +190,15 @@ If the user has TOTP enabled, or email-code MFA is available for the verified em
 }
 ```
 
-`methods` is the actual method list available for this login flow:
+`flow_token` is the public pending sign-in id; the response also sets a 5-minute HttpOnly `<prefix>-pending-sign-in-<flow_token>` cookie (with `__Host-` over HTTPS). `verify` and `email-code/send` require that cookie from the same browser; the server locates and atomically consumes the pending sign-in through it. The request-body `flow_token` field is kept for compatibility and is not used to look up the flow.
+
+`methods` is the actual method list available for this account:
 
 - `totp`: user has an enabled TOTP factor
 - `recovery_code`: TOTP is enabled and unused recovery codes remain
-- `email_code`: email is verified, `auth_email_code_login_enabled = true`, SMTP is available, and TOTP fallback policy allows it if TOTP is already enabled
+- `email_code`: email is verified, `auth_email_code_login_enabled = true`, and SMTP is configured. The current implementation does not check `auth_email_code_login_allow_totp_fallback`; users with TOTP enabled are offered email code as well.
 
-Then the frontend calls:
+Then the frontend calls (with the pending sign-in cookie):
 
 ```json
 {
@@ -213,7 +218,7 @@ For `email_code`, call `POST /auth/mfa/challenge/email-code/send` first:
 }
 ```
 
-Success:
+`flow_token` may also be omitted here; the pending sign-in cookie is authoritative. Success:
 
 ```json
 {
@@ -228,7 +233,7 @@ Success:
 
 Email-code TTL is bounded by both `auth_email_code_login_ttl_secs` and the remaining MFA flow lifetime. Resend cooldown comes from `auth_email_code_login_resend_cooldown_secs`.
 
-MFA flow expires after 5 minutes by default and allows at most 5 wrong attempts. Expired, consumed, or exhausted flows require a fresh first-factor login.
+Pending sign-in expires after 5 minutes by default. MFA attempts use an account-level GCRA budget (`com.astercosm.drive.mfa-login`, thresholds from `[rate_limit].auth`: default `seconds_per_request = 2`, `burst_size = 5`); every verification (including success) costs one attempt with no per-flow reset, and exceeding it returns `429` with `Retry-After`. An expired, consumed, missing-cookie, or mismatched pending sign-in requires a fresh first-factor login.
 
 ## Passkey login and management
 
@@ -251,11 +256,11 @@ Passkeys are stored in the `passkeys` table. Credentials are stored as strongly 
 
 `auth_passkey_login_enabled = false` disables anonymous passkey sign-in and hides the login entry point from current frontend bootstrap config, but it does not delete registered credentials. Logged-in users can still manage their saved passkeys.
 
-`auth_password_login_enabled = false` rejects local password first-factor login before account lookup and disables public registration, activation resend, password-based invitation acceptance, password reset, and external-auth password linking. Initial setup, administrator password assignment, and authenticated password changes remain available. Accounts, password hashes, and existing sessions are not deleted. A password-first MFA flow is rechecked when completed, and `must_change_password` is enforced only while password login is enabled.
+`auth_password_login_enabled = false` rejects local password first-factor login before account lookup and disables public registration, activation resend, password-based invitation acceptance, and password reset. Initial setup, administrator password assignment, and authenticated password changes remain available. Accounts, password hashes, and existing sessions are not deleted. A password-first MFA flow is rechecked when completed, and `must_change_password` is enforced only while password login is enabled.
 
 ## MFA management
 
-MFA self-management requires login. Persistent factors currently support TOTP. Login challenges can use TOTP, one-time recovery code, or email code. Email code is not a persistent factor; it exists only inside the login flow and is stored in `mfa_email_codes`.
+MFA self-management requires login. Persistent factors currently support TOTP. Login challenges can use TOTP, one-time recovery code, or email code. Email code is not a persistent factor; it exists only inside the login flow and is stored in Forge verification tokens (`aster_forge_auth_verification_tokens`).
 
 `GET /auth/mfa` returns:
 
@@ -282,9 +287,9 @@ MFA self-management requires login. Persistent factors currently support TOTP. L
 TOTP setup:
 
 - `POST /auth/mfa/totp/setup/start`: returns `flow_token`, `expires_in`, Base32 `secret`, and `otpauth_uri`
-- `POST /auth/mfa/totp/setup/finish`: body is `{ "flow_token": "...", "code": "123456", "name": "Phone" }`
+- `POST /auth/mfa/totp/setup/finish`: body is `{ "flow_token": "...", "code": "123456" }` (an optional `name` is accepted but does not change the fixed name)
 
-On success, the server returns the factor and recovery codes:
+Each account has at most one TOTP factor: `factor.id` equals the account id and `factor.name` is fixed to `Authenticator app`. On success, the server returns the factor and recovery codes:
 
 ```json
 {
@@ -294,7 +299,7 @@ On success, the server returns the factor and recovery codes:
     "factor": {
       "id": 7,
       "method": "totp",
-      "name": "Phone",
+      "name": "Authenticator app",
       "enabled_at": "2026-05-24T12:00:00Z",
       "last_used_at": null
     },
@@ -303,9 +308,21 @@ On success, the server returns the factor and recovery codes:
 }
 ```
 
+Deleting the factor and regenerating recovery codes are sensitive actions and require a current TOTP code:
+
+```json
+{
+  "code": "123456"
+}
+```
+
+Only TOTP codes are accepted for these actions; recovery codes are not accepted. Deleting the TOTP factor removes the account's Forge TOTP factor, recovery codes, and legacy recovery codes. Regenerating recovery codes replaces the old set and invalidates it immediately.
+
 ## External authentication
 
 Supported provider kinds are `oidc`, `generic_oauth2`, `github`, `qq`, `google`, and `microsoft`.
+
+AsterDrive does not auto-link an existing local account by email. When a provider-reported email belongs to a local account, the user must sign in to that account and confirm the link manually through the link endpoints below.
 
 Anonymous provider list:
 
@@ -336,9 +353,14 @@ An email address belongs to one account only once its ownership is confirmed. Th
 
 A pending email change does not reserve its target. Starting a change returns the same answer whether the address is free or belongs to another account; a free address receives the verification link, while another account's address receives a notice at that address instead of a link. The pending address never resolves login, password reset or email-code sign-in. When a confirmation finds the target already confirmed elsewhere, the account's email stays unchanged and the response is `choose_another`.
 
+## Password reset confirmation
+
+`POST /auth/password/reset/confirm` does not require an existing login: it validates the token, writes the new password, and signs the account in with the same response as login (or enters MFA according to policy). The new session records an access review when required: `GET /auth/me` returns `access_review_required = true`, and a restricted session may only call `GET /auth/me`, `POST /auth/logout`, and `POST /auth/access-review/finish`; other routes answer `403 auth.access_review_pending`. Calling `POST /auth/access-review/finish` ends the account's other sessions and issues fresh credentials for the current session. If the account's email was never confirmed before the reset, its passkeys, linked external sign-ins, and credentials requiring authentication are removed as well.
+
 ## Profile, preferences, avatars, and events
 
-- `PATCH /auth/preferences` updates structured user preferences
+- `GET /auth/me` always includes base account fields such as `pending_email`, `access_review_required`, and `reverify_method` (`password`, `passkey`, `totp`, `provider_only`, or `unavailable`), both in the full response and in `fields` partial responses
+- `PATCH /auth/preferences` updates structured user preferences (including `preferences.custom` KV entries and `remove_custom_keys` used by custom frontends; custom keys cannot reuse built-in preference names)
 - `PATCH /auth/profile` updates display profile fields
 - `POST /auth/profile/avatar/upload` synchronously renders an uploaded avatar and returns
   `AvatarUploadResult { profile, applied }`

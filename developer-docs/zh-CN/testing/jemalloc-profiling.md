@@ -7,7 +7,7 @@
 优先用它处理下面这类问题：
 
 - `Private_Dirty` / `Anonymous` 在长稳测试里持续净增长
-- `/health` 里的 allocator 指标随请求增长后长期不回落
+- `/health/memory` 里的 allocator 指标随请求增长后长期不回落（该诊断接口仅在 debug 构建且启用 `openapi` feature 时注册）
 - 压测结束后 RSS 没有明显下降，需要确认是 Rust heap、allocator 缓存、mmap、线程栈还是其他来源
 - 需要知道“哪条调用栈正在持有 heap”，而不是继续只看 `/proc` 汇总数字
 

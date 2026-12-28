@@ -56,7 +56,7 @@ ASTER__CACHE__ENDPOINT__PASSWORD=RAW_PASSWORD
 
 ## What Happens If Redis Is Unreachable
 
-If `backend` is set to `redis` but Redis is unreachable during startup, AsterDrive asks the Forge cache constructor to use the `ReturnError` policy, returns the connection error, and exits. This keeps both single and cluster from silently using process-local cache when operators configured Redis, and lets the orchestrator retry after Redis recovers.
+If `backend` is set to `redis` but Redis is unreachable during startup, behavior depends on the deployment profile: `cluster` asks the Forge cache constructor to use the `ReturnError` policy, returns the connection error, and exits; `single` uses `FallbackToMemory`, starts with the local in-memory fallback (`/health/ready` reports the cache unavailable), and reconnects in the background.
 
 After a Redis backend has been established successfully, a temporary runtime outage enters a controlled fallback/circuit state: `/health` still reports process liveness while `/health/ready` fails. The backend returns to ready after the connection recovers.
 

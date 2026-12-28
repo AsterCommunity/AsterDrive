@@ -62,11 +62,11 @@ Default rules:
 
 - Email codes are valid for `10` minutes by default, but never longer than the remaining time of the current MFA login flow
 - The same user cannot resend within `60` seconds by default
-- With only `Require Email-Code MFA` enabled, users without TOTP whose email is verified use email codes
-- If `Allow Email Fallback for TOTP Users` is also enabled, users with an authenticator can use email codes as an additional verification method
+- In the current implementation, enabling `Require Email-Code MFA` with complete mail delivery lets verified-email users (including users with TOTP enabled) see and use email codes after password or external identity verification
+- `Allow Email Fallback for TOTP Users` is still stored and displayed, but this version does not use it to distinguish email code from TOTP; if TOTP users must be limited to TOTP, do not enable email-code MFA
 
-:::caution[Enable email fallback carefully]
-Email codes rely on the security of the user's mailbox. High-security deployments usually offer them only to verified-email users without an authenticator; whether TOTP users may fall back to email should follow your security policy.
+:::caution[Email codes rely on mailbox security]
+Email codes depend on the security of the user's mailbox. Before enabling them, confirm every user who can sign in controls their own mailbox.
 :::
 
 When a user loses both the authenticator and all recovery codes, an administrator resets MFA under `Admin -> Users -> User Detail -> Security Actions -> Reset MFA`; see [Users and Teams](/en/admin/users-teams/#resetting-mfa).
@@ -91,7 +91,7 @@ Administrators can disable local username/password sign-in while keeping externa
 Admin -> System Settings -> User Management -> Registration & Login -> Allow password sign-in
 ```
 
-When disabled, the login page hides all public local-password entry points, and the backend rejects password login, public registration, activation resend, password invitation acceptance, password reset, and external-auth password linking. Initial setup, administrator password assignment, and authenticated password changes remain available; existing accounts, password hashes, and sessions are not deleted. The backend rejects saving a configuration that disables both password and Passkey login unless at least one external provider is enabled, and protects that last provider from being disabled or deleted.
+When disabled, the login page hides all public local-password entry points, and the backend rejects password login, public registration, activation resend, password invitation acceptance, and password reset. Initial setup, administrator password assignment, and authenticated password changes remain available; existing accounts, password hashes, and sessions are not deleted. The backend rejects saving a configuration that disables both password and Passkey login unless at least one external provider is enabled, and protects that last provider from being disabled or deleted.
 
 ## External Auth Onboarding Order
 
@@ -124,26 +124,31 @@ External auth redirect URIs depend on `Public Site URL`. New providers use `/api
 
 AsterDrive does not treat email as the sole identity source. External identities match existing bindings first by `identity_namespace + subject`.
 
+Current effective sign-in policy:
+
 | Policy | Default | Description |
 | --- | --- | --- |
-| Require verified email | On | The provider must return a usable email with `email_verified=true`, otherwise the flow enters verification or fails |
-| Auto-bind by verified email | Off | Auto-binding happens only when the provider returns `email_verified=true` and exactly one local user has that email |
-| Auto-create local users | Off | Unbound external identities may create local regular users; still constrained by the public registration switch, email domains, and email verification policy |
+| Require verified email | On | Stored and displayed, but the current sign-in policy does not read this field |
+| Auto-bind by verified email | Off | Stored and displayed, but existing accounts are never auto-bound |
+| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: verify the email by mail first, then create. Both still honor the public registration switch and allowed email domains |
 
-Conservative suggestions:
+The actual flow is decided by Forge:
 
-- For trusted providers like OIDC, enabling "require verified email" is reasonable
-- For providers that do not reliably return `email_verified=true`, do not enable "auto-bind by verified email"
-- The GitHub provider only accepts a verified primary email; QQ returns no email; Microsoft does not treat `email` as a verified primary email — per-field configuration for these providers lives in [External Authentication](/en/reference/config/external-auth/)
+- A linked external identity matches `identity_namespace + subject` directly; configured allowed email domains also reject sign-in for linked identities
+- For a new identity whose email is not proven by the provider (missing, unverified, or a provider without verification semantics), the mail verification flow is always used; it is refused when mail or public registration is unavailable
+- When the provider-reported email already belongs to a local account, the user must sign in to that account and confirm linking manually; there is no automatic email binding
+- When the provider proves the email and no local account uses it, `Auto-create local users` decides immediate creation or creation after mail verification
 
-If an external identity cannot sign in directly, the user either signs in and binds an existing account, or continues through email verification. Email verification depends on the external-login verification mail template under `Admin -> System Settings -> Mail Delivery`; see [Mail Delivery](/en/admin/mail/).
+QQ returns no email, Microsoft does not treat `email` as a verified primary email, and GitHub primary-email verification details live in [External Authentication](/en/reference/config/external-auth/).
+
+If an external identity cannot sign in directly, the user either signs in and binds an existing account, or continues through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login verification mail template under `Admin -> System Settings -> Mail Delivery`; see [Mail Delivery](/en/admin/mail/).
 
 Deleting a provider deletes its external identity bindings, but does not delete existing local users. Users view and unbind their own external identities under `Settings -> Security -> External Identities`.
 
 ## Pre-launch Validation
 
 - The test button on save only checks provider endpoint configuration and discovery / endpoint reachability; it does not complete a real authorization-code login for you
-- Before going live, run once with a real account: login, auto-creation, auto-binding, MFA second factor, email verification
+- Before going live, run once with a real account: login, account creation, linking an existing account, MFA second factor, email verification
 - Per-provider field descriptions, default scopes, claim mapping, and common errors (including the Microsoft `AADSTS` family) are in [External Authentication](/en/reference/config/external-auth/)
 
 ## Features That Depend on Mail
@@ -155,6 +160,7 @@ These features do not work without mail:
 - Email re-bind confirmation mail under `Settings -> Security`
 - Email verification when external auth cannot match a local account directly
 - Email-code MFA
+- Admin-created user invitations (invitations are sent by mail only)
 
 :::caution[Set up mail before opening registration]
 Do it in the wrong order and new accounts get created but never receive activation mail — stuck at "waiting for activation". For the configuration order, see [Mail Delivery](/en/admin/mail/).

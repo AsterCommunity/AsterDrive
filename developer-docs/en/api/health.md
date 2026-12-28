@@ -104,9 +104,9 @@ Auth, upload, download, and tasks:
 | `file_downloads_total` | `source`, `outcome`, `range` | Download outcomes |
 | `upload_sessions_total` | `mode` | Created upload sessions |
 | `upload_session_events_total` | `mode`, `event`, `status` | Session lifecycle events |
-| `background_tasks_total` | `kind`, `status` | Task state transitions |
-| `background_task_retries_total` | `kind` | Retry count |
-| `background_tasks_pending` | none | Current `Pending` / `Retry` backlog |
+| `aster_task_transitions_total` | `kind`, `status` | Task state transitions |
+| `aster_task_retries_total` | `kind` | Retry count |
+| `aster_task_pending` | none | Current `Pending` / `Retry` backlog |
 
 Storage drivers:
 
@@ -119,7 +119,7 @@ Process metrics:
 
 | Metric | Labels | Notes |
 | --- | --- | --- |
-| `process_memory_rss_bytes` | none | Resident set size |
+| `process_memory_usage_bytes` | none | Resident set size |
 | `process_cpu_milliseconds_total` | none | Total CPU time in milliseconds |
 | `process_uptime_seconds` | none | Uptime since metrics initialization |
 

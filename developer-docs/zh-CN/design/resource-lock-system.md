@@ -404,13 +404,15 @@ min(configured maximum projection TTL, earliest timeout_at - now)
 ```text
 src/services/files/lock/
   domain.rs          LockWorkspace/Root/Depth/Mode/Origin/Target
-  resolve.rs         File/Folder -> verified LockTarget
+  path.rs            File/Folder path resolution and verified lock targets
   lifecycle.rs       acquire/unlock/refresh/force unlock
   enforcement.rs     transaction-aware mutation checks
-  projection.rs      batch ResourceLockState calculation
-  cache.rs           generation-keyed projection cache
+  projection.rs      batch ResourceLockState calculation and generation-keyed projection cache
   cleanup.rs         namespace-grouped expiration cleanup
   models.rs          public/admin presentation models
+  listing.rs         admin/user lock listing
+  owner_info.rs      lock owner presentation
+  ownership.rs       owner checks
 
 src/db/repository/
   lock_namespace_repo.rs

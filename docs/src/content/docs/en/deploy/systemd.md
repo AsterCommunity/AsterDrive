@@ -132,7 +132,7 @@ Environment=ASTER__SERVER__HOST=0.0.0.0
 
 ### Fix the Login Signing Key
 
-The first start generates `auth.jwt_secret` and writes it to `data/config.toml`, so usually nothing needs to be set in the unit. To set it explicitly, generate a random value with `openssl rand -hex 32` and configure `[auth].jwt_secret` or `ASTER__AUTH__JWT_SECRET`; sample values and documentation placeholders are refused at startup.
+The first start generates `auth.jwt_secret` and the other five `[auth]` keys and writes them to `data/config.toml`, so usually nothing needs to be set in the unit. To set it explicitly, generate a random value with `openssl rand -hex 32` and configure `[auth].jwt_secret` or `ASTER__AUTH__JWT_SECRET`; sample values and documentation placeholders are refused at startup.
 
 ### Run This Service as a Follower Node
 

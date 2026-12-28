@@ -13,6 +13,7 @@
 | `PUT` | `/files/upload/{upload_id}/{chunk_number}` | 上传单个分片 |
 | `POST` | `/files/upload/{upload_id}/presign-parts` | 为对象存储 / remote multipart 上传批量申请分片 URL |
 | `POST` | `/files/upload/{upload_id}/complete` | 组装分片或确认预签名上传 |
+| `POST` | `/files/upload/{upload_id}/provider-step` | 回报浏览器直传 observation 并领取下一条 provider 指令 |
 | `GET` | `/files/upload/{upload_id}` | 查询上传进度 |
 | `DELETE` | `/files/upload/{upload_id}` | 取消上传 |
 | `GET` | `/files/{id}` | 获取文件元信息 |
@@ -34,6 +35,7 @@
 | `GET` | `/files/{id}/versions` | 列出历史版本 |
 | `POST` | `/files/{id}/versions/{version_id}/restore` | 恢复某个版本 |
 | `DELETE` | `/files/{id}/versions/{version_id}` | 删除某个版本 |
+| `GET` | `/files/{id}/activities` | 读取文件活动历史 |
 
 ## 上传
 
@@ -93,6 +95,7 @@ init 在创建 session、provider upload 或目录副作用前执行目标容量
 - `POST /files/upload/{upload_id}/presign-parts`：只用于 `presigned_multipart`，请求体里传 `part_numbers`
 - `GET /files/upload/{upload_id}`：查询上传进度，也是前端断点续传依赖的接口；返回会带 `status`、`received_count`、`chunks_on_disk`、`chunk_size`、`total_chunks`、`filename`
 - `POST /files/upload/{upload_id}/complete`：完成 `chunked`、`presigned`、`presigned_multipart` 或 `provider_resumable` 上传
+- `POST /files/upload/{upload_id}/provider-step`（团队路径为 `/teams/{team_id}/files/upload/{upload_id}/provider-step`）：`provider_resumable` 的 `FrontendDirect` 数据面协调接口。Init 响应在 `provider_resumable.browser_upload` 返回第一个 `BrowserUploadStep`（`executor_version = 1`、driver 协议快照、`confirmed_offset`、`progress_revision`、`provider_completed` 和可选 `instruction`），不暴露 provider `upload_url` 或 `next_expected_ranges`。浏览器执行 `instruction`（跨 origin 的受限 HTTP 请求，不带 AsterDrive 凭据和 cookie），把配对的 `request_id` 与 `observation` POST 回该接口领取下一步；开始或恢复时先发送不带两者的空 report 取得 provider 权威进度。指令单条 60 秒超时、响应体上限 64 KiB。
 
 `GET /files/upload/sessions` 返回的是 `RecoverableUploadSessionResponse` 数组，主要字段包括：
 
@@ -107,6 +110,7 @@ init 在创建 session、provider upload 或目录副作用前执行目标容量
 - `folder_id`
 - `chunks_on_disk`
 - `completed_parts`
+- `provider_resumable`：仅 provider resumable 会话返回的 `BrowserUploadStep` 协调状态
 - `expires_at`
 - `updated_at`
 
@@ -136,6 +140,10 @@ WebDAV PUT/LOCK staging、storage migration、internal-storage ingress、remote 
 `relay_stream` 的 multipart 场景下，服务端会把每个 part 的 `part_number + etag` 持久化到数据库；`complete` 时直接使用这些服务端记录完成对象存储 / Remote multipart，不依赖客户端再回传 `parts`。
 
 对 `presigned_multipart` 来说，`complete` 请求体需要带对象存储返回的 `parts` 列表；其他模式可以不带请求体。
+
+## 文件活动
+
+`GET /files/{id}/activities` 返回文件的活动历史，使用 `before_id` keyset 分页（单页 1–200 条）。条目只覆盖当前工作空间可读资源的活动；`POST /files/{id}/copy`、移动、删除和恢复等成功修改会产生活动记录。详细契约见 [工作空间活动](../architecture/workspace-activities.md)。
 
 ## 文件操作
 
@@ -458,4 +466,4 @@ WebDAV PUT/LOCK staging、storage migration、internal-storage ingress、remote 
 
 列表包含 current revision，可用 `limit`（默认 100，最大 1000）和 `after_sequence` 做稳定 keyset 分页。`version` 是 history 内单调递增且永不复用的 sequence，因此删除后允许出现空洞。
 
-恢复历史 revision 会追加一个新的 current head，predecessor 指向恢复前 head；原 current、恢复目标和其他历史全部保留。删除只允许作用于历史 revision：内容引用会被清理，但 public ID 和 sequence 保留为 tombstone，后继 predecessor 会修复。COPY 创建独立 history；MOVE/rename、软删除和回收站恢复保持原 history。
+恢复历史 revision 会追加一个新的 current head，predecessor 指向恢复前 head；原 current、恢复目标和其他历史全部保留。删除只允许作用于历史 revision：内容引用会被清理，但 public ID 和 sequence 保留为 tombstone，后继 predecessor 会修复。新建目标的 COPY 创建独立 history；覆盖已有目标的 COPY 追加到目标文件的 history；MOVE/rename、软删除和回收站恢复保持原 history。

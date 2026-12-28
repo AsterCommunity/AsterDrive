@@ -215,7 +215,7 @@ Separate by symptom:
 
 - Everything fails: SMTP configuration is wrong. Use "Send Test Email" under `Admin -> System Settings -> Mail Delivery` to verify connectivity first.
 - Partial failures: recipient addresses may be blocked by the recipient domain. Check specific delivery logs.
-- Status appears stuck: first confirm the service process is still running. To check whether system scheduling continues to work, go to `Admin -> Tasks` and see whether recent system task records have repeated `Mail outbox dispatch` failures.
+- Status appears stuck: first confirm the service process is still running. Then inspect server logs, mail dispatch status in `/health/metrics`, and the system health status (Forge scheduled task `com.astercosm.forge.mail.upkeep`) instead of looking for `Mail outbox dispatch` under `Admin -> Tasks` (it is no longer a background task record).
 
 ### Thumbnails Never Appear
 
@@ -225,7 +225,7 @@ If they never appear:
 
 1. Is the file type supported? Most images are supported; some videos are supported.
 2. Does the file size exceed the thumbnail generation limit?
-3. Are there recent repeated thumbnail or system task failures under `Admin -> Tasks`?
+3. Are there recent repeated thumbnail task failures under `Admin -> Tasks`?
 
 ### Trash Items Do Not Clear After Expiration
 
@@ -234,7 +234,7 @@ Cleanup tasks run hourly, **not immediately**. If the setting is 30 days, an ite
 If it is still there after a day:
 
 - Confirm the trash retention days under `Admin -> System Settings -> Storage and Retention` were really changed.
-- Check recent `Trash cleanup` system task failures under `Admin -> Tasks`, or inspect server logs directly.
+- Check server logs or the system health status for the `trash-cleanup` scheduled task result (it is not part of the `Admin -> Tasks` background-task records).
 
 ## Post-Upgrade Issues
 
@@ -248,7 +248,7 @@ Check in this order:
 
 1. Whether the database account has `CREATE` / `ALTER` permissions.
 2. The specific error during the migration phase in startup logs.
-3. If upgrading from a very old version, run `aster_drive database-migrate` separately to see a more detailed error.
+3. The migration-phase error in startup logs is the detailed error; run `aster_drive doctor` to inspect database and migration status. `database-migrate` is a cross-database-backend data migration command (requiring explicit source and target database URLs) and does not run in-place schema upgrades.
 
 ### Some Features "Disappeared" After Upgrade
 

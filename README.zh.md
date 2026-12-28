@@ -120,7 +120,7 @@ AsterDrive 首次启动时会自动：
 - 使用默认数据库地址时创建 SQLite 数据库
 - 执行全部数据库迁移
 - 初始化共享的三阶段设置状态；创建管理员后按部署形态配置默认存储策略
-- 初始化写入 `system_config` 的内置运行时配置项
+- 初始化写入 `aster_forge_system_config` 的内置运行时配置项
 
 ## 生产部署提醒
 
@@ -168,10 +168,10 @@ AsterDrive 首次启动时会自动：
 ### 管理与运维
 
 - 管理总览、用户、团队、存储策略、策略组、远程节点、分享、任务、锁、运行时设置和审计日志
-- 存储在 `system_config` 中的 schema 驱动运行时配置
+- 存储在 `aster_forge_system_config` 中的 schema 驱动运行时配置
 - 健康检查接口：`/health`、`/health/ready`、可选 `/health/metrics`，以及仅在 debug 构建启用 `openapi` feature 时注册的 `/health/memory` 堆内存诊断
 - 存储策略和远程节点连通性测试
-- 后台任务记录覆盖压缩包任务、缩略图生成、邮件派发、清理任务和系统运行任务
+- 后台任务记录覆盖压缩包、缩略图、媒体元数据、离线下载、目录树变更和维护任务，以及 Forge 计划任务状态中的周期清理和 Forge 领域 upkeep
 - 定期清理上传会话、回收站、锁、审计日志、团队归档、WOPI 会话和孤儿 Blob
 - 带 `openapi` feature 的 debug 构建提供 Swagger UI，并支持静态 OpenAPI 导出
 

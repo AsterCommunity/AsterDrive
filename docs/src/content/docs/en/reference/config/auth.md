@@ -118,10 +118,11 @@ The following settings are not in `config.toml`; they are all maintained in the 
 - `auth_register_activation_ttl_secs` - Registration activation link TTL
 - `auth_contact_change_ttl_secs` - Email address change link TTL
 - `auth_password_reset_ttl_secs` - Password reset link TTL
+- `auth_user_invitation_ttl_secs` - admin-created user invitation link lifetime (default 72 hours)
 - `auth_contact_verification_resend_cooldown_secs` - Verification email resend cooldown
 - `auth_password_reset_request_cooldown_secs` - Password reset request cooldown
 - `auth_email_code_login_enabled` - Whether email-code MFA is enabled
-- `auth_email_code_login_allow_totp_fallback` - Whether users with TOTP enabled may use email codes as a fallback
+- `auth_email_code_login_allow_totp_fallback` - stored and displayed; this version does not yet use this switch to distinguish whether TOTP users may use email codes
 - `auth_email_code_login_ttl_secs` - Email login code TTL
 - `auth_email_code_login_resend_cooldown_secs` - Email login code resend cooldown
 - `auth_password_login_enabled` - Whether local username/password sign-in is allowed as a first factor

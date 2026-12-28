@@ -74,7 +74,7 @@ Microsoft Supported account types 和 AsterDrive tenant 的常用对应关系：
 | UserInfo URL | Generic OAuth2 必填；OIDC 当前主要使用 ID Token claims；GitHub 固定读取 `https://api.github.com/user`；QQ 固定读取 `https://graph.qq.com/user/get_user_info`；Google / Microsoft 当前主要使用 ID Token claims |
 | Client ID / Client Secret | 身份提供商应用凭据；Secret 读取时会脱敏 |
 | 授权范围 | 留空时使用 provider 类型默认值 |
-| 允许邮箱域名 | 限制自动绑定 / 自动创建时可接受的邮箱域名 |
+| 允许邮箱域名 | 限制外部登录和自动创建时可接受的邮箱域名；也作用于已有绑定 |
 | Claim 映射 | 自定义 subject、用户名、显示名、邮箱、邮箱验证状态等字段 |
 
 默认 scope 是：
@@ -113,22 +113,25 @@ openid profile email
 
 AsterDrive 不把邮箱当成唯一身份来源。外部身份会优先按 `identity_namespace + subject` 匹配已有绑定。
 
+当前真实登录策略：
+
 | 策略 | 默认值 | 说明 |
 | --- | --- | --- |
-| 要求已验证邮箱 | 开 | provider 必须返回可用邮箱且 `email_verified=true`，否则进入补验或失败路径 |
-| 按已验证邮箱自动绑定 | 关 | 只有 provider 返回 `email_verified=true`，并且本地存在唯一同邮箱用户时，才会自动绑定 |
-| 自动创建本地用户 | 关 | 未绑定外部身份可以创建本地普通用户；仍受公开注册开关、邮箱域名和邮箱验证策略约束 |
+| 要求已验证邮箱 | 开 | 配置仍会保存和展示，但当前登录策略不读取该字段 |
+| 按已验证邮箱自动绑定 | 关 | 配置仍会保存和展示，但当前不会自动绑定已有账号 |
+| 自动创建本地用户 | 关 | 开：provider 证明邮箱后首次登录立即创建账号；关：先生成待验证流程，完成邮箱补验后创建账号。两种都仍受公开注册开关和允许邮箱域名约束 |
 
-保守建议：
+实际流程由 Forge 判定：
 
-- 对 OIDC / Logto 这类可信 provider，可以开启“要求已验证邮箱”
-- 对不会可靠返回 `email_verified=true` 的 provider，不要开启“按已验证邮箱自动绑定”
-- GitHub 专用 provider 会读取 `/user/emails` 并只接受 `primary=true` 且 `verified=true` 的邮箱；如果开启“要求已验证邮箱”但拿不到已验证主邮箱，登录会直接失败，不会用本地邮箱补验绕过 GitHub 的验证语义
-- QQ 专用 provider 不返回邮箱，也没有 `email_verified` 语义；默认关闭“要求已验证邮箱”，首次登录通常需要邮箱补验或绑定已有本地账号
-- Google 专用 provider 使用 ID Token 的 `email_verified`；开启“要求已验证邮箱”时，`email_verified=false`、缺失或非布尔值都会拒绝直接登录
-- Microsoft 专用 provider 不把 `email` 当作已验证主邮箱，也不读取 `email_verified`；默认关闭“要求已验证邮箱”，邮箱缺失时走现有邮箱补验 / 账号绑定流程
+- 已有绑定的外部身份直接匹配 `identity_namespace + subject`；配置的允许邮箱域名也会拒绝已有绑定的登录
+- 新身份邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义）时，固定进入邮箱补验流程；没有可用邮件或公开注册关闭时拒绝
+- provider 报出的邮箱已被本地账号占用时，固定要求先登录该本地账号并手动确认绑定，不会按邮箱自动绑定
+- GitHub 读取 `/user/emails` 获取主邮箱与验证信息；拿不到受证明的邮箱时同样走邮箱补验，不会用本地邮箱补验替代 GitHub 的验证语义来直接登录
+- QQ 不返回邮箱，也没有 `email_verified` 语义，首次登录走邮箱补验或绑定已有本地账号
+- Google 使用 ID Token 的 `email_verified`；未验证或缺失时走邮箱补验，不直接登录
+- Microsoft 不把 `email` 当作已验证主邮箱，也不读取 `email_verified`；邮箱缺失时走邮箱补验 / 账号绑定流程
 
-如果外部身份不能直接登录，用户会走登录并绑定已有账号，或通过邮箱补验继续。邮箱补验依赖 `管理 -> 系统设置 -> 邮件投递` 的外部登录邮箱验证邮件模版。
+如果外部身份不能直接登录，用户会走登录并绑定已有账号，或通过邮箱补验继续。绑定页入口是登录后的 `设置 -> 安全 -> 外部身份`；邮箱补验依赖 `管理 -> 系统设置 -> 邮件投递` 的外部登录邮箱验证邮件模版。
 
 ## Claim 映射
 
@@ -238,7 +241,7 @@ Email: 不返回
 
 - 后台表单不需要填写 QQ authorization / token / openid / userinfo endpoint
 - `openid` 是 QQ App ID 维度的身份，AsterDrive 使用 `qq:{client_id}` 作为身份命名空间，避免不同 QQ 应用之间混绑
-- QQ 不返回邮箱，也不会声明邮箱已验证；首次登录通常会进入邮箱补验或本地账号绑定流程，不要期待它按已验证邮箱自动绑定
+- QQ 不返回邮箱，也不会声明邮箱已验证；首次登录会进入邮箱补验或本地账号绑定流程
 
 </details>
 
@@ -359,10 +362,10 @@ Microsoft 报 `AADSTS90023` 时，说明 Redirect URI 被登记在 `Public clien
 
 Generic OAuth2 默认读 `sub`，缺失时读 `id`。如果 provider 放在别的字段，改 Subject claim，例如 `user.id` 或 `/user/id`。
 
-### 邮箱无法自动绑定
+### 邮箱已被本地账号占用
 
-自动绑定要求 provider 返回可用邮箱和 `email_verified=true`，并且本地只有一个同邮箱用户。GitHub 专用 provider 只在 `/user/emails` 返回已验证主邮箱时才会认为邮箱已验证；Google 专用 provider 使用 ID Token `email_verified`；Microsoft 专用 provider 不声明邮箱已验证，必要时让用户走邮箱补验或密码绑定。
+AsterDrive 不按邮箱自动绑定账号。provider 报出的邮箱已被本地账号占用时，请先登录该本地账号，再在 `设置 -> 安全 -> 外部身份` 的绑定页确认关联；未登录时只会提示进入登录并绑定流程。
 
 ### 保存测试通过，但真实登录失败
 
-测试按钮只检查 provider endpoint 配置和 discovery / endpoint 可达性，不会替你完成真实授权码登录。上线前必须用真实账号跑一次登录、自动创建、自动绑定、MFA 和邮箱补验路径。
+测试按钮只检查 provider endpoint 配置和 discovery / endpoint 可达性，不会替你完成真实授权码登录。上线前必须用真实账号跑一次登录、创建账号、绑定已有账号、MFA 和邮箱补验路径。

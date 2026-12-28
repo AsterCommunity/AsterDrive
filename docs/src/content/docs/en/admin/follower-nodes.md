@@ -16,7 +16,7 @@ AsterDrive's remote-node capability essentially lets **another AsterDrive instan
 - **Primary node**: handles login, frontend, admin console, shares, WebDAV, storage policies, and remote-node management
 - **Follower node**: only exposes `/health`, `/health/ready`, and the internal remote storage protocol; it accepts object requests signed by the primary node, then writes objects to a follower local directory or S3 according to the **remote storage target** pushed by the primary
 
-The current internal remote storage protocol version is `v5`, and the current primary supports followers whose compatible range overlaps `v4` through `v5`. When the primary tests connectivity and binds remote policies, it compares the declared version ranges and reads the follower's server version, object read/write capabilities, Range capabilities, compose capabilities, metadata capabilities, and the CORS contract required for browser direct upload. Followers limited to `v2` or `v3` must be upgraded first.
+The current internal remote storage protocol version is `v7` with a `v7`–`v7` compatibility range. When the primary tests connectivity and binds remote policies, it compares the declared version ranges and reads the follower's server version, object read/write capabilities, Range capabilities, compose capabilities, metadata capabilities, and the CORS contract required for browser direct upload. Followers limited to `v1`–`v6` must be upgraded first.
 
 By default, AsterDrive runs in `primary` mode.
 It becomes a follower node only after `[server].start_mode` is changed to `follower`.

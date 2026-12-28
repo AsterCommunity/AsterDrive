@@ -45,13 +45,13 @@ Personal and team tag libraries are isolated. A tag created in a personal worksp
 
 ## Tag Library
 
-`GET /tags` and `GET /teams/{team_id}/tags` use offset pagination:
+`GET /tags` and `GET /teams/{team_id}/tags` use cursor pagination:
 
-- `limit`: default `50`, capped by the shared API page maximum
-- `offset`: default `0`
+- `limit`: default `50`, max `1000`
+- `after_sort_order` / `after_name` / `after_id`: `(sort_order, name, id)` cursor from the previous page's last tag
 - `q`: optional case-insensitive name search, max 64 characters
 
-The response is an `OffsetPage<TagInfo>`:
+The response is a `CursorPage<TagInfo>`:
 
 ```json
 {
@@ -75,10 +75,16 @@ The response is an `OffsetPage<TagInfo>`:
     ],
     "total": 1,
     "limit": 50,
-    "offset": 0
+    "next_cursor": {
+      "sort_order": 0,
+      "name": "Invoice",
+      "id": 7
+    }
   }
 }
 ```
+
+A `null` `next_cursor` means this is the last page; otherwise pass its three fields back unchanged as `after_sort_order` / `after_name` / `after_id`.
 
 Create request:
 

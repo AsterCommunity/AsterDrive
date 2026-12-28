@@ -23,8 +23,8 @@ descriptor 的产品契约。
 
 ## 已验证的 AWS SDK 扩展点
 
-当前仓库锁定 `aws-sdk-s3 1.140.0`、`aws-runtime 1.9.1`、
-`aws-smithy-runtime-api 1.14.0`。针对这些版本，已通过独立 mock spike 验证：
+当前仓库锁定 `aws-sdk-s3 1.166.0`、`aws-runtime 1.12.0`、
+`aws-smithy-runtime-api 1.23.0`（以及 `aws-smithy-types 1.10.0`）。针对这些版本，已通过独立 mock spike 验证：
 
 1. `Config::builder().interceptor(...)` 可以注册 `modify_before_signing` hook；
 2. 单次 operation 的 `.customize().mutate_request(...)` 底层同样运行在
@@ -64,9 +64,9 @@ COS/OSS 专用 client 上；普通 S3 client 继续使用 AWS signer，禁止共
 
 它不会重新选择或覆盖 `AuthScheme`。厂商 signer 可以读取
 `SigV4OperationSigningConfig`，用 `signature_type` 区分普通 header signing 与
-presigning，并读取有效期。正式使用这些类型时，应把当前传递依赖
-`aws-runtime`、`aws-smithy-runtime-api` 和 `aws-smithy-types` 声明为直接依赖，
-避免依赖 Cargo 的传递依赖实现细节。
+presigning，并读取有效期。这些类型已经是直接依赖：
+`aws-runtime`、`aws-smithy-runtime-api`、`aws-smithy-types`、`aws-smithy-http` 和
+`aws-smithy-http-client` 都在根 `Cargo.toml` 显式声明，不依赖 Cargo 的传递依赖实现细节。
 
 ## COS 迁移边界
 
@@ -119,16 +119,17 @@ connector 和动态加载的 plugin 使用同一个 namespaced
   负责 normalize 与 runtime 解码；
 - core service 不匹配 provider 字段名，也不维护 `DriverType` 到
   options 的矩阵；
-- `StoragePolicyOptions` 及其中 provider-specific enum 只是过渡
-  遗留，所有内建 connector 迁移完成后必须删除；
+- `StoragePolicyOptions` 及其中 provider-specific enum 已在 storage 重构中移除；
+  当前存储策略只保存 connector id、connector config、凭据和 core policy behavior；
 - 缩略图、媒体处理上限等跨 connector 的产品行为放入独立的 core policy
   behavior contract，不塞进 connector namespace；
 - 未加载的 connector 对应 envelope 仍须作为 unavailable policy data 保留，
   不能静默转换成其他 connector 或丢弃。
 
-### 旧 options 字段归属表
+### 旧 options 字段历史归属表
 
-下面这张表是删除 StoragePolicyOptions 时的检查清单：
+`StoragePolicyOptions` 和旧 `storage_policies.options` 列已由
+`m20260820_000001_remove_storage_policy_legacy` 删除；下表保留为历史迁移映射：
 
 | 旧字段 | 新归属 |
 | --- | --- |
@@ -140,8 +141,8 @@ connector 和动态加载的 plugin 使用同一个 namespaced
 | content_dedup | Local connector config |
 | storage_native_thumbnail_enabled、storage_native_thumbnail_extensions、storage_native_media_metadata_enabled、storage_native_media_metadata_extensions | core storage policy behavior |
 
-provider enum 要随具体 connector 一起移动，或者降为 connector 内部解析类型。
-迁移完成后它们不能继续从 shared model facade 导出。
+这些 provider enum 已经随具体 connector 移动或降为 connector 内部解析类型，
+不再从 shared model facade 导出。
 
 ## 验证要求
 

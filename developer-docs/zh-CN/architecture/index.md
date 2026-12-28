@@ -19,7 +19,7 @@
 - 前端代码在 `frontend-panel/`，生产产物由 primary 节点直接服务
 - 配置分两层：
   - 静态配置：`data/config.toml` + `ASTER__...` 环境变量
-  - 运行时配置：数据库 `system_config`，产品定义单一数据源是 `src/config/definitions.rs`；共享类型、registry、DB store 和进程内 snapshot 由 `aster_forge_config` / `aster_forge_db` 提供
+  - 运行时配置：数据库 `aster_forge_system_config`，产品定义单一数据源是 `src/config/definitions.rs`；共享类型、registry、DB store 和进程内 snapshot 由 `aster_forge_config` / `aster_forge_db` 提供
 
 ## 先看哪里
 
@@ -71,7 +71,7 @@ follower 不提供普通用户 API、WebDAV 或前端页面，只注册：
 - 健康检查：`/health*`
 - 内部对象存储协议：`/api/v1/internal/storage/*`
 
-这条内部协议当前用于主节点和受管远端节点之间的对象写入、对象拼接、对象列举、绑定同步与远端存储目标控制面。当前协议版本为 `v5`、兼容下限为 `v4`，primary 与 follower 声明的支持区间必须有交集。`0.4.0` 起控制面只保留 `/targets` 路径，旧 `/ingress-profiles` 兼容路由已经移除。
+这条内部协议当前用于主节点和受管远端节点之间的对象写入、对象拼接、对象列举、绑定同步与远端存储目标控制面。当前协议版本为 `v7`、兼容下限为 `v7`，primary 与 follower 声明的支持区间必须有交集。`0.4.0` 起控制面只保留 `/targets` 路径，旧 `/ingress-profiles` 兼容路由已经移除。
 
 follower 对所有 master binding 周期性请求 primary 的 `/api/v1/internal/remote-node-control/*`，独立收敛 primary 解析后的有效 transport。只有 binding 已启用且 primary 下发的 `resolved_transport` 为 `reverse_tunnel` 时，follower 才启动 tunnel worker 主动连接 `/api/v1/internal/remote-tunnel/*`；direct 和 disabled binding 不启动 tunnel 数据面 worker，但仍保持控制面同步。
 
@@ -158,8 +158,8 @@ WebDAV 不走 `src/api/routes/**`，而是：
 │ 数据层                                      │
 │  - users / teams / team_members             │
 │  - folders / files / file_blobs / versions  │
-│  - shares / upload_sessions / tasks         │
-│  - webdav_accounts / system_config / locks  │
+│  - shares / upload_sessions / aster_forge_tasks │
+│  - webdav_accounts / aster_forge_system_config / locks │
 └─────────────────────────────────────────────┘
 ```
 
@@ -215,21 +215,24 @@ WebDAV 不走 `src/api/routes/**`，而是：
 6. 根据 `config.server.start_mode` 选择 `primary` 或 `follower`
 7. 把 prepared primary / follower state 交给 `src/runtime/assembly.rs`，由它使用 `aster_forge_runtime::AsterRuntime` 组装 HTTP、后台任务、mail outbox、audit 和 database component；启动审计作为 required startup phase 执行
 
-优雅关闭不再由 `main.rs` 手写调用顺序。`src/runtime/assembly.rs` 使用 Forge component factory 声明的依赖图是：
+优雅关闭不再由 `main.rs` 手写调用顺序。`src/runtime/assembly.rs` 使用 Forge component graph 声明依赖；组件名是 `background_tasks`、`task_consumers`、`task_scheduler`、`mail_outbox`、`account_flows`、`audit` 和 `database`。
 
-primary 的依赖图是：
+任务消费角色（`all` / `worker`）的依赖关系是：
 
 ```text
 background_tasks
-mail_outbox    -> depends_on background_tasks
-audit_logs     -> depends_on mail_outbox
-audit_manager  -> depends_on audit_logs
-database       -> depends_on audit_manager
+task_consumers
+task_scheduler
+mail_outbox    -> depends_on background_tasks, task_consumers, task_scheduler
+account_flows
+audit          -> depends_on mail_outbox
+database       -> depends_on background_tasks, task_consumers, task_scheduler,
+                  mail_outbox, account_flows, audit
 ```
 
-follower 没有邮件发送器，因此不会注册假的 mail component；它保持 `audit_logs -> background_tasks`。关闭 primary 时会先停止后台任务，再 drain mail outbox、记录 `server_shutdown`、flush audit buffer，最后关闭全部 reader / writer DB pool。注册顺序不决定关闭顺序，component graph 会在服务启动前完成校验。
+只提供 API 的角色不挂载 `task_consumers`、`task_scheduler` 和 `mail_outbox`；follower 同样不挂载它们，且 `audit` 没有 after 依赖。`audit` 组件由 `aster_forge_audit::AuditComponent::new(...)` 构造：primary 任务消费角色传入 `&[MAIL_OUTBOX_COMPONENT]`，只提供 API 的角色和 follower 传入 `&[]`。`database` 由 `database::DatabaseRuntimeComponent::new(db_handles, dependencies)` 构造，依赖集合随角色取 `DB_DEPS_CONSUMING`、`DB_DEPS_API` 或 `DB_DEPS_FOLLOWER`。
 
-primary 的 audit assembly 使用 `aster_forge_audit::audit_component_with_writer(...)`，follower 使用 `audit_component_with_writer_after(...)` 并声明 `audit_logs -> background_tasks`。共用 startup 构造 `Arc<AuditWriter>`，state 显式持有；构造不启动后台任务，owned bundle 在产品启动审计前启动 writer，并在 producer / mail drain 和产品关闭审计之后限时 drain、取消并 join worker。database 继续通过 `database_component_after(...)` 依赖 `audit_manager`，writer 的 stop phase 不设置外层 timeout。
+共用 startup 构造 `Arc<AuditWriter>`，state 显式持有；构造不启动后台任务，owned bundle 在产品启动审计前启动 writer，并在 producer / mail drain 和产品关闭审计之后限时 drain、取消并 join worker。关闭时先停止后台任务和任务 consumer/scheduler，再 drain `mail_outbox` 和 `account_flows`，`audit` 记录 `server_shutdown` 并 flush 审计缓冲，最后关闭全部 reader / writer DB pool。注册顺序不决定关闭顺序，component graph 会在服务启动前完成校验，writer 的 stop phase 不设置外层 timeout。
 
 Drive 的 action 过滤、惰性 detail 构造与 best-effort 策略留在审计 service；拒绝记录和 direct 失败显式记录安全元数据，不隐式 fallback 或自动重试。mandatory 审计继续使用 Forge DB helper，和产品更新保持同一事务。查询、导出和 retention 清理必须等待当前 state 的限时 flush；失败和超时返回产品错误，审计查询使用 writer DB，避免 flush 后从可能落后的 reader 读到旧数据。
 
@@ -238,17 +241,17 @@ runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错�
 邮件 outbox 的共享边界也已收敛到 Forge：
 
 - `MailTemplateCode`、`StoredMailPayload`、`MailOutboxStatus`、dispatch stats 和 retry policy 使用 `aster_forge_mail`。
-- `mail_outbox` SeaORM entity、enqueue、claim/retry/sent/failed 状态机和 active count 使用 `aster_forge_db`。
-- shutdown drain component 使用 `aster_forge_mail::mail_outbox_component`。
+- `aster_forge_mail_outbox` SeaORM entity、enqueue、claim/retry/sent/failed 状态机和 active count 由 `aster_forge_mail::MailOutboxStore` 拥有。
+- shutdown drain component 使用 `aster_forge_mail::MAIL_OUTBOX_COMPONENT` / `MailOutboxConsumer`，通过 `state.mail_outbox().component(...)` 构造并声明 `MAIL_OUTBOX_AFTER`。
 - SMTP sender、message/recipient model、rendered mail 和配置 normalizer 使用 `aster_forge_mail`；Drive 只保留动态 runtime settings provider、产品模板 payload/渲染、测试邮件文案和发送审计 hook。
-- 历史 baseline 不回改；后续 migration 将 `template_code` 和 Forge schema contract 对齐，并使用 Forge table/index builder 重建 SQLite 表。
+- 历史 baseline 不回改；`m20260712_000004_align_forge_mail_outbox_contract` 已把 `template_code` 和 Forge schema contract 对齐，`m20261226_000004_import_mail_outbox` 将历史 outbox 行导入 `aster_forge_mail_outbox`。
 
 运行时配置的共享边界同样以 Forge 为准：
 
 - `ConfigValueType`、`ConfigSource`、`ConfigVisibility`、`ConfigValue` 使用 `aster_forge_config`。
-- `system_config` SeaORM entity 和通用 CRUD/default seed 使用 `aster_forge_db::system_config`。
-- `RuntimeConfig` 的进程内快照使用 `aster_forge_config::SyncRuntimeConfig`。
-- 跨实例 reload 通知使用 `aster_forge_config::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend 和 endpoint；reload channel 由产品命名空间 `com.astercosm.drive` 与 endpoint 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`），配置里的 `topic` 键已移除。当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
+- `aster_forge_system_config` 的 SeaORM entity、通用 CRUD/default seed 由 `aster_forge_config::system::SystemConfigStore` 拥有。
+- `RuntimeConfig` 的进程内快照使用 `aster_forge_config::system::SyncRuntimeConfig`。
+- 跨实例 reload 通知使用 `aster_forge_config::system::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend 和 endpoint；reload channel 由产品命名空间 `com.astercosm.drive` 与 endpoint 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`），配置里的 `topic` 键已移除。当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
 - primary 和 follower 都在 Forge `background_tasks` component 内运行订阅 worker，并复用 `AsterRuntime` 的 root shutdown token。收到其他 runtime 的通知后，从 writer DB 连接重新加载完整快照，避免可能落后的 reader 造成通知后仍读取旧值。
 - 管理 API 在事务提交、本进程快照与派生缓存更新后发布 `Api` 通知；`aster_drive config set/delete/import` 在数据库提交后发布 `Cli` 通知。通知携带 changed keys，用于观测和派生缓存失效，但接收方仍全量加载权威快照。
 - 默认 backend 为 `disabled`，单实例部署不需要 Redis。启用多实例同步时使用 `backend = "redis"` 和共享 Redis endpoint；同一组实例必须指向同一个 Redis 数据库号，不同部署共用 Redis 时用数据库号隔离。
@@ -298,7 +301,7 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 4. 准备 SQLite 搜索加速能力（若当前后端适用）
 5. 保持产品存储初始化与 deployment profile 无关；两种 profile 的启动流程都不会创建存储策略
 6. primary 模式仅在管理员已经配置默认策略时协调默认策略组；多个 Primary 使用数据库锁串行化同一次协调
-7. 写入 `system_config` 默认值并清理废弃配置键
+7. 写入 `aster_forge_system_config` 默认值并清理废弃配置键
 8. follower 模式按需执行环境变量 enrollment bootstrap
 9. primary 模式校验当前数据库中的部署拓扑
 10. 创建 reader 数据库句柄
@@ -315,7 +318,7 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 - `state.reader_db()` 可能读到比最新提交更旧的状态。即使目前没有任何部署使用副本，也要按这个契约对待它：PostgreSQL/MySQL 或内存 SQLite 下它就是 writer 连接池本身；SQLite 文件数据库下它是 writer 完成 migration 和默认数据初始化后打开的独立 reader pool，使用 WAL、`mode=ro` 和 `PRAGMA query_only=ON`。只能用于列表、详情、搜索、上传进度、recoverable sessions、presign 查询阶段、public runtime snapshot、admin overview 统计这类不会做权威写入判断的路径。
 - 选择句柄保护不了写入。写入的前置条件（存在性、归属、状态、唯一性、配额、待定值）在写事务内对行加锁后读取并复查；事务外的读取，无论用哪个句柄，都只是提前拒绝（检查与使用之间的时间差，TOCTOU）。
 - 多步变更在同一个事务中提交：参与更大操作的代码接收调用方的事务（`*_on(txn)`），不自己开事务。
-- 数据库之外的副作用按事务结局执行。写路径通过 Forge 的 `aster_forge_db::transaction::with_effects`（或 `with_effects_retry`）配合 `services::commit_effects` 中的收集器：只需 `SharedRuntimeState` 的流程（账号、团队、分享、存储策略）用 `CommitEffects`，文件流程用 `StorageCommitEffects`，后者额外负责存储变更事件和物理清理。缓存失效、策略快照刷新、reload 广播和存储变更事件在提交**确认成功或结果未知**后执行。确认提交时直接发布事务写入的用户或团队策略组；结果未知时该值可能并未提交，因此改为从 writer 重新读取，存储变更事件的字节增量也改为让客户端重新读取用量。blob、上传会话和头像对象的删除只在确认提交后执行。已确认回滚两者都不执行。不要在 `with_transaction(..).await?` 或 `commit(txn).await?` 之后再失效：结果未知时 `?` 会先返回。可组合的步骤接收 `(txn, effects)`（`purge_files_on`、`delete_tree_on`、`update_in_scope_on`、`force_delete_on`）。测试用 Forge 的 `transaction::test_support::fail_commit`（dev-dependency 的 `test-support` feature，支持 SQLite 与 PostgreSQL）注入结果未知。例外是在需要重试的发布事务**之前**暂存的候选对象：`with_effects_retry` 对每次尝试都会执行 finish，所以它们在已确认回滚时的补偿依据最终错误上的提交结局标志。见 [#782](https://github.com/AsterCommunity/AsterDrive/issues/782)。
+- 数据库之外的副作用按事务结局执行。写路径通过 Forge 的 `aster_forge_db::transaction::with_transaction_effects`（或 `with_transaction_effects_retrying`）配合 `services::commit_effects` 中的收集器：只需 `SharedRuntimeState` 的流程（账号、团队、分享、存储策略）用 `CommitEffects`，文件流程用 `StorageCommitEffects`，后者额外负责存储变更事件和物理清理。缓存失效、策略快照刷新、reload 广播和存储变更事件在提交**确认成功或结果未知**后执行。确认提交时直接发布事务写入的用户或团队策略组；结果未知时该值可能并未提交，因此改为从 writer 重新读取，存储变更事件的字节增量也改为让客户端重新读取用量。blob、上传会话和头像对象的删除只在确认提交后执行。已确认回滚两者都不执行。不要在 `with_transaction(..).await?` 或 `commit(txn).await?` 之后再失效：结果未知时 `?` 会先返回。可组合的步骤接收 `(txn, effects)`（`purge_files_on`、`delete_tree_on`、`update_in_scope_on`、`force_delete_on`）。测试用 Forge 的 `aster_forge_db::testing::commit_failure::fail_commit`（dev-dependency 的 `test-support` feature；仅 PostgreSQL 支持注入未知提交结果，SQLite/MySQL 不支持）注入结果未知。例外是在需要重试的发布事务**之前**暂存的候选对象：`with_transaction_effects_retrying` 对每次尝试都会执行 finish，所以它们在已确认回滚时的补偿依据最终错误上的提交结局标志。见 [#782](https://github.com/AsterCommunity/AsterDrive/issues/782)。
 - 不要把通用校验 helper 偷偷改成 reader，除非已经确认所有调用方都是纯读。更推荐在 service 入口显式选择 `reader_db()` 或 `writer_db()`，让调用语义能从代码上看出来。
 
 ### Primary 特有启动
@@ -338,13 +341,13 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 - `/api/v1/internal/storage/*`
 - `/health*`
 
-`spawn_follower_background_tasks(state)` 当前启动 follower-safe 的通用指标后台任务，并启动 reverse tunnel follower worker；它不会启动 primary 的业务清理任务，也不会启动 `background-task-dispatch`。
+`spawn_follower_background_tasks(state)` 只启动 follower-safe 的通用指标后台任务和 reverse tunnel follower worker；它不会启动 primary 的业务清理任务，也不运行租约调度组里的计划维护。follower 同样挂载 `BACKGROUND_TASKS_COMPONENT` 和 `account_flows`，但不挂载 `task_consumers`、`task_scheduler` 或 `mail_outbox`。
 
 ## 后台任务
 
 `src/runtime/assembly.rs` 组装 Drive 的后台运行时组件：
 
-- `background_tasks`（`BACKGROUND_TASKS_COMPONENT`）：每个 primary 角色都运行的进程维护（指标采样、运行时配置 reload 和存储变更订阅），不运行计划维护任务。
+- `background_tasks`（`BACKGROUND_TASKS_COMPONENT`）：每个角色（包括 follower）都运行的进程维护（指标采样、运行时配置 reload 和存储变更订阅），不运行计划维护任务。
 - `task_consumers`：任务消费角色（`all`、`worker`）上每个实例的产品任务队列（`aster_forge_tasks`）consumer。
 - `task_scheduler`（`TASK_SCHEDULER_COMPONENT`）：任务消费角色上的租约调度组。只有运行时租约持有者执行任务；每次运行的状态保存在 Forge 的 `aster_forge_scheduled_tasks` catalog（`statuses` 和 `events`）。
 - `mail_outbox`（`aster_forge_mail::MAIL_OUTBOX_COMPONENT`）：任务消费角色上的 Forge `MailOutboxConsumer`。它发送到期的事务邮件，关机时停止领取，并在后台任务组停止之后、审计和数据库组件关闭之前把到期邮件发完。
@@ -357,7 +360,7 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 
 计划任务每次运行都从运行时配置读取间隔和保留期。共享间隔键是 `maintenance_cleanup_interval_secs`（60 秒到一天，默认一小时）；保留期键是 `audit_log_retention_days`（默认 90）、`mail_outbox_retention_days`（默认 30）和 `task_retention_days`（默认 1），0 表示永久保留。一次运行会在计划任务状态里记录 `Worked`、`Idle` 或 `Failed`；失败保留稳定的错误码，健康且空闲的运行不写事件。
 
-用户可见任务通过任务 consumer 在产品的 Forge 任务队列上执行。队列当前分五条 lane：
+用户可见任务通过任务 consumer 在产品的 Forge 任务队列上执行。队列当前注册五条产品 lane，另外挂载 Forge 的 `maintenance` lane 运行账号清理（account purge）：
 
 - `Archive`：`archive_compress`、`archive_extract`、`archive_preview_generate`
 - `Thumbnail`：`thumbnail_generate`、`image_preview_generate`、`media_metadata_extract`
@@ -365,9 +368,9 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 - `StorageMigration`：`storage_policy_migration`、`storage_policy_forced_purge`
 - `Fallback`：`storage_policy_temp_cleanup`、`trash_purge_all`、`folder_tree_mutation`、`blob_maintenance`
 
-前四条业务 lane 分别有自己的运行时并发配置；Fallback 使用通用 `background_task_max_concurrency`。任务的 lane、payload/result 编解码、steps、重试和执行入口统一由 `src/services/task/spec/` 与 `src/services/task/registry.rs` 声明，新增任务不要在 dispatcher、presentation 和创建路径各写一份 `kind` 分支。
+前四条业务 lane 分别有自己的运行时并发配置；Fallback 使用通用 `background_task_max_concurrency`。每个任务类型在所属 service 模块实现 Forge `TaskKind` + `TaskHandler`（lane、payload/result 类型、steps、重试预算和执行入口），`src/services/task/kinds.rs` 集中做 wire kind 解码并把 handler 对应到 kind，`src/services/task/queue.rs` 组装 lane consumer，`src/services/task/owner.rs` 维护产品 ownership side table `background_task_owners`。新增任务不要在 dispatcher、presentation 和创建路径各写一份 `kind` 分支。
 
-同进程内五条 consumer 共用 Forge `TaskWakeup`，每个 runner 在首次认领前建立独立订阅。
+同进程内各 consumer 共用 Forge `TaskWakeup`，每个 runner 在首次认领前建立独立订阅。
 任务入库提交、手动重试或执行释放回队列后广播通知；claim I/O 期间的通知保留到返回后处理。
 不能用共享 `Notify::notify_one()`，它可能叫醒不拥有该 task kind 的 lane，令目标 lane 继续等退避。
 启动时始终主动 claim；跨进程写入仍由有界轮询发现，进程内通知不提供跨实例投递。
@@ -379,7 +382,7 @@ consumer/wakeup ID、lane、claim sequence 与 task ID/lease generation 关联�
 空结果会标注 `shared_quota_full` 或 `no_candidates`；CAS 竞争失败标注 `cas_miss`。
 锁阶段时间是相应数据库调用的总耗时，不能冒充已单独测量的服务端锁等待；日志不包含 payload、文件名或原始错误。
 
-dispatcher 认领任务后会为业务执行创建 `TaskExecutionContext`。它同时携带 processing-token lease 和 graceful-shutdown token；这个 token 由 `AsterRuntime` 持有，并通过 HTTP / background-task component 注入 HTTP server、SSE 和后台任务，所以 SIGINT / SIGTERM 到来时，几条链路会一起开始收尾。任务代码、下载轮询、压缩 / 解压的阻塞 worker 都应该通过这个 context 做活跃检查；只有进度写库、runtime metadata 写库和最终状态写库这类底层 helper 直接使用 `TaskLeaseGuard`。服务关闭时，context 会让执行流协作退出，dispatcher 再把仍匹配当前 processing token 的任务释放回 `Retry`，不消耗重试次数。
+dispatcher 认领任务后会为业务执行创建 Forge 的 `TaskContext`。它同时携带 processing-token lease 和 graceful-shutdown token；shutdown token 由 `AsterRuntime` 持有，并通过 runtime component 注入 HTTP server、SSE 和后台任务，所以 SIGINT / SIGTERM 到来时，几条链路会一起开始收尾。任务代码、下载轮询、压缩 / 解压的阻塞 worker 都应该通过 `TaskContext` 的 `ensure_active()`、`sleep_or_stop()` 或 `stop_requested()` 做活跃检查。服务关闭时，context 会让执行流协作退出，dispatcher 再把仍匹配当前 processing token 的任务释放回 `Retry`，不消耗重试次数。
 
 ## CLI 与离线运维入口
 
@@ -391,7 +394,7 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 | --- | --- | --- |
 | `serve all/api/worker` 或无子命令 | `src/cli/app.rs` → `src/cli/dispatch.rs` → `src/main.rs` | 不依赖 `operations-cli`；选择进程职责并启动配置指定的 primary / follower 服务 |
 | `doctor` | `src/cli/commands/doctor/` | 数据库、migration、运行时配置、存储策略和深度一致性审计 |
-| `config` | `src/cli/commands/config/` | 离线读取、设置、导入、导出、校验 `system_config` |
+| `config` | `src/cli/commands/config/` | 离线读取、设置、导入、导出、校验 `aster_forge_system_config` |
 | `database-migrate` | `src/cli/commands/database_migration/` | 跨数据库后端迁移，支持 dry-run、verify-only 和断点续传 |
 | `node enroll` | `src/cli/commands/node/` | follower 用主节点签发的 enrollment token 写入本地 master binding |
 
@@ -419,7 +422,7 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 
 ### 运行时配置
 
-运行时配置保存在数据库 `system_config`，由管理员接口热更新。
+运行时配置保存在数据库 `aster_forge_system_config`，由管理员接口热更新。
 
 单一数据源在 `src/config/definitions.rs`，常见键包括：
 
@@ -461,7 +464,7 @@ CLI 的入口、共享能力、命令分层和测试入口见[CLI 架构](./cli.
 - `media_processing_registry_json`
 - `wopi_*`
 
-`system_config.category` 只使用 `src/config/definitions.rs` 里登记的分区常量。当前分区口径是：
+`aster_forge_system_config.category` 只使用 `src/config/definitions.rs` 里登记的分区常量。当前分区口径是：
 
 - `site` / `site.preview`：站点公开入口、品牌和预览应用
 - `user.registration_and_login` / `user.avatar`：注册登录和头像

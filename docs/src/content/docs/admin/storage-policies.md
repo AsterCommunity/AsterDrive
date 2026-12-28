@@ -69,8 +69,8 @@ title: "存储策略与策略组"
 | 项目 | 作用 |
 | --- | --- |
 | 名称 | 后台显示名 |
-| 驱动类型 | `local`、`s3`、`alibaba_oss`、`huawei_obs`、`azure_blob`、`tencent_cos`、`one_drive`、`sftp` 或 `remote` |
-| 连接信息 | 本地目录 / S3 endpoint、bucket、密钥 / OSS 公网 endpoint、可选服务端 endpoint、region、bucket、CNAME、密钥 / Huawei OBS endpoint、bucket、region 或 custom domain、访问模式、密钥 / Azure Blob endpoint、container、账号密钥 / COS endpoint、bucket、密钥 / OneDrive Microsoft Graph 目标与授权配置 / SFTP endpoint、SSH 凭据、主机密钥指纹 / 绑定的远程节点 |
+| 驱动类型 | `asterdrive.storage.local`、`asterdrive.storage.s3`、`asterdrive.storage.alibaba_oss`、`asterdrive.storage.huawei_obs`、`asterdrive.storage.azure_blob`、`asterdrive.storage.tencent_cos`、`asterdrive.storage.google_drive`、`asterdrive.storage.qiniu`、`asterdrive.storage.onedrive`、`asterdrive.storage.sftp` 或 `asterdrive.storage.remote` |
+| 连接信息 | 本地目录 / S3 endpoint、bucket、密钥 / OSS 公网 endpoint、可选服务端 endpoint、region、bucket、CNAME、密钥 / Huawei OBS endpoint、bucket、region 或 custom domain、访问模式、密钥 / Azure Blob endpoint、container、账号密钥 / COS endpoint、bucket、密钥 / Google Drive root folder、shared drive、应用数据目录与 OAuth 配置 / 七牛 Kodo 配置与密钥 / OneDrive Microsoft Graph 目标与授权配置 / SFTP endpoint、SSH 凭据、主机密钥指纹 / 绑定的远程节点 |
 | 基础路径 | 写入该策略时使用的目录、prefix 或远程落点相对路径 |
 | 单文件大小上限 | 允许上传的最大文件；`0` = 不限 |
 | 分片大小 | 大文件上传时每一片的大小 |
@@ -119,9 +119,10 @@ AsterDrive 会缓存缩略图和媒体信息等派生结果，避免每次查看
 | 策略类型 | 容量观测行为 |
 | --- | --- |
 | `local` | 读取策略基础目录所在文件系统的总量、可用量和已用量 |
-| `s3` / `alibaba_oss` / `tencent_cos` | 返回"不支持"；这些对象存储 API 没有统一可靠的 bucket 剩余容量接口 |
+| `s3` / `alibaba_oss` / `huawei_obs` / `tencent_cos` / `qiniu` | 返回"不支持"；这些对象存储 API 没有统一可靠的 bucket 剩余容量接口 |
 | `azure_blob` | 返回"不支持"；Blob data API 不提供统一的 storage account 容量观测 |
-| `one_drive` | 读取 Microsoft Graph drive quota；如果 Graph 未返回 quota，则显示"不可用" |
+| `google_drive` | 通过 `about.storageQuota` 读取容量；共享盘容量边界无法完整观测 |
+| `onedrive` | 读取 Microsoft Graph drive quota；如果 Graph 未返回 quota，则显示"不可用" |
 | `sftp` | 返回"不支持"；SFTP 协议没有统一可靠的远端文件系统容量接口 |
 | `remote` | 通过内部远程存储协议询问策略绑定的远程存储目标；如果目标是 local，通常能看到文件系统容量；如果目标是 S3，则同样显示"不支持" |
 

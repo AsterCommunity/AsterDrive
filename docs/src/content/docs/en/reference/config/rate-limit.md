@@ -112,7 +112,7 @@ If you do not want to handle this at the application layer, you can keep AsterDr
 
 Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
 
-- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
+- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage `auth` uses `Refuse` (authentication requests fail); the `public`, `api`, and `write` tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
 - `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each Primary
 
 With Redis as the cache, the shared limiter checks Redis at startup and refuses startup on failure:

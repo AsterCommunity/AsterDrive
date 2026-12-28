@@ -56,7 +56,7 @@ ASTER__CACHE__ENDPOINT__PASSWORD=RAW_PASSWORD
 
 ## Redis 连不上会怎样
 
-把 `backend` 设成 `redis` 但启动时 Redis 连不上时，AsterDrive 会让 Forge cache 构造器使用 `ReturnError` 策略，直接返回连接错误并终止启动。这样 single 和 cluster 都不会在运维人员以为正在使用 Redis 时悄悄改成进程本地缓存，编排器也能在 Redis 恢复后重试启动。
+把 `backend` 设成 `redis` 但启动时 Redis 连不上时，行为取决于部署形态：`cluster` 让 Forge cache 构造器使用 `ReturnError` 策略，直接返回连接错误并终止启动；`single` 使用 `FallbackToMemory`，以本地内存回退启动（`/health/ready` 报告缓存不可用，并在后台自动重连）。
 
 如果 Redis backend 已经成功建立，运行期短暂断线会进入受控 fallback/circuit 状态：`/health` 继续表示进程存活，`/health/ready` 返回失败；连接恢复后 backend 会重新变为 ready。
 

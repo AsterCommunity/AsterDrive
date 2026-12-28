@@ -214,13 +214,15 @@ Cross-instance events may reclaim old generation keys early, but event delivery 
 ```text
 src/services/files/lock/
   domain.rs
-  resolve.rs
+  path.rs
   lifecycle.rs
   enforcement.rs
   projection.rs
-  cache.rs
   cleanup.rs
   models.rs
+  listing.rs
+  owner_info.rs
+  ownership.rs
 
 src/db/repository/
   lock_namespace_repo.rs

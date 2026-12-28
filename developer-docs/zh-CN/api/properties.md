@@ -43,11 +43,11 @@
 
 ## 只读命名空间
 
-当前实现禁止通过 REST 改写 `DAV:` 命名空间。
+当前实现禁止通过 REST 改写 `DAV:` 命名空间和任何以 `system.` 开头的系统命名空间。
 
 也就是说：
 
-- `namespace = "DAV:"` 不能 `PUT`
-- `namespace = "DAV:"` 不能 `DELETE`
+- `namespace = "DAV:"` 或 `system.` 前缀不能 `PUT`
+- `namespace = "DAV:"` 或 `system.` 前缀不能 `DELETE`
 
-这是为了避免 REST 接口破坏 WebDAV 协议属性。
+这是为了避免 REST 接口破坏 WebDAV 协议属性和系统内部属性；列表接口也会过滤这些命名空间。

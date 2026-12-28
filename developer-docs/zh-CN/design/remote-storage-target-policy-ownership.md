@@ -19,7 +19,7 @@ Remote Storage Policy
 
 这三个概念不能合并成一个“远端存储配置”。远端节点回答“这个 follower 怎么连、现在能做什么”；远端存储目标回答“文件落到 follower 的哪里”；远端存储策略回答“AsterDrive 文件写入时选择哪个 follower 和哪个落点”。
 
-当前代码、API、数据库、service 和 UI 统一使用 `remote_storage_target` 命名。旧 `/ingress-profiles`、`/ingress-profile-drivers` 和 `/storage-target-drivers` route 已移除；内部协议 V6 只通过 `remote_storage_target.connector_ids` 协商能力。
+当前代码、API、数据库、service 和 UI 统一使用 `remote_storage_target` 命名。旧 `/ingress-profiles`、`/ingress-profile-drivers` 和 `/storage-target-drivers` route 已移除；内部协议 v7 保留通过 `remote_storage_target.connector_ids` 协商能力（该字段自 v6 引入）。
 
 ## 当前所有权边界
 
@@ -103,9 +103,9 @@ Target 创建表单必须按 follower 返回的 connector descriptors 和字段�
 
 ## 协议与能力兼容
 
-当前内部存储协议为 `v6`，兼容下限为 `v6`，primary 与 follower 声明的版本区间必须有交集。
+当前内部存储协议为 `v7`，兼容下限为 `v7`，primary 与 follower 声明的版本区间必须有交集。
 
-`v6` 通过 `remote_storage_target.connector_ids` 声明远程 target 支持的 connector，并通过签名 `/api/v1/internal/storage/target-connectors?locale=...` 返回 follower-owned descriptor 与 localization catalog。unknown future connector id 不会绕过 follower 当前注册的 descriptor；target list、create / update 校验和 policy 表单使用 follower 返回的 catalog。
+`v6` 引入、`v7` 保留的 `remote_storage_target.connector_ids` 声明远程 target 支持的 connector，并通过签名 `/api/v1/internal/storage/target-connectors?locale=...` 返回 follower-owned descriptor 与 localization catalog。unknown future connector id 不会绕过 follower 当前注册的 descriptor；target list、create / update 校验和 policy 表单使用 follower 返回的 catalog。
 
 ## 当前 API
 
@@ -134,7 +134,7 @@ Follower 内部协议使用 `/api/v1/internal/storage/targets`。旧 `/ingress-p
 - policy 创建 / 编辑可以选择 target，并能在同一流程快速创建后自动选中；
 - remote node 页面继续提供完整 target 管理，而 policy 页面不重复实现完整编辑器；
 - direct、reverse tunnel、auto transport 下 target 列表、创建、更新和能力过滤一致；
-- `v6` 显式 connector 能力和 unknown future connector id 都按 resolver 规则处理；
+- `v6` 引入、`v7` 保留的显式 connector 能力和 unknown future connector id 都按 resolver 规则处理；
 - 前端没有重新引入按 `driver_type` 推断字段或能力的本地矩阵；
 - 旧 `/ingress-profiles` route 保持 `404`，target-named API 和兼容边界有测试覆盖；
 - 文档、OpenAPI 和生成前端类型只在真实 API shape 变化时同步更新。

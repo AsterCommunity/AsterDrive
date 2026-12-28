@@ -134,7 +134,7 @@ k6 run tests/performance/k6/mixed-background-storage-migration-upload.js
 
 - 前台 REST download / upload / WebDAV GET 的 p95、p99 和错误率。
 - `aster_mixed_*_task_backlog` 是否持续堆积，尤其是 `retry`。
-- `background_tasks_pending`、`background_task_retries_total`、DB query latency、storage operation latency。
+- `aster_task_pending`、`aster_task_retries_total`、DB query latency、storage operation latency。
 - `data/.tmp`、`data/.uploads`、RSS 和 CPU 是否持续增长。
 
 如果后台任务完成变快，但前台 WebDAV 或上传 p99 明显抬升，这个配置就不适合生产。小团队场景宁可让后台任务排队，也不要让文件读写路径抖到用户能感知——这种"看起来吞吐更高"的配置最后会回来咬你。
@@ -205,7 +205,7 @@ k6 run tests/performance/k6/mixed-background-storage-migration-upload.js
 下面的 SQL 可以作为第一轮容量盘点：
 
 ```sql
-SELECT 'users' AS table_name, COUNT(*) AS rows FROM users
+SELECT 'account_profiles' AS table_name, COUNT(*) AS rows FROM account_profiles
 UNION ALL SELECT 'teams', COUNT(*) FROM teams
 UNION ALL SELECT 'folders', COUNT(*) FROM folders
 UNION ALL SELECT 'files', COUNT(*) FROM files
@@ -214,8 +214,8 @@ UNION ALL SELECT 'file_revision_histories', COUNT(*) FROM file_revision_historie
 UNION ALL SELECT 'file_revisions', COUNT(*) FROM file_revisions
 UNION ALL SELECT 'shares', COUNT(*) FROM shares
 UNION ALL SELECT 'upload_sessions', COUNT(*) FROM upload_sessions
-UNION ALL SELECT 'background_tasks', COUNT(*) FROM background_tasks
-UNION ALL SELECT 'audit_logs', COUNT(*) FROM audit_logs;
+UNION ALL SELECT 'aster_forge_tasks', COUNT(*) FROM aster_forge_tasks
+UNION ALL SELECT 'aster_forge_audit_logs', COUNT(*) FROM aster_forge_audit_logs;
 ```
 
 如果某张表在你的版本里还不存在，删掉对应行再跑。别在生产高峰期拿复杂统计反复扫大表，真要查就挑低峰。
@@ -281,8 +281,8 @@ LIMIT 20;
 | --- | --- |
 | 数据库文件持续增长，文件数量进入几十万级 | 评估 PostgreSQL / MySQL，缩短任务和审计保留 |
 | 目录列表或搜索 p95 持续抬升 | 跑压测，检查索引、SQLite FTS、数据库慢查询 |
-| `background_tasks_pending` 长期堆积 | 增加对应 lane 并发，或降低任务产生速度；同时确认内存和临时空间 |
-| `process_memory_rss_bytes` 单向增长且空闲不回落 | 跑长稳测试，保留日志和监控样本，排查泄漏或过高并发 |
+| `aster_task_pending` 长期堆积 | 增加对应 lane 并发，或降低任务产生速度；同时确认内存和临时空间 |
+| `process_memory_usage_bytes` 单向增长且空闲不回落 | 跑长稳测试，保留日志和监控样本，排查泄漏或过高并发 |
 | `data/.uploads` 或 `data/.tmp` 经常逼近磁盘上限 | 降低并发、清理失败上传、改用对象存储 multipart、扩大临时目录 |
 | 本地存储剩余空间低于 20%-30% | 扩容、迁移策略、缩短回收站 / 版本保留，或接入 S3 / follower |
 | 存储迁移 dry-run 提示容量不足 | 不要硬跑；先扩目标容量或分批迁移 |
