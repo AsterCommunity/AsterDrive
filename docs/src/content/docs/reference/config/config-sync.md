@@ -89,7 +89,7 @@ ASTER__CONFIG_SYNC__ENDPOINT__PASSWORD=RAW_PASSWORD
 | 用途 | topic | Redis channel |
 | --- | --- | --- |
 | 配置 reload | `com.astercosm.drive.config_reload` | `com:astercosm:drive:config_reload:db<N>` |
-| Storage SSE | `com.astercosm.drive.storage_events` | `com:astercosm:drive:storage_events:db<N>` |
+| Storage SSE | `aster_drive.storage_events` | `aster_drive:storage_events:db<N>` |
 
 `<N>` 是 endpoint URL 里选择的 Redis 逻辑数据库号（例如 `redis://redis:6379/2` 的 `2`；未写时是 `0`）。配置 reload 和文件/目录变更事件不会共用 Redis channel。
 
@@ -134,7 +134,7 @@ ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
 
 `[config_sync]` 和 `[cache]` 的故障语义不同：
 
-- `[cache].backend = "redis"` 在启动构造阶段连接失败时，实例直接启动失败，不回退到进程内 memory cache
+- `[cache].backend = "redis"` 在启动构造阶段连接失败时：`cluster` profile 直接启动失败（`ReturnError`），不回退到进程内 memory cache；`single` profile 以本地内存回退启动（`FallbackToMemory`），`/health/ready` 报告不可用并在后台重连
 - `[config_sync].backend = "redis"` 的 backend、endpoint URL 等配置无效，导致通知后端无法构造时，实例启动失败
 - Redis URL 合法但服务暂时不可达时，实例可以完成启动；订阅 supervisor 会记录 `disconnected`，使用有界指数退避和抖动自动重连
 - 管理 API 或 CLI 已完成数据库写入，但随后发布通知失败时，命令会返回错误；本地值已经写入，其他实例可能要等重启或下一条成功通知后才重新加载

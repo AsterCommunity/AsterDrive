@@ -118,10 +118,11 @@ done
 - `auth_register_activation_ttl_secs` —— 注册激活链接有效期
 - `auth_contact_change_ttl_secs` —— 邮箱改绑链接有效期
 - `auth_password_reset_ttl_secs` —— 密码重置链接有效期
+- `auth_user_invitation_ttl_secs` —— 管理员创建的用户邀请链接有效期（默认 72 小时）
 - `auth_contact_verification_resend_cooldown_secs` —— 验证邮件重发冷却
 - `auth_password_reset_request_cooldown_secs` —— 密码重置请求冷却
 - `auth_email_code_login_enabled` —— 是否启用邮箱验证码 MFA
-- `auth_email_code_login_allow_totp_fallback` —— 是否允许已启用 TOTP 的用户用邮箱验证码兜底
+- `auth_email_code_login_allow_totp_fallback` —— 配置会保存和展示；当前版本尚未用该开关区分 TOTP 用户是否可用邮箱验证码
 - `auth_email_code_login_ttl_secs` —— 邮箱登录验证码有效期
 - `auth_email_code_login_resend_cooldown_secs` —— 邮箱登录验证码重发冷却
 - `auth_password_login_enabled` —— 是否允许本地用户名 / 密码作为第一登录因子

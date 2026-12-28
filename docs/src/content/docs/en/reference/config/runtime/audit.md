@@ -7,7 +7,7 @@ Entry point: `Admin -> System Settings -> Audit Logs`. For other groups and when
 
 This group decides whether admin and key operations leave records, and also lets you narrow the recorded action scope.
 
-Action selection lists only actions written to `audit_logs`. Required file creation, editing, movement, deletion and other business activities are excluded. Legacy selections for those activities are filtered when presented; new writes reject those inapplicable actions, without disabling activity capture or expanding the selected audit scope.
+Action selection lists only actions written to `aster_forge_audit_logs`. Required file creation, editing, movement, deletion and other business activities are excluded. Legacy selections for those activities are filtered when presented; new writes reject those inapplicable actions, without disabling activity capture or expanding the selected audit scope.
 
 - **`Enable Audit Logs`**
 - **`Recorded Audit Actions`**

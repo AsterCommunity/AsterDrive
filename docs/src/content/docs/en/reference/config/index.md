@@ -24,7 +24,7 @@ The earlier layers are managed by AsterDrive itself. The last layer belongs to t
 flowchart TD
   Start["Start service"]
   Start --> Static["config.toml / ASTER__ environment variables<br/>Listen address, database, logging, WebDAV prefix, node mode"]
-  Start --> Runtime["System settings in the database<br/>Site, registration, cookies, mail, share streaming playback, archive preview, trash, WOPI, audit"]
+  Start --> Runtime["System settings in the database<br/>Site, registration, mail, share streaming playback, archive preview, trash, WOPI, audit"]
   Start --> Auth["External authentication providers<br/>OIDC / Generic OAuth2 / SSO login entries, external identity binding rules"]
   Start --> Storage["Storage policies + policy groups<br/>File placement, upload method, user/team routing"]
   Start --> Environment["External environment<br/>HTTPS, reverse proxy, object-storage CORS, WebDAV method passthrough"]
@@ -40,8 +40,8 @@ Anything the service must know before startup usually belongs in `config.toml`. 
 | --- | --- |
 | Change listen address, port, worker count, temporary directories, or primary / follower mode | [Server](/en/reference/config/server/) |
 | Change database address, connection pool, or startup retries | [Database](/en/reference/config/database/) |
-| Pin the login signing secret, MFA encryption key, or first plain-HTTP bootstrap | [Login and Sessions](/en/reference/config/auth/) |
-| Public site URL, branding, registration, cookies, tokens, scheduling, share streaming playback, archive preview, trash, versions, quotas, WOPI, WebDAV, audit | [Runtime System Settings](/en/reference/config/runtime/) |
+| Pin the login signing secret, MFA / storage credential encryption keys, or cookie behavior | [Login and Sessions](/en/reference/config/auth/) |
+| Public site URL, branding, registration, tokens, scheduling, share streaming playback, archive preview, trash, versions, quotas, WOPI, WebDAV, audit | [Runtime System Settings](/en/reference/config/runtime/) |
 | Connect OIDC / Generic OAuth2 / SSO external login and manage external identity providers | [External Authentication](/en/reference/config/external-auth/) / [Login and Sessions](/en/reference/config/auth/) |
 | Configure SMTP, send test mail, or edit mail templates | [Mail](/en/admin/mail/) |
 | Configure link import, the built-in downloader, or aria2 offline download | [Offline Download](/en/admin/offline-download/) |
@@ -56,7 +56,7 @@ Anything the service must know before startup usually belongs in `config.toml`. 
 
 ## Where Is `config.toml`, and How Should I Write It?
 
-On first startup, if the current working directory does not contain `data/config.toml`, AsterDrive automatically generates a default configuration file, including random `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, and `mfa_secret_key` values.
+On first startup, if the current working directory does not contain `data/config.toml`, AsterDrive automatically generates a default configuration file, including random `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, `storage_credential_secret_key`, and `webdav_auth_cache_secret` values.
 
 :::tip[Write only the items you want to override]
 You do not need to copy the full default configuration. Put only the items you want to change in `config.toml`; the rest keep their defaults.
@@ -104,13 +104,13 @@ One-time bootstrap inputs such as enrollment tokens can be removed after success
 | [deployment](/en/reference/config/deployment/) | Single-instance or multi-primary cluster declaration and shared-dependency checks |
 | [server](/en/reference/config/server/) | Listen address, port, worker count, temporary directories, node mode, follower local target root |
 | [database](/en/reference/config/database/) | Database connection, connection pool, startup retries |
-| [auth](/en/reference/config/auth/) | Login signing secret, MFA encryption key, first plain-HTTP bootstrap |
+| [auth](/en/reference/config/auth/) | Login signing secret, MFA / storage credential encryption keys, cookie security rules |
 | [cache](/en/reference/config/cache/) | Memory cache / Redis |
 | [config_sync](/en/reference/config/config-sync/) | Multi-instance runtime configuration reload notifications, disabled by default |
 | [logging](/en/reference/config/logging/) | Log level, format, output file, rotation |
 | [webdav](/en/reference/config/webdav/) | WebDAV path prefix and hard upload size limit |
 | `[network_trust]` | Trusted reverse proxy addresses, affecting real client IP detection |
-| [rate_limit](/en/reference/config/rate-limit/) | Rate limiting rules for login, public shares, and general access |
+| [rate_limit](/en/reference/config/rate-limit/) | Rate limiting rules for login, public shares, general access, and high-cost writes |
 | `[frontend]` | `Content-Security-Policy` override for a custom frontend's `index.html`; empty keeps the built-in baseline |
 
 ## Current Admin System Settings Groups
@@ -134,7 +134,7 @@ One-time bootstrap inputs such as enrollment tokens can be removed after success
 - Before exposing the site publicly, set `Public Site URL`; add multiple public domains one by one and put the default origin first
 - Before enabling registration, password recovery, or email address changes, verify that mail can be sent
 - Before enabling external authentication, set `Public Site URL` correctly, then copy the redirect URI from `Admin -> External Authentication`; see [External Authentication](/en/reference/config/external-auth/) for details
-- Fresh installations leave the cookie HTTPS requirement disabled for HTTP first login; confirm it is enabled before production HTTPS launch
+- Cookie `Secure` and `__Host-` attributes follow the request origin and `Public Site URL` automatically; before production HTTPS launch, confirm the reverse proxy passes the public protocol and `Public Site URL` is set to the real external origin
 - When capacity is tight, shorten retention for trash, historical versions, and task artifacts
 - If thumbnails do not behave as expected, check `File Processing -> Media Processing`
 - If you need archive manifest preview, check `File Processing -> Archive Preview`

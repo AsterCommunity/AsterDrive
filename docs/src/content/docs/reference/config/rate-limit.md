@@ -112,7 +112,7 @@ trusted_proxies = ["private", "127.0.0.1", "::1"]
 
 限流档位由 Forge 的 GCRA 限流器执行，计数范围跟随实际构造出的 cache：
 
-- `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时按每档配置回退到进程内计数；Drive 的档位使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
+- `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时 `auth` 档使用 `Refuse`（认证请求被拒绝）；`public`、`api`、`write` 档使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
 - `[cache].backend = "memory"`：每个进程各自计数，同一客户端可能分别消耗每个实例的 burst 配额
 
 使用 Redis 作为 cache 时，共享限流器在启动时检查 Redis，失败会拒绝启动：

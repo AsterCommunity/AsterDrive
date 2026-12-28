@@ -74,7 +74,7 @@ If the identity provider asks for an application type, a login provider is usual
 | UserInfo URL | Required for Generic OAuth2; OIDC currently primarily uses ID Token claims; GitHub reads `https://api.github.com/user`; QQ reads `https://graph.qq.com/user/get_user_info`; Google / Microsoft currently primarily use ID Token claims |
 | Client ID / Client Secret | Identity-provider application credentials; Secret is redacted when read back |
 | Scopes | Blank uses the provider-kind default |
-| Allowed email domains | Restricts accepted domains for auto-linking / auto-provisioning |
+| Allowed email domains | Restricts accepted domains for external sign-in and account creation; also applies to linked identities |
 | Claim mapping | Custom subject, username, display name, email, email verification status, and related fields |
 
 The default scopes are:
@@ -113,22 +113,25 @@ openid profile email
 
 AsterDrive does not treat email as the only identity source. External identities first match existing links by `identity_namespace + subject`.
 
+Current effective sign-in policy:
+
 | Policy | Default | Meaning |
 | --- | --- | --- |
-| Require verified email | On | The provider must return a usable email with `email_verified=true`; otherwise the flow enters email verification or fails |
-| Auto-link by verified email | Off | Only when the provider returns `email_verified=true` and exactly one local user has the same email |
-| Auto-create local users | Off | Unlinked external identities may create normal local users; still constrained by public registration, allowed domains, and email-verification policy |
+| Require verified email | On | Stored and displayed, but the current sign-in policy does not read this field |
+| Auto-link by verified email | Off | Stored and displayed, but existing accounts are never auto-linked |
+| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: create it after mail verification. Both still honor the public registration switch and allowed email domains |
 
-Conservative defaults:
+The actual flow is decided by Forge:
 
-- For trusted providers such as OIDC / Logto, keep "require verified email" enabled
-- For providers that do not reliably return `email_verified=true`, do not enable auto-link by verified email
-- The dedicated GitHub provider reads `/user/emails` and accepts only an email where `primary=true` and `verified=true`; when "require verified email" is enabled and no verified primary email is returned, the login is rejected instead of falling back to local email verification
-- The dedicated QQ provider does not return email and has no `email_verified` semantics; "require verified email" is disabled by default, and first sign-in usually needs email verification or local account binding
-- The dedicated Google provider uses the ID token `email_verified` claim; when "require verified email" is enabled, `false`, missing, or non-boolean values reject direct sign-in
-- The dedicated Microsoft provider does not treat `email` as a verified primary email and does not consume `email_verified`; "require verified email" is disabled by default, and missing email uses the existing email-verification / account-binding flow
+- A linked external identity matches `identity_namespace + subject` directly; configured allowed email domains also reject sign-in for linked identities
+- For a new identity whose email is not proven by the provider (missing, unverified, or a provider without verification semantics), the mail verification flow is always used; it is refused when mail or public registration is unavailable
+- When the provider-reported email already belongs to a local account, the user must sign in to that local account and confirm linking manually; there is no automatic email binding
+- GitHub reads `/user/emails` for the primary email and verification state; without a proven email it follows the same mail verification flow instead of using local email verification to bypass GitHub's semantics
+- QQ returns no email and has no `email_verified` semantics; first sign-in uses mail verification or links an existing local account
+- Google uses the ID token `email_verified` claim; false or missing values use mail verification instead of direct sign-in
+- Microsoft does not treat `email` as a verified primary email and does not consume `email_verified`; missing email uses the email-verification / account-binding flow
 
-If an external identity cannot log in directly, the user will either log in and link an existing account, or continue through email verification. Email verification depends on the external-login email verification template under `Admin -> System Settings -> Mail Delivery`.
+If an external identity cannot log in directly, the user will either log in and link an existing account, or continue through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login email verification template under `Admin -> System Settings -> Mail Delivery`.
 
 ## Claim Mapping
 
@@ -359,10 +362,10 @@ For Microsoft `AADSTS90023`, the Redirect URI is registered under `Public client
 
 Generic OAuth2 reads `sub` by default and falls back to `id`. If the provider uses another field, set Subject claim, for example `user.id` or `/user/id`.
 
-### Email does not auto-link
+### Email belongs to an existing local account
 
-Auto-linking requires a usable email, `email_verified=true`, and exactly one local user with that email. The dedicated GitHub provider only treats email as verified when `/user/emails` returns a verified primary email; the dedicated Google provider uses ID token `email_verified`; the dedicated Microsoft provider does not declare email verified, so users may need email verification or password binding.
+AsterDrive does not auto-link accounts by email. When the provider-reported email already belongs to a local account, sign in to that local account and confirm the link on the `Settings -> Security -> External Identities` binding page; an anonymous session only enters the sign-in-and-link flow.
 
 ### Admin test passes, real login still fails
 
-The test button only checks provider endpoint configuration and discovery / endpoint reachability. It does not complete a real authorization-code login. Before launch, run real login, auto-create, auto-link, MFA, and email-verification flows with real accounts.
+The test button only checks provider endpoint configuration and discovery / endpoint reachability. It does not complete a real authorization-code login. Before launch, run real login, account creation, linking an existing account, MFA, and email-verification flows with real accounts.
