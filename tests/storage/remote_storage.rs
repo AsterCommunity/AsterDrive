@@ -66,7 +66,7 @@ use aster_drive_model::types::{
     RemoteDownloadStrategy, RemoteNodeTransportMode, RemoteUploadStrategy, ResolvedRemoteTransport,
 };
 use bytes::Bytes;
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::Duration as ChronoDuration;
 use futures::TryStreamExt;
 use futures::future::join_all;
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
@@ -483,10 +483,6 @@ async fn reconcile_and_ack_binding_control(state: &aster_drive::runtime::Followe
     aster_drive::services::remote::binding_control::reconcile_all(state, &client).await;
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn send_signed_tunnel_json_raw(
     client: &aster_forge_http::HttpClient,
     remote_node: &aster_drive_model::entities::managed_follower::Model,
@@ -496,7 +492,7 @@ async fn send_signed_tunnel_json_raw(
 ) -> (reqwest::StatusCode, serde_json::Value) {
     let body = serde_json::to_vec(&value).expect("tunnel JSON body should encode");
     let url = format!("{master_url}{path}");
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let digest = body_sha256_hex(&body);
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -575,17 +571,13 @@ async fn send_signed_binding_state_raw(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn signed_tunnel_http_headers(
     remote_node: &aster_drive_model::entities::managed_follower::Model,
     method: &str,
     path: &str,
     content_length: Option<u64>,
 ) -> reqwest::header::HeaderMap {
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         &remote_node.secret_key,
@@ -729,10 +721,6 @@ async fn create_remote_policy_via_service_with_options(
 /// Inserts a remote policy for protocol tests whose fake transport intentionally
 /// does not expose the target-management API. Tests of policy admission must use
 /// `create_remote_policy_via_service_with_options` instead.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_remote_policy_fixture_with_options(
     state: &aster_drive::runtime::PrimaryAppState,
     remote_node_id: i64,
@@ -758,7 +746,7 @@ async fn insert_remote_policy_fixture_with_options(
         aster_drive_storage::StoragePolicyBehaviorConfig::default(),
     )
     .unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let policy = policy_repo::create(
         state.writer_db(),
         storage_policy::ActiveModel {
@@ -788,10 +776,6 @@ async fn insert_remote_policy_fixture_with_options(
     policy
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_remote_capabilities(
     state: &aster_drive::runtime::PrimaryAppState,
     remote_node_id: i64,
@@ -805,8 +789,8 @@ async fn seed_remote_capabilities(
     remote_node.last_capabilities =
         Set(serde_json::to_string(&capabilities).expect("remote capabilities should serialize"));
     remote_node.last_probe_error = Set(String::new());
-    remote_node.last_probe_at = Set(Some(Utc::now()));
-    remote_node.updated_at = Set(Utc::now());
+    remote_node.last_probe_at = Set(Some(aster_drive::runtime::test_support::test_now()));
+    remote_node.updated_at = Set(aster_drive::runtime::test_support::test_now());
     remote_node
         .update(state.writer_db())
         .await
@@ -825,10 +809,6 @@ fn remote_capabilities_without_capacity_endpoint() -> RemoteStorageCapabilities 
     capabilities
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn set_policy_max_file_size(
     state: &aster_drive::runtime::PrimaryAppState,
     policy: &storage_policy::Model,
@@ -836,7 +816,7 @@ async fn set_policy_max_file_size(
 ) {
     let mut active: storage_policy::ActiveModel = policy.clone().into();
     active.max_file_size = Set(max_file_size);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     active
         .update(state.writer_db())
         .await
@@ -921,10 +901,6 @@ async fn wait_for_stream_lane(
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn mark_remote_node_enrollment_completed(
     state: &aster_drive::runtime::PrimaryAppState,
     node_id: i64,
@@ -939,7 +915,7 @@ async fn mark_remote_node_enrollment_completed(
         return;
     }
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     follower_enrollment_session_repo::create(
         state.writer_db(),
         follower_enrollment_session::ActiveModel {
@@ -1016,6 +992,7 @@ async fn setup_reverse_tunnel_ingress_profile_target(
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created for reverse managed ingress");
@@ -1364,6 +1341,7 @@ async fn test_remote_storage_target_connector_descriptors_follow_remote_capabili
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -1809,6 +1787,7 @@ async fn setup_browser_presigned_cors_fixture(
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -1918,6 +1897,7 @@ async fn test_remote_storage_target_handles_remote_writes_without_legacy_binding
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -1985,10 +1965,6 @@ async fn test_remote_storage_target_handles_remote_writes_without_legacy_binding
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_remote_policy_uses_selected_remote_storage_target_key() {
     let provider_state = common::setup().await;
     let consumer_state = common::setup().await;
@@ -2025,6 +2001,7 @@ async fn test_remote_policy_uses_selected_remote_storage_target_key() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2078,8 +2055,8 @@ async fn test_remote_policy_uses_selected_remote_storage_target_key() {
                 "[]".to_string(),
             )),
             is_default: Set(false),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(aster_drive::runtime::test_support::test_now()),
+            updated_at: Set(aster_drive::runtime::test_support::test_now()),
             ..Default::default()
         },
     )
@@ -2480,6 +2457,7 @@ async fn test_follower_internal_storage_records_object_audit_logs() {
             secret_key: "object-audit-sk".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2620,6 +2598,7 @@ async fn test_follower_internal_storage_records_binding_and_profile_audit_logs()
             secret_key: "profile-audit-sk".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2771,6 +2750,7 @@ async fn test_remote_storage_target_api_isolates_multiple_primary_bindings() {
             secret_key: "managed-sk-a".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding a should be created");
@@ -2783,6 +2763,7 @@ async fn test_remote_storage_target_api_isolates_multiple_primary_bindings() {
             secret_key: "managed-sk-b".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding b should be created");
@@ -2935,6 +2916,7 @@ async fn test_disabled_master_binding_rejects_storage_target_writes_but_keeps_sy
             secret_key: "disabled-write-sk".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3054,10 +3036,6 @@ enum WriteAction {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_limit() {
     let provider_state = common::setup().await;
     let provider_default_policy = provider_state
@@ -3077,6 +3055,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3102,7 +3081,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
         "{path}?target_key={}&max_file_size=8",
         urlencoding::encode(&target.target_key)
     );
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = aster_drive::runtime::test_support::test_now().timestamp() + 300;
     let signature =
         sign_presigned_request(secret_key, "PUT", &request_target, access_key, expires_at);
     let req = test::TestRequest::put()
@@ -3125,10 +3104,6 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_content_length() {
     let provider_state = common::setup().await;
 
@@ -3143,6 +3118,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3173,7 +3149,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
         "{path}?target_key={}&max_file_size=0",
         urlencoding::encode(&target.target_key)
     );
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = aster_drive::runtime::test_support::test_now().timestamp() + 300;
     let signature = sign_presigned_request(secret_key, "PUT", &signed_path, access_key, expires_at);
     let request_target = format!(
         "{signed_path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
@@ -3216,10 +3192,6 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_rejects_tampered_json_body() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3248,7 +3220,7 @@ async fn test_internal_storage_rejects_tampered_json_body() {
     assert_eq!(signed_body.len(), tampered_body.len());
 
     let path = "/api/v1/internal/storage/targets";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "tampered-json-nonce";
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
         &secret_key,
@@ -3280,10 +3252,6 @@ async fn test_internal_storage_rejects_tampered_json_body() {
 
 /// v7 先承诺：声明 digest 与实际 body 不一致的 PUT 必须被拒，且对象不落盘。
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_rejects_put_object_digest_mismatch() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3310,7 +3278,7 @@ async fn test_internal_storage_rejects_put_object_digest_mismatch() {
         "/api/v1/internal/storage/objects/mismatch.bin?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "digest-mismatch-put-nonce";
     // primary 先承诺 declared（canonical 第 6 行），链路把 body 换成 body：
     // follower 收完 tee 对账必须失败。
@@ -3376,10 +3344,6 @@ async fn test_internal_storage_rejects_put_object_digest_mismatch() {
 /// v7 占位签（relay 直推）：成功响应必须携带 follower 签名的 body digest，
 /// 且签名可用 binding secret 验证——primary 端靠它与本地 tee 对账。
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3405,7 +3369,7 @@ async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
         "/api/v1/internal/storage/objects/placeholder.bin?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "placeholder-digest-nonce";
     // 占位签：canonical 第 6 行为空串，声明头同为空串。
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -3459,10 +3423,6 @@ async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
     let provider_state = common::setup().await;
     let (access_key, secret_key) =
@@ -3492,7 +3452,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "truncated-attempt-nonce";
     let body_sha256 = body_sha256_hex(b"short payload");
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -3528,7 +3488,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
             .contains("declared 64 bytes, received 13 bytes")
     );
     // Exercise the browser-facing presigned path with the same truncated body.
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = aster_drive::runtime::test_support::test_now().timestamp() + 300;
     let signature = sign_presigned_request(&secret_key, "PUT", &path, &access_key, expires_at);
     let request = test::TestRequest::put()
         .uri(&format!("{path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
@@ -3570,10 +3530,6 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_commit_failure_aborts_local_attempt_staging() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("commit-failure-attempt").await;
@@ -3607,7 +3563,7 @@ async fn test_internal_storage_commit_failure_aborts_local_attempt_staging() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "commit-failure-attempt-nonce";
     let signature = sign_internal_request(&secret_key, "PUT", &path, timestamp, nonce, None);
     let request = test::TestRequest::put()
@@ -3880,10 +3836,6 @@ async fn test_internal_storage_compose_missing_part_preserves_target() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_limit() {
     let provider_state = common::setup().await;
     let provider_default_policy = provider_state
@@ -3903,6 +3855,7 @@ async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_l
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3933,7 +3886,7 @@ async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_l
         "/api/v1/internal/storage/compose?target_key={}&max_file_size=8",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "compose-limit-test";
     // compose 的 body 整体入签，覆盖真实 digest。
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -4025,6 +3978,7 @@ async fn test_remote_node_failed_probe_preserves_cached_capabilities() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -4197,6 +4151,7 @@ async fn create_internal_hmac_binding(
             secret_key: secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -4228,10 +4183,6 @@ async fn setup_internal_hmac_binding_state(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profile() {
     let provider_state = common::setup().await;
     let access_key = "capabilities-no-ingress-access-key";
@@ -4246,6 +4197,7 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -4265,7 +4217,7 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "capabilities-no-ingress-test";
     let signature = sign_internal_request(secret_key, "GET", path, timestamp, nonce, None);
     let req = test::TestRequest::get()
@@ -4310,10 +4262,6 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_rejects_replayed_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-replay").await;
@@ -4327,7 +4275,7 @@ async fn test_internal_storage_rejects_replayed_hmac_nonce() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "capabilities-replay-test";
     let signature = sign_internal_request(&secret_key, "GET", path, timestamp, nonce, None);
     let signed_request = || {
@@ -4368,10 +4316,6 @@ async fn test_internal_storage_rejects_replayed_hmac_nonce() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-bad-signature").await;
@@ -4385,7 +4329,7 @@ async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "capabilities-bad-signature-test";
     let bad_req = test::TestRequest::get()
         .uri(path)
@@ -4416,10 +4360,6 @@ async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
     let (provider_state, access_key_a, secret_key_a) =
         setup_internal_hmac_binding_state("capabilities-nonce-scope-a").await;
@@ -4441,7 +4381,7 @@ async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "capabilities-shared-nonce-test";
     let signature_a = sign_internal_request(&secret_key_a, "GET", path, timestamp, nonce, None);
     let signature_b = sign_internal_request(&secret_key_b, "GET", path, timestamp, nonce, None);
@@ -4468,10 +4408,6 @@ async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_rejects_concurrent_replayed_hmac_nonce() {
     let (provider_state, access_key, secret_key) =
         setup_internal_hmac_binding_state("capabilities-concurrent-replay").await;
@@ -4479,7 +4415,7 @@ async fn test_internal_storage_rejects_concurrent_replayed_hmac_nonce() {
 
     let path = "/api/v1/internal/storage/capabilities";
     let url = Arc::new(format!("{}{}", provider_server.base_url, path));
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let timestamp_header = Arc::new(timestamp.to_string());
     let nonce = Arc::new("capabilities-concurrent-replay-test".to_string());
     let signature = Arc::new(sign_internal_request(
@@ -4575,6 +4511,7 @@ async fn test_remote_storage_end_to_end_via_internal_api() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -4870,6 +4807,7 @@ async fn test_remote_storage_end_to_end_via_reverse_tunnel() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -5039,6 +4977,7 @@ async fn test_reverse_tunnel_handles_concurrent_requests_across_polls() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -5159,6 +5098,7 @@ async fn test_reverse_tunnel_e2e_over_http_with_follower_worker() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created for HTTP reverse node");
@@ -5282,6 +5222,7 @@ async fn test_reverse_tunnel_production_worker_falls_back_to_poll_when_stream_un
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created for poll fallback reverse node");
@@ -5411,6 +5352,7 @@ async fn test_reverse_tunnel_follower_worker_rejects_non_storage_paths() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created for path guard test");
@@ -5485,6 +5427,7 @@ async fn test_reverse_tunnel_policy_connection_test_uses_tunnel_registry() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -5709,10 +5652,6 @@ async fn test_reverse_tunnel_completion_from_wrong_node_does_not_consume_pending
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_reverse_tunnel_records_offline_error_and_clears_on_poll() {
     let state = common::setup().await;
     let node = remote_node::create(
@@ -5731,7 +5670,7 @@ async fn test_reverse_tunnel_records_offline_error_and_clears_on_poll() {
         node.id,
         "{}".to_string(),
         "capability probe failed".to_string(),
-        Some(chrono::Utc::now()),
+        Some(aster_drive::runtime::test_support::test_now()),
     )
     .await
     .expect("probe result should be persisted before tunnel lifecycle test");
@@ -6372,6 +6311,7 @@ async fn test_binding_control_primary_state_overrides_higher_local_revision_whil
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("follower binding should be created");
@@ -6429,6 +6369,7 @@ async fn test_binding_control_reconciliation_reports_per_binding_pull_failure() 
             secret_key: "unreachable-primary-secret".to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("unreachable primary binding should be created");
@@ -6536,10 +6477,6 @@ async fn test_binding_state_endpoint_applies_revision_ack_boundaries() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     let state = common::setup().await;
     let primary_server = spawn_reverse_tunnel_primary_server(state.clone()).await;
@@ -6587,7 +6524,8 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::TokenInvalid.as_str());
 
-    let stale_timestamp = Utc::now().timestamp() - INTERNAL_AUTH_SKEW_SECS - 1;
+    let stale_timestamp =
+        aster_drive::runtime::test_support::test_now().timestamp() - INTERNAL_AUTH_SKEW_SECS - 1;
     let stale_nonce = "stale-binding-auth";
     let stale_signature = sign_internal_request(
         &node_model.secret_key,
@@ -6612,7 +6550,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::TokenInvalid.as_str());
 
-    let unknown_timestamp = Utc::now().timestamp();
+    let unknown_timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let unknown_nonce = "unknown-binding-auth";
     let unknown_signature = sign_internal_request(
         "unknown-secret",
@@ -6637,7 +6575,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::CredentialsFailed.as_str());
 
-    let mismatch_timestamp = Utc::now().timestamp();
+    let mismatch_timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let (status, response) = send_remote_node_control_get_raw(
         &client,
         &primary_server.base_url,
@@ -6653,7 +6591,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::CredentialsFailed.as_str());
 
-    let replay_timestamp = Utc::now().timestamp();
+    let replay_timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let replay_nonce = "replayed-binding-auth";
     let replay_signature = sign_internal_request(
         &node_model.secret_key,
@@ -6721,6 +6659,7 @@ async fn test_direct_and_auto_to_reverse_converges_over_binding_control_plane() 
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6841,6 +6780,7 @@ async fn test_remote_node_reverse_to_direct_converges_over_binding_control_plane
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6906,6 +6846,7 @@ async fn test_direct_without_base_url_to_reverse_converges_without_data_path() {
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6986,6 +6927,7 @@ async fn test_remote_presigned_download_redirects_to_follower() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7174,6 +7116,7 @@ async fn test_disabling_remote_node_converges_follower_binding_and_blocks_remote
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7302,6 +7245,7 @@ async fn test_saved_remote_node_connection_endpoint_returns_precondition_failed_
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7566,6 +7510,7 @@ async fn test_health_checks_only_touch_enabled_remote_nodes_in_mixed_sets() {
             secret_key: enabled_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding for enabled node should be created");
@@ -7660,6 +7605,7 @@ async fn test_reverse_tunnel_remote_nodes_are_checked_by_health_tests_without_ba
             secret_key: remote_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding for reverse health check should be created");
@@ -7739,6 +7685,7 @@ async fn test_thumbnail_endpoint_returns_precondition_failed_when_remote_node_di
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7873,6 +7820,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8073,6 +8021,7 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8264,6 +8213,7 @@ async fn test_remote_relay_stream_upload_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8430,6 +8380,7 @@ async fn test_remote_presigned_upload_browser_cors_follows_bound_master_origin()
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8663,6 +8614,7 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8835,10 +8787,6 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_internal_storage_get_honors_range_header() {
     let provider_state = common::setup().await;
     let access_key = "range-header-access-key";
@@ -8855,6 +8803,7 @@ async fn test_internal_storage_get_honors_range_header() {
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider binding should be created");
@@ -8900,7 +8849,7 @@ async fn test_internal_storage_get_honors_range_header() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = "range-header-test";
     let signature = sign_internal_request(secret_key, "GET", &path, timestamp, nonce, None);
     let req = test::TestRequest::get()
@@ -8968,6 +8917,7 @@ async fn test_remote_relay_stream_chunked_upload_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -9285,6 +9235,7 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_path_
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -9408,6 +9359,7 @@ async fn test_remote_presigned_upload_browser_cors_rejects_disabled_binding() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created")
@@ -9862,6 +9814,7 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -10128,10 +10081,6 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_reverse_tunnel_completion_rejects_tampering_before_dispatch() {
     let state = common::setup().await;
     let server = spawn_reverse_tunnel_primary_server(state.clone()).await;
@@ -10158,7 +10107,7 @@ async fn test_reverse_tunnel_completion_rejects_tampering_before_dispatch() {
     )
     .unwrap();
     assert_eq!(honest.len(), tampered.len());
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let digest = body_sha256_hex(&honest);
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(

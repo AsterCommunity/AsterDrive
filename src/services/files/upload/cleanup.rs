@@ -2,7 +2,8 @@
 
 use std::future::Future;
 
-use chrono::{Duration, Utc};
+use aster_forge_db::clock::WaitBound;
+use chrono::{DateTime, Duration, Utc};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::upload_session_repo;
@@ -25,14 +26,9 @@ use aster_forge_utils::numbers::usize_to_u32;
 const DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS: i64 = 15;
 const ASSEMBLY_LEASE_TIMEOUT_SECS: i64 = 60;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn assembly_cancellation_expiry() -> chrono::DateTime<Utc> {
-    Utc::now()
-        .checked_add_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
-        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+fn assembly_cancellation_expiry(now: DateTime<Utc>) -> DateTime<Utc> {
+    now.checked_add_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
+        .unwrap_or(DateTime::<Utc>::MAX_UTC)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,10 +349,6 @@ async fn cleanup_resolved_remote_upload_state(
     delete_temp_object_for_cleanup(driver, session_id, temp_key, "upload cleanup").await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn terminate_upload_stage_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -372,16 +364,28 @@ async fn terminate_upload_stage_session(
     }
 
     let upload_id = session.id.as_str();
-    let expires_at = Utc::now()
+    let Ok(now) = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload session transition"))
+    else {
+        tracing::warn!(
+            upload_id,
+            error_code = %error.api_error_code().as_str(),
+            "failed to read clock while terminating an upload-stage session"
+        );
+        return;
+    };
+    let expires_at = now
         .checked_add_signed(Duration::seconds(
             DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
         ))
-        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+        .unwrap_or(DateTime::<Utc>::MAX_UTC);
     match upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
         session.status,
         expires_at,
+        now,
     )
     .await
     {
@@ -448,12 +452,11 @@ where
 }
 
 /// 取消上传
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Model) -> Result<()> {
     let upload_id = session.id.as_str();
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload session transition"))?;
     tracing::debug!(
         upload_id,
         status = ?session.status,
@@ -477,7 +480,8 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                assembly_cancellation_expiry(),
+                assembly_cancellation_expiry(now),
+                now,
             )
             .await?;
             if transitioned {
@@ -503,16 +507,17 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
         | UploadSessionStatus::Failed => {}
     }
 
-    let expires_at = Utc::now()
+    let expires_at = now
         .checked_add_signed(Duration::seconds(
             DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
         ))
-        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+        .unwrap_or(DateTime::<Utc>::MAX_UTC);
     let claimed = upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
         session.status,
         expires_at,
+        now,
     )
     .await?;
     if !claimed {
@@ -684,20 +689,19 @@ pub async fn abandon_for_disaster_policy_purge(
 }
 
 /// 清理过期的上传 session（后台任务调用）
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
-    let expired = upload_session_repo::find_expired(state.writer_db()).await?;
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload session cleanup"))?;
+    let expired = upload_session_repo::find_expired(state.writer_db(), now).await?;
     let mut cleaned = 0usize;
     let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
             && session.updated_at
-                > Utc::now()
+                > now
                     .checked_sub_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)
+                    .unwrap_or(DateTime::<Utc>::MIN_UTC)
         {
             tracing::debug!(
                 session_id = %session.id,
@@ -706,9 +710,9 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             continue;
         }
         if session.status == UploadSessionStatus::Assembling {
-            let lease_deadline = Utc::now()
+            let lease_deadline = now
                 .checked_sub_signed(Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS))
-                .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
+                .unwrap_or(DateTime::<Utc>::MIN_UTC);
             if session.updated_at > lease_deadline {
                 tracing::debug!(
                     session_id = %session.id,
@@ -721,11 +725,11 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
-                Utc::now()
-                    .checked_add_signed(Duration::seconds(
-                        DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
-                    ))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+                now.checked_add_signed(Duration::seconds(
+                    DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS,
+                ))
+                .unwrap_or(DateTime::<Utc>::MAX_UTC),
+                now,
             )
             .await
             {

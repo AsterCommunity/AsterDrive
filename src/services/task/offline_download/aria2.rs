@@ -10,7 +10,6 @@ use crate::runtime::PrimaryAppState;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
 use aster_forge_utils::numbers::u64_to_i64;
-use chrono::Utc;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
 use super::runtime::{Aria2TaskRuntime, persist_offline_download_runtime_state};
@@ -161,10 +160,6 @@ impl Aria2OfflineDownloadEngine {
 }
 
 impl Aria2OfflineDownloadEngine {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn poll_until_complete(
         &self,
         _state: &PrimaryAppState,
@@ -239,7 +234,11 @@ impl Aria2OfflineDownloadEngine {
                             TASK_STEP_DOWNLOAD_SOURCE,
                             Some(&status_text),
                             Some((completed, progress_total)),
-                            Utc::now(),
+                            _state.clock().now_unlocked(
+                                aster_forge_db::clock::WaitBound::RowLocksOf(
+                                    "a task progress update",
+                                ),
+                            )?,
                         )?;
                         context
                             .progress(TaskProgress {

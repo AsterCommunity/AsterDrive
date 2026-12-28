@@ -1,6 +1,5 @@
 //! 存储策略服务子模块：`shared`。
 
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::{
@@ -222,10 +221,6 @@ fn serialize_matcher(matcher: PlacementMatcher) -> Result<String> {
     Ok(payload)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn replace_placement_rules<C: sea_orm::ConnectionTrait>(
     db: &C,
     group_id: i64,
@@ -233,7 +228,8 @@ pub(super) async fn replace_placement_rules<C: sea_orm::ConnectionTrait>(
 ) -> Result<()> {
     validate_placement_rules(db, rules).await?;
     policy_placement_repo::delete_rules_by_group(db, group_id).await?;
-    let now = Utc::now();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     for rule in rules {
         let matcher = serialize_matcher(rule.matcher.clone())?;
         let created = policy_placement_repo::create_rule(
@@ -338,10 +334,6 @@ mod validation_tests {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrait>(
     db: &C,
     policy_id: i64,
@@ -375,7 +367,8 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
         }
     }
 
-    let now = Utc::now();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let policy = policy_repo::find_by_id(db, policy_id).await?;
     let group = policy_group_repo::create_group(
         db,
@@ -432,10 +425,6 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
     Ok(group.id)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn set_default_policy_and_group<C: aster_forge_db::transaction::InTransaction>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,
@@ -448,7 +437,8 @@ pub(super) async fn set_default_policy_and_group<C: aster_forge_db::transaction:
     crate::db::repository::account_profile_repo::assign_policy_group_to_unassigned(
         db,
         default_group_id,
-        Utc::now(),
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     Ok(default_group_id)

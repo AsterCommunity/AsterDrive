@@ -23,10 +23,6 @@ fn optional(name: &str) -> Option<String> {
 
 #[tokio::test]
 #[ignore = "requires Google OAuth credentials and an explicitly writable isolated pool"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn google_drive_real_provider_acceptance() {
     assert_eq!(required("ASTER_TEST_GOOGLE_DRIVE_ALLOW_WRITE"), "1");
     let appdata = optional("ASTER_TEST_GOOGLE_DRIVE_APP_DATA_FOLDER").as_deref() == Some("1");
@@ -44,7 +40,7 @@ async fn google_drive_real_provider_acceptance() {
     let auth = credential.authorization.as_mut().unwrap();
     auth.access_token.clear();
     auth.refresh_token = Some(required("ASTER_TEST_GOOGLE_DRIVE_REFRESH_TOKEN"));
-    auth.expires_at = Some(Utc::now());
+    auth.expires_at = Some(crate::test_support::test_now());
     auth.scopes = vec![
         if appdata {
             "https://www.googleapis.com/auth/drive.appdata"

@@ -672,6 +672,11 @@ impl StorageCommitEffects {
         &mut self.shared
     }
 
+    /// The process clock shared by the transaction's runtime state.
+    pub(crate) fn clock(&self) -> &aster_forge_db::clock::Clock {
+        &self.shared.handles.clock
+    }
+
     /// Publishes a storage change event (client refresh and the WebDAV/folder
     /// path cache invalidation it carries).
     pub(crate) fn publish_storage_change(&mut self, event: StorageChangeEvent) {

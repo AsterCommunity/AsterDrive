@@ -279,10 +279,6 @@ pub(crate) async fn http_fixture_driver(base: &str) -> QiniuDriver {
 }
 
 async fn spawn() -> Server {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn handler(
         req: HttpRequest,
         body: web::Bytes,
@@ -328,7 +324,7 @@ async fn spawn() -> Server {
             if fields.len() == 6 && method == "POST" {
                 state.parts.clear();
                 state.upload_completed = false;
-                return HttpResponse::Ok().json(json!({"uploadId":"native-session","expireAt":chrono::Utc::now().timestamp()+604800}));
+                return HttpResponse::Ok().json(json!({"uploadId":"native-session","expireAt":crate::test_support::test_now().timestamp()+604800}));
             }
             if fields.len() == 8 && method == "PUT" {
                 let number: i32 = fields[7].parse().unwrap();
@@ -487,7 +483,9 @@ async fn spawn() -> Server {
             query
                 .get("e")
                 .and_then(|e| e.parse::<i64>().ok())
-                .is_some_and(|deadline| deadline - chrono::Utc::now().timestamp() > limit)
+                .is_some_and(|deadline| {
+                    deadline - crate::test_support::test_now().timestamp() > limit
+                })
         }) {
             return HttpResponse::Forbidden().json(json!({"error":"The difference between the request expires and the server's time is too large"}));
         }
@@ -630,14 +628,10 @@ async fn internal_stream_head_and_thumbnail_range_respect_native_origin_expiry_w
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn default_native_origin_direct_link_clamps_actual_expiry_without_changing_custom_delivery() {
     let mut driver = driver();
     driver.config.download_origin = "https://bucket.kodo-cn-south-1.qiniucs.com".into();
-    let before = chrono::Utc::now().timestamp();
+    let before = crate::test_support::test_now().timestamp();
     let request = driver
         .resolve_download_url("image.png", Duration::from_secs(3600), Default::default())
         .await
@@ -669,7 +663,9 @@ async fn default_native_origin_direct_link_clamps_actual_expiry_without_changing
         .await
         .unwrap()
         .unwrap();
-    assert!(short.expires_at.unwrap().timestamp() <= chrono::Utc::now().timestamp() + 60);
+    assert!(
+        short.expires_at.unwrap().timestamp() <= crate::test_support::test_now().timestamp() + 60
+    );
     driver.config.download_delivery = QiniuDownloadDelivery::QiniuCdn;
     driver.config.download_base_url = Some("https://cdn.example.test".into());
     let cdn = driver
@@ -681,10 +677,6 @@ async fn default_native_origin_direct_link_clamps_actual_expiry_without_changing
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn configured_download_validity_bounds_origin_cdn_and_internal_reads() {
     for validity in [1, 60, 180, 300, 600, 3600] {
         for (domain, provider_limit) in [
@@ -695,7 +687,7 @@ async fn configured_download_validity_bounds_origin_cdn_and_internal_reads() {
             driver.config.download_auth_validity_seconds = validity;
             driver.config.download_origin = domain.into();
             for requested in [1, 60, 180, 300, 600, 3600, 604800] {
-                let now = chrono::Utc::now().timestamp();
+                let now = crate::test_support::test_now().timestamp();
                 let request = driver
                     .resolve_download_url(
                         "file",
@@ -712,7 +704,7 @@ async fn configured_download_validity_bounds_origin_cdn_and_internal_reads() {
                         .contains(&seconds)
                 );
             }
-            let now = chrono::Utc::now().timestamp();
+            let now = crate::test_support::test_now().timestamp();
             let expected = i64::from(validity).min(i64::try_from(provider_limit).unwrap());
             assert!(
                 (now + expected..=now + expected + 1)
@@ -1137,10 +1129,6 @@ async fn streaming_multipart_uses_small_read_buffers_and_cleans_failed_or_cancel
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn provider_resumable_lifecycle_queries_gaps_rejects_invalid_offsets_and_completes() {
     let server = spawn().await;
     let driver = server.driver().await;
@@ -1232,7 +1220,7 @@ async fn provider_resumable_lifecycle_queries_gaps_rejects_invalid_offsets_and_c
             .kind(),
         StorageErrorKind::NotFound
     );
-    for id in ["not-json".to_string(),json!({"upload_id":"id","key":"outside/resumable","bucket":"archive","expires_at":chrono::Utc::now().timestamp()+60}).to_string()] {
+    for id in ["not-json".to_string(),json!({"upload_id":"id","key":"outside/resumable","bucket":"archive","expires_at":crate::test_support::test_now().timestamp()+60}).to_string()] {
         assert!(driver.query_upload_session(&id).await.is_err());assert!(driver.abort_upload_session(&id).await.is_err());
     }
     let aborted = driver.create_upload_session("abort").await.unwrap();
@@ -1276,10 +1264,6 @@ async fn file_upload_uses_native_stream_and_reports_file_system_errors() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn multipart_validation_rejects_malformed_provider_records_and_receipts() {
     use crate::storage::test_support::{HttpFixture, HttpReply};
     for parts in [
@@ -1290,7 +1274,7 @@ async fn multipart_validation_rejects_malformed_provider_records_and_receipts() 
     ] {
         let peer = HttpFixture::new([HttpReply::json(200, json!({"parts":parts}))]).await;
         let driver = http_fixture_driver(&peer.base).await;
-        let id=json!({"upload_id":"id","key":"tenant/object","bucket":"archive","expires_at":chrono::Utc::now().timestamp()+60}).to_string();
+        let id=json!({"upload_id":"id","key":"tenant/object","bucket":"archive","expires_at":crate::test_support::test_now().timestamp()+60}).to_string();
         assert!(
             driver
                 .list_uploaded_part_details("object", &id)
@@ -1300,7 +1284,7 @@ async fn multipart_validation_rejects_malformed_provider_records_and_receipts() 
         peer.stop().await;
     }
     for reply in [
-        json!({"uploadId":"","expireAt":chrono::Utc::now().timestamp()+60}),
+        json!({"uploadId":"","expireAt":crate::test_support::test_now().timestamp()+60}),
         json!({"uploadId":"id","expireAt":0}),
     ] {
         let peer = HttpFixture::new([HttpReply::json(200, reply)]).await;
@@ -1359,10 +1343,6 @@ async fn multipart_validation_rejects_malformed_provider_records_and_receipts() 
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn rejects_upload_limits_and_invalid_form_or_part_responses_before_publication() {
     use crate::storage::test_support::{HttpFixture, HttpReply};
     let driver = driver();
@@ -1405,7 +1385,7 @@ async fn rejects_upload_limits_and_invalid_form_or_part_responses_before_publica
     }
     let peer = HttpFixture::new([HttpReply::json(200, json!({"etag":""}))]).await;
     let driver = http_fixture_driver(&peer.base).await;
-    let id=json!({"upload_id":"session","key":"tenant/object","bucket":"archive","expires_at":chrono::Utc::now().timestamp()+60}).to_string();
+    let id=json!({"upload_id":"session","key":"tenant/object","bucket":"archive","expires_at":crate::test_support::test_now().timestamp()+60}).to_string();
     assert!(
         driver
             .upload_multipart_part_bytes("object", &id, 1, bytes::Bytes::from_static(b"ok"))
@@ -1487,10 +1467,6 @@ async fn provider_control_responses_are_bounded_and_request_ids_are_sanitized() 
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
     use futures::stream;
 
@@ -1598,7 +1574,7 @@ async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
         .unwrap();
     let session = serde_json::to_string(&MultipartSession {
         upload_id: "session".into(),
-        expires_at: chrono::Utc::now().timestamp() + 3600,
+        expires_at: crate::test_support::test_now().timestamp() + 3600,
         key: "tenant/object".into(),
         bucket: "archive".into(),
     })

@@ -673,7 +673,6 @@ mod tests {
     };
     use crate::storage::connectors::builtin_storage_connector_registry;
     use aster_drive_model::types::{RemoteDownloadStrategy, RemoteUploadStrategy};
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
@@ -691,17 +690,13 @@ mod tests {
         db
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
         base_path: &str,
         is_default: bool,
     ) -> aster_drive_model::entities::storage_policy::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let fixture = crate::storage::connectors::test_support::local_policy(base_path);
         policy_repo::create(
             db,
@@ -724,16 +719,12 @@ mod tests {
         .unwrap()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_remote_node(
         db: &sea_orm::DatabaseConnection,
         name: &str,
         is_enabled: bool,
     ) -> aster_drive_model::entities::managed_follower::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         managed_follower_repo::create(
             db,
             aster_drive_model::entities::managed_follower::ActiveModel {
@@ -754,16 +745,12 @@ mod tests {
         .unwrap()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_remote_policy(
         db: &sea_orm::DatabaseConnection,
         name: &str,
         remote_node_id: i64,
     ) -> aster_drive_model::entities::storage_policy::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let fixture = crate::storage::connectors::test_support::remote_policy(
             "",
             Some(remote_node_id),
@@ -791,10 +778,6 @@ mod tests {
         .unwrap()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_group(
         db: &sea_orm::DatabaseConnection,
         name: &str,
@@ -803,7 +786,7 @@ mod tests {
         min_file_size: i64,
         max_file_size: i64,
     ) -> aster_drive_model::entities::storage_policy_group::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = policy_group_repo::create_group(
             db,
             aster_drive_model::entities::storage_policy_group::ActiveModel {
@@ -898,10 +881,6 @@ mod tests {
         profile.update(db).await.unwrap()
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_test_rule(
         db: &sea_orm::DatabaseConnection,
         group_id: i64,
@@ -910,7 +889,7 @@ mod tests {
         min_file_size: i64,
         max_file_size: i64,
     ) {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let rule = aster_drive_model::entities::storage_policy_group_rule::ActiveModel {
             group_id: Set(group_id),
             name: Set(format!("Rule {priority}")),
@@ -950,14 +929,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn reload_compiles_rule_targets_and_resolves_without_legacy_items() {
         let db = setup_db().await;
         let policy = create_policy(&db, "Placement Policy", "/tmp/placement-policy", true).await;
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = policy_group_repo::create_group(
             &db,
             aster_drive_model::entities::storage_policy_group::ActiveModel {
@@ -1032,10 +1007,6 @@ mod tests {
     /// Freeze a real database read, apply a local binding update, then attempt
     /// publication from another thread. Old reads must never win the write lock.
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn stale_reload_preserves_team_and_user_assignment_mutations() {
         use aster_drive_model::entities::team;
         use sea_orm::IntoActiveModel;
@@ -1060,8 +1031,8 @@ mod tests {
                 storage_used: Set(0),
                 storage_quota: Set(0),
                 policy_group_id: Set(Some(group_id)),
-                created_at: Set(Utc::now()),
-                updated_at: Set(Utc::now()),
+                created_at: Set(crate::test_support::test_now()),
+                updated_at: Set(crate::test_support::test_now()),
                 archived_at: Set(None),
             };
             if mutation == "team-reassign" {
@@ -1329,15 +1300,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn resolve_policy_in_group_uses_size_rules() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-small", true).await;
         let large = create_policy(&db, "Large", "/tmp/policy-snap-large", false).await;
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = policy_group_repo::create_group(
             &db,
             aster_drive_model::entities::storage_policy_group::ActiveModel {
@@ -1387,15 +1354,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn resolve_policy_in_group_errors_when_no_rule_matches() {
         let db = setup_db().await;
         let small = create_policy(&db, "Small", "/tmp/policy-snap-gap-small", true).await;
         let large = create_policy(&db, "Large", "/tmp/policy-snap-gap-large", false).await;
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = policy_group_repo::create_group(
             &db,
             aster_drive_model::entities::storage_policy_group::ActiveModel {
@@ -1436,10 +1399,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn resolve_policy_in_group_skips_disabled_remote_nodes() {
         let db = setup_db().await;
         let disabled_remote_node = create_remote_node(&db, "disabled-node", false).await;
@@ -1447,7 +1406,7 @@ mod tests {
             create_remote_policy(&db, "Disabled Remote", disabled_remote_node.id).await;
         let fallback_policy =
             create_policy(&db, "Fallback Local", "/tmp/policy-snap-fallback", false).await;
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let group = policy_group_repo::create_group(
             &db,
             aster_drive_model::entities::storage_policy_group::ActiveModel {

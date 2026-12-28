@@ -47,10 +47,6 @@ const DETAILS: &str =
     clippy::too_many_arguments,
     reason = "the historical audit fixture spells out every stored column so each test row stays readable"
 )]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_audit_log_row(
     db: &DatabaseConnection,
     action: &str,
@@ -87,7 +83,7 @@ async fn insert_audit_log_row(
                 Expr::val(details),
                 Expr::val(ip_address),
                 Expr::val(user_agent),
-                Expr::val(chrono::Utc::now()),
+                Expr::val(aster_drive::runtime::test_support::test_now()),
             ])
             .to_owned(),
     )
@@ -96,10 +92,6 @@ async fn insert_audit_log_row(
 }
 
 /// Seed old and current audit identifiers plus action selection before the terminology migration.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn fixture(db: &DatabaseConnection, config: &str) {
     let position = CurrentMigrator::migrations()
         .iter()
@@ -146,7 +138,7 @@ async fn fixture(db: &DatabaseConnection, config: &str) {
                 config.into(),
                 "audit".into(),
                 "Stored action selection".into(),
-                chrono::Utc::now().into(),
+                aster_drive::runtime::test_support::test_now().into(),
             ])
             .to_owned(),
     )

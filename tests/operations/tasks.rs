@@ -1520,16 +1520,12 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
     // A processing row without a lease (imported from the legacy table) is
     // claimable at once: Forge treats the missing lease as already ended. The
     // heartbeat timestamp alone never makes a row claimable or blocked.
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let processing_started_at = now - Duration::seconds(180);
     let no_lease =
         enqueue_test_task::<ArchiveCompressTestKind>(&state, "no-lease", Value::Null, None, None)
@@ -1576,13 +1572,9 @@ async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_present() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let fresh_lease = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
@@ -1646,13 +1638,9 @@ async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_pr
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_reclaimed_processing_task_clears_heartbeat_and_lease_on_finish() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "heartbeat-test",
@@ -1744,13 +1732,9 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "fencing-test",
@@ -1794,13 +1778,9 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "stale-dispatch-test",
@@ -1929,10 +1909,6 @@ async fn test_dispatch_pass_respects_archive_capacity_with_backlog() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_blob_maintenance_integrity_check_reports_missing_and_size_mismatch() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -1944,7 +1920,7 @@ async fn test_blob_maintenance_integrity_check_reports_missing_and_size_mismatch
     let healthy_blob = file_repo::find_blob_by_id(state.writer_db(), file.blob_id)
         .await
         .expect("uploaded blob should load");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let missing_blob = file_blob::ActiveModel {
         hash: Set("missing-integrity-hash".to_string()),
         size: Set(12),
@@ -2267,10 +2243,6 @@ async fn test_blob_maintenance_integrity_check_does_not_warm_shared_driver_cache
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_blob_maintenance_orphan_cleanup_does_not_warm_shared_driver_cache() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2288,7 +2260,7 @@ async fn test_blob_maintenance_orphan_cleanup_does_not_warm_shared_driver_cache(
         .put(&blob_path, b"orphan")
         .await
         .expect("orphan object should be written");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_blob::ActiveModel {
         hash: Set(format!("orphan-cache-cold-{}", uuid::Uuid::new_v4())),
         size: Set(6),
@@ -2485,10 +2457,6 @@ async fn test_blob_maintenance_ref_count_reconcile_without_targets_scans_all_blo
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -2513,7 +2481,7 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
         .put(orphan_path, b"orphan content")
         .await
         .expect("orphan object should be stored");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let orphan_blob = file_blob::ActiveModel {
         hash: Set("orphan-cleanup-hash".to_string()),
         size: Set(14),
@@ -2580,13 +2548,9 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_keeps_terminal_task_records() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "expired-task",
@@ -2635,10 +2599,6 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_scans_offline_download_temp_dir() {
     let state = common::setup().await;
     let custom_temp_root = std::env::temp_dir().join(format!(
@@ -2651,7 +2611,7 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
         &custom_temp_root,
     ));
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<OfflineDownloadTestKind>(
         &state,
         "expired-offline-download",
@@ -3735,10 +3695,6 @@ async fn test_archive_download_rejects_estimated_output_too_large() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3761,7 +3717,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     .unwrap();
     set_user_role(&state, actor.id, aster_drive_model::types::UserRole::Admin).await;
     let token = login_user!(app, "formeradmin", "password123");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<StoragePolicyForcedPurgeTestKind>(
         &state,
         "retry-bundle.zip",
@@ -3831,10 +3787,6 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_retry_task_uses_forge_kind_max_attempts() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3848,7 +3800,7 @@ async fn test_retry_task_uses_forge_kind_max_attempts() {
     .expect("owner lookup should succeed")
     .expect("owner should exist");
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "retry-bundle.zip",
@@ -3941,10 +3893,6 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -3958,7 +3906,7 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
     .expect("owner lookup should succeed")
     .expect("owner should exist");
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
         &state,
         "non-retryable-task.zip",
@@ -5368,10 +5316,6 @@ async fn test_archive_extract_task_retains_published_root_and_resumes_after_impo
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_archive_publication_survives_terminal_failure_without_duplicate_quota_or_files() {
     use aster_drive_model::entities::{file, task_resource_publication};
     use sea_orm::DbBackend;
@@ -5444,17 +5388,23 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         .unwrap()
         .unwrap()
         .into_active_model();
-    source.deleted_at = Set(Some(Utc::now()));
+    source.deleted_at = Set(Some(aster_drive::runtime::test_support::test_now()));
     source.update(db).await.unwrap();
     update_test_task(&state, task_id, |query| {
         query
             .value(Alias::new("status"), "pending")
-            .value(Alias::new("next_run_at"), Utc::now() - Duration::seconds(1))
+            .value(
+                Alias::new("next_run_at"),
+                aster_drive::runtime::test_support::test_now() - Duration::seconds(1),
+            )
             .value(
                 Alias::new("lease_expires_at"),
                 Option::<chrono::DateTime<Utc>>::None,
             )
-            .value(Alias::new("updated_at"), Utc::now());
+            .value(
+                Alias::new("updated_at"),
+                aster_drive::runtime::test_support::test_now(),
+            );
     })
     .await;
     // A browser may have missed the first attempt's event after the output committed.
@@ -5604,10 +5554,6 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_state() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5628,7 +5574,7 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
         assert_eq!(response.status(), 200);
         let body: Value = test::read_body_json(response).await;
         let id = body["data"]["id"].as_i64().unwrap();
-        let now = Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         update_test_task(&state, id, |query| {
             if should_retry {
                 query
@@ -5685,10 +5631,6 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -5832,8 +5774,8 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
         team_id: Set(team_id),
         user_id: Set(member.id),
         role: Set(aster_drive_model::types::TeamMemberRole::Member),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -6024,10 +5966,6 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
 /// #787 gap 4: a blob whose reference reconcile fails with a database error is
 /// counted in `failed_blobs`; the maintenance pass continues with the next one.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
@@ -6036,7 +5974,7 @@ async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
         .await
         .unwrap()
         .expect("default policy");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let mut blob_ids = Vec::new();
     for hash in ["failing-reconcile-hash", "healthy-reconcile-hash"] {
         let blob = file_blob::ActiveModel {
@@ -6101,10 +6039,6 @@ async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
 /// `failed_blobs` (not `skipped_blobs`), and its row and claim stay for retry.
 #[cfg(unix)]
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -6124,7 +6058,7 @@ async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
         .put(orphan_path, b"orphan content")
         .await
         .expect("orphan object should be stored");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let orphan_blob = file_blob::ActiveModel {
         hash: Set("orphan-delete-fails-hash".to_string()),
         size: Set(14),

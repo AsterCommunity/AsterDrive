@@ -21,7 +21,6 @@ use actix_web::test;
 use aster_drive::db::repository::{file_repo, folder_repo, policy_repo, user_repo};
 use aster_drive_model::entities::{file, file_blob, folder};
 use aster_forge_file_classification::FileCategory;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
 
@@ -304,10 +303,6 @@ fn print_metrics(
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_wide_files(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
@@ -322,7 +317,7 @@ async fn insert_wide_files(
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_blob::ActiveModel {
         hash: Set(format!("issue-497-benchmark-{revision}-{resource_count}")),
         size: Set(0),
@@ -367,17 +362,13 @@ async fn insert_wide_files(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_wide_folders(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
     root_id: i64,
 ) {
     const INSERT_BATCH: usize = 400;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     for batch_start in (0..FixtureScenario::WIDE_FOLDER_CHILDREN).step_by(INSERT_BATCH) {
         let batch_end = (batch_start + INSERT_BATCH).min(FixtureScenario::WIDE_FOLDER_CHILDREN);
@@ -402,16 +393,12 @@ async fn insert_wide_folders(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_deep_chain(
     state: &aster_drive::runtime::PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
     root_id: i64,
 ) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let mut parent_id = root_id;
     for depth in 1..=FixtureScenario::DEEP_CHAIN_CHILDREN {
         parent_id = folder_repo::create(

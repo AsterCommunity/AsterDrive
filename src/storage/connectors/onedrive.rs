@@ -3,6 +3,7 @@
     test,
     expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
 )]
+use aster_forge_db::clock::WaitBound;
 use async_trait::async_trait;
 use sea_orm::ConnectionTrait;
 use secrecy::{ExposeSecret, SecretString};
@@ -1673,10 +1674,6 @@ impl StorageConnector for OneDriveConnector {
         )))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn validate_credential(
         &self,
         persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
@@ -1735,7 +1732,10 @@ impl StorageConnector for OneDriveConnector {
         authorization.subject = Some(root_item.id.clone());
         authorization.status = StorageCredentialStatus::Authorized;
         authorization.status_reason = None;
-        authorization.last_validated_at = Some(chrono::Utc::now());
+        authorization.last_validated_at = Some(
+            aster_drive_migration::system_clock()
+                .now_unlocked(WaitBound::RowLocksOf("a storage credential validation"))?,
+        );
         authorization.metadata = OneDriveAuthorizationMetadataV1 {
             cloud: connector_config.cloud,
             drive_id: location.drive_id.clone(),
@@ -2538,10 +2538,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn application_update_preserves_authorization_only_for_the_same_identity() {
         let db = crate::db::connect_with_metrics(
             &crate::config::DatabaseConfig {
@@ -2604,7 +2600,7 @@ mod tests {
             status: StorageCredentialStatus::Authorized,
             status_reason: None,
             expires_at: None,
-            authorized_at: Some(chrono::Utc::now()),
+            authorized_at: Some(crate::test_support::test_now()),
             last_refreshed_at: None,
             last_validated_at: None,
         });

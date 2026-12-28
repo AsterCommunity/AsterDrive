@@ -1822,10 +1822,6 @@ async fn test_content_overwrite_revision_uses_actual_actor_username() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_revision_append_rejects_stale_expected_head_without_side_effects() {
     let state = common::setup().await;
     let user =
@@ -1867,7 +1863,7 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
             creator_display_name: &user.username,
             comment: None,
             reason: aster_drive::db::repository::revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
+            created_at: aster_drive::runtime::test_support::test_now(),
             etag: None,
         },
     )
@@ -3202,10 +3198,6 @@ async fn test_share_download_abort_keeps_initialized_download_quota() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -3223,7 +3215,7 @@ async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
     let folder = aster_drive::services::files::folder::create(&state, user.id, "CheckFolder", None)
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let err = aster_drive_model::entities::share::ActiveModel {
         token: Set(uuid::Uuid::new_v4().simple().to_string()),
@@ -3267,10 +3259,6 @@ async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_share_token_length_constraint_rejects_tokens_longer_than_32_chars() {
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -3285,7 +3273,7 @@ async fn test_share_token_length_constraint_rejects_tokens_longer_than_32_chars(
     .unwrap();
 
     let file_id = store_service_file(&state, user.id, None, "token-length.txt", "body").await;
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let err = aster_drive_model::entities::share::ActiveModel {
         token: Set("x".repeat(33)),
@@ -3495,12 +3483,8 @@ async fn test_team_service_degrades_missing_creator_rows() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3523,7 +3507,7 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
     .await
     .unwrap();
 
-    let deleted_at = Utc::now() - Duration::days(10);
+    let deleted_at = aster_drive::runtime::test_support::test_now() - Duration::days(10);
     let created = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3545,7 +3529,7 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
 
     let expired = aster_drive::db::repository::folder_repo::find_expired_deleted(
         state.writer_db(),
-        Utc::now(),
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -3554,12 +3538,7 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3596,7 +3575,7 @@ async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
     .await
     .unwrap();
 
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let personal = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3645,12 +3624,7 @@ async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_timestamps() {
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3659,7 +3633,7 @@ async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_times
             .await
             .unwrap();
 
-    let deleted_at = Utc::now();
+    let deleted_at = aster_drive::runtime::test_support::test_now();
     let first = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3859,12 +3833,8 @@ async fn test_team_service_list_user_team_ids_filters_archived_teams() {
 
 /// Verify team archive cleanup deletes expired team data.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_archive_cleanup_deletes_expired_team_data() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{EntityTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -3893,7 +3863,7 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             .unwrap()
             .expect("default policy should exist")
             .id;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let folder = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3925,6 +3895,7 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             updated_at: Set(now),
             ..Default::default()
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -4042,8 +4013,11 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(
+        aster_drive::runtime::test_support::test_now() - Duration::days(8),
+    ));
+    archived_team.updated_at =
+        Set(aster_drive::runtime::test_support::test_now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4121,12 +4095,8 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
 /// Verify team archive cleanup keeps team when upload temp delete fails.
 #[cfg(unix)]
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -4157,7 +4127,7 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
     let upload_id = uuid::Uuid::new_v4().to_string();
     let temp_key = format!("tmp/team-cleanup-fails/{upload_id}.bin");
     driver.put(&temp_key, b"stale team upload").await.unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     aster_drive::db::repository::upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -4199,8 +4169,11 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(
+        aster_drive::runtime::test_support::test_now() - Duration::days(8),
+    ));
+    archived_team.updated_at =
+        Set(aster_drive::runtime::test_support::test_now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4252,12 +4225,8 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set};
 
     let state = common::setup().await;
@@ -4286,7 +4255,7 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             .unwrap()
             .expect("default policy should exist")
             .id;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = aster_drive::db::repository::file_repo::create_blob(
         state.writer_db(),
         aster_drive_model::entities::file_blob::ActiveModel {
@@ -4299,6 +4268,7 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             updated_at: Set(now),
             ..Default::default()
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -4391,8 +4361,11 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(
+        aster_drive::runtime::test_support::test_now() - Duration::days(8),
+    ));
+    archived_team.updated_at =
+        Set(aster_drive::runtime::test_support::test_now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4475,12 +4448,8 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_archive_cleanup_respects_configured_retention() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -4522,8 +4491,11 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(
+        aster_drive::runtime::test_support::test_now() - Duration::days(8),
+    ));
+    archived_team.updated_at =
+        Set(aster_drive::runtime::test_support::test_now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4541,16 +4513,12 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_personal_workspace()
 {
     use aster_drive::db::repository::{file_repo, policy_repo, team_repo, upload_session_repo};
     use aster_drive_model::entities::{file, file_blob, upload_session};
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -4588,7 +4556,7 @@ async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_p
     let bytes = b"permanent-provider-bytes";
     let key = format!("files/{}", uuid::Uuid::new_v4());
     driver.put(&key, bytes).await.unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {
@@ -4601,6 +4569,7 @@ async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_p
             updated_at: Set(now),
             ..Default::default()
         },
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();

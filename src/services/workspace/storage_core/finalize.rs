@@ -67,7 +67,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransa
     let quota_elapsed_ms = quota_started_at.elapsed().as_millis();
 
     let complete_started_at = Instant::now();
-    mark_upload_session_completed(db, &session.id, created.id).await?;
+    mark_upload_session_completed(db, &session.id, created.id, now).await?;
     let complete_elapsed_ms = complete_started_at.elapsed().as_millis();
     tracing::debug!(
         upload_id = %session.id,
@@ -158,6 +158,7 @@ async fn finalize_upload_session_file_impl(
                         size,
                         policy_id,
                         storage_path,
+                        now,
                     )
                     .await?;
                     let created = Box::pin(finalize_upload_session_blob_with_actor_username(
@@ -197,8 +198,9 @@ async fn mark_upload_session_completed<C: ConnectionTrait>(
     db: &C,
     session_id: &str,
     file_id: i64,
+    now: chrono::DateTime<Utc>,
 ) -> Result<()> {
-    if upload_session_repo::complete_if_assembling(db, session_id, file_id).await? {
+    if upload_session_repo::complete_if_assembling(db, session_id, file_id, now).await? {
         return Ok(());
     }
 

@@ -10,15 +10,11 @@ use std::time::Duration;
 
 use aster_drive_storage::{Result, StorageErrorKind, storage_driver_error};
 use azure_core::{credentials::Secret, hmac::hmac_sha256};
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 
 use super::{AZURE_STORAGE_VERSION, AzureBlobDriver, AzureBlobResponseHeaders};
 
 impl AzureBlobDriver {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub(super) fn service_sas_query(
         &self,
         blob_name: Option<&str>,
@@ -27,7 +23,8 @@ impl AzureBlobDriver {
         response_headers: AzureBlobResponseHeaders<'_>,
         signed_protocol: &str,
     ) -> Result<String> {
-        let starts_on = Utc::now()
+        let starts_on = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .checked_sub_signed(chrono::Duration::minutes(5))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
         let expires_after = chrono::Duration::from_std(expires).map_err(|error| {
@@ -36,7 +33,8 @@ impl AzureBlobDriver {
                 format!("invalid Azure Blob SAS expiry: {error}"),
             )
         })?;
-        let expires_on = Utc::now()
+        let expires_on = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .checked_add_signed(expires_after)
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
         let signed_start = starts_on.to_rfc3339_opts(SecondsFormat::Secs, true);

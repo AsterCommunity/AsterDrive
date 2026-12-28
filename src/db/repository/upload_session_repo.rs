@@ -9,6 +9,8 @@
 )]
 use std::num::NonZeroUsize;
 
+use chrono::{DateTime, Utc};
+
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -142,12 +144,11 @@ pub async fn delete_if_cancellable<C: ConnectionTrait>(db: &C, id: &str) -> Resu
 /// Reports whether a folder still has an unexpired session in an active state.
 ///
 /// Used to block empty-directory compensation while uploads into the folder are live.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn exists_by_folder_id<C: ConnectionTrait>(db: &C, folder_id: i64) -> Result<bool> {
-    let now = chrono::Utc::now();
+pub async fn exists_by_folder_id<C: ConnectionTrait>(
+    db: &C,
+    folder_id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     Ok(UploadSession::find()
         .select_only()
         .column(upload_session::Column::Id)
@@ -172,21 +173,19 @@ pub async fn exists_by_folder_id<C: ConnectionTrait>(db: &C, folder_id: i64) -> 
 /// receipts after terminal transitions.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
     db: &C,
     id: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ReceivedCount,
             Expr::col(upload_session::Column::ReceivedCount).add(1),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
         .exec(db)
@@ -201,22 +200,20 @@ pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
 /// whose count still equals `expected_received_count`; returns `false` otherwise.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
     db: &C,
     id: &str,
     expected_received_count: i32,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ReceivedCount,
             Expr::col(upload_session::Column::ReceivedCount).add(1),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::SessionKind.eq(UploadSessionKind::ProviderRelayResumable))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
@@ -234,12 +231,13 @@ pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
 /// authority to the file. Returns `false` when the session is not in `Assembling` state.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn complete_if_assembling<C: ConnectionTrait>(
     db: &C,
     id: &str,
     file_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
 
@@ -262,10 +260,7 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
                 .finally(Expr::col(upload_session::Column::ObjectTempKey))
                 .into(),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Assembling))
         .exec(db)
@@ -278,13 +273,14 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
 /// 返回转换是否成功（false = 状态已被其他请求抢占）。
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn try_transition_status<C: ConnectionTrait>(
     db: &C,
     id: &str,
     expected: UploadSessionStatus,
     new_status: UploadSessionStatus,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
     let result = UploadSession::update_many()
@@ -294,7 +290,7 @@ pub async fn try_transition_status<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(chrono::Utc::now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(expected))
@@ -310,16 +306,16 @@ pub async fn try_transition_status<C: ConnectionTrait>(
 /// 的 session 不会被较晚返回的错误反向覆盖。
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn try_fail_with_expiration<C: ConnectionTrait>(
     db: &C,
     id: &str,
     expected: UploadSessionStatus,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = chrono::Utc::now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -344,16 +340,16 @@ pub async fn try_fail_with_expiration<C: ConnectionTrait>(
 /// Atomically fail an assembling session only when its completion lease is stale.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn try_fail_with_expiration_if_lease_stale<C: ConnectionTrait>(
     db: &C,
     id: &str,
-    lease_deadline: chrono::DateTime<chrono::Utc>,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    lease_deadline: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = chrono::Utc::now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -431,12 +427,10 @@ pub async fn touch_assembling<C: ConnectionTrait>(
 }
 
 /// 查找所有过期且未完成的 session
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
+pub async fn find_expired<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+) -> Result<Vec<upload_session::Model>> {
     UploadSession::find()
         .filter(upload_session::Column::ExpiresAt.lt(now))
         .filter(upload_session::Column::Status.is_in([
@@ -453,12 +447,10 @@ pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_sessi
 }
 
 /// Active sessions whose remaining writes depend on a physically reserved Primary staging file.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn find_active_staged<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
+pub async fn find_active_staged<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+) -> Result<Vec<upload_session::Model>> {
     UploadSession::find()
         .filter(upload_session::Column::ExpiresAt.gt(now))
         .filter(upload_session::Column::Status.is_in([
@@ -527,12 +519,11 @@ pub async fn count_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Resu
 
 /// Counts unexpired sessions of a policy in an active (uploading, assembling, or
 /// presigned) state.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-pub async fn count_active_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Result<u64> {
-    let now = chrono::Utc::now();
+pub async fn count_active_by_policy<C: ConnectionTrait>(
+    db: &C,
+    policy_id: i64,
+    now: DateTime<Utc>,
+) -> Result<u64> {
     UploadSession::find()
         .filter(upload_session::Column::PolicyId.eq(policy_id))
         .filter(upload_session::Column::ExpiresAt.gt(now))
@@ -561,18 +552,14 @@ pub async fn count_unfinished_by_policy<C: ConnectionTrait>(db: &C, policy_id: i
 ///
 /// Covers staging sessions without provider state and provider sessions that carry
 /// resumable ciphertext. `team_id` and `frontend_client_id` narrow the scope when given.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn find_recoverable_by_owner<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
     team_id: Option<i64>,
     frontend_client_id: Option<&str>,
     limit: u64,
+    now: DateTime<Utc>,
 ) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
     let mut query = UploadSession::find()
         .filter(upload_session::Column::UserId.eq(user_id))
         .filter(
@@ -702,15 +689,15 @@ pub async fn find_expired_completed_paginated<C: ConnectionTrait>(
 /// Atomically replace protocol state only while the same live upload is still writable.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
     db: &C,
     id: &str,
     previous: &str,
     next: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
-    let now = chrono::Utc::now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ProviderSessionCiphertext,
@@ -733,14 +720,15 @@ pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
 /// key, and has no ciphertext yet; returns `false` otherwise.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrait>(
     db: &C,
     upload_id: &str,
     temp_key: &str,
     ciphertext: &str,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
     let result = upload_session::Entity::update_many()
@@ -749,10 +737,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
             Expr::value(ciphertext),
         )
         .col_expr(upload_session::Column::ExpiresAt, Expr::value(expires_at))
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(upload_id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
         .filter(upload_session::Column::ObjectTempKey.eq(temp_key))
@@ -766,8 +751,9 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_now;
     use aster_forge_db::ExecuteSql as _;
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DbBackend, IntoActiveModel, Schema};
 
     #[expect(
@@ -791,12 +777,8 @@ mod tests {
     }
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn session(id: &str, status: UploadSessionStatus) -> upload_session::Model {
-        let now = Utc::now();
+        let now = test_now();
         upload_session::Model {
             id: id.to_string(),
             user_id: 7,
@@ -827,10 +809,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn browser_protocol_state_cas_rejects_replay_terminal_expired_and_deleted_sessions() {
         let db = build_test_db().await;
         let mut row = session("browser", UploadSessionStatus::Uploading);
@@ -838,8 +816,20 @@ mod tests {
         row.provider_session_ciphertext = Some("revision-zero".into());
         row.into_active_model().insert(&db).await.unwrap();
         let (a, b) = tokio::join!(
-            compare_exchange_provider_session(&db, "browser", "revision-zero", "revision-one"),
-            compare_exchange_provider_session(&db, "browser", "revision-zero", "revision-two"),
+            compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "revision-one",
+                test_now()
+            ),
+            compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "revision-two",
+                test_now()
+            ),
         );
         assert_ne!(
             a.unwrap(),
@@ -852,9 +842,15 @@ mod tests {
             .provider_session_ciphertext
             .unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", "revision-zero", "replayed")
-                .await
-                .unwrap()
+            !compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "replayed",
+                test_now()
+            )
+            .await
+            .unwrap()
         );
         let mut active = find_by_id(&db, "browser")
             .await
@@ -863,35 +859,37 @@ mod tests {
         active.status = sea_orm::Set(UploadSessionStatus::Completed);
         active.update(&db).await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "after-complete")
-                .await
-                .unwrap()
+            !compare_exchange_provider_session(
+                &db,
+                "browser",
+                &current,
+                "after-complete",
+                test_now()
+            )
+            .await
+            .unwrap()
         );
         let mut active = find_by_id(&db, "browser")
             .await
             .unwrap()
             .into_active_model();
         active.status = sea_orm::Set(UploadSessionStatus::Uploading);
-        active.expires_at = sea_orm::Set(Utc::now() - Duration::seconds(1));
+        active.expires_at = sea_orm::Set(test_now() - Duration::seconds(1));
         active.update(&db).await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "expired")
+            !compare_exchange_provider_session(&db, "browser", &current, "expired", test_now())
                 .await
                 .unwrap()
         );
         delete(&db, "browser").await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "cancelled")
+            !compare_exchange_provider_session(&db, "browser", &current, "cancelled", test_now())
                 .await
                 .unwrap()
         );
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn fail_with_expiration_hides_active_session_and_blocks_late_receipts() {
         for initial_status in [
             UploadSessionStatus::Uploading,
@@ -912,14 +910,15 @@ mod tests {
                 None,
                 model.frontend_client_id.as_deref(),
                 10,
+                test_now(),
             )
             .await
             .expect("active session lookup should succeed");
             assert_eq!(recoverable.len(), 1);
 
-            let short_expiry = Utc::now() + Duration::seconds(15);
+            let short_expiry = test_now() + Duration::seconds(15);
             assert!(
-                try_fail_with_expiration(&db, &model.id, initial_status, short_expiry)
+                try_fail_with_expiration(&db, &model.id, initial_status, short_expiry, test_now())
                     .await
                     .expect("terminal transition should execute")
             );
@@ -936,13 +935,14 @@ mod tests {
                     None,
                     model.frontend_client_id.as_deref(),
                     10,
+                    test_now()
                 )
                 .await
                 .expect("recoverable lookup should succeed")
                 .is_empty()
             );
             assert!(
-                !increment_received_count_if_uploading(&db, &model.id)
+                !increment_received_count_if_uploading(&db, &model.id, test_now())
                     .await
                     .expect("late receipt guard should execute")
             );
@@ -975,37 +975,29 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn exists_by_folder_id_ignores_completed_sessions_but_keeps_active_ones() {
         let db = build_test_db().await;
         let mut active = session("folder-active", UploadSessionStatus::Uploading);
         active.folder_id = Some(42);
         active.into_active_model().insert(&db).await.unwrap();
-        assert!(exists_by_folder_id(&db, 42).await.unwrap());
+        assert!(exists_by_folder_id(&db, 42, test_now()).await.unwrap());
 
         let mut expired = session("folder-expired", UploadSessionStatus::Assembling);
         expired.folder_id = Some(44);
-        expired.expires_at = Utc::now() - Duration::seconds(1);
+        expired.expires_at = test_now() - Duration::seconds(1);
         expired.into_active_model().insert(&db).await.unwrap();
         assert!(
-            !exists_by_folder_id(&db, 44).await.unwrap(),
+            !exists_by_folder_id(&db, 44, test_now()).await.unwrap(),
             "expired sessions must not prevent empty-directory compensation"
         );
 
         let mut completed = session("folder-completed", UploadSessionStatus::Completed);
         completed.folder_id = Some(43);
         completed.into_active_model().insert(&db).await.unwrap();
-        assert!(!exists_by_folder_id(&db, 43).await.unwrap());
+        assert!(!exists_by_folder_id(&db, 43, test_now()).await.unwrap());
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn fail_with_expiration_does_not_overwrite_a_concurrent_state_change() {
         let db = build_test_db().await;
         let model = session("assembling", UploadSessionStatus::Assembling);
@@ -1022,7 +1014,8 @@ mod tests {
                 &db,
                 &model.id,
                 UploadSessionStatus::Uploading,
-                Utc::now() + Duration::seconds(15),
+                test_now() + Duration::seconds(15),
+                test_now()
             )
             .await
             .expect("stale terminal transition should execute")
@@ -1034,10 +1027,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn provider_completion_transfers_object_cleanup_authority_atomically() {
         let db = build_test_db().await;
         for kind in [
@@ -1051,7 +1040,11 @@ mod tests {
             row.provider_session_ciphertext = Some("encrypted-protocol-state".into());
             row.into_active_model().insert(&db).await.unwrap();
             let txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
-            assert!(complete_if_assembling(&txn, &id, 123).await.unwrap());
+            assert!(
+                complete_if_assembling(&txn, &id, 123, test_now())
+                    .await
+                    .unwrap()
+            );
             assert!(
                 find_by_id(&txn, &id)
                     .await
@@ -1063,24 +1056,30 @@ mod tests {
             let rolled_back = find_by_id(&db, &id).await.unwrap();
             assert_eq!(rolled_back.status, UploadSessionStatus::Assembling);
             assert!(rolled_back.object_temp_key.is_some());
-            assert!(complete_if_assembling(&db, &id, 123).await.unwrap());
+            assert!(
+                complete_if_assembling(&db, &id, 123, test_now())
+                    .await
+                    .unwrap()
+            );
             let completed = find_by_id(&db, &id).await.unwrap();
             assert_eq!(completed.status, UploadSessionStatus::Completed);
             assert_eq!(completed.file_id, Some(123));
             assert!(completed.object_temp_key.is_none());
             assert!(
-                !try_fail_with_expiration(&db, &id, UploadSessionStatus::Assembling, Utc::now())
-                    .await
-                    .unwrap()
+                !try_fail_with_expiration(
+                    &db,
+                    &id,
+                    UploadSessionStatus::Assembling,
+                    test_now(),
+                    test_now()
+                )
+                .await
+                .unwrap()
             );
         }
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn fail_with_expiration_does_not_overwrite_completed_assembly() {
         let db = build_test_db().await;
         let model = session("assembly-race", UploadSessionStatus::Assembling);
@@ -1090,14 +1089,19 @@ mod tests {
             .insert(&db)
             .await
             .expect("assembling session should insert");
-        assert!(complete_if_assembling(&db, &model.id, 99).await.unwrap());
+        assert!(
+            complete_if_assembling(&db, &model.id, 99, test_now())
+                .await
+                .unwrap()
+        );
 
         assert!(
             !try_fail_with_expiration(
                 &db,
                 &model.id,
                 UploadSessionStatus::Assembling,
-                Utc::now() + Duration::seconds(15),
+                test_now() + Duration::seconds(15),
+                test_now()
             )
             .await
             .unwrap(),
@@ -1109,25 +1113,22 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn stale_assembly_failure_requires_lease_timestamp_match() {
         let db = build_test_db().await;
         let mut model = session("lease-race", UploadSessionStatus::Assembling);
-        model.updated_at = Utc::now();
+        model.updated_at = test_now();
         model.clone().into_active_model().insert(&db).await.unwrap();
 
         let lease_deadline = model.updated_at - Duration::seconds(1);
-        assert!(touch_assembling(&db, &model.id, Utc::now()).await.unwrap());
+        assert!(touch_assembling(&db, &model.id, test_now()).await.unwrap());
 
         assert!(
             !try_fail_with_expiration_if_lease_stale(
                 &db,
                 &model.id,
                 lease_deadline,
-                Utc::now() + Duration::seconds(15),
+                test_now() + Duration::seconds(15),
+                test_now()
             )
             .await
             .unwrap()
@@ -1139,10 +1140,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn cancellation_cas_wins_before_completion_commit_and_blocks_late_finalize() {
         let db = build_test_db().await;
         let model = session("multipart-cancel-race", UploadSessionStatus::Assembling);
@@ -1157,7 +1154,7 @@ mod tests {
         let completion = tokio::spawn(async move {
             started.notify_one();
             release.notified().await;
-            complete_if_assembling(&completion_db, &completion_id, 123)
+            complete_if_assembling(&completion_db, &completion_id, 123, test_now())
                 .await
                 .unwrap()
         });
@@ -1168,7 +1165,8 @@ mod tests {
                 &db,
                 &model.id,
                 UploadSessionStatus::Assembling,
-                Utc::now() + Duration::seconds(60),
+                test_now() + Duration::seconds(60),
+                test_now()
             )
             .await
             .unwrap(),

@@ -110,7 +110,7 @@ pub(crate) async fn purge_deleted_in(
         return Ok(PurgeStep::More);
     }
 
-    let locks = lock::delete_all_held_by_on(&txn, account_id).await?;
+    let locks = lock::delete_all_held_by_on(&txn, account_id, effects.clock()).await?;
     let namespaces =
         lock::delete_workspace_namespace_on(&txn, LockWorkspaceType::Personal, account_id).await?;
     let profile_deleted =

@@ -16,7 +16,6 @@ use aster_drive::services::events::storage_change::StorageChangeKind;
 use aster_drive_model::entities::{file, file_blob, folder as folder_entity};
 use aster_drive_model::types::EntityType;
 use aster_forge_file_classification::FileCategory;
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
     sea_query::{Alias, Expr, Query},
@@ -396,7 +395,7 @@ async fn test_folder_icon_contract_validation_projection_lock_and_lifecycle() {
 #[actix_web::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
     const FILE_COUNT: usize =
@@ -427,7 +426,7 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let blob = file_blob::ActiveModel {
         hash: Set("folder-tree-task-fixture".to_string()),
         size: Set(0),
@@ -855,10 +854,6 @@ async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() 
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_rest_folder_tree_frontier_and_depth_exact_boundaries() {
     const MAXIMUM_FRONTIER: usize = 2_000;
     const MAXIMUM_DEPTH: usize = 128;
@@ -871,7 +866,7 @@ async fn test_rest_folder_tree_frontier_and_depth_exact_boundaries() {
         .await
         .unwrap()
         .expect("registered test user should exist");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let frontier_root = aster_drive::services::files::folder::create(
         &state,
@@ -2047,10 +2042,6 @@ async fn test_deleted_folder_name_can_be_reused_and_restore_rejects_active_confl
 /// aggregate validation error, and an unrelated failure (a missing parent or blob) keeps its
 /// database error.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_live_name_unique_conflicts_map_to_duplicate_name_errors() {
     use aster_drive::api::api_error_code::ApiErrorCode;
 
@@ -2061,7 +2052,7 @@ async fn test_live_name_unique_conflicts_map_to_duplicate_name_errors() {
             .await
             .unwrap();
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let folder = |name: &str, parent_id: Option<i64>| folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(parent_id),

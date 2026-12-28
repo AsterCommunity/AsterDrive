@@ -12,7 +12,6 @@ use std::sync::{
 
 use actix_web::body;
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
@@ -280,6 +279,7 @@ impl DirectDownloadStorageDriver for PresignedCountingStreamDriver {
         Ok(Some(DirectDownloadRequest::temporary_url(
             url.to_string(),
             expires,
+            crate::test_support::test_now(),
         )))
     }
 }
@@ -296,10 +296,6 @@ async fn build_download_test_state(
     build_download_test_state_with_policy(driver, payload_size, None, "text/plain").await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_download_test_state_with_policy<D>(
     driver: D,
     payload_size: i64,
@@ -327,7 +323,7 @@ where
     .expect("download test database should connect");
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
+    let now = crate::test_support::test_now();
     let mut policy = policy.unwrap_or_else(|| {
         crate::storage::connectors::test_support::local_policy(
             temp_root.to_string_lossy().into_owned(),
@@ -342,9 +338,13 @@ where
         .expect("download test policy should be inserted");
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
-    policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
-        .await
-        .expect("download test policy groups should be seeded");
+    policy::ensure_policy_groups_seeded(
+        &forge_stores.system_config,
+        &db,
+        &aster_drive_migration::system_clock(),
+    )
+    .await
+    .expect("download test policy groups should be seeded");
 
     let driver_registry =
         Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -433,6 +433,7 @@ where
             updated_at: Set(now),
             ..Default::default()
         },
+        crate::test_support::test_now(),
     )
     .await
     .expect("download test blob should be inserted");
@@ -572,10 +573,6 @@ async fn conditional_download_uses_revision_etag_instead_of_blob_hash() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn download_reloads_content_and_etag_from_one_current_snapshot() {
     let driver = PathStreamDriver::default();
     let driver_handle = driver.clone();
@@ -590,7 +587,7 @@ async fn download_reloads_content_and_etag_from_one_current_snapshot() {
         stale_bytes,
     );
 
-    let now = Utc::now() + chrono::Duration::seconds(1);
+    let now = crate::test_support::test_now() + chrono::Duration::seconds(1);
     let current_blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {
@@ -603,6 +600,7 @@ async fn download_reloads_content_and_etag_from_one_current_snapshot() {
             updated_at: Set(now),
             ..Default::default()
         },
+        crate::test_support::test_now(),
     )
     .await
     .unwrap();

@@ -11,12 +11,8 @@ use std::sync::{
 };
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`std::time::SystemTime::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
-    let before = std::time::SystemTime::now()
+    let before = std::time::SystemTime::from(crate::test_support::test_now())
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis();
@@ -26,7 +22,7 @@ async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
         )
         .await
         .unwrap();
-    let after = std::time::SystemTime::now()
+    let after = std::time::SystemTime::from(crate::test_support::test_now())
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis();
@@ -49,6 +45,7 @@ async fn missing_session_during_assembly_transition_returns_status_conflict() {
         "concurrently-deleted-session",
         UploadSessionStatus::Uploading,
         UploadSessionStatus::Uploading,
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect_err("a deleted session cannot acquire the assembly claim");
@@ -115,6 +112,7 @@ async fn insert_assembling_session(
         &session.id,
         UploadSessionStatus::Uploading,
         UploadSessionStatus::Uploading,
+        &aster_drive_migration::system_clock(),
     )
     .await
     .expect("the completion stage claims the session");
@@ -161,10 +159,6 @@ fn a_second_completion_after_a_lost_commit_answer_returns_the_published_file() {
         .expect("upload replay test should not panic");
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn replay_completion_after_lost_commit_answer() {
     use sea_orm::{EntityTrait, PaginatorTrait};
 
@@ -188,7 +182,7 @@ async fn replay_completion_after_lost_commit_answer() {
                     size: session.total_size,
                     policy_id: session.policy_id,
                     storage_path: "completion-error/blob",
-                    now: chrono::Utc::now(),
+                    now: crate::test_support::test_now(),
                     actor_username: None,
                 },
             )
@@ -196,6 +190,7 @@ async fn replay_completion_after_lost_commit_answer() {
             .expect("the publishing transaction commits");
             Err::<file::Model, _>(lost_commit_answer())
         }),
+        &aster_drive_migration::system_clock(),
     ))
     .await
     .expect_err("the stage reports the unknown outcome");
@@ -255,6 +250,7 @@ async fn a_lost_commit_answer_after_the_completion_rolled_back_fails_the_session
         UploadSessionStatus::Uploading,
         "test completion rolled back",
         async { Err::<file::Model, _>(lost_commit_answer()) },
+        &aster_drive_migration::system_clock(),
     )
     .await;
 
@@ -280,6 +276,7 @@ async fn a_completion_error_keeps_a_session_that_left_assembling() {
             &session.id,
             UploadSessionStatus::Assembling,
             UploadSessionStatus::Completed,
+            crate::test_support::test_now()
         )
         .await
         .expect("the session completes")
@@ -290,6 +287,7 @@ async fn a_completion_error_keeps_a_session_that_left_assembling() {
         &session.id,
         UploadSessionStatus::Uploading,
         &AsterError::internal_error("storage failed after the session completed"),
+        &aster_drive_migration::system_clock(),
     )
     .await;
 
@@ -310,6 +308,7 @@ async fn a_terminal_completion_error_fails_an_assembling_session() {
         &session.id,
         UploadSessionStatus::Uploading,
         &AsterError::internal_error("storage failed"),
+        &aster_drive_migration::system_clock(),
     )
     .await;
 
@@ -412,10 +411,6 @@ impl MultipartStorageDriver for NotFoundAbortMultipart {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn mock_session(total_size: i64, chunk_size: i64, total_chunks: i32) -> upload_session::Model {
     upload_session::Model {
         id: "test-session".to_string(),
@@ -440,9 +435,9 @@ fn mock_session(total_size: i64, chunk_size: i64, total_chunks: i32) -> upload_s
         object_multipart_id: None,
         provider_session_ciphertext: None,
         file_id: None,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+        created_at: crate::test_support::test_now(),
+        updated_at: crate::test_support::test_now(),
+        expires_at: crate::test_support::test_now() + chrono::Duration::hours(1),
     }
 }
 

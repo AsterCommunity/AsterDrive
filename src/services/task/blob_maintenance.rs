@@ -9,7 +9,6 @@ use aster_forge_tasks::{
     TaskRun, TaskStepInfo, TaskStepSpec, set_task_step_active, set_task_step_skipped,
     set_task_step_succeeded,
 };
-use chrono::Utc;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::db::repository::file_repo;
@@ -118,10 +117,6 @@ impl TaskHandler for BlobMaintenanceHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::ONE_ATTEMPT;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -132,7 +127,11 @@ impl TaskHandler for BlobMaintenanceHandler {
         let view = task.task();
         let _scope = task_scope(state, view).await?;
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -163,7 +162,11 @@ impl TaskHandler for BlobMaintenanceHandler {
             TASK_STEP_SCAN_BLOBS,
             Some("Blob targets counted"),
             Some((total, total)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         let mut result = BlobMaintenanceTaskResult {
             action: payload.action,
@@ -197,7 +200,11 @@ impl TaskHandler for BlobMaintenanceHandler {
                     &mut steps,
                     TASK_STEP_CHECK_BLOBS,
                     Some("Storage object check not requested"),
-                    Utc::now(),
+                    state
+                        .clock()
+                        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a task progress update",
+                        ))?,
                 )?;
                 run_ref_count_reconcile(
                     state,
@@ -213,7 +220,11 @@ impl TaskHandler for BlobMaintenanceHandler {
                     &mut steps,
                     TASK_STEP_CLEANUP_OBJECTS,
                     Some("Orphan cleanup not requested"),
-                    Utc::now(),
+                    state
+                        .clock()
+                        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a task progress update",
+                        ))?,
                 )?;
             }
             BlobMaintenanceAction::OrphanCleanup => {
@@ -221,7 +232,11 @@ impl TaskHandler for BlobMaintenanceHandler {
                     &mut steps,
                     TASK_STEP_CHECK_BLOBS,
                     Some("Storage object check not requested"),
-                    Utc::now(),
+                    state
+                        .clock()
+                        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a task progress update",
+                        ))?,
                 )?;
                 let mut tally = FailureTally::new(&mut result);
                 run_ref_count_reconcile(
@@ -252,7 +267,11 @@ impl TaskHandler for BlobMaintenanceHandler {
             TASK_STEP_FINISH,
             Some("Blob maintenance finished"),
             Some((total, total)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         context
             .progress(TaskProgress {
@@ -274,10 +293,6 @@ impl TaskHandler for BlobMaintenanceHandler {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_integrity_check(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -293,7 +308,11 @@ async fn run_integrity_check(
         TASK_STEP_CHECK_BLOBS,
         Some("Checking storage objects"),
         Some((0, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     context
         .progress(TaskProgress {
@@ -356,15 +375,15 @@ async fn run_integrity_check(
         TASK_STEP_CHECK_BLOBS,
         Some("Storage object check finished"),
         Some((total, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_ref_count_reconcile(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -380,7 +399,11 @@ async fn run_ref_count_reconcile(
         TASK_STEP_RECONCILE_REFS,
         Some("Reconciling reference counts"),
         Some((0, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     context
         .progress(TaskProgress {
@@ -455,6 +478,7 @@ async fn run_ref_count_reconcile(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
+                state.clock(),
             )
             .await
             .inspect_err(|error| {
@@ -502,15 +526,15 @@ async fn run_ref_count_reconcile(
         TASK_STEP_RECONCILE_REFS,
         Some("Reference counts reconciled"),
         Some((total, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_orphan_cleanup(
     state: &PrimaryAppState,
     context: &TaskContext,
@@ -526,7 +550,11 @@ async fn run_orphan_cleanup(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Cleaning orphan blobs"),
         Some((0, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     context
         .progress(TaskProgress {
@@ -600,6 +628,7 @@ async fn run_orphan_cleanup(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
+                state.clock(),
             )
             .await
             {
@@ -665,7 +694,11 @@ async fn run_orphan_cleanup(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Orphan cleanup finished"),
         Some((total, total)),
-        Utc::now(),
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?,
     )?;
     Ok(())
 }
@@ -928,22 +961,20 @@ fn normalize_blob_ids(blob_ids: Vec<i64>) -> Result<Vec<i64>> {
     Ok(normalized)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn skip_reconcile_and_cleanup_steps(steps: &mut [TaskStepInfo]) -> Result<()> {
     set_task_step_skipped(
         steps,
         TASK_STEP_RECONCILE_REFS,
         Some("Reference reconcile not requested"),
-        Utc::now(),
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )?;
     set_task_step_skipped(
         steps,
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Orphan cleanup not requested"),
-        Utc::now(),
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )?;
     Ok(())
 }

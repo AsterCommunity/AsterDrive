@@ -10,7 +10,6 @@ mod mutation;
 pub mod path_resolver;
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use std::collections::HashMap;
 
 use sea_orm::ConnectionTrait;
@@ -196,6 +195,13 @@ impl std::fmt::Display for AsterDavMutationError {
             Self::PreconditionFailed => formatter.write_str("webdav precondition failed"),
             Self::Backend => formatter.write_str("webdav backend error"),
         }
+    }
+}
+
+/// A refused clock reading surfaces as a backend error, like any other storage failure.
+impl From<aster_forge_utils::time::TimestampProblem> for AsterDavMutationError {
+    fn from(_problem: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::Backend
     }
 }
 
@@ -702,10 +708,6 @@ impl AsterDavFs {
     }
 
     /// Applies PROPPATCH-style dead-property patches to one path in a writer transaction.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     pub async fn patch_properties<'a>(
         &'a self,
         path: &'a DavPath,
@@ -753,6 +755,7 @@ impl AsterDavFs {
                     &txn,
                     &file,
                     &credentials.submitted(),
+                    self.state.clock(),
                 )
                 .await
                 .map_err(to_backend_error)?;
@@ -767,6 +770,7 @@ impl AsterDavFs {
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
                     &credentials.submitted(),
+                    self.state.clock(),
                 )
                 .await
                 .map_err(to_backend_error)?;
@@ -848,7 +852,14 @@ impl AsterDavFs {
                     )
                     .await
                     .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
-                file_repo::increment_blob_ref_count(&txn, file.blob_id)
+                let now = self
+                    .state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a WebDAV revision write",
+                    ))
+                    .map_err(|error| to_backend_error(crate::errors::AsterError::from(error)))?;
+                file_repo::increment_blob_ref_count(&txn, file.blob_id, now)
                     .await
                     .map_err(to_backend_error)?;
                 crate::db::repository::revision_repo::append(
@@ -865,7 +876,11 @@ impl AsterDavFs {
                         comment: None,
                         reason:
                             crate::db::repository::revision_repo::RevisionReason::PropertyChange,
-                        created_at: Utc::now(),
+                        created_at: self
+                            .state
+                            .clock()
+                            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                            .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?,
                         etag: None,
                     },
                 )
@@ -1788,6 +1803,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
     root_folder_id: Option<i64>,
     target: AtomicTargetRevalidation<'_>,
     conditions: &DavMutationConditions<'_>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<(), AsterDavMutationError> {
     if target.check_locks {
         match lock::revalidate_mutation_locks(
@@ -1798,6 +1814,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
             target.path,
             target.deep,
             conditions.credentials,
+            clock,
         )
         .await
         {
@@ -1853,84 +1870,4 @@ pub(crate) fn dav_principal(scope: WorkspaceStorageScope) -> DavPrincipal {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::DatabaseConfig;
-
-    async fn test_db() -> sea_orm::DatabaseConnection {
-        crate::db::connect_with_metrics(
-            &DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            &aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("WebDAV backend test database should connect")
-    }
-
-    async fn revalidate_root_with_if_match(
-        value: &'static str,
-    ) -> Result<(), AsterDavMutationError> {
-        let db = test_db().await;
-        let path = DavPath::new("/").unwrap();
-        let mut headers = http::HeaderMap::new();
-        headers.insert(
-            http::header::IF_MATCH,
-            http::HeaderValue::from_static(value),
-        );
-        let _ = headers;
-        let conditions = DavMutationConditions {
-            submitted_tokens: &[],
-            credentials: &DavMutationCredentials::without_tokens(DavPrincipal::Anonymous),
-        };
-        let txn = aster_forge_db::transaction::begin_write(&db)
-            .await
-            .expect("test transaction should begin");
-        let result = revalidate_atomic_target(
-            &txn,
-            0,
-            WorkspaceStorageScope::Personal { user_id: 1 },
-            None,
-            AtomicTargetRevalidation {
-                path: &path,
-                check_locks: false,
-                deep: false,
-            },
-            &conditions,
-        )
-        .await;
-        aster_forge_db::transaction::rollback(txn)
-            .await
-            .expect("test transaction should roll back");
-        result
-    }
-
-    #[tokio::test]
-    async fn atomic_target_revalidation_without_locks_accepts_any_target() {
-        revalidate_root_with_if_match("*")
-            .await
-            .expect("lock revalidation is a no-op without check_locks");
-    }
-
-    #[test]
-    fn atomic_lock_errors_keep_backend_kind_and_lock_limits() {
-        assert!(matches!(
-            map_atomic_lock_error(DavLockError::Backend(DavBackendError::new(
-                DavBackendErrorKind::Forbidden,
-            ))),
-            AsterDavMutationError::FileSystem(error)
-                if error.kind == DavBackendErrorKind::Forbidden
-        ));
-        assert!(matches!(
-            map_atomic_lock_error(DavLockError::LimitExceeded),
-            AsterDavMutationError::FileSystem(error)
-                if error.kind == DavBackendErrorKind::StorageLimit
-        ));
-        assert!(matches!(
-            map_atomic_lock_error(DavLockError::ParentMissing),
-            AsterDavMutationError::Conflict
-        ));
-    }
-}
+mod tests;

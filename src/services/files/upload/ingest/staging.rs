@@ -21,6 +21,7 @@ use crate::errors::{AsterError, MapAsterErr, Result, chunk_upload_error_with_cod
 use crate::runtime::SharedRuntimeState;
 use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::upload_session;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_utils::numbers::i64_to_u64;
 use aster_forge_utils::paths;
 
@@ -280,7 +281,8 @@ async fn recover_active_reservations(
     root: &StdPath,
     excluded_upload_id: Option<&str>,
 ) -> Result<()> {
-    let sessions = upload_session_repo::find_active_staged(state.writer_db()).await?;
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    let sessions = upload_session_repo::find_active_staged(state.writer_db(), now).await?;
     for session in sessions {
         if excluded_upload_id == Some(session.id.as_str()) {
             continue;

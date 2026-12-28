@@ -963,14 +963,10 @@ async fn test_restore_folder_moves_to_root_when_parent_is_deleted() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config() {
     use aster_drive::db::repository::{file_repo, folder_repo};
     use aster_drive::services::{files::file, files::folder, files::trash};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
@@ -1022,7 +1018,7 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
         "not-a-number",
     ));
 
-    let expired_at = Utc::now() - Duration::days(8);
+    let expired_at = aster_drive::runtime::test_support::test_now() - Duration::days(8);
 
     let mut deleted_root: aster_drive_model::entities::file::ActiveModel =
         file_repo::find_by_id(state.writer_db(), root_file.id)
@@ -1068,14 +1064,10 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cleanup_expired_only_counts_top_level_deleted_folders() {
     use aster_drive::db::repository::folder_repo;
     use aster_drive::services::{files::folder, files::trash};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
@@ -1093,7 +1085,7 @@ async fn test_cleanup_expired_only_counts_top_level_deleted_folders() {
 
     folder::delete(&state, parent.id, user.id).await.unwrap();
 
-    let expired_at = Utc::now() - Duration::days(8);
+    let expired_at = aster_drive::runtime::test_support::test_now() - Duration::days(8);
     for folder_id in [parent.id, child.id] {
         let mut folder: aster_drive_model::entities::folder::ActiveModel =
             folder_repo::find_by_id(state.writer_db(), folder_id)

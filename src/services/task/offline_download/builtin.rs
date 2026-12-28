@@ -8,7 +8,6 @@ use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
 use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
 use aster_forge_utils::numbers::usize_to_i64;
-use chrono::Utc;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
 use super::{
@@ -34,10 +33,6 @@ impl BuiltinHttpOfflineDownloadEngine {
 
 #[async_trait]
 impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn download(
         &mut self,
         _state: &PrimaryAppState,
@@ -126,7 +121,11 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                     TASK_STEP_DOWNLOAD_SOURCE,
                     Some(&status_text),
                     Some((written, progress_total.max(written))),
-                    Utc::now(),
+                    _state
+                        .clock()
+                        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a task progress update",
+                        ))?,
                 )?;
                 context
                     .progress(TaskProgress {

@@ -775,10 +775,6 @@ async fn test_db_lock_system_replaces_expired_locks_and_rejects_active_conflicts
 
 /// A lock that expired before the refresh transaction cannot be brought back (RFC 4918 9.10.6, #950).
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_db_lock_system_refresh_refuses_expired_lock() {
     use aster_drive::db::repository::lock_repo;
     use aster_drive::services::files::file;
@@ -824,7 +820,7 @@ async fn test_db_lock_system_refresh_refuses_expired_lock() {
     .await
     .lock;
 
-    let expired_at = chrono::Utc::now() - chrono::Duration::seconds(60);
+    let expired_at = aster_drive::runtime::test_support::test_now() - chrono::Duration::seconds(60);
     lock_repo::refresh(state.writer_db(), &lock.token, Some(expired_at))
         .await
         .unwrap()
@@ -1140,10 +1136,6 @@ async fn test_db_lock_system_distinguishes_mount_root_and_missing_targets() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::lock::DbLockSystem;
@@ -1252,7 +1244,10 @@ async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
             .await
             .unwrap()
             .expect("foreign lock must survive rejected lifecycle requests");
-    assert!(retained.timeout_at.unwrap() < chrono::Utc::now() + chrono::Duration::seconds(120));
+    assert!(
+        retained.timeout_at.unwrap()
+            < aster_drive::runtime::test_support::test_now() + chrono::Duration::seconds(120)
+    );
 }
 
 /// 同 workspace 的两个受限挂载都能有 `/same.txt`，呈现路径相等不代表同一资源。

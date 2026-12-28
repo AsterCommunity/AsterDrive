@@ -94,7 +94,6 @@ mod tests {
         BlobMetadata, NativeThumbnailRequest, NativeThumbnailStorageDriver, StorageDriver,
     };
     use async_trait::async_trait;
-    use chrono::Utc;
     use std::sync::Mutex;
     use tokio::io::AsyncRead;
 
@@ -181,10 +180,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn blob() -> file_blob::Model {
         file_blob::Model {
             cleanup_pending_since: None,
@@ -199,8 +194,8 @@ mod tests {
             thumbnail_processor: None,
             thumbnail_version: None,
             ref_count: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
         }
     }
 

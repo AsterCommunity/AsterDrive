@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QuerySelect,
     sea_query::CaseStatement, sea_query::Expr,
@@ -29,9 +29,13 @@ pub async fn find_active_blob_by_hash<C: ConnectionTrait>(
 /// 原子递增 blob ref_count（防止并发丢更新）
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
-pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
+pub async fn increment_blob_ref_count<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<()> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
@@ -41,7 +45,7 @@ pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Re
             file_blob::Column::RefCount,
             Expr::col(file_blob::Column::RefCount).add(1i32),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -56,12 +60,13 @@ pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Re
 /// 原子增加 blob ref_count（可变增量，批量复制用）
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
     db: &C,
     id: i64,
     delta: i32,
+    now: DateTime<Utc>,
 ) -> Result<()> {
     if delta < 0 {
         return Err(AsterError::internal_error(format!(
@@ -80,7 +85,7 @@ pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
             file_blob::Column::RefCount,
             Expr::col(file_blob::Column::RefCount).add(delta),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -95,11 +100,12 @@ pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
 /// 批量原子增加多个 blob 的 ref_count（每个 blob 可有不同增量）。
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
     db: &C,
     deltas: &[(i64, i32)],
+    now: DateTime<Utc>,
 ) -> Result<()> {
     let deltas = normalize_blob_ref_count_deltas(deltas, "increment_blob_ref_counts_by")?;
     if deltas.is_empty() {
@@ -117,7 +123,7 @@ pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
             file_blob::Column::RefCount,
             blob_ref_count_increment_expr(&deltas),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.is_in(ids.iter().copied()))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -140,11 +146,12 @@ pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
 /// integrity violation the caller reports.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
     db: &C,
     deltas: &[(i64, i32)],
+    now: DateTime<Utc>,
 ) -> Result<Vec<i64>> {
     let deltas = normalize_blob_ref_count_deltas(deltas, "decrement_blob_ref_counts_by")?;
     if deltas.is_empty() {
@@ -156,13 +163,13 @@ pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
-            cleanup_pending_since_expr(blob_ref_count_decrement_expr(&deltas)),
+            cleanup_pending_since_expr(blob_ref_count_decrement_expr(&deltas), now),
         )
         .col_expr(
             file_blob::Column::RefCount,
             blob_ref_count_decrement_expr(&deltas),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.is_in(ids.iter().copied()))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -231,16 +238,13 @@ pub(super) fn blob_ref_count_decrement_expr(
 
 /// Timestamp the zero-reference interval in the same SQL statement. Keep this
 /// assignment before RefCount: MySQL evaluates SET assignments left-to-right.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) fn cleanup_pending_since_expr(
     next_ref_count: sea_orm::sea_query::Expr,
+    now: DateTime<Utc>,
 ) -> sea_orm::sea_query::Expr {
     Expr::case(
         next_ref_count.lte(0),
-        Expr::col(file_blob::Column::CleanupPendingSince).if_null(Expr::value(Utc::now())),
+        Expr::col(file_blob::Column::CleanupPendingSince).if_null(Expr::value(now)),
     )
     .finally(Expr::value(Option::<chrono::DateTime<Utc>>::None))
     .into()

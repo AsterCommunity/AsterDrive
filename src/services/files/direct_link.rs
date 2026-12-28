@@ -352,10 +352,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn test_file() -> file::Model {
         aster_drive_model::entities::file::Model {
             id: 1,
@@ -375,8 +371,8 @@ mod tests {
             extension: "txt".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Document,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         }
     }

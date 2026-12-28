@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use chrono::Utc;
 use sea_orm::{DatabaseConnection, IntoActiveModel, NotSet};
 use serde::Serialize;
 
@@ -87,17 +86,15 @@ pub(crate) fn policy_config<T: Serialize>(
     .expect("typed test storage policy config")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) fn policy<T: Serialize>(
     connector_id: &'static str,
     schema_version: u32,
     connector_values: T,
     behavior: StoragePolicyBehaviorConfig,
 ) -> storage_policy::Model {
-    let now = Utc::now();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .expect("test clock reading");
     storage_policy::Model {
         id: 1,
         name: "test-policy".to_string(),

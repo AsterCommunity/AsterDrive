@@ -3,20 +3,19 @@ use crate::common;
 use aster_drive::db::repository::remote_request_nonce_repo::reserve;
 use aster_drive_model::entities::{auth_once_state, remote_request_nonce};
 use aster_forge_db::ExecuteSql as _;
-use chrono::{Duration, Utc};
+use aster_forge_db::clock::WaitBound;
+use chrono::Duration;
 use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn remote_request_nonce_reservations_have_one_winner() {
     let state = common::setup_with_pool_size(4).await;
-    let expiry = Utc::now() + Duration::minutes(10);
+    let now = state.clock().now_unlocked(WaitBound::NoLock).unwrap();
+    let expiry = now + Duration::minutes(10);
     let key = "internal_remote_nonce:access-key:nonce-123";
     let outcomes =
-        futures::future::join_all((0..12).map(|_| reserve(state.writer_db(), key, expiry))).await;
+        futures::future::join_all((0..12).map(|_| reserve(state.writer_db(), key, expiry, now)))
+            .await;
     assert_eq!(
         outcomes
             .into_iter()
@@ -24,18 +23,19 @@ async fn remote_request_nonce_reservations_have_one_winner() {
             .count(),
         1
     );
-    assert!(!reserve(state.writer_db(), key, expiry).await.unwrap());
+    assert!(!reserve(state.writer_db(), key, expiry, now).await.unwrap());
     assert!(
         reserve(
             state.writer_db(),
             "internal_remote_nonce:access-key:other",
-            expiry
+            expiry,
+            now
         )
         .await
         .unwrap()
     );
     assert!(
-        reserve(state.writer_db(), &"k".repeat(1025), expiry)
+        reserve(state.writer_db(), &"k".repeat(1025), expiry, now)
             .await
             .is_err(),
         "keys over the documented budget are refused before any write"
@@ -43,13 +43,10 @@ async fn remote_request_nonce_reservations_have_one_winner() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn remote_request_nonce_expiry_collection_is_indexed_and_bounded() {
     let state = common::setup().await;
-    let expired = Utc::now() - Duration::minutes(1);
+    let now = state.clock().now_unlocked(WaitBound::NoLock).unwrap();
+    let expired = now - Duration::minutes(1);
     for i in 0..300 {
         // Insert fixtures directly: production reservation also collects expired rows.
         remote_request_nonce::Entity::insert(remote_request_nonce::ActiveModel {
@@ -60,13 +57,9 @@ async fn remote_request_nonce_expiry_collection_is_indexed_and_bounded() {
         .await
         .unwrap();
     }
-    reserve(
-        state.writer_db(),
-        "fresh",
-        Utc::now() + Duration::minutes(5),
-    )
-    .await
-    .unwrap();
+    reserve(state.writer_db(), "fresh", now + Duration::minutes(5), now)
+        .await
+        .unwrap();
     assert_eq!(
         remote_request_nonce::Entity::find()
             .count(state.writer_db())
@@ -80,23 +73,28 @@ async fn remote_request_nonce_expiry_collection_is_indexed_and_bounded() {
         .await
         .unwrap()
         .unwrap();
-    assert!(row.expires_at < Utc::now());
+    assert!(row.expires_at < now);
 }
 
 #[tokio::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk test cleanup (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "test clears fixture passkey ceremony rows with one bulk delete"
 )]
 async fn clearing_passkey_rows_does_not_affect_remote_request_nonces() {
     use aster_drive::db::repository::auth_once_state_repo;
 
     let state = common::setup().await;
-    let expiry = Utc::now() + Duration::minutes(5);
+    let now = state.clock().now_unlocked(WaitBound::NoLock).unwrap();
+    let expiry = now + Duration::minutes(5);
     let nonce_key = "internal_remote_nonce:access-key:shared-key";
-    assert!(reserve(state.writer_db(), nonce_key, expiry).await.unwrap());
     assert!(
-        auth_once_state_repo::reserve(state.writer_db(), nonce_key, "challenge", expiry)
+        reserve(state.writer_db(), nonce_key, expiry, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        auth_once_state_repo::reserve(state.writer_db(), nonce_key, "challenge", expiry, now)
             .await
             .unwrap()
     );
@@ -114,7 +112,11 @@ async fn clearing_passkey_rows_does_not_affect_remote_request_nonces() {
             .unwrap(),
         0
     );
-    assert!(!reserve(state.writer_db(), nonce_key, expiry).await.unwrap());
+    assert!(
+        !reserve(state.writer_db(), nonce_key, expiry, now)
+            .await
+            .unwrap()
+    );
     assert_eq!(
         remote_request_nonce::Entity::find()
             .count(state.writer_db())
@@ -125,15 +127,12 @@ async fn clearing_passkey_rows_does_not_affect_remote_request_nonces() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn remote_request_nonce_backend_errors_fail_closed() {
     let state = common::setup().await;
-    let expiry = Utc::now() + Duration::minutes(5);
+    let now = state.clock().now_unlocked(WaitBound::NoLock).unwrap();
+    let expiry = now + Duration::minutes(5);
     assert!(
-        reserve(state.writer_db(), "challenge", expiry)
+        reserve(state.writer_db(), "challenge", expiry, now)
             .await
             .unwrap()
     );
@@ -143,7 +142,7 @@ async fn remote_request_nonce_backend_errors_fail_closed() {
         .await
         .unwrap();
     assert!(
-        reserve(state.writer_db(), "challenge", expiry)
+        reserve(state.writer_db(), "challenge", expiry, now)
             .await
             .is_err()
     );

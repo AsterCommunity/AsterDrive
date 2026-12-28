@@ -283,10 +283,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn export_refuses_oversized_encoded_values_instead_of_producing_an_unreadable_backup() {
         let model = SystemConfigEntry {
             id: 1,
@@ -300,7 +296,7 @@ mod tests {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::test_support::test_now(),
             updated_by: None,
         };
         let error = ConfigBackup::from_models(vec![model], true).unwrap_err();

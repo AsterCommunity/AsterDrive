@@ -138,8 +138,11 @@ pub(crate) async fn get_for_file_in_scope(
 /// cached record when it matches the current blob hash and kind; otherwise
 /// schedules extraction and returns [`MediaMetadataLookup::Pending`].
 pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<MediaMetadataLookup> {
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     if !operations::media_metadata_enabled(state.runtime_config()) {
-        return Ok(MediaMetadataLookup::Ready(disabled_metadata_info(f)));
+        return Ok(MediaMetadataLookup::Ready(disabled_metadata_info(f, now)));
     }
 
     let Some(kind) = metadata_kind_for_file(f) else {
@@ -148,6 +151,7 @@ pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<Me
             &blob,
             f,
             "file type is not supported for media metadata",
+            now,
         )));
     };
 
@@ -163,6 +167,7 @@ pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<Me
                 kind.as_str(),
                 f.name
             ),
+            now,
         )));
     }
 
@@ -351,10 +356,6 @@ async fn try_extract_storage_native_metadata(
 }
 
 /// Serializes and upserts an extraction result as the blob's cached metadata record.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn persist_extracted(
     state: &PrimaryAppState,
     blob: &file_blob::Model,
@@ -383,7 +384,11 @@ pub async fn persist_extracted(
             error_message: extracted.error_message.as_deref(),
             parser: &extracted.parser,
             parser_version: &extracted.parser_version,
-            now: Utc::now(),
+            now: state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a blob media metadata upsert",
+                ))?,
         },
     )
     .await
@@ -458,11 +463,10 @@ fn info_from_record(record: &blob_media_metadata::Model) -> Result<MediaMetadata
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
+fn disabled_metadata_info(
+    f: &file::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: f.blob_id,
         blob_hash: String::new(),
@@ -472,18 +476,15 @@ fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
         error: Some("media metadata extraction is disabled".to_string()),
         parser: "disabled".to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        updated_at: now,
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn unsupported_kind_metadata_info(
     blob: &file_blob::Model,
     kind: MediaMetadataKind,
     message: impl Into<String>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: blob.id,
@@ -494,18 +495,15 @@ fn unsupported_kind_metadata_info(
         error: Some(message.into()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        updated_at: now,
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn unsupported_file_metadata_info(
     blob: &file_blob::Model,
     f: &file::Model,
     message: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: blob.id,
@@ -516,7 +514,7 @@ fn unsupported_file_metadata_info(
         error: Some(message.to_string()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        updated_at: now,
     }
 }
 

@@ -8,6 +8,7 @@ use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::sort::{after_id, after_value, order_by_column, order_by_column_with_id};
 use aster_forge_db::transaction::InTransaction;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
@@ -243,20 +244,17 @@ pub async fn set_only_default<C: ConnectionTrait>(db: &C, id: i64) -> Result<()>
 /// Moves a policy onto a different storage connector: replaces the connector id
 /// and stored connector configuration and refreshes `updated_at`. Reads and
 /// writes of existing content are the caller's migration concern.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn promote_connector<C: ConnectionTrait>(
     db: &C,
     policy: storage_policy::Model,
     target_connector_id: String,
     storage_config: aster_drive_model::types::StoredStoragePolicyConfig,
+    now: DateTime<Utc>,
 ) -> Result<storage_policy::Model> {
     let mut active: storage_policy::ActiveModel = policy.into();
     active.connector_id = Set(target_connector_id);
     active.storage_config = Set(storage_config);
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 

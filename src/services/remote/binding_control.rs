@@ -7,6 +7,7 @@
         reason = "test code: a panic fails the test"
     )
 )]
+use aster_forge_db::clock::WaitBound;
 use futures::StreamExt;
 use reqwest::Method;
 use sea_orm::Set;
@@ -119,10 +120,6 @@ pub async fn mark_all_applied<S: FollowerRuntimeState>(state: &S) {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn apply_desired_state<S: FollowerRuntimeState>(
     state: &S,
     binding: master_binding::Model,
@@ -141,7 +138,9 @@ async fn apply_desired_state<S: FollowerRuntimeState>(
     active.resolved_transport = Set(desired.resolved_transport);
     active.desired_revision = Set(desired.desired_revision);
     active.applied_revision = Set(0);
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a master binding update"))?);
     master_binding_repo::update(state.writer_db(), active).await?;
     Ok(())
 }
@@ -264,6 +263,7 @@ mod tests {
                 secret_key: "health-secret".to_owned(),
                 is_enabled: true,
             },
+            crate::test_support::test_now(),
         )
         .await
         .unwrap();
@@ -317,10 +317,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn non_success_html_response_remains_transient_http_failure() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
             .expect("binding control test listener should bind");
@@ -342,7 +338,7 @@ mod tests {
         .run();
         let handle = server.handle();
         let task = tokio::spawn(server);
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         let binding = master_binding::Model {
             id: 1,
             name: "binding".to_string(),

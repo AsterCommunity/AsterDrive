@@ -165,10 +165,6 @@ impl TaskHandler for OfflineDownloadHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -199,7 +195,11 @@ impl TaskHandler for OfflineDownloadHandler {
                 )?)
                 .map_err(|_| AsterError::internal_error("invalid published download metadata"))?;
             let mut steps = view.steps()?;
-            let at = chrono::Utc::now();
+            let at = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?;
             for step in [
                 TASK_STEP_WAITING,
                 TASK_STEP_VALIDATE_SOURCE,
@@ -247,7 +247,7 @@ impl TaskHandler for OfflineDownloadHandler {
         let result = async {
             let base_display_name = offline_download_task_base_display_name(payload);
             let mut steps = view.steps()?;
-            let at = chrono::Utc::now();
+            let at = state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_WAITING,
@@ -307,7 +307,7 @@ impl TaskHandler for OfflineDownloadHandler {
                 ));
             }
 
-            let at = chrono::Utc::now();
+            let at = state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_VALIDATE_SOURCE,
@@ -356,7 +356,7 @@ impl TaskHandler for OfflineDownloadHandler {
             )
             .await?;
 
-            let at = chrono::Utc::now();
+            let at = state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_DOWNLOAD_SOURCE,
@@ -384,7 +384,7 @@ impl TaskHandler for OfflineDownloadHandler {
                 TASK_STEP_VERIFY_SOURCE,
                 Some("Downloaded file verified"),
                 Some((downloaded.bytes_written, downloaded.progress_total())),
-                chrono::Utc::now(),
+                state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?,
             )?;
 
             context.ensure_active()?;
@@ -398,7 +398,7 @@ impl TaskHandler for OfflineDownloadHandler {
                 TASK_STEP_STORE_RESULT,
                 Some("Importing file to workspace"),
                 Some((downloaded.bytes_written, downloaded.progress_total())),
-                chrono::Utc::now(),
+                state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?,
             )?;
             context
                 .progress(TaskProgress {
@@ -458,7 +458,7 @@ impl TaskHandler for OfflineDownloadHandler {
                 TASK_STEP_STORE_RESULT,
                 Some(&format!("Imported as {}", stored.name)),
                 Some((downloaded.bytes_written, downloaded.progress_total())),
-                chrono::Utc::now(),
+                state.clock().now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a task progress update"))?,
             )?;
             let result = OfflineDownloadTaskResult {
                 file_id: stored.id,

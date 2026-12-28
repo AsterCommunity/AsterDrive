@@ -11,6 +11,7 @@ use reqwest::Method;
 use crate::errors::Result;
 use aster_drive_model::entities::master_binding;
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_db::clock::WaitBound;
 
 use super::{
     INTERNAL_AUTH_ACCESS_KEY_HEADER, INTERNAL_AUTH_NONCE_HEADER, INTERNAL_AUTH_SIGNATURE_HEADER,
@@ -18,10 +19,6 @@ use super::{
     sign_internal_request,
 };
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn send_signed_master_request(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
@@ -54,7 +51,9 @@ pub async fn send_signed_master_request(
             format!("parse remote master request url: {error}"),
         )
     })?;
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::NoLock)?
+        .timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,
@@ -112,10 +111,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn signed_master_requests_cover_body_and_bodyless_contracts() {
         async fn capture(
             request: HttpRequest,
@@ -173,7 +168,7 @@ mod tests {
         .run();
         let handle = server.handle();
         let task = tokio::spawn(server);
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         let binding = master_binding::Model {
             id: 1,
             name: "binding".to_string(),

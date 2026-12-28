@@ -222,10 +222,6 @@ async fn test_preferences_empty_patch_noop() {
 // ── 偏好设置：PATCH 内置字段时保留自定义 config key ──────────────
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps account_profiles.updated_at with the current wall clock to model a preference write"
-)]
 async fn test_preferences_patch_preserves_custom_user_config_keys() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -244,7 +240,7 @@ async fn test_preferences_patch_preserves_custom_user_config_keys() {
     active.config = Set(Some(StoredUserConfig(
         r#"{"theme_mode":"light","custom_ui":"nebula","sidebar":{"collapsed":true}}"#.to_string(),
     )));
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     aster_drive::db::repository::account_profile_repo::update(&db, active)
         .await
         .unwrap();
@@ -435,10 +431,6 @@ async fn test_preferences_color_preset_rejects_invalid_color() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps account_profiles.updated_at with the current wall clock to model a preference write"
-)]
 async fn test_preferences_color_preset_normalizes_legacy_names() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -457,7 +449,7 @@ async fn test_preferences_color_preset_normalizes_legacy_names() {
     active.config = Set(Some(StoredUserConfig(
         r#"{"color_preset":"green"}"#.to_string(),
     )));
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(aster_drive::runtime::test_support::test_now());
     aster_drive::db::repository::account_profile_repo::update(&db, active)
         .await
         .unwrap();

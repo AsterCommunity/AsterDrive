@@ -9,7 +9,7 @@
 use std::sync::LazyLock;
 use std::time::Duration as StdDuration;
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use moka::future::Cache;
 
 use crate::config::wopi;
@@ -37,23 +37,21 @@ pub(super) async fn load_discovery(
     state: &impl SharedRuntimeState,
     discovery_url: &str,
 ) -> Result<WopiDiscovery> {
-    load_discovery_with_runtime_config(state.runtime_config(), discovery_url).await
+    load_discovery_with_runtime_config(state.runtime_config(), discovery_url, state.clock()).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn load_discovery_with_runtime_config(
     runtime_config: &crate::config::RuntimeConfig,
     discovery_url: &str,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<WopiDiscovery> {
     let cached = DISCOVERY_CACHE.get(discovery_url).await;
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     if let Some(cached) = cached.as_ref()
         && cached
             .cached_at
             .checked_add_signed(discovery_cache_ttl(runtime_config))
-            .is_some_and(|expires_at| expires_at > Utc::now())
+            .is_some_and(|expires_at| expires_at > now)
     {
         return Ok(cached.discovery.clone());
     }
@@ -117,7 +115,7 @@ async fn load_discovery_with_runtime_config(
             discovery_url.to_string(),
             CachedWopiDiscovery {
                 discovery: parsed.clone(),
-                cached_at: Utc::now(),
+                cached_at: clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             },
         )
         .await;
@@ -144,7 +142,7 @@ fn discovery_cache_ttl(runtime_config: &crate::config::RuntimeConfig) -> Duratio
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
 
     use crate::services::preview::wopi::discovery::types::{
         CachedWopiDiscovery, WopiDiscovery, WopiDiscoveryAction,
@@ -195,10 +193,6 @@ mod tests {
         format!("http://{addr}/hosting/discovery")
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn stale_discovery() -> CachedWopiDiscovery {
         CachedWopiDiscovery {
             discovery: WopiDiscovery {
@@ -212,7 +206,7 @@ mod tests {
                 }],
                 proof_keys: None,
             },
-            cached_at: Utc::now() - Duration::days(1),
+            cached_at: crate::test_support::test_now() - Duration::days(1),
         }
     }
 
@@ -297,6 +291,7 @@ mod tests {
             let discovery = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
                 &discovery_url,
+                &aster_drive_migration::system_clock(),
             )
             .await
             .expect("response processing failure should use stale discovery");
@@ -311,6 +306,7 @@ mod tests {
             let error = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
                 &discovery_url,
+                &aster_drive_migration::system_clock(),
             )
             .await
             .expect_err("response processing failure without stale discovery should propagate");

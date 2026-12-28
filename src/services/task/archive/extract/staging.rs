@@ -7,7 +7,6 @@ use std::time::Instant;
 use aster_forge_tasks::{
     TaskContext, TaskProgress, TaskStepInfo, set_task_step_active, set_task_step_succeeded,
 };
-use chrono::Utc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::operations;
@@ -61,10 +60,6 @@ struct ArchiveStagingProgressSink<'a, 'b> {
 }
 
 impl ArchiveStagingProgressSink<'_, '_> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn record_file(&mut self, relative_path: &Path, copied: u64) -> Result<()> {
         self.progress.processed_bytes = self
             .progress
@@ -98,7 +93,8 @@ impl ArchiveStagingProgressSink<'_, '_> {
             TASK_STEP_EXTRACT_ARCHIVE,
             Some(&status_text),
             Some((current, self.progress.total_bytes)),
-            Utc::now(),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )?;
         let steps: &[TaskStepInfo] = self.steps;
         self.runtime.handle.block_on(async {
@@ -281,10 +277,6 @@ where
     Ok(copied)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) fn stage_zip_archive_for_extract(
     params: StageArchiveForExtractParams<'_>,
     steps: &mut [TaskStepInfo],
@@ -394,7 +386,8 @@ pub(super) fn stage_zip_archive_for_extract(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Archive extracted to staging"),
         Some((progress.total_bytes, progress.total_bytes)),
-        Utc::now(),
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )?;
 
     Ok(StagedArchiveStats {
@@ -408,10 +401,6 @@ pub(super) fn stage_zip_archive_for_extract(
     })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn set_archive_staging_reading_step(
     handle: &tokio::runtime::Handle,
     context: &TaskContext,
@@ -424,7 +413,8 @@ fn set_archive_staging_reading_step(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Reading archive"),
         step_progress,
-        Utc::now(),
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )?;
     let snapshot: &[TaskStepInfo] = steps;
     handle.block_on(async {

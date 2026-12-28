@@ -12,7 +12,6 @@ use aster_forge_tasks::{
     TaskProgress, TaskRun, TaskStepInfo, TaskStepSpec, TaskView, set_task_step_active,
     set_task_step_succeeded,
 };
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{
@@ -126,10 +125,6 @@ impl TaskHandler for FolderTreeMutationHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -163,7 +158,11 @@ impl TaskHandler for FolderTreeMutationHandler {
         let token = ensure_operation_lock(state, view, context, scope, &root).await?;
         let result = async {
             let mut steps = view.steps()?;
-            let at = Utc::now();
+            let at = state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_WAITING,
@@ -214,7 +213,11 @@ impl TaskHandler for FolderTreeMutationHandler {
                 TASK_STEP_FOLDER_TREE,
                 Some("Folder tree mutation finished"),
                 Some((progress, progress)),
-                Utc::now(),
+                state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a task progress update",
+                    ))?,
             )?;
             context
                 .progress(TaskProgress {
@@ -643,10 +646,6 @@ fn ensure_background_depth(depth: usize) -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn finalize_operation(
     state: &PrimaryAppState,
     task_id: i64,
@@ -657,7 +656,11 @@ async fn finalize_operation(
 ) -> Result<FolderTreeMutationTaskResult> {
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a folder tree mutation transaction",
+        ))?;
     let marker = operation_lock_marker(task_id);
     let (task_result, _original_parent_id, _restored_parent_id) =
         transaction::with_transaction_effects(
@@ -844,7 +847,7 @@ async fn finalize_operation(
                             lock_namespace_repo::lock_by_id(txn, operation_lock.namespace_id)
                                 .await?;
                         lock_repo::delete_by_id(txn, operation_lock.id).await?;
-                        lock_namespace_repo::increment_generation(txn, namespace).await?;
+                        lock_namespace_repo::increment_generation(txn, namespace, now).await?;
                         Ok::<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>), AsterError>(
                             (task_result, original_parent_id, restored_parent_id),
                         )
@@ -975,7 +978,7 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
     if let Err(error) = folder_tree_operation_repo::clear(state.writer_db(), task_id).await {
         tracing::warn!(task_id, %error, "failed to clear staged folder-tree operation members");
     }
-    if let Err(error) = lock::unlock_by_token_on(state.writer_db(), token).await {
+    if let Err(error) = lock::unlock_by_token_on(state.writer_db(), token, state.clock()).await {
         tracing::warn!(task_id, %error, "failed to release folder-tree operation lock");
     }
 }
@@ -1012,7 +1015,10 @@ pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction
         }
         let namespace = lock_namespace_repo::lock_by_id(db, operation_lock.namespace_id).await?;
         lock_repo::delete_by_id(db, operation_lock.id).await?;
-        lock_namespace_repo::increment_generation(db, namespace).await?;
+        let now = aster_drive_migration::system_clock().now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a folder tree mutation transaction"),
+        )?;
+        lock_namespace_repo::increment_generation(db, namespace, now).await?;
     }
     Ok(())
 }
@@ -1030,6 +1036,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
             holder_user_id: None,
             tokens,
         },
+        &aster_drive_migration::system_clock(),
     )
     .await
     .map(|_| ())
@@ -1080,36 +1087,4 @@ fn ensure_operation_state(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Frame, MAX_BACKGROUND_DEPTH, ensure_background_depth, take_next_child_frame};
-
-    #[test]
-    fn background_depth_accepts_exact_limit_and_rejects_limit_plus_one() {
-        ensure_background_depth(MAX_BACKGROUND_DEPTH)
-            .expect("background traversal should accept the exact depth limit");
-        let error = ensure_background_depth(MAX_BACKGROUND_DEPTH + 1)
-            .expect_err("background traversal should reject depth limit plus one");
-        assert!(matches!(
-            error,
-            crate::errors::AsterError::OperationResourceLimitExceeded(_)
-        ));
-    }
-
-    #[test]
-    fn child_page_out_of_bounds_is_an_error_instead_of_a_stalled_frame() {
-        let mut frame = Frame {
-            folder_id: 1,
-            next_child_after: Some(2),
-            child_page: vec![2],
-            next_child_index: 1,
-            next_file_after: None,
-            entered: true,
-            files_done: true,
-            depth: 0,
-        };
-
-        let error = take_next_child_frame(&mut frame)
-            .expect_err("an exhausted child page must not leave the traversal frame unchanged");
-        assert!(error.message().contains("child page index"));
-    }
-}
+mod tests;

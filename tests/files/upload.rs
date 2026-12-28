@@ -162,10 +162,6 @@ impl StorageDriver for UploadDataPlaneProbe {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn capacity_info(&self) -> aster_drive_storage::Result<StorageCapacityInfo> {
         self.capacity_calls.fetch_add(1, Ordering::SeqCst);
         if let Some(kind) = self.capacity_error_kind {
@@ -178,7 +174,7 @@ impl StorageDriver for UploadDataPlaneProbe {
                 available_bytes: self.capacity_available,
                 used_bytes: None,
                 source: "test".to_string(),
-                observed_at: chrono::Utc::now(),
+                observed_at: aster_drive::runtime::test_support::test_now(),
             });
         }
         let Some(available_bytes) = self.capacity_available else {
@@ -193,7 +189,7 @@ impl StorageDriver for UploadDataPlaneProbe {
             available_bytes: Some(available_bytes),
             used_bytes: Some(0),
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: aster_drive::runtime::test_support::test_now(),
         })
     }
 }
@@ -868,10 +864,6 @@ async fn install_probe_s3_policy_with_upload_strategy(
     policy
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn install_probe_remote_policy_with_upload_strategy(
     state: &aster_drive::runtime::PrimaryAppState,
     upload_strategy: aster_drive_model::types::RemoteUploadStrategy,
@@ -880,7 +872,7 @@ async fn install_probe_remote_policy_with_upload_strategy(
     use aster_drive_model::entities::{follower_enrollment_session, managed_follower};
     use sea_orm::{ActiveModelTrait, Set};
 
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let remote_node = managed_follower_repo::create(
         state.writer_db(),
         managed_follower::ActiveModel {
@@ -1135,10 +1127,6 @@ impl<'a> UploadSessionSpec<'a> {
 }
 
 /// Build an upload-session fixture with required placement bindings and the state under test.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_upload_session(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
@@ -1152,7 +1140,7 @@ async fn create_upload_session(
         .unwrap()
         .expect("default policy should exist in test setup");
     let policy_id = spec.policy_id.unwrap_or(policy.id);
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -1210,10 +1198,6 @@ async fn create_sparse_staging_file(
 
 /// Verify upload session try create reports id conflict.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_upload_session_try_create_reports_id_conflict() {
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use sea_orm::Set;
@@ -1228,7 +1212,7 @@ async fn test_upload_session_try_create_reports_id_conflict() {
         .unwrap()
         .expect("default policy should exist");
     let upload_id = new_test_upload_id();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
         id: Set(upload_id.clone()),
@@ -1272,10 +1256,6 @@ async fn test_upload_session_try_create_reports_id_conflict() {
 
 /// Verify upload session try create preserves non id unique conflict.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_upload_session_try_create_preserves_non_id_unique_conflict() {
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use sea_orm::Set;
@@ -1301,7 +1281,7 @@ async fn test_upload_session_try_create_preserves_non_id_unique_conflict() {
         .unwrap()
         .expect("default policy should exist");
     let filename = format!("try-create-unique-{}.bin", new_test_upload_id());
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
 
     let build_model =
         |upload_id: String| aster_drive_model::entities::upload_session::ActiveModel {
@@ -1344,10 +1324,6 @@ async fn test_upload_session_try_create_preserves_non_id_unique_conflict() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
     use aster_drive::db::repository::upload_session_repo;
 
@@ -1367,7 +1343,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayResumable,
         )
         .chunks(2, 0)
@@ -1381,6 +1357,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
+            aster_drive::runtime::test_support::test_now()
         )
         .await
         .unwrap()
@@ -1390,6 +1367,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
+            aster_drive::runtime::test_support::test_now()
         )
         .await
         .unwrap()
@@ -1404,10 +1382,6 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
     use aster_drive::db::repository::upload_session_part_repo;
 
@@ -1427,7 +1401,7 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayResumable,
         )
         .chunks(1, 0)
@@ -1437,19 +1411,34 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
     .await;
 
     assert!(
-        upload_session_part_repo::try_claim_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        upload_session_part_repo::try_claim_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            aster_drive::runtime::test_support::test_now()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            aster_drive::runtime::test_support::test_now()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap(),
+        upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            aster_drive::runtime::test_support::test_now()
+        )
+        .await
+        .unwrap(),
         "repeated touch within the database timestamp precision should remain active"
     );
     assert!(
@@ -1459,21 +1448,23 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             1,
             "provider-range-v1",
             1,
+            aster_drive::runtime::test_support::test_now()
         )
         .await
         .unwrap()
     );
     assert!(
-        !upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        !upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            aster_drive::runtime::test_support::test_now()
+        )
+        .await
+        .unwrap()
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_dead_remote_policy(
     state: &aster_drive::runtime::PrimaryAppState,
 ) -> aster_drive_model::entities::storage_policy::Model {
@@ -1486,7 +1477,7 @@ async fn create_dead_remote_policy(
     use aster_drive_model::types::StoredStoragePolicyAllowedTypes;
     use sea_orm::Set;
 
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let remote_node = managed_follower_repo::create(
         state.writer_db(),
         managed_follower::ActiveModel {
@@ -3387,10 +3378,6 @@ async fn test_stream_body_rejects_short_and_oversized_payloads_and_fails_session
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_expired_stream_body_is_rejected_before_storage_side_effects() {
     use aster_drive::db::repository::{file_repo, upload_session_repo};
     use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
@@ -3423,7 +3410,8 @@ async fn test_expired_stream_body_is_rejected_before_storage_side_effects() {
         .await
         .unwrap();
     let mut active: aster_drive_model::entities::upload_session::ActiveModel = session.into();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    active.expires_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let body_req = test::TestRequest::put()
@@ -4503,6 +4491,7 @@ async fn test_offset_staging_rejects_corrupted_receipt_on_retry_and_complete() {
             None,
             None,
             100,
+            aster_drive::runtime::test_support::test_now()
         )
         .await
         .unwrap()
@@ -5513,10 +5502,6 @@ async fn staged_init_rejects_safety_floor_violation_without_session_or_folder_si
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn resumed_staged_chunk_recovers_physical_reservation_for_active_sparse_session() {
     use aster_drive::services::files::upload;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -5537,7 +5522,7 @@ async fn resumed_staged_chunk_recovers_physical_reservation_for_active_sparse_se
         UploadSessionSpec::new(
             &old_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -5569,10 +5554,6 @@ async fn resumed_staged_chunk_recovers_physical_reservation_for_active_sparse_se
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn resumed_staged_chunk_recreates_unstarted_reservation_after_init_crash() {
     use aster_drive::services::files::upload;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -5593,7 +5574,7 @@ async fn resumed_staged_chunk_recreates_unstarted_reservation_after_init_crash()
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -5614,10 +5595,6 @@ async fn resumed_staged_chunk_recreates_unstarted_reservation_after_init_crash()
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -5647,7 +5624,7 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             UploadSessionSpec::new(
                 upload_id,
                 UploadSessionStatus::Uploading,
-                chrono::Utc::now() + chrono::Duration::hours(1),
+                aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
                 UploadSessionKind::OffsetStaging,
             )
             .chunks(2, if upload_id == &current_id { 2 } else { 0 }),
@@ -5676,6 +5653,7 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
+            aster_drive::runtime::test_support::test_now(),
         )
         .await
         .unwrap();
@@ -5698,10 +5676,6 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn staged_completion_recovers_current_sparse_physical_reservation() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -5725,7 +5699,7 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5745,6 +5719,7 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -5761,10 +5736,6 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn staged_completion_capacity_failure_marks_current_session_failed() {
     use aster_drive::db::repository::{upload_session_part_repo, upload_session_repo};
     use aster_drive::services::files::upload;
@@ -5794,7 +5765,7 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5808,6 +5779,7 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -5830,10 +5802,6 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
     use aster_drive::services::files::upload;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -5863,7 +5831,7 @@ async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
         UploadSessionSpec::new(
             &blocked_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5877,7 +5845,7 @@ async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
         UploadSessionSpec::new(
             &request_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5917,10 +5885,6 @@ async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -5942,7 +5906,7 @@ async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 1),
@@ -5954,6 +5918,7 @@ async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         5,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -6145,10 +6110,6 @@ async fn test_cluster_chunked_init_uses_deployment_managed_staging_and_cleans_up
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_explicit_session_kind_rejects_incompatible_fields() {
     use aster_drive::services::files::upload;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
@@ -6169,7 +6130,7 @@ async fn test_explicit_session_kind_rejects_incompatible_fields() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0),
@@ -6185,10 +6146,6 @@ async fn test_explicit_session_kind_rejects_incompatible_fields() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_relay_kind_rejects_missing_object_temp_key() {
     use aster_drive::services::files::upload;
     use aster_drive_model::types::UploadSessionStatus;
@@ -6210,7 +6167,7 @@ async fn test_relay_kind_rejects_missing_object_temp_key() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0)
@@ -6228,10 +6185,6 @@ async fn test_relay_kind_rejects_missing_object_temp_key() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 
@@ -6255,7 +6208,7 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0)
@@ -6277,10 +6230,6 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -6303,7 +6252,7 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
             UploadSessionSpec::new(
                 &upload_id,
                 UploadSessionStatus::Uploading,
-                chrono::Utc::now() + chrono::Duration::hours(1),
+                aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
                 UploadSessionKind::ProviderRelayMultipart,
             )
             .chunks(2, 1)
@@ -6316,6 +6265,7 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
             part_number,
             "etag",
             5,
+            aster_drive::runtime::test_support::test_now(),
         )
         .await
         .unwrap();
@@ -6329,10 +6279,6 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -6354,7 +6300,7 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(1, 1),
@@ -6366,6 +6312,7 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         10,
+        aster_drive::runtime::test_support::test_now(),
     )
     .await
     .unwrap();
@@ -6381,10 +6328,6 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_presigned_session_kind_rejects_server_chunk_put() {
     use actix_web::FromRequest;
     use aster_drive::services::files::upload;
@@ -6406,7 +6349,7 @@ async fn test_presigned_session_kind_rejects_server_chunk_put() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(1, 0)
@@ -6428,7 +6371,7 @@ async fn test_presigned_session_kind_rejects_server_chunk_put() {
         UploadSessionSpec::new(
             &payload_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(1, 0)
@@ -6452,10 +6395,6 @@ async fn test_presigned_session_kind_rejects_server_chunk_put() {
 
 /// 并发上传同一分片不会导致 received_count 多算（TOCTOU 修复验证）
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_concurrent_chunk_upload_idempotent() {
     use aster_drive::services::files::upload;
     use std::sync::Arc;
@@ -6476,7 +6415,7 @@ async fn test_concurrent_chunk_upload_idempotent() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -6570,10 +6509,6 @@ async fn test_concurrent_chunk_upload_idempotent() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates() {
     use aster_drive::db::repository::{upload_session_part_repo, upload_session_repo};
 
@@ -6589,25 +6524,37 @@ async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
     )
     .await;
 
-    let first =
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-1", 5)
-            .await
-            .unwrap();
+    let first = upload_session_part_repo::upsert_part(
+        state.writer_db(),
+        &upload_id,
+        1,
+        "etag-1",
+        5,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .await
+    .unwrap();
     assert!(first.inserted);
     assert_eq!(first.model.etag, "etag-1");
     assert_eq!(first.model.size, 5);
 
-    let second =
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-2", 7)
-            .await
-            .unwrap();
+    let second = upload_session_part_repo::upsert_part(
+        state.writer_db(),
+        &upload_id,
+        1,
+        "etag-2",
+        7,
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .await
+    .unwrap();
     assert!(!second.inserted);
     assert_eq!(second.model.etag, "etag-2");
     assert_eq!(second.model.size, 7);
@@ -7038,10 +6985,6 @@ async fn test_complete_upload_rejects_truncated_offset_staging_file() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_complete_upload_keeps_presigned_multipart_session_retryable_after_storage_error() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7065,7 +7008,7 @@ async fn test_complete_upload_keeps_presigned_multipart_session_retryable_after_
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::RemotePresignedMultipart,
         )
         .chunks(2, 0)
@@ -7105,10 +7048,6 @@ async fn test_complete_upload_keeps_presigned_multipart_session_retryable_after_
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_complete_offset_staging_stream_relay_remains_retryable_after_storage_error() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7131,7 +7070,7 @@ async fn test_complete_offset_staging_stream_relay_remains_retryable_after_stora
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0)
@@ -7182,10 +7121,6 @@ async fn test_complete_offset_staging_stream_relay_remains_retryable_after_stora
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_complete_rejects_assembling_session() {
     use aster_drive::services::files::upload;
 
@@ -7205,7 +7140,7 @@ async fn test_file_upload_complete_rejects_assembling_session() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7219,10 +7154,6 @@ async fn test_file_upload_complete_rejects_assembling_session() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_complete_completed_without_file_id_returns_refresh_hint() {
     use aster_drive::services::files::upload;
 
@@ -7238,7 +7169,7 @@ async fn test_file_upload_complete_completed_without_file_id_returns_refresh_hin
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Completed,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(0, 0),
@@ -7253,10 +7184,6 @@ async fn test_file_upload_complete_completed_without_file_id_returns_refresh_hin
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_complete_presigned_multipart_requires_parts() {
     use aster_drive::services::files::upload;
 
@@ -7276,7 +7203,7 @@ async fn test_file_upload_complete_presigned_multipart_requires_parts() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(2, 0)
@@ -7291,10 +7218,6 @@ async fn test_file_upload_complete_presigned_multipart_requires_parts() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -7311,7 +7234,7 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7325,6 +7248,7 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
+            aster_drive::runtime::test_support::test_now(),
         )
         .await
         .unwrap();
@@ -7341,15 +7265,10 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
 
 /// Verify file upload get progress uses db parts for terminal relay multipart sessions.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipart_sessions() {
     use aster_drive::db::repository::{upload_session_part_repo, upload_session_repo};
     use aster_drive::services::files::upload;
     use aster_drive_model::types::UploadSessionStatus;
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -7378,7 +7297,7 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
         ("failed", UploadSessionStatus::Failed),
     ] {
         let upload_id = new_test_upload_id();
-        let now = Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         upload_session_repo::create(
             state.writer_db(),
             aster_drive_model::entities::upload_session::ActiveModel {
@@ -7414,12 +7333,26 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
         .await
         .unwrap();
 
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-1", 5)
-            .await
-            .unwrap();
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 3, "etag-3", 5)
-            .await
-            .unwrap();
+        upload_session_part_repo::upsert_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            "etag-1",
+            5,
+            aster_drive::runtime::test_support::test_now(),
+        )
+        .await
+        .unwrap();
+        upload_session_part_repo::upsert_part(
+            state.writer_db(),
+            &upload_id,
+            3,
+            "etag-3",
+            5,
+            aster_drive::runtime::test_support::test_now(),
+        )
+        .await
+        .unwrap();
 
         let progress = upload::get_progress(&state, &upload_id, user.id)
             .await
@@ -7432,10 +7365,6 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_revocation() {
     use aster_drive::runtime::SharedRuntimeState;
     use aster_forge_utils::raii::TempDirGuard;
@@ -7478,7 +7407,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(3, 2),
@@ -7525,7 +7454,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
             .unwrap()
             .expect("user profile");
         let mut active: aster_drive_model::entities::account_profile::ActiveModel = profile.into();
-        active.updated_at = sea_orm::Set(chrono::Utc::now());
+        active.updated_at = sea_orm::Set(aster_drive::runtime::test_support::test_now());
         aster_drive::db::repository::account_profile_repo::update(&txn, active)
             .await
             .unwrap();
@@ -7565,10 +7494,6 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_presign_parts_rejects_non_multipart_session() {
     use aster_drive::services::files::upload;
 
@@ -7584,7 +7509,7 @@ async fn test_file_upload_presign_parts_rejects_non_multipart_session() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedSingle,
         )
         .chunks(1, 0)
@@ -7599,10 +7524,6 @@ async fn test_file_upload_presign_parts_rejects_non_multipart_session() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_presign_parts_validates_part_number_batch() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7623,7 +7544,7 @@ async fn test_file_upload_presign_parts_validates_part_number_batch() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(3, 0)
@@ -7659,18 +7580,21 @@ async fn test_file_upload_presign_parts_validates_part_number_batch() {
         "correctable presign request errors must preserve the session"
     );
     assert_eq!(
-        upload_session_repo::find_recoverable_by_owner(state.writer_db(), user.id, None, None, 10,)
-            .await
-            .unwrap()
-            .len(),
+        upload_session_repo::find_recoverable_by_owner(
+            state.writer_db(),
+            user.id,
+            None,
+            None,
+            10,
+            aster_drive::runtime::test_support::test_now()
+        )
+        .await
+        .unwrap()
+        .len(),
         1
     );
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn assert_presign_parts_terminal_cleanup(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
@@ -7693,7 +7617,7 @@ async fn assert_presign_parts_terminal_cleanup(
     let mut session = UploadSessionSpec::new(
         &upload_id,
         UploadSessionStatus::Presigned,
-        chrono::Utc::now() + chrono::Duration::hours(1),
+        aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
         UploadSessionKind::ProviderPresignedMultipart,
     )
     .chunks(2, 0)
@@ -7786,10 +7710,6 @@ async fn test_team_presign_parts_terminal_error_cleans_session_and_temp_object()
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7808,7 +7728,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &expired_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 1),
@@ -7822,7 +7742,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &completed_id,
             aster_drive_model::types::UploadSessionStatus::Completed,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(0, 0)
@@ -7837,7 +7757,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &assembling_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7851,7 +7771,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &stream_assembling_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         ),
     )
@@ -7861,7 +7781,8 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
             .await
             .unwrap()
             .into_active_model();
-    stale_assembly.updated_at = Set(chrono::Utc::now() - chrono::Duration::minutes(5));
+    stale_assembly.updated_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5));
     stale_assembly.update(state.writer_db()).await.unwrap();
 
     let expired_dir = aster_drive::services::files::upload::temp_layout::session_dir(
@@ -7916,10 +7837,6 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cancel_assembling_stream_marks_session_failed_for_cleanup() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7941,7 +7858,7 @@ async fn test_cancel_assembling_stream_marks_session_failed_for_cleanup() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Assembling,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::Stream,
         ),
     )
@@ -7954,14 +7871,13 @@ async fn test_cancel_assembling_stream_marks_session_failed_for_cleanup() {
         .await
         .expect("canceled stream session should remain for cleanup retry");
     assert_eq!(session.status, UploadSessionStatus::Failed);
-    assert!(session.expires_at <= chrono::Utc::now() + chrono::Duration::seconds(61));
+    assert!(
+        session.expires_at
+            <= aster_drive::runtime::test_support::test_now() + chrono::Duration::seconds(61)
+    );
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_file_upload_cleanup_expired_keeps_remote_sessions_when_storage_is_unavailable() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -7981,7 +7897,7 @@ async fn test_file_upload_cleanup_expired_keeps_remote_sessions_when_storage_is_
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            aster_drive::runtime::test_support::test_now() - chrono::Duration::minutes(5),
             UploadSessionKind::RemoteRelayMultipart,
         )
         .chunks(2, 1)
@@ -8164,10 +8080,6 @@ async fn test_cancel_upload_aborts_presigned_multipart_session_on_rustfs() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavailable() {
     use aster_drive::db::repository::upload_session_repo;
     use aster_drive::services::files::upload;
@@ -8186,7 +8098,7 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::RemotePresignedSingle,
         )
         .chunks(2, 0)
@@ -8204,11 +8116,11 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
         .await
         .unwrap();
 
-    let canceled_at = chrono::Utc::now();
+    let canceled_at = aster_drive::runtime::test_support::test_now();
     upload::cancel_upload(&state, &upload_id, user.id)
         .await
         .unwrap();
-    let cancel_completed_at = chrono::Utc::now();
+    let cancel_completed_at = aster_drive::runtime::test_support::test_now();
 
     let session = upload_session_repo::find_by_id(state.writer_db(), &upload_id)
         .await
@@ -8229,10 +8141,6 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_upload_chunk_returns_session_expired_for_failed_multipart_session() {
     use aster_drive::db::repository::upload_session_part_repo;
     use aster_drive::services::files::upload;
@@ -8254,7 +8162,7 @@ async fn test_upload_chunk_returns_session_expired_for_failed_multipart_session(
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Failed,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            aster_drive::runtime::test_support::test_now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(2, 0)
@@ -9922,10 +9830,6 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
 /// transaction stays usable. On PostgreSQL the failed INSERT would abort the transaction and
 /// make the follow-up id lookup fail.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction() {
     use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use sea_orm::Set;
@@ -9944,7 +9848,7 @@ async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction
         .unwrap()
         .expect("default policy should exist");
     let upload_id = new_test_upload_id();
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
         id: Set(upload_id.clone()),
         user_id: Set(user.id),

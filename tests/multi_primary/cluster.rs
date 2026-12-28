@@ -31,7 +31,6 @@ use aster_forge_test::smtp::SmtpTestContainer;
 use aster_forge_test::suite::TestContainerSuite;
 use aster_forge_utils::reverse_dns::ReverseDns;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use futures::{SinkExt, StreamExt};
 use hkdf::Hkdf;
 use reqwest::header::SET_COOKIE;
@@ -300,22 +299,21 @@ async fn persist_multi_primary_connector_credential<T: Serialize>(
         i32::try_from(CONNECTOR_SCHEMA_VERSION)
             .expect("connector schema version should fit database column"),
         ciphertext,
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .expect("test clock reading"),
     )
     .await
     .expect("persist multi-primary connector credential")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_multi_primary_s3_policy(
     database: &DatabaseConnection,
     name: &str,
     max_file_size: i64,
     is_default: bool,
 ) -> aster_drive_model::entities::storage_policy::Model {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let policy = aster_drive::db::repository::policy_repo::create(
         database,
         aster_drive_model::entities::storage_policy::ActiveModel {
@@ -503,6 +501,7 @@ impl SharedServices {
             aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
                 &forge.system_config,
                 &database,
+                &aster_drive_migration::system_clock(),
             )
             .await
             .expect("seed default E2E storage policy group");
@@ -1250,24 +1249,16 @@ async fn load_single_runtime_lease(forge: &TestForgeStores) -> RuntimeLeaseSnaps
         .expect("runtime lease should exist")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn assert_single_live_runtime_lease(forge: &TestForgeStores) -> RuntimeLeaseSnapshot {
     let lease = load_single_runtime_lease(forge).await;
     assert!(!lease.is_released(), "runtime lease must not be released");
     assert!(
-        lease.owner.expires_at > Utc::now(),
+        lease.owner.expires_at > aster_drive::runtime::test_support::test_now(),
         "active runtime lease must not be expired"
     );
     lease
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn wait_for_new_runtime_owner(
     forge: &TestForgeStores,
     server: &mut ServerProcess,
@@ -1285,7 +1276,7 @@ async fn wait_for_new_runtime_owner(
             && lease.owner.owner_id != *previous_owner
         {
             assert!(
-                lease.owner.expires_at > Utc::now(),
+                lease.owner.expires_at > aster_drive::runtime::test_support::test_now(),
                 "new runtime lease owner must publish a live expiration"
             );
             return lease;
@@ -1456,14 +1447,10 @@ impl SyntheticTunnelFollower {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_reverse_tunnel_node(
     database: &DatabaseConnection,
 ) -> aster_drive_model::entities::managed_follower::Model {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let node = aster_drive_model::entities::managed_follower::ActiveModel {
         name: Set("multi-primary reverse tunnel follower".to_string()),
         base_url: Set(String::new()),
@@ -1539,10 +1526,6 @@ fn spawn_synthetic_tunnel_follower(
     SyntheticTunnelFollower { shutdown, task }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn run_synthetic_tunnel_connection(
     primary_url: &str,
     remote_node: &aster_drive_model::entities::managed_follower::Model,
@@ -1553,7 +1536,7 @@ async fn run_synthetic_tunnel_connection(
         primary_url.replacen("http://", "ws://", 1),
         REMOTE_TUNNEL_CONNECT_PATH
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         &remote_node.secret_key,
@@ -1742,10 +1725,6 @@ where
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn wait_for_tunnel_owner(
     database: &DatabaseConnection,
     remote_node_id: i64,
@@ -1762,7 +1741,7 @@ async fn wait_for_tunnel_owner(
                 .await
                 .expect("query reverse tunnel owner directory")
             && owner.internal_endpoint == expected_endpoint
-            && owner.lease_expires_at > Utc::now()
+            && owner.lease_expires_at > aster_drive::runtime::test_support::test_now()
         {
             return owner;
         }
@@ -1805,10 +1784,6 @@ async fn test_remote_node_through(
     body
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn stale_fencing_proxy_response(
     client: &aster_forge_http::HttpClient,
     server: &ServerProcess,
@@ -1830,7 +1805,7 @@ async fn stale_fencing_proxy_response(
         .append_pair("runtime_id", "stale-e2e-runtime")
         .append_pair("headers", "W10");
     let request_target = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-    let timestamp = Utc::now().timestamp();
+    let timestamp = aster_drive::runtime::test_support::test_now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         INTERNAL_PROXY_SECRET,
@@ -1861,10 +1836,6 @@ async fn stale_fencing_proxy_response(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and two real AsterDrive primary processes"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
@@ -2105,7 +2076,8 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
             .expect("load session before forcing expiry");
     let mut expired_session: aster_drive_model::entities::upload_session::ActiveModel =
         session.into();
-    expired_session.expires_at = Set(Utc::now() - chrono::Duration::seconds(1));
+    expired_session.expires_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::seconds(1));
     expired_session
         .update(&database)
         .await
@@ -2625,15 +2597,11 @@ async fn storage_policy_update_propagates_to_second_primary_without_restart() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and two real AsterDrive primary processes"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn user_policy_group_assignment_propagates_to_second_primary_without_restart() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let constrained_policy =
         create_multi_primary_s3_policy(&database, "E2E User Policy Group Limit", 1, false).await;
     let constrained_group = aster_drive::db::repository::policy_group_repo::create_group(
@@ -2859,10 +2827,6 @@ async fn config_sync_propagates_and_reconciles_after_redis_outage() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker and two real AsterDrive primary processes"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
@@ -2903,7 +2867,7 @@ async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
         let lease = load_single_runtime_lease(&forge).await;
         if lease.owner.owner_id != initial_lease.owner.owner_id {
             assert!(
-                lease.owner.expires_at > Utc::now(),
+                lease.owner.expires_at > aster_drive::runtime::test_support::test_now(),
                 "new runtime lease owner must publish a live expiration"
             );
             assert!(

@@ -354,7 +354,11 @@ impl DirectDownloadStorageDriver for TencentCosDriver {
                 let expires =
                     super::s3::presigned::clamp_presign_ttl(expires, "COS resolve_download_url");
                 let url = self.signed_custom_download_url(path, expires, &options)?;
-                Ok(Some(DirectDownloadRequest::temporary_url(url, expires)))
+                let now = aster_drive_migration::system_clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+                Ok(Some(DirectDownloadRequest::temporary_url(
+                    url, expires, now,
+                )))
             }
             CosDownloadDelivery::CosOrigin => {
                 self.storage

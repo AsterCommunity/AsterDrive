@@ -6,7 +6,6 @@ use aster_forge_tasks::{
     TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
     TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
-use chrono::Utc;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
@@ -50,10 +49,6 @@ impl TaskHandler for TrashPurgeAllHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -63,7 +58,11 @@ impl TaskHandler for TrashPurgeAllHandler {
         let view = task.task();
         let scope = task_scope(state, view).await?;
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -100,7 +99,11 @@ impl TaskHandler for TrashPurgeAllHandler {
             TASK_STEP_PURGE_TRASH,
             Some("Trash purged"),
             Some((progress, progress)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         let result = TrashPurgeAllTaskResult { purged };
         ctx.progress(TaskProgress {

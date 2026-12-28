@@ -93,10 +93,6 @@ async fn delete_wopi_session(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_launch_session_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
@@ -118,7 +114,9 @@ pub(crate) async fn create_launch_session_in_scope(
 
     let wopi_src = build_public_wopi_src(state, file.id, request_origin)?;
     let action_url = resolve_action_url(state, &app_config, &file, &wopi_src).await?;
-    let expires_at = Utc::now()
+    let expires_at = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
         .checked_add_signed(Duration::seconds(
             crate::config::wopi::access_token_ttl_secs(state.runtime_config()),
         ))
@@ -191,16 +189,14 @@ pub(crate) fn build_public_wopi_src(
     Ok(format!("{base}/api/v1/wopi/files/{file_id}"))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn create_access_token_for_file(
     state: &impl SharedRuntimeState,
     payload: &WopiAccessTokenPayload,
     file_id: i64,
 ) -> Result<String> {
-    let expires_at = Utc::now()
+    let expires_at = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
         .checked_add_signed(Duration::seconds(
             crate::config::wopi::access_token_ttl_secs(state.runtime_config()),
         ))
@@ -216,10 +212,6 @@ pub(crate) async fn create_access_token_for_file(
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn resolve_access_token(
     state: &impl SharedRuntimeState,
     file_id: i64,
@@ -232,7 +224,11 @@ pub(crate) async fn resolve_access_token(
         .ok_or_else(|| AsterError::auth_token_invalid("WOPI access token not found or expired"))?;
     let payload = payload_from_session(&session)?;
     let expires_at = session.expires_at;
-    if expires_at < Utc::now() {
+    if expires_at
+        < state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         delete_wopi_session(state, &token_hash, session.id).await?;
         return Err(AsterError::auth_token_expired("WOPI access token expired"));
     }
@@ -316,10 +312,6 @@ pub(crate) fn scope_from_payload(payload: &WopiAccessTokenPayload) -> WorkspaceS
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn create_access_token_session(
     state: &impl SharedRuntimeState,
     payload: &WopiAccessTokenPayload,
@@ -328,7 +320,9 @@ async fn create_access_token_session(
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let expires_at = DateTime::from_timestamp(payload.exp, 0)
         .ok_or_else(|| AsterError::internal_error("invalid WOPI access token expiry"))?;
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     wopi_session_repo::create(
         state.writer_db(),
         wopi_session::ActiveModel {
@@ -361,5 +355,10 @@ fn payload_from_session(session: &CachedWopiSession) -> Result<WopiAccessTokenPa
 /// Deletes WOPI launch sessions whose access tokens have expired; returns the
 /// number of removed rows. Intended to run as periodic background cleanup.
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    wopi_session_repo::delete_expired(state.writer_db()).await
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a WOPI session cleanup",
+        ))?;
+    wopi_session_repo::delete_expired(state.writer_db(), now).await
 }

@@ -17,10 +17,6 @@ use serde_json::Value;
 
 type Response = actix_web::dev::ServiceResponse<actix_web::body::BoxBody>;
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
-)]
 async fn setup_totp(
     app: &impl actix_web::dev::Service<
         actix_http::Request,
@@ -39,7 +35,11 @@ async fn setup_totp(
     assert_eq!(resp.status(), 200);
     let body: Value = actix_web::test::read_body_json(resp).await;
     let secret = body["data"]["secret"].as_str().expect("secret").to_string();
-    let code = totp::code_for_time(&totp::decode_secret(&secret).unwrap(), Utc::now()).unwrap();
+    let code = totp::code_for_time(
+        &totp::decode_secret(&secret).unwrap(),
+        aster_drive::runtime::test_support::test_now(),
+    )
+    .unwrap();
     let req = actix_web::test::TestRequest::post()
         .uri("/api/v1/auth/mfa/totp/setup/finish")
         .insert_header(("Cookie", common::access_cookie_header(access)))
@@ -71,10 +71,6 @@ async fn fixture() -> PrimaryAppState {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
-)]
 async fn totp_setup_and_login_requires_pending_cookie() {
     let state = fixture().await;
     let app = create_test_app!(state.clone());
@@ -105,7 +101,7 @@ async fn totp_setup_and_login_requires_pending_cookie() {
     // The setup confirmation spent the current time step; sign in with the next step.
     let code = totp::code_for_time(
         &totp::decode_secret(&secret).unwrap(),
-        Utc::now() + chrono::Duration::seconds(30),
+        aster_drive::runtime::test_support::test_now() + chrono::Duration::seconds(30),
     )
     .unwrap();
     let req = actix_web::test::TestRequest::post()
@@ -197,10 +193,6 @@ async fn recovery_code_is_single_use() {
     assert_eq!(second.status(), 401);
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture seeds a legacy recovery-code row with the current wall clock"
-)]
 async fn seed_legacy_recovery_code(
     state: &PrimaryAppState,
     user_id: i64,
@@ -213,7 +205,7 @@ async fn seed_legacy_recovery_code(
         user_id: Set(user_id),
         code_hash: Set(code_hash),
         used_at: Set(None),
-        created_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -302,10 +294,6 @@ impl MigratorTrait for PreAccountAdoptionMigrator {
 
 /// Builds a file-backed legacy database that still has `users` and `mfa_factors` rows, so
 /// `common::setup_with_database_url` runs the real adoption migrations over it.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy fixtures stamp user and factor rows relative to the current wall clock before running adoption migrations"
-)]
 async fn legacy_mfa_database(username: &str, email: &str, secret: &[u8]) -> (TempDirGuard, String) {
     let directory = std::env::temp_dir().join(format!(
         "asterdrive-mfa-import-{}",
@@ -331,7 +319,7 @@ async fn legacy_mfa_database(username: &str, email: &str, secret: &[u8]) -> (Tem
     .await
     .expect("pre-adoption schema should apply");
 
-    let now = Utc::now() - chrono::Duration::hours(1);
+    let now = aster_drive::runtime::test_support::test_now() - chrono::Duration::hours(1);
     let password_hash =
         aster_forge_crypto::hash_password("password123", &common::test_password_hash_policy(8))
             .expect("test password should hash");
@@ -395,10 +383,6 @@ async fn legacy_mfa_database(username: &str, email: &str, secret: &[u8]) -> (Tem
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "TOTP codes must match the server's current time step; the test computes them from the wall clock"
-)]
 async fn imported_legacy_totp_factor_completes_sign_in() {
     let secret = b"12345678901234567890".to_vec();
     let (_guard, url) = legacy_mfa_database("legacy-mfa", "legacy-mfa@example.com", &secret).await;
@@ -420,7 +404,8 @@ async fn imported_legacy_totp_factor_completes_sign_in() {
     assert_eq!(body["data"]["status"], "mfa_required");
     let flow_token = body["data"]["flow_token"].as_str().unwrap().to_string();
 
-    let code = totp::code_for_time(&secret, Utc::now()).expect("TOTP code");
+    let code = totp::code_for_time(&secret, aster_drive::runtime::test_support::test_now())
+        .expect("TOTP code");
     let verify = actix_web::test::TestRequest::post()
         .uri("/api/v1/auth/mfa/challenge/verify")
         .peer_addr("127.0.0.1:12345".parse().unwrap())

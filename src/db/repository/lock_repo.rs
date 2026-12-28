@@ -299,16 +299,12 @@ pub async fn find_all_by_entity_for_update<C: InTransaction>(
 /// Returns at most one active lock for a resource: the first non-expired row
 /// after sorting by `id` ascending. Use `find_all_by_entity` when callers need
 /// the full lock set.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn find_active_by_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
     entity_id: i64,
+    now: chrono::DateTime<Utc>,
 ) -> Result<Option<resource_lock::Model>> {
-    let now = Utc::now();
     Ok(find_all_by_entity(db, entity_type, entity_id)
         .await?
         .into_iter()

@@ -2,7 +2,7 @@
 
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_tasks::{TaskFilter, TaskKindFilter, TaskKindName, TaskQueue, TaskStatus};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, QuerySelect, Set, sea_query::Expr,
@@ -59,15 +59,11 @@ pub struct CheckpointDelta {
 }
 
 /// Creates a fresh checkpoint row for a migration task with zeroed progress counters.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create<C: ConnectionTrait>(
     db: &C,
     input: CreateCheckpointInput<'_>,
+    now: DateTime<Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    let now = Utc::now();
     storage_migration_checkpoint::ActiveModel {
         task_id: Set(input.task_id),
         source_policy_id: Set(input.source_policy_id),
@@ -121,7 +117,7 @@ pub async fn get_by_task_id(
 /// reloaded before returning.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn advance<C: ConnectionTrait>(
     db: &C,
@@ -130,8 +126,8 @@ pub async fn advance<C: ConnectionTrait>(
     last_processed_blob_id: i64,
     delta: CheckpointDelta,
     last_error: Option<&str>,
+    updated: DateTime<Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    let updated = Utc::now();
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
             storage_migration_checkpoint::Column::Stage,
@@ -203,13 +199,14 @@ pub async fn advance<C: ConnectionTrait>(
 /// Errors with `RecordNotFound` when the checkpoint does not exist.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn set_stage(
     db: &DatabaseConnection,
     task_id: i64,
     stage: &str,
     last_error: Option<&str>,
+    now: DateTime<Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
@@ -222,7 +219,7 @@ pub async fn set_stage(
         )
         .col_expr(
             storage_migration_checkpoint::Column::UpdatedAt,
-            Expr::value(Utc::now()),
+            Expr::value(now),
         )
         .filter(storage_migration_checkpoint::Column::TaskId.eq(task_id))
         .exec(db)

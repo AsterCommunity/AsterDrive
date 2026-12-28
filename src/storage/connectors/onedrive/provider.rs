@@ -11,6 +11,7 @@ use aster_drive_model::types::{
     MicrosoftGraphCloud, StorageCredentialProvider, StorageCredentialStatus,
 };
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_db::clock::WaitBound;
 
 use super::oauth::{
     MicrosoftGraphOAuthClient, MicrosoftTokenResponse, decrypt_application_client_secret,
@@ -320,10 +321,6 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
         self.refresh_access_token().await
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn refresh_access_token(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         let application = cache.credential.application.clone();
@@ -399,7 +396,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 ));
             }
         };
-        let now = Utc::now();
+        let now = aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?;
         let expires_at = token.expires_in.and_then(|seconds| {
             (seconds > 0).then(|| {
                 now.checked_add_signed(Duration::seconds(seconds))
@@ -510,10 +507,6 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
         self.refresh_access_token().await
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn refresh_access_token(&self) -> Result<String> {
         // Cleanup tasks run from a deleted-policy snapshot. Do not write audit
         // records or mark the credential reauth-required here; the original
@@ -561,7 +554,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
                     format!("refresh Microsoft Graph cleanup access token: {error}"),
                 )
             })?;
-        let now = Utc::now();
+        let now = aster_drive_migration::system_clock().now_unlocked(WaitBound::NoLock)?;
         cache.access_token = token.access_token;
         cache.expires_at = token.expires_in.and_then(|seconds| {
             (seconds > 0).then(|| {
@@ -612,6 +605,8 @@ impl MicrosoftGraphCredentialTokenProvider {
             1,
             &plaintext,
         )?;
+        let now = aster_drive_migration::system_clock()
+            .now_unlocked(WaitBound::RowLocksOf("a storage credential update"))?;
         storage_policy_connector_credential_repo::update_if_revision(
             &self.persistence.db,
             self.policy_id,
@@ -619,6 +614,7 @@ impl MicrosoftGraphCredentialTokenProvider {
             1,
             expected_revision,
             ciphertext,
+            now,
         )
         .await
     }
@@ -706,17 +702,18 @@ impl MicrosoftGraphCredentialTokenProvider {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn cached_access_token_is_fresh(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
-    expires_at.is_some_and(|expires_at| {
-        expires_at
-            > Utc::now()
-                .checked_add_signed(Duration::seconds(60))
-                .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
-    })
+    aster_drive_migration::system_clock()
+        .now_unlocked(WaitBound::NoLock)
+        .ok()
+        .is_some_and(|now| {
+            expires_at.is_some_and(|expires_at| {
+                expires_at
+                    > now
+                        .checked_add_signed(Duration::seconds(60))
+                        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
+            })
+        })
 }
 
 fn microsoft_graph_audit_fields(

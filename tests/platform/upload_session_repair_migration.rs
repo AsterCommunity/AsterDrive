@@ -10,7 +10,7 @@ use crate::common;
 use aster_drive::db::repository::{file_repo, policy_repo, upload_session_repo};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{EntityTrait, QueryOrder, Set};
 
 struct SessionRow {
@@ -22,17 +22,13 @@ struct SessionRow {
     file_id: Option<i64>,
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn insert_session(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
     policy_id: i64,
     row: SessionRow,
 ) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     upload_session_repo::create(
         state.writer_db(),
         upload_session::ActiveModel {

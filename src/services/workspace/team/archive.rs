@@ -1,7 +1,6 @@
 //! 团队服务子模块：`archive`。
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{
@@ -37,10 +36,6 @@ fn load_team_archive_retention_days(state: &PrimaryAppState) -> i64 {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cleanup_team_upload_sessions(
     state: &PrimaryAppState,
     sessions: &[upload_session::Model],
@@ -59,12 +54,18 @@ async fn cleanup_team_upload_sessions(
         }
         // This CAS races the final publication's Assembling -> Completed CAS.
         // Once Failed wins, no file publication may claim this session's key.
+        let now = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a team upload session transition",
+            ))?;
         if session.status != UploadSessionStatus::Failed
             && !upload_session_repo::try_fail_with_expiration(
                 state.writer_db(),
                 &session.id,
                 session.status,
-                Utc::now(),
+                now,
+                now,
             )
             .await?
         {
@@ -306,13 +307,11 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
 
 /// Force deletes archived teams whose archive time passed the retention window,
 /// returning the number of teams removed and writing a cleanup audit record per team.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn cleanup_expired_archived_teams(state: &PrimaryAppState) -> Result<u64> {
     let retention_days = load_team_archive_retention_days(state);
-    let cutoff = Utc::now()
+    let cutoff = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
         .checked_sub_signed(chrono::Duration::days(retention_days))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
     let expired = team_repo::find_archived_before(state.writer_db(), cutoff).await?;

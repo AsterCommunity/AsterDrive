@@ -81,10 +81,6 @@ impl StorageDriver for SparseVideo {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn blob(size: u64) -> file_blob::Model {
     file_blob::Model {
         id: 1,
@@ -99,8 +95,8 @@ fn blob(size: u64) -> file_blob::Model {
         ref_count: 1,
         cleanup_pending_since: None,
         adoptable: Some(true),
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: crate::test_support::test_now(),
+        updated_at: crate::test_support::test_now(),
     }
 }
 

@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
 use crate::errors::{AsterError, Result};
@@ -140,15 +140,16 @@ async fn init_presigned_remote_upload(
 }
 
 /// Persist the remote target selection before issuing the single-object browser upload response.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn init_remote_presigned_single_upload(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
     driver: &dyn aster_drive_storage::StorageDriver,
 ) -> Result<InitUploadResponse> {
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "an upload session transaction",
+        ))?;
     with_unique_upload_id(|upload_id| async {
         let temp_key = aster_drive_storage::object_path::upload_path(&upload_id)?;
         let inserted = try_persist_upload_session(
@@ -176,10 +177,11 @@ async fn init_remote_presigned_single_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now()
+                expires_at: now
                     .checked_add_signed(Duration::hours(1))
                     .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
+            now,
         )
         .await?;
         if !inserted {

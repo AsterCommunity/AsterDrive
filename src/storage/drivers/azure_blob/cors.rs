@@ -111,10 +111,6 @@ impl AzureBlobDriver {
         Ok(url)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn request_blob_service_properties(
         &self,
         client: &aster_forge_http::HttpClient,
@@ -122,7 +118,8 @@ impl AzureBlobDriver {
         body: Option<String>,
     ) -> Result<(String, Option<String>)> {
         let url = self.blob_service_properties_url()?;
-        let date = chrono::Utc::now()
+        let date = aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .format("%a, %d %b %Y %H:%M:%S GMT")
             .to_string();
         let content_type = match body {

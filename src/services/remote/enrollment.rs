@@ -7,6 +7,7 @@ use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::follower_enrollment_session;
 use aster_drive_model::types::ResolvedRemoteTransport;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use chrono::{Duration, Utc};
 use sea_orm::Set;
@@ -100,10 +101,6 @@ pub struct RemoteEnrollmentAckInfo {
 /// pending session, stores hashed `token`/`ack_token` pairs with a bounded
 /// TTL, and returns the plain-text token plus a ready-to-run command. Fails
 /// once the node's enrollment has completed; it never runs again.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create_enrollment_command<S: SharedRuntimeState>(
     state: &S,
     remote_node_id: i64,
@@ -130,15 +127,18 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
     let ack_token = format!("enr_ack_{}", aster_forge_utils::id::new_short_token());
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let ack_token_hash = aster_forge_crypto::sha256_hex(ack_token.as_bytes());
-    let expires_at = Utc::now()
+    let created_at = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an enrollment session transaction"))?;
+    let expires_at = created_at
         .checked_add_signed(Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
-    let created_at = Utc::now();
 
     transaction::with_transaction(state.writer_db(), async |txn| {
         follower_enrollment_session_repo::invalidate_pending_for_managed_follower(
             txn,
             remote_node_id,
+            created_at,
         )
         .await?;
         follower_enrollment_session_repo::create(
@@ -175,10 +175,6 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
 /// a transaction, so a token is redeemable exactly once; repeated, expired,
 /// replaced, or already-completed sessions fail with the terminal messages
 /// exported above.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
     state: &S,
     token: &str,
@@ -190,7 +186,9 @@ pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
 
     let token_hash = aster_forge_crypto::sha256_hex(trimmed.as_bytes());
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("an enrollment session transaction"))?;
         let claimed =
             follower_enrollment_session_repo::claim_redeemable_by_token_hash(txn, &token_hash, now)
                 .await?;
@@ -239,6 +237,7 @@ pub async fn ack_enrollment_token<S: SharedRuntimeState>(
     }
 
     let ack_token_hash = normalize_ack_token_hash(trimmed);
+    let clock = state.clock().clone();
     transaction::with_transaction(state.writer_db(), async |txn| {
         let enrollment =
             follower_enrollment_session_repo::find_by_ack_token_hash(txn, &ack_token_hash)
@@ -265,7 +264,8 @@ pub async fn ack_enrollment_token<S: SharedRuntimeState>(
             ));
         }
 
-        if !follower_enrollment_session_repo::mark_acked(txn, enrollment.id).await? {
+        let now = clock.now_unlocked(WaitBound::RowLocksOf("an enrollment session transaction"))?;
+        if !follower_enrollment_session_repo::mark_acked(txn, enrollment.id, now).await? {
             return Err(AsterError::validation_error(
                 "enrollment session could not be acknowledged",
             ));

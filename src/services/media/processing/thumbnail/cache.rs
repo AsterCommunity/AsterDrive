@@ -10,6 +10,7 @@ use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use aster_drive_model::entities::file_blob;
 use aster_drive_storage::{StorageDriver, StorageErrorKind};
+use aster_forge_db::clock::WaitBound;
 use aster_forge_utils::numbers::u64_to_usize;
 
 use crate::services::media::processing::shared::{
@@ -54,7 +55,10 @@ pub(crate) async fn delete_thumbnail_with_driver(
         }
     }
 
-    if let Err(error) = file_repo::clear_thumbnail_metadata(state.writer_db(), blob.id).await {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?;
+    if let Err(error) = file_repo::clear_thumbnail_metadata(state.writer_db(), blob.id, now).await {
         tracing::warn!(
             blob_id = blob.id,
             "failed to clear thumbnail metadata: {error}"
@@ -92,7 +96,10 @@ pub(super) async fn load_thumbnail_if_exists_with_context(
             expected_thumbnail_version = expected_version,
             "clearing stale thumbnail metadata before loading"
         );
-        clear_thumbnail_metadata(state, blob).await;
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?;
+        clear_thumbnail_metadata(state, blob, now).await;
     }
 
     if blob.thumbnail_processor.as_deref() == Some(expected_processor)
@@ -129,12 +136,16 @@ pub(super) async fn load_thumbnail_if_exists_with_context(
             cache_source = "computed_path",
             "thumbnail cache hit"
         );
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?;
         persist_thumbnail_metadata(
             state,
             blob,
             &expected_path,
             expected_processor,
             &expected_version,
+            now,
         )
         .await;
         return Ok(Some(ThumbnailData {
@@ -156,7 +167,10 @@ pub(super) async fn load_thumbnail_from_path(
 ) -> Result<Option<Bytes>> {
     let thumbnail = read_thumbnail_from_path(blob.id, driver, path).await?;
     if thumbnail.is_none() && clear_metadata_on_missing {
-        clear_thumbnail_metadata(state, blob).await;
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a blob thumbnail metadata update"))?;
+        clear_thumbnail_metadata(state, blob, now).await;
     }
     Ok(thumbnail)
 }
@@ -214,8 +228,12 @@ async fn read_thumbnail_from_path(
     Ok(Some(Bytes::from(data)))
 }
 
-async fn clear_thumbnail_metadata(state: &PrimaryAppState, blob: &file_blob::Model) {
-    if let Err(error) = file_repo::clear_thumbnail_metadata(state.writer_db(), blob.id).await {
+async fn clear_thumbnail_metadata(
+    state: &PrimaryAppState,
+    blob: &file_blob::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    if let Err(error) = file_repo::clear_thumbnail_metadata(state.writer_db(), blob.id, now).await {
         tracing::warn!(
             blob_id = blob.id,
             "failed to clear stale thumbnail metadata: {error}"
@@ -229,9 +247,10 @@ pub(super) async fn persist_thumbnail_metadata(
     path: &str,
     processor: &str,
     version: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) {
     if let Err(error) =
-        file_repo::set_thumbnail_metadata(state.writer_db(), blob.id, path, processor, version)
+        file_repo::set_thumbnail_metadata(state.writer_db(), blob.id, path, processor, version, now)
             .await
     {
         tracing::warn!(

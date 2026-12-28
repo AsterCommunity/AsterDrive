@@ -80,7 +80,8 @@ pub(in crate::cli::commands::doctor) async fn doctor_blob_ref_count_check(
     let mut fixed = 0usize;
 
     if fix && detected > 0 {
-        fixed = integrity::repair_blob_ref_counts(db, policy_id).await?;
+        let clock = aster_drive_migration::system_clock();
+        fixed = integrity::repair_blob_ref_counts(db, policy_id, &clock).await?;
         drifts = integrity::audit_blob_ref_counts_with_limit(db, policy_id, SAMPLE_LIMIT).await?;
     }
 

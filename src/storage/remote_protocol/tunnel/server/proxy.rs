@@ -33,6 +33,7 @@ use crate::storage::remote_protocol::{
 };
 use aster_drive_model::entities::managed_follower;
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_db::clock::WaitBound;
 
 /// Internal endpoint path prefix a standby primary calls to proxy tunnel
 /// traffic through the follower tunnel's owning runtime.
@@ -94,10 +95,6 @@ impl ClusterRemoteTunnelBroker {
         clippy::too_many_arguments,
         reason = "proxy streaming keeps the authenticated owner, target, request metadata, and body explicit at the transport boundary"
     )]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn send_proxy_stream(
         &self,
         owner: &super::RemoteTunnelOwnerLease,
@@ -128,7 +125,9 @@ impl ClusterRemoteTunnelBroker {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = aster_drive_migration::system_clock()
+            .now_unlocked(WaitBound::NoLock)?
+            .timestamp();
         let nonce = aster_forge_utils::id::new_uuid();
         // proxy body 是流式转发，无法预计算 digest，签空串占位
         let signature = sign_internal_request(
@@ -446,10 +445,6 @@ fn bridge_payload(mut body: actix_web::web::Payload) -> Box<dyn AsyncRead + Unpi
     Box::new(reader)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn authorize_proxy_request<S: SharedRuntimeState>(
     state: &S,
     directory: &RemoteTunnelOwnerDirectory,
@@ -472,12 +467,10 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid tunnel proxy timestamp"))?;
     let nonce = proxy_header(req.headers(), INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = proxy_header(req.headers(), INTERNAL_AUTH_SIGNATURE_HEADER)?;
-    if chrono::Utc::now()
-        .timestamp()
-        .saturating_sub(timestamp)
-        .abs()
-        > INTERNAL_AUTH_SKEW_SECS
-    {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a tunnel proxy nonce reservation"))?;
+    if now.timestamp().saturating_sub(timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "tunnel proxy timestamp is outside allowed skew",
         ));
@@ -512,14 +505,16 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         ));
     }
     let nonce_key = format!("remote_tunnel_proxy_nonce:{nonce}");
+    let expires_at = now
+        .checked_add_signed(chrono::Duration::seconds(
+            INTERNAL_AUTH_NONCE_TTL_SECS as i64,
+        ))
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     if !crate::db::repository::remote_request_nonce_repo::reserve(
         state.writer_db(),
         &nonce_key,
-        chrono::Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(
-                INTERNAL_AUTH_NONCE_TTL_SECS as i64,
-            ))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+        expires_at,
+        now,
     )
     .await?
     {
@@ -751,10 +746,6 @@ mod tests {
         assert!(!headers.contains_key(REMOTE_TUNNEL_PROXY_RESPONSE_HEADER));
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn claimed_directory() -> RemoteTunnelOwnerDirectory {
         let db = crate::db::connect_with_metrics(
             &crate::config::DatabaseConfig {
@@ -767,7 +758,7 @@ mod tests {
         .await
         .unwrap();
         Migrator::up(&db, None).await.unwrap();
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         managed_follower::ActiveModel {
             id: Set(7),
             name: Set("proxy follower".to_string()),
@@ -809,12 +800,8 @@ mod tests {
         directory
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn proxy_remote_node() -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         managed_follower::Model {
             id: 7,
             name: "proxy follower".to_string(),
@@ -922,14 +909,10 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn proxy_auth_accepts_once_and_rejects_nonce_replay() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = crate::test_support::test_now().timestamp();
         let request = proxy_auth_request(
             directory.proxy_secret(),
             timestamp,
@@ -971,14 +954,10 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn proxy_auth_rejects_missing_expired_wrong_and_short_signatures() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::test_support::test_now().timestamp();
 
         let missing = actix_web::test::TestRequest::post()
             .uri(&format!("{REMOTE_TUNNEL_PROXY_PATH_PREFIX}/7"))
@@ -1075,14 +1054,10 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn proxy_auth_binds_runtime_identity_and_uses_cluster_wide_nonce() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = crate::test_support::test_now().timestamp();
         let signed = proxy_auth_request(
             directory.proxy_secret(),
             timestamp,
@@ -1158,14 +1133,10 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn legacy_proxy_auth_remains_rollout_compatible_without_reopening_replay() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = crate::test_support::test_now().timestamp();
         let first = proxy_auth_request_with_identity(
             directory.proxy_secret(),
             timestamp,
@@ -1209,10 +1180,6 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn owner_proxy_does_not_follow_follower_selected_redirects() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let reached = Arc::new(AtomicUsize::new(0));
@@ -1262,7 +1229,7 @@ mod tests {
             runtime_id: "runtime-owner".into(),
             internal_endpoint: format!("http://{owner_address}"),
             fencing_token: "fencing-token".into(),
-            lease_expires_at: chrono::Utc::now(),
+            lease_expires_at: crate::test_support::test_now(),
         };
         let response = broker
             .send_proxy_stream(
@@ -1284,10 +1251,6 @@ mod tests {
     }
 
     #[actix_web::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn proxy_stream_preserves_marked_follower_errors_and_rejects_owner_errors() {
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
@@ -1303,7 +1266,7 @@ mod tests {
             runtime_id: "runtime-owner".to_string(),
             internal_endpoint: proxied_endpoint,
             fencing_token: "owner-fencing".to_string(),
-            lease_expires_at: chrono::Utc::now() + chrono::Duration::minutes(1),
+            lease_expires_at: crate::test_support::test_now() + chrono::Duration::minutes(1),
         };
         let mut response = broker
             .send_proxy_stream(

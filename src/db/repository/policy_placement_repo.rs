@@ -139,15 +139,10 @@ pub async fn count_targets_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use sea_orm::{DbBackend, MockDatabase, MockExecResult};
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn rule(id: i64, group_id: i64) -> storage_policy_group_rule::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         storage_policy_group_rule::Model {
             id,
             group_id,
@@ -163,12 +158,8 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn target(id: i64, rule_id: i64, policy_id: i64) -> storage_policy_group_rule_target::Model {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         storage_policy_group_rule_target::Model {
             id,
             rule_id,

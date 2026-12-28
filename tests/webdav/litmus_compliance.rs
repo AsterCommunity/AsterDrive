@@ -19,7 +19,6 @@ use aster_drive::config::WebDavConfig;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::webdav_account;
 use base64::Engine;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -368,12 +367,8 @@ fn litmus_database_url(group: &str) -> (String, aster_forge_utils::raii::TempDir
     (format!("sqlite://{}?mode=rwc", database.display()), guard)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await

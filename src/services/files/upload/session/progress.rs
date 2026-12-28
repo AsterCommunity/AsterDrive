@@ -289,12 +289,16 @@ async fn list_recoverable_sessions_impl(
     team_id: Option<i64>,
     frontend_client_id: Option<&str>,
 ) -> Result<Vec<RecoverableUploadSessionResponse>> {
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let sessions = upload_session_repo::find_recoverable_by_owner(
         state.reader_db(),
         user_id,
         team_id,
         frontend_client_id,
         RECOVERABLE_UPLOAD_SESSIONS_LIMIT,
+        now,
     )
     .await?;
     stream::iter(sessions)
@@ -499,15 +503,11 @@ mod tests {
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn session(
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
     ) -> upload_session::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         upload_session::Model {
             id: "progress-test".to_string(),
             user_id: 1,

@@ -190,17 +190,13 @@ pub fn external_auth_provider_model(
     oidc_external_auth_provider_model(key, issuer_url, enabled, "openid email profile")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture seeds an OIDC external auth provider row with the current wall clock"
-)]
 fn oidc_external_auth_provider_model(
     key: &str,
     issuer_url: &str,
     enabled: bool,
     scopes: &str,
 ) -> external_auth_provider::ActiveModel {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     external_auth_provider::ActiveModel {
         key: Set(key.to_string()),
         display_name: Set(format!("{key} provider")),

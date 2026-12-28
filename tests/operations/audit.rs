@@ -420,10 +420,6 @@ async fn test_audit_log_redacts_generated_admin_create_user_password() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_audit_log_recorded_on_admin_task_cleanup() {
     let state = common::setup().await;
     let app = create_test_app!(state);
@@ -434,7 +430,7 @@ async fn test_audit_log_recorded_on_admin_task_cleanup() {
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({
-            "finished_before": chrono::Utc::now().to_rfc3339()
+            "finished_before": aster_drive::runtime::test_support::test_now().to_rfc3339()
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
@@ -449,10 +445,6 @@ async fn test_audit_log_recorded_on_admin_task_cleanup() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_audit_cleanup_retention_zero_keeps_logs() {
     let state = common::setup().await;
     state
@@ -472,7 +464,8 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
         ),
     )
     .await;
-    let old_created_at = chrono::Utc::now() - chrono::Duration::days(365);
+    let old_created_at =
+        aster_drive::runtime::test_support::test_now() - chrono::Duration::days(365);
     set_audit_row_created_at(&state, row_id, old_created_at).await;
 
     let outcome = run_audit_upkeep(&state).await;
@@ -1561,13 +1554,9 @@ async fn test_audit_log_recorded_on_team_lifecycle() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_audit_log_recorded_on_team_archive_cleanup() {
     use actix_web::{App, web};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -1613,7 +1602,7 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
             .await
             .unwrap()
             .into_active_model();
-    let archived_at = Utc::now() - Duration::days(10);
+    let archived_at = aster_drive::runtime::test_support::test_now() - Duration::days(10);
     archived_team.archived_at = Set(Some(archived_at));
     archived_team.updated_at = Set(archived_at);
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
@@ -1672,10 +1661,6 @@ async fn test_audit_ip_ignores_client_forwarded_headers_without_trusted_proxies(
 
 /// Verify migrated remote target audit supports filters presentation and csv.
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv() {
     use aster_drive_migration::MigratorTrait;
     // The rename is a historical product migration: it rewrites the legacy
@@ -1722,7 +1707,7 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
             Some(r#"{"target_key":"rst_historical","driver_type":"s3"}"#).into(),
             Option::<String>::None.into(),
             Option::<String>::None.into(),
-            chrono::Utc::now().into(),
+            aster_drive::runtime::test_support::test_now().into(),
         ],
     ))
     .await

@@ -21,7 +21,6 @@ use aster_forge_config::system::{
 };
 use aster_forge_webdav::observe::DavEventOutcome;
 use aster_forge_xml::{BorrowedDocument, ElementRef};
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
     QueryFilter, Set,
@@ -184,10 +183,6 @@ async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &s
         .count() as u64
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -201,15 +196,11 @@ fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: "webdav".to_string(),
         description: "test runtime config".to_string(),
-        updated_at: Utc::now(),
+        updated_at: aster_drive::runtime::test_support::test_now(),
         updated_by: None,
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
     SystemConfigEntry {
         id: 0,
@@ -223,7 +214,7 @@ fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: "webdav".to_string(),
         description: "test runtime config".to_string(),
-        updated_at: Utc::now(),
+        updated_at: aster_drive::runtime::test_support::test_now(),
         updated_by: None,
     }
 }
@@ -398,12 +389,8 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -446,14 +433,10 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
 
 /// Create team and personal WebDAV accounts through the product team-creation path.
 /// Publish the routing snapshot as a real deployment does before serving team writes.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn seed_real_team_webdav_accounts(
     state: &PrimaryAppState,
 ) -> (String, String, String, String, i64) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -1749,10 +1732,6 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
@@ -1780,7 +1759,7 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
         .await
         .expect("test user query should succeed")
         .expect("test user should exist");
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let parent = folder::ActiveModel {
         name: Set("large-lockdiscovery".to_string()),
         parent_id: Set(None),
@@ -9887,14 +9866,14 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
+        reason = "bulk query update (`sea_orm::sea_query::Query::update`) predates the Forge database/Clock/KeyOrdered adoption; migrate in the owning flow"
     )]
     async fn set_purge_task_status(
         state: &aster_drive::runtime::PrimaryAppState,
         task_id: i64,
         status: BackgroundTaskStatus,
     ) {
-        let now = chrono::Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         let mut update = Query::update();
         update
             .table(Alias::new("aster_forge_tasks"))

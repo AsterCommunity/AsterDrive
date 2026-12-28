@@ -1,6 +1,6 @@
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_db::transaction;
 use aster_forge_db::transaction::InTransaction;
-use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use crate::db::repository::{folder_repo, lock_namespace_repo, lock_repo, team_repo, user_repo};
@@ -72,13 +72,14 @@ pub async fn enforce_file_mutation_on<C: InTransaction>(
     txn: &C,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<file::Model> {
     let target = LockTarget {
         workspace: LockWorkspace::from_file(file)?,
         root: LockRoot::File { file_id: file.id },
         depth: LockDepth::Resource,
     };
-    let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, target.workspace, clock).await?;
     let current = crate::db::repository::file_repo::lock_by_id(txn, file.id).await?;
     if LockWorkspace::from_file(&current)? != target.workspace {
         return Err(AsterError::resource_locked(
@@ -91,6 +92,7 @@ pub async fn enforce_file_mutation_on<C: InTransaction>(
         target,
         current.folder_id,
         credentials,
+        clock,
     )
     .await?;
     Ok(current)
@@ -107,6 +109,7 @@ pub async fn enforce_folder_mutation_on<C: InTransaction>(
     folder: &folder::Model,
     depth: LockDepth,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<folder::Model> {
     let target = LockTarget {
         workspace: LockWorkspace::from_folder(folder)?,
@@ -115,7 +118,7 @@ pub async fn enforce_folder_mutation_on<C: InTransaction>(
         },
         depth,
     };
-    let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, target.workspace, clock).await?;
     let current = folder_repo::lock_by_id(txn, folder.id).await?;
     if LockWorkspace::from_folder(&current)? != target.workspace {
         return Err(AsterError::resource_locked(
@@ -128,6 +131,7 @@ pub async fn enforce_folder_mutation_on<C: InTransaction>(
         target,
         current.parent_id,
         credentials,
+        clock,
     )
     .await?;
     Ok(current)
@@ -144,8 +148,9 @@ pub async fn enforce_collection_membership_mutation_on<C: InTransaction>(
     workspace: LockWorkspace,
     parent_folder_id: Option<i64>,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<()> {
-    let namespace = lock_workspace_for_mutation_on(txn, workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, workspace, clock).await?;
     let (root, ancestor_parent_id) = match parent_folder_id {
         Some(folder_id) => {
             let parent = folder_repo::lock_by_id(txn, folder_id).await?;
@@ -178,6 +183,7 @@ pub async fn enforce_collection_membership_mutation_on<C: InTransaction>(
         },
         ancestor_parent_id,
         credentials,
+        clock,
     )
     .await
 }
@@ -187,9 +193,10 @@ pub async fn enforce_file_mutation(
     db: &DatabaseConnection,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_file_mutation_on(txn, file, credentials).await?;
+        enforce_file_mutation_on(txn, file, credentials, clock).await?;
         Ok(())
     })
     .await
@@ -201,9 +208,10 @@ pub async fn enforce_folder_mutation(
     folder: &folder::Model,
     depth: LockDepth,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_folder_mutation_on(txn, folder, depth, credentials).await?;
+        enforce_folder_mutation_on(txn, folder, depth, credentials, clock).await?;
         Ok(())
     })
     .await
@@ -215,24 +223,22 @@ pub async fn enforce_folder_mutation(
 pub async fn lock_workspace_for_mutation_on<C: InTransaction>(
     txn: &C,
     workspace: LockWorkspace,
+    clock: &Clock,
 ) -> Result<aster_drive_model::entities::resource_lock_namespace::Model> {
     let (workspace_type, workspace_id) = workspace.persistence_key();
-    lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id).await
+    lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id, clock).await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn enforce_mutation_locks_in_namespace_on<C: InTransaction>(
     txn: &C,
     namespace_id: i64,
     target: LockTarget,
     parent_folder_id: Option<i64>,
     credentials: &SubmittedLockCredentials<'_>,
+    clock: &Clock,
 ) -> Result<()> {
     let ancestor_ids = load_ancestor_ids(txn, target.workspace, parent_folder_id).await?;
-    let now = Utc::now();
+    let now = clock.now_unlocked(WaitBound::RowLocksOf("a resource lock transaction"))?;
 
     let locks = lock_repo::find_all_by_namespace_for_update(txn, namespace_id).await?;
     for lock in &locks {

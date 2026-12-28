@@ -602,12 +602,8 @@ mod tests {
         );
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn team_row(id: i64) -> team::Model {
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         team::Model {
             id,
             name: format!("team{id}"),

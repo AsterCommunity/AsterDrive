@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU32;
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
 use crate::errors::{AsterError, Result};
@@ -76,10 +76,6 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -100,7 +96,11 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
                 "storage policy temp cleanup grace",
             )?))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         if not_before > now {
             let wait = not_before
                 .signed_duration_since(now)
@@ -111,7 +111,11 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
             context.sleep_or_stop(wait).await?;
         }
 
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
@@ -128,7 +132,7 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
             })
             .await?;
 
-        let policy = policy_model_from_snapshot(&payload.policy);
+        let policy = policy_model_from_snapshot(&payload.policy, at);
         let driver = build_cleanup_driver(
             state.driver_registry().connectors(),
             state,
@@ -138,7 +142,11 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
             },
         )
         .await?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
@@ -243,7 +251,11 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
             TASK_STEP_CLEANUP_OBJECTS,
             Some("Temporary upload cleanup finished"),
             Some((total_targets, total_targets)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
         context
             .progress(TaskProgress {
@@ -321,12 +333,9 @@ fn policy_snapshot(policy: &storage_policy::Model) -> StoragePolicyCleanupPolicy
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 fn policy_model_from_snapshot(
     policy: &StoragePolicyCleanupPolicySnapshot,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> storage_policy::Model {
     storage_policy::Model {
         id: policy.id,
@@ -337,8 +346,8 @@ fn policy_model_from_snapshot(
         allowed_types: StoredStoragePolicyAllowedTypes(policy.allowed_types.clone()),
         is_default: policy.is_default,
         chunk_size: policy.chunk_size,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: now,
+        updated_at: now,
     }
 }
 

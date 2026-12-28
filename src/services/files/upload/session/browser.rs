@@ -18,6 +18,7 @@ use aster_drive_storage::{
     BrowserUploadContext, BrowserUploadObservation, BrowserUploadProtocol, BrowserUploadReceipt,
     BrowserUploadRequest, BrowserUploadTransition,
 };
+use aster_forge_db::clock::WaitBound;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -269,10 +270,6 @@ pub(crate) fn stored_step(
         })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn advance_session(
     state: &PrimaryAppState,
     session: &upload_session::Model,
@@ -288,7 +285,10 @@ pub(crate) async fn advance_session(
             UploadSessionStatus::Uploading,
         ));
     }
-    if session.expires_at <= chrono::Utc::now() {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload session update"))?;
+    if session.expires_at <= now {
         return Err(AsterError::upload_session_expired("upload session expired"));
     }
     let mut secret = decrypt_provider_session(state, session)?;
@@ -390,6 +390,9 @@ pub(crate) async fn advance_session(
         &session.id,
         previous,
         &next,
+        state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("an upload session update"))?,
     )
     .await?
     {

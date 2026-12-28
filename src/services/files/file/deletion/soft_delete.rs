@@ -21,6 +21,7 @@ pub(crate) async fn delete_in_scope(
         async |txn, effects| {
             let file = delete_in_scope_on(
                 txn,
+                state.clock(),
                 state.account_store(),
                 scope,
                 id,
@@ -54,11 +55,12 @@ pub(crate) async fn delete_in_scope(
 /// 所有入口传递实际锁凭据；协议不能用裸 boolean 绕过产品层锁校验。
 /// 父集合成员移除与目标内容修改是两个独立约束，都在同一个 writer transaction 内验证。
 #[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
+    clippy::too_many_arguments,
+    reason = "soft deletion carries the transaction, injected clock, account state, storage effects, scope, source and task queue"
 )]
 pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
+    clock: &aster_forge_db::clock::Clock,
     accounts: &aster_forge_auth::accounts::AccountStore,
     scope: WorkspaceStorageScope,
     id: i64,
@@ -77,16 +79,21 @@ pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransac
     let snapshot = file_repo::find_by_id(db, id).await?;
     access.file(&snapshot).await?;
     let file =
-        crate::services::files::lock::enforce_file_mutation_on(db, &snapshot, credentials).await?;
+        crate::services::files::lock::enforce_file_mutation_on(db, &snapshot, credentials, clock)
+            .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_file(&file)?;
     crate::services::files::lock::enforce_collection_membership_mutation_on(
         db,
         workspace,
         file.folder_id,
         credentials,
+        clock,
     )
     .await?;
-    file_repo::soft_delete(db, id).await?;
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a file trash transaction",
+    ))?;
+    file_repo::soft_delete(db, id, now).await?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         db,
         accounts,
@@ -95,7 +102,7 @@ pub(crate) async fn delete_in_scope_on<C: aster_forge_db::transaction::InTransac
     )
     .await?;
     let mut after = file.clone();
-    after.deleted_at = Some(chrono::Utc::now());
+    after.deleted_at = Some(now);
     crate::services::workspace::activity::file_changed(
         db,
         &ctx,

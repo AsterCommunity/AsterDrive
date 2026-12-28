@@ -5,6 +5,7 @@
     expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
 )]
 use actix_web::http::header::HeaderValue;
+use aster_forge_db::clock::WaitBound;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -54,11 +55,13 @@ pub(crate) async fn create_session_for_shared_file_for_origin(
     request_origin: &aster_forge_utils::url::RequestOrigin,
 ) -> Result<ShareStreamSessionInfo> {
     let (share, file) = super::load_preview_shared_file(state, share_token).await?;
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
     let payload = build_payload(
         ShareStreamSubject::ShareFile {
             share_token: share.token.clone(),
         },
         share_stream_session_ttl_secs_i64(state)?,
+        now,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
     super::initialize_share_download(state, &share).await?;
@@ -72,12 +75,14 @@ pub(crate) async fn create_session_for_shared_folder_file_for_origin(
     request_origin: &aster_forge_utils::url::RequestOrigin,
 ) -> Result<ShareStreamSessionInfo> {
     let (share, file) = super::load_preview_shared_folder_file(state, share_token, file_id).await?;
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
     let payload = build_payload(
         ShareStreamSubject::ShareFolderFile {
             share_token: share.token.clone(),
             file_id: file.id,
         },
         share_stream_session_ttl_secs_i64(state)?,
+        now,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
     super::initialize_share_download(state, &share).await?;
@@ -126,15 +131,15 @@ fn share_stream_session_ttl_secs_i64(state: &impl SharedRuntimeState) -> Result<
     )?)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
-fn build_payload(subject: ShareStreamSubject, ttl_secs: i64) -> ShareStreamSessionPayload {
+fn build_payload(
+    subject: ShareStreamSubject,
+    ttl_secs: i64,
+    now: DateTime<Utc>,
+) -> ShareStreamSessionPayload {
     ShareStreamSessionPayload {
         version: 2,
         subject,
-        exp: (Utc::now()
+        exp: (now
             .checked_add_signed(Duration::seconds(ttl_secs))
             .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC))
         .timestamp(),
@@ -202,10 +207,6 @@ fn encode_payload(payload: &ShareStreamSessionPayload) -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn resolve_session_target(
     state: &impl SharedRuntimeState,
     share_token: &str,
@@ -214,7 +215,8 @@ async fn resolve_session_target(
     let (payload_segment, signature) = split_token(session_token)?;
     let payload = decode_payload(payload_segment)?;
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < Utc::now() {
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    if expires_at < now {
         return Err(AsterError::share_expired("share stream session expired"));
     }
 
@@ -352,7 +354,6 @@ mod tests {
     };
     use crate::config::RuntimeConfig;
     use aster_drive_model::entities::share;
-    use chrono::Utc;
 
     #[test]
     fn uncharged_legacy_or_unknown_version_sessions_cannot_be_redeemed() {
@@ -362,6 +363,7 @@ mod tests {
                 share_token: "share".into(),
             },
             3600,
+            crate::test_support::test_now(),
         ))
         .unwrap();
         value.as_object_mut().unwrap().remove("version");
@@ -382,6 +384,7 @@ mod tests {
                 file_id: 42,
             },
             3600,
+            crate::test_support::test_now(),
         );
         let encoded = encode_payload(&payload).unwrap();
         let decoded = decode_payload(&encoded).unwrap();
@@ -399,19 +402,16 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn payload_uses_supplied_ttl() {
-        let before = Utc::now().timestamp();
+        let before = crate::test_support::test_now().timestamp();
         let payload = build_payload(
             ShareStreamSubject::ShareFile {
                 share_token: "share_token".to_string(),
             },
             7200,
+            crate::test_support::test_now(),
         );
-        let after = Utc::now().timestamp();
+        let after = crate::test_support::test_now().timestamp();
 
         assert!(payload.exp >= before + 7200);
         assert!(payload.exp <= after + 7200);
@@ -419,10 +419,6 @@ mod tests {
 
     /// The Forge HMAC helpers must produce the exact bytes the stream-session format always used.
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn stream_session_signature_bytes_are_pinned() {
         let file = aster_drive_model::entities::file::Model {
             id: 1,
@@ -442,8 +438,8 @@ mod tests {
             extension: "txt".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Document,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             deleted_at: None,
         };
         let share = share::Model {
@@ -458,8 +454,8 @@ mod tests {
             max_downloads: 0,
             download_count: 0,
             view_count: 0,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
         };
         let signature = sign_shared_payload(&share, &file, "payload", "secret").unwrap();
         assert_eq!(signature, "RXJgu2nl1XTCk7YrjNWIIpCXjJyyrdDgyr7O1Nlt6Hw");

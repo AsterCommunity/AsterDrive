@@ -10,6 +10,11 @@ pub(super) async fn reconcile_target<S: FollowerRuntimeState>(
     target: remote_storage_target::Model,
 ) -> Result<remote_storage_target::Model> {
     let apply_result = validate_driver_from_target(state, &target).await;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a remote storage target reconciliation",
+        ))?;
 
     match apply_result {
         Ok(()) => {
@@ -19,6 +24,7 @@ pub(super) async fn reconcile_target<S: FollowerRuntimeState>(
                 target.desired_revision,
                 Some(target.desired_revision),
                 "",
+                now,
             )
             .await
         }
@@ -29,6 +35,7 @@ pub(super) async fn reconcile_target<S: FollowerRuntimeState>(
                 target.desired_revision,
                 None,
                 error.message(),
+                now,
             )
             .await
         }

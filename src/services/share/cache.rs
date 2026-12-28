@@ -242,18 +242,21 @@ async fn load_active_ids_from_database(
     kind: ShareTargetKind,
     ids: &[i64],
 ) -> Result<HashSet<i64>> {
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     match (scope, kind) {
         (WorkspaceResourceScope::Personal { user_id }, ShareTargetKind::File) => {
-            share_repo::find_active_file_ids(state.reader_db(), user_id, ids).await
+            share_repo::find_active_file_ids(state.reader_db(), user_id, ids, now).await
         }
         (WorkspaceResourceScope::Personal { user_id }, ShareTargetKind::Folder) => {
-            share_repo::find_active_folder_ids(state.reader_db(), user_id, ids).await
+            share_repo::find_active_folder_ids(state.reader_db(), user_id, ids, now).await
         }
         (WorkspaceResourceScope::Team { team_id }, ShareTargetKind::File) => {
-            share_repo::find_active_team_file_ids(state.reader_db(), team_id, ids).await
+            share_repo::find_active_team_file_ids(state.reader_db(), team_id, ids, now).await
         }
         (WorkspaceResourceScope::Team { team_id }, ShareTargetKind::Folder) => {
-            share_repo::find_active_team_folder_ids(state.reader_db(), team_id, ids).await
+            share_repo::find_active_team_folder_ids(state.reader_db(), team_id, ids, now).await
         }
     }
 }

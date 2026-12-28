@@ -6,7 +6,6 @@
 //! - 不能把团队降成“没有 owner”或“没有任何 manager”
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -56,10 +55,6 @@ pub async fn get_admin_member(
 }
 
 /// Adds a user to a team without membership checks; the caller supplies the target role directly.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn add_admin_member(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -73,7 +68,9 @@ pub async fn add_admin_member(
         ));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -109,10 +106,6 @@ pub async fn add_admin_member(
 }
 
 /// Changes a member's role while guarding the last-owner and last-manager invariants.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update_admin_member_role(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -141,7 +134,9 @@ pub async fn update_admin_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user =
                 user_repo::find_by_id(txn, state.account_store(), member_user_id).await?;
@@ -238,10 +233,6 @@ pub async fn get_member(
 }
 
 /// Adds a member from within the team; managers may add members and admins, only owners may mint owners.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn add_member(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -256,7 +247,9 @@ pub async fn add_member(
         ));
     }
 
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -310,10 +303,6 @@ pub async fn add_member(
 
 /// Changes a member's role; owner roles can only be granted or revoked by an owner,
 /// and the last-owner and last-manager invariants are enforced.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update_member_role(
     state: &impl SharedRuntimeState,
     team_id: i64,
@@ -365,7 +354,9 @@ pub async fn update_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user =
                 user_repo::find_by_id(txn, state.account_store(), member_user_id).await?;

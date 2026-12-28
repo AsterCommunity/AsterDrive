@@ -13,7 +13,6 @@ use aster_drive::config::{RateLimitConfig, RateLimitTier};
 use aster_drive::db::repository::webdav_account_repo;
 use aster_drive_model::entities::{team, team_member, user, webdav_account};
 use aster_drive_model::types::{AuditAction, TeamMemberRole};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -22,15 +21,11 @@ pub(super) fn webdav_test_password(label: &str) -> String {
     format!("TEST_PASSWORD_{label}")
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn seed_team_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
 ) -> i64 {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -65,17 +60,13 @@ pub(super) async fn seed_team_for_webdav_account_test(
     team.id
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn add_team_member_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     team_id: i64,
     user_id: i64,
     role: TeamMemberRole,
 ) {
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     team_member::ActiveModel {
         team_id: Set(team_id),
         user_id: Set(user_id),
@@ -558,13 +549,9 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     let owner = seed_active_user_for_webdav_account_test(&state, "webdav-cleanup").await;
     let team_id = seed_team_for_webdav_account_test(&state, owner.id).await;
 
@@ -980,10 +967,6 @@ async fn test_webdav_account_test_connection() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_webdav_account_test_connection_enforces_account_management_boundary() {
     let state = common::setup().await;
     let account_state = state.clone();
@@ -1097,8 +1080,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         .expect("team boundary password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())
@@ -1141,8 +1124,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         .expect("member-owned team password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())
@@ -1445,10 +1428,6 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
 }
 
 #[actix_web::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     let state = common::setup().await;
     let account_state = state.clone();
@@ -1524,8 +1503,8 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
         root_folder_id: Set(None),
         access_mode: Set(aster_drive_model::types::WebdavAccessMode::ReadWrite),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(aster_drive::runtime::test_support::test_now()),
+        updated_at: Set(aster_drive::runtime::test_support::test_now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())

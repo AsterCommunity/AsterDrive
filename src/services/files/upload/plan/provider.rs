@@ -1,4 +1,5 @@
-use chrono::{Duration, Utc};
+use aster_forge_db::clock::WaitBound;
+use chrono::Duration;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
@@ -21,14 +22,13 @@ use super::context::{
 };
 
 /// Negotiate a provider resumable session and persist its encrypted state and placement snapshot.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(super) async fn init_provider_resumable_upload(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
 ) -> Result<Option<InitUploadResponse>> {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("an upload session transaction"))?;
     let transport =
         crate::services::workspace::storage::resolve_policy_upload_transport_for_execution(
             state.driver_registry().connectors(),
@@ -162,8 +162,11 @@ pub(super) async fn init_provider_resumable_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now().checked_add_signed(Duration::hours(24)).unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+                expires_at: now
+                    .checked_add_signed(Duration::hours(24))
+                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
             },
+            now,
         )
         .await;
         match inserted? {
@@ -216,13 +219,15 @@ pub(super) async fn init_provider_resumable_upload(
                 return Err(error);
             }
         };
-        let default_expires_at = Utc::now().checked_add_signed(Duration::hours(24)).unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+        let default_expires_at = now
+            .checked_add_signed(Duration::hours(24))
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
         let expires_at = provider_session
             .expires_at
             .map(|value| value.min(default_expires_at))
             .unwrap_or(default_expires_at);
 
-        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at).await;
+        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at, now).await;
 
         match inserted {
             Ok(true) => {}

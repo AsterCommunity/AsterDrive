@@ -43,13 +43,9 @@ mod tests {
     use super::*;
     use crate::runtime::test_support::CacheOnlyState;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn core(days: u32, timezone: &str, total_users: u64) -> AdminOverviewCore {
         AdminOverviewCore {
-            generated_at: chrono::Utc::now(),
+            generated_at: crate::test_support::test_now(),
             timezone: timezone.to_string(),
             days,
             stats: super::super::AdminOverviewStats {

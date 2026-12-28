@@ -340,10 +340,6 @@ fn activity_model(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn file_created<C: ConnectionTrait>(
     db: &C,
     f: &file::Model,
@@ -359,16 +355,13 @@ pub(crate) async fn file_created<C: ConnectionTrait>(
             ActivityResource::File(f),
             action,
             serde_json::json!({"folder_id":f.folder_id}),
-            Utc::now(),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         ),
     )
     .await
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn folder_created<C: ConnectionTrait>(
     db: &C,
     f: &folder::Model,
@@ -383,7 +376,8 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
             ActivityResource::Folder(f),
             AuditAction::FolderCreate,
             serde_json::json!({"parent_id":f.parent_id}),
-            Utc::now(),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         ),
     )
     .await
@@ -391,7 +385,7 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn file_changed<C: ConnectionTrait>(
     db: &C,
@@ -414,7 +408,8 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = Utc::now();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     file::Entity::update_many()
         .col_expr(
             file::Column::ModifiedByUserId,
@@ -455,7 +450,8 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            Utc::now(),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         ),
     )
     .await
@@ -463,7 +459,7 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "bulk entity update (`sea_orm::EntityTrait::update_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
 )]
 pub(crate) async fn folder_changed<C: ConnectionTrait>(
     db: &C,
@@ -486,7 +482,8 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = Utc::now();
+    let now = aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     folder::Entity::update_many()
         .col_expr(
             folder::Column::ModifiedByUserId,
@@ -527,7 +524,8 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            Utc::now(),
+            aster_drive_migration::system_clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         ),
     )
     .await
@@ -574,10 +572,6 @@ fn merge_details(mut base: serde_json::Value, extra: serde_json::Value) -> serde
 }
 
 /// Retention is separate from optional audit settings; zero retains all activity by default.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn cleanup_expired(state: &impl crate::runtime::SharedRuntimeState) -> Result<u64> {
     let days = state
         .runtime_config()
@@ -591,9 +585,13 @@ pub async fn cleanup_expired(state: &impl crate::runtime::SharedRuntimeState) ->
             "activity retention days out of range",
         ));
     };
-    let cutoff = Utc::now().checked_sub_signed(duration).ok_or_else(|| {
-        crate::errors::AsterError::validation_error("activity retention cutoff out of range")
-    })?;
+    let cutoff = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .checked_sub_signed(duration)
+        .ok_or_else(|| {
+            crate::errors::AsterError::validation_error("activity retention cutoff out of range")
+        })?;
     workspace_activity_repo::delete_before(state.writer_db(), cutoff).await
 }
 
@@ -659,8 +657,13 @@ impl ResourceSnapshot {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none())
-                    .await?;
+                lock::enforce_file_mutation_on(
+                    db,
+                    &file,
+                    &SubmittedLockCredentials::none(),
+                    &aster_drive_migration::system_clock(),
+                )
+                .await?;
                 Ok(Self::File(file))
             }
             aster_drive_model::types::EntityType::Folder => {
@@ -671,6 +674,7 @@ impl ResourceSnapshot {
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
                     &SubmittedLockCredentials::none(),
+                    &aster_drive_migration::system_clock(),
                 )
                 .await?;
                 Ok(Self::Folder(folder))
@@ -760,10 +764,6 @@ fn location_details(
 }
 
 /// Copy facts share one operation ID; cross-workspace readers see only their side.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn file_copied<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,
@@ -771,7 +771,14 @@ pub(crate) async fn file_copied<C: ConnectionTrait>(
     target: &file::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    file_copy_records(&mut records, ctx, source, target, Utc::now());
+    file_copy_records(
+        &mut records,
+        ctx,
+        source,
+        target,
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     workspace_activity_repo::append_many(db, records).await
 }
 
@@ -804,10 +811,6 @@ fn file_copy_records(
     ));
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn folder_copied<C: ConnectionTrait>(
     db: &C,
     ctx: &ActivityContext,
@@ -815,7 +818,14 @@ pub(crate) async fn folder_copied<C: ConnectionTrait>(
     target: &folder::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    folder_copy_records(&mut records, ctx, source, target, Utc::now());
+    folder_copy_records(
+        &mut records,
+        ctx,
+        source,
+        target,
+        aster_drive_migration::system_clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    );
     workspace_activity_repo::append_many(db, records).await
 }
 

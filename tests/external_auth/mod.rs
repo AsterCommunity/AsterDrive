@@ -76,10 +76,6 @@ pub fn remember_pending_binding(response_location: &str, state: &str) {
 }
 
 /// Inserts one Forge external identity row for tests that need a pre-linked account.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test fixture stamps a pre-linked Forge external identity row with the current wall clock"
-)]
 pub async fn insert_forge_identity(
     db: &sea_orm::DatabaseConnection,
     account_id: i64,
@@ -91,7 +87,7 @@ pub async fn insert_forge_identity(
 ) -> aster_drive_model::entities::forge_external_auth_identities::Model {
     use sea_orm::ActiveModelTrait as _;
     use sea_orm::ActiveValue::Set;
-    let now = chrono::Utc::now();
+    let now = aster_drive::runtime::test_support::test_now();
     aster_drive_model::entities::forge_external_auth_identities::ActiveModel {
         account_id: Set(account_id),
         provider_id: Set(provider_id),

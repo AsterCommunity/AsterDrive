@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 
 use crate::db::repository::{file_repo, revision_repo, share_repo};
@@ -141,7 +142,10 @@ where
         }
     }
 
-    let revision_refs = revision_repo::retire_histories(txn, &file_ids).await?;
+    let now = effects
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a file purge transaction"))?;
+    let revision_refs = revision_repo::retire_histories(txn, &file_ids, now).await?;
 
     crate::db::repository::property_repo::delete_all_for_entities(
         txn,
@@ -183,7 +187,7 @@ where
         }
     }
     super::blob_cleanup::report_claimed_blob_decrements(
-        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?,
+        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements, now).await?,
         "file purge",
     );
     effects.cleanup_blobs_after_commit(blob_ids);

@@ -18,19 +18,19 @@ fn key_hash(key: &str) -> TokenHash {
 /// each write also collects a bounded batch of expired rows through the expiry index.
 #[expect(
     clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) and bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge Clock/KeyOrdered adoption; migrate in the owning flow"
+    reason = "legacy bulk entity delete (`sea_orm::EntityTrait::delete_many`) predates the AsterForge KeyOrdered adoption; migrate in the owning flow"
 )]
 pub async fn reserve<C: ConnectionTrait>(
     db: &C,
     key: &str,
     expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     if key.len() > 1024 {
         return Err(AsterError::validation_error(
             "remote request nonce exceeds its budget",
         ));
     }
-    let now = Utc::now();
     // Bound expiry collection; signed internal traffic steadily retires old nonces.
     let expired = Entity::find()
         .select_only()

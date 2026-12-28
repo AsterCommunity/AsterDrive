@@ -8,7 +8,6 @@ use aster_forge_tasks::{
     TaskLaneName, TaskProgress, TaskRun, TaskStepSpec, set_task_step_active,
     set_task_step_succeeded,
 };
-use chrono::Utc;
 
 use super::ArchivePreviewRetryPolicy;
 use crate::api::api_error_code::ApiErrorCode;
@@ -70,10 +69,6 @@ impl TaskHandler for ArchivePreviewHandler {
     const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
     type Error = AsterError;
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn run(
         &self,
         task: TaskRun<'_, Self::Payload>,
@@ -83,7 +78,11 @@ impl TaskHandler for ArchivePreviewHandler {
         let payload = task.payload();
         let view = task.task();
         let mut steps = view.steps()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_WAITING,
@@ -127,7 +126,11 @@ impl TaskHandler for ArchivePreviewHandler {
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Source archive range reader ready"),
                 Some((1, 4)),
-                Utc::now(),
+                state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a task progress update",
+                    ))?,
             )?;
             None
         } else {
@@ -137,7 +140,11 @@ impl TaskHandler for ArchivePreviewHandler {
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Downloading source archive"),
                 None,
-                Utc::now(),
+                state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a task progress update",
+                    ))?,
             )?;
             ctx.progress(TaskProgress {
                 current: 0,
@@ -160,12 +167,20 @@ impl TaskHandler for ArchivePreviewHandler {
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Source archive downloaded"),
                 Some((1, 4)),
-                Utc::now(),
+                state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a task progress update",
+                    ))?,
             )?;
             Some(source_archive_path)
         };
         ctx.ensure_active()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_SCAN_ARCHIVE,
@@ -191,7 +206,11 @@ impl TaskHandler for ArchivePreviewHandler {
             }
         };
         ctx.ensure_active()?;
-        let at = Utc::now();
+        let at = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a task progress update",
+            ))?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_SCAN_ARCHIVE,
@@ -220,7 +239,11 @@ impl TaskHandler for ArchivePreviewHandler {
             TASK_STEP_PERSIST_MANIFEST,
             Some("Archive manifest ready"),
             Some((4, 4)),
-            Utc::now(),
+            state
+                .clock()
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a task progress update",
+                ))?,
         )?;
 
         let result = ArchivePreviewTaskResult {

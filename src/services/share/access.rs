@@ -1,6 +1,6 @@
 //! 分享服务子模块：`access`。
 
-use chrono::Utc;
+use aster_forge_db::clock::WaitBound;
 use std::net::{IpAddr, Ipv6Addr};
 
 use crate::db::repository::{account_profile_repo, folder_repo, share_repo, user_repo};
@@ -21,10 +21,6 @@ use super::shared::{
 /// The token must resolve to an unexpired share whose download limit is not
 /// exhausted. The view count is incremented best-effort before the info is
 /// assembled, and the owner summary is resolved for display.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn get_share_info(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -52,7 +48,8 @@ pub async fn get_share_info(
     };
     let shared_by = resolve_share_owner_info(state, &share).await?;
 
-    let is_expired = share.expires_at.is_some_and(|exp| exp < Utc::now());
+    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
+    let is_expired = share.expires_at.is_some_and(|exp| exp < now);
 
     let info = SharePublicInfo {
         token: share.token,
@@ -192,19 +189,16 @@ fn share_cookie_message(
 ///
 /// `password_hash` 传入分享当前的密码 hash（无密码分享传 None），使密码
 /// 变更后已发 cookie 立即失效。
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub fn sign_share_cookie(
     token: &str,
     binding: &ShareCookieBinding,
     password_hash: Option<&str>,
+    now: i64,
     secret: &str,
 ) -> Result<String> {
     let key = aster_forge_crypto::HmacSha256Key::new(secret.as_bytes())
         .ok_or_else(|| AsterError::config_error("auth.share_cookie_secret must not be empty"))?;
-    let issued_at = Utc::now().timestamp();
+    let issued_at = now;
     let message =
         share_cookie_message(token, binding, password_hash.unwrap_or_default(), issued_at);
     Ok(format!(
@@ -255,10 +249,6 @@ pub fn verify_share_cookie(
 /// No-op for shares without a password. For protected shares a missing or
 /// invalid cookie yields a password-required error. The share is loaded with
 /// the full public-validity checks (expiry and download limit) applied.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn check_share_password_cookie(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -271,13 +261,14 @@ pub async fn check_share_password_cookie(
     if share.password.is_some() {
         let value = cookie_value
             .ok_or_else(|| AsterError::share_password_required("password verification required"))?;
+        let now = state.clock().now_unlocked(WaitBound::NoLock)?.timestamp();
 
         if !verify_share_cookie(
             token,
             value,
             binding,
             share.password.as_deref(),
-            Utc::now().timestamp(),
+            now,
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(
@@ -288,10 +279,6 @@ pub async fn check_share_password_cookie(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn check_share_password_cookie_ignoring_download_limit(
     state: &impl SharedRuntimeState,
     token: &str,
@@ -303,13 +290,14 @@ pub(crate) async fn check_share_password_cookie_ignoring_download_limit(
     if share.password.is_some() {
         let value = cookie_value
             .ok_or_else(|| AsterError::share_password_required("password verification required"))?;
+        let now = state.clock().now_unlocked(WaitBound::NoLock)?.timestamp();
 
         if !verify_share_cookie(
             token,
             value,
             binding,
             share.password.as_deref(),
-            Utc::now().timestamp(),
+            now,
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(
@@ -442,11 +430,16 @@ pub async fn verify_password_and_sign(
 ) -> Result<PasswordVerified> {
     let share = load_valid_share(state, token).await?;
     let effective_hash = verify_share_password_effective_hash(state, &share, password).await?;
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a share password update"))?
+        .timestamp();
     Ok(PasswordVerified {
         cookie_signature: sign_share_cookie(
             token,
             binding,
             Some(&effective_hash),
+            now,
             &state.config().auth.share_cookie_secret,
         )?,
     })
@@ -464,8 +457,14 @@ mod tests {
     }
 
     fn sign(token: &str, binding: &ShareCookieBinding) -> String {
-        sign_share_cookie(token, binding, Some(PASSWORD_HASH), SECRET)
-            .expect("test share cookie should sign")
+        sign_share_cookie(
+            token,
+            binding,
+            Some(PASSWORD_HASH),
+            crate::test_support::test_now().timestamp(),
+            SECRET,
+        )
+        .expect("test share cookie should sign")
     }
 
     fn verify(token: &str, value: &str, binding: &ShareCookieBinding, now: i64) -> bool {
@@ -492,20 +491,30 @@ mod tests {
             100,
             long_secret
         ));
-        assert!(sign_share_cookie("abc123xyz", &binding(), None, "").is_err());
+        assert!(
+            sign_share_cookie(
+                "abc123xyz",
+                &binding(),
+                None,
+                crate::test_support::test_now().timestamp(),
+                ""
+            )
+            .is_err()
+        );
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn sign_verify_share_cookie_roundtrip() {
         let token = "abc123xyz";
         let binding = binding();
         let cookie = sign(token, &binding);
         assert!(!cookie.is_empty());
-        assert!(verify(token, &cookie, &binding, Utc::now().timestamp()));
+        assert!(verify(
+            token,
+            &cookie,
+            &binding,
+            crate::test_support::test_now().timestamp()
+        ));
     }
 
     #[test]
@@ -521,10 +530,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_wrong_token() {
         let binding = binding();
         let cookie = sign("token_a", &binding);
@@ -532,15 +537,11 @@ mod tests {
             "token_b",
             &cookie,
             &binding,
-            Utc::now().timestamp()
+            crate::test_support::test_now().timestamp()
         ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_wrong_secret() {
         let token = "token";
         let binding = binding();
@@ -550,16 +551,12 @@ mod tests {
             &cookie,
             &binding,
             Some(PASSWORD_HASH),
-            Utc::now().timestamp(),
+            crate::test_support::test_now().timestamp(),
             "wrong_secret"
         ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_jwt_secret_when_share_secret_differs() {
         let token = "token";
         let binding = binding();
@@ -567,6 +564,7 @@ mod tests {
             token,
             &binding,
             Some(PASSWORD_HASH),
+            crate::test_support::test_now().timestamp(),
             "dedicated-share-cookie-secret",
         )
         .expect("test share cookie should sign");
@@ -576,33 +574,44 @@ mod tests {
             &cookie,
             &binding,
             Some(PASSWORD_HASH),
-            Utc::now().timestamp(),
+            crate::test_support::test_now().timestamp(),
             "jwt-secret"
         ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_legacy_plain_hex_value() {
         let token = "token";
         // 旧格式（纯 hex、无时间戳前缀）升级后一律失效
         let legacy = "a".repeat(64);
-        assert!(!verify(token, &legacy, &binding(), Utc::now().timestamp()));
-        assert!(!verify(token, "short", &binding(), Utc::now().timestamp()));
+        assert!(!verify(
+            token,
+            &legacy,
+            &binding(),
+            crate::test_support::test_now().timestamp()
+        ));
+        assert!(!verify(
+            token,
+            "short",
+            &binding(),
+            crate::test_support::test_now().timestamp()
+        ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_non_hex_signature() {
         let token = "token";
-        let bad = format!("{}.{}", Utc::now().timestamp(), "z".repeat(64));
-        assert!(!verify(token, &bad, &binding(), Utc::now().timestamp()));
+        let bad = format!(
+            "{}.{}",
+            crate::test_support::test_now().timestamp(),
+            "z".repeat(64)
+        );
+        assert!(!verify(
+            token,
+            &bad,
+            &binding(),
+            crate::test_support::test_now().timestamp()
+        ));
     }
 
     #[test]
@@ -633,14 +642,10 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_extreme_timestamps_without_overflow() {
         let token = "token";
         let binding = binding();
-        let now = Utc::now().timestamp();
+        let now = crate::test_support::test_now().timestamp();
         for timestamp in [i64::MIN, i64::MAX] {
             let malformed = format!("{timestamp}.{}", "0".repeat(64));
             assert!(!verify(token, &malformed, &binding, now));
@@ -664,51 +669,64 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_value_signed_with_different_password_hash() {
         let token = "token";
         let binding = binding();
-        let cookie = sign_share_cookie(token, &binding, Some("old-password-hash"), SECRET)
-            .expect("test share cookie should sign");
+        let cookie = sign_share_cookie(
+            token,
+            &binding,
+            Some("old-password-hash"),
+            crate::test_support::test_now().timestamp(),
+            SECRET,
+        )
+        .expect("test share cookie should sign");
 
         // 分享者改密码后，旧 cookie 必须立即失效
-        assert!(!verify(token, &cookie, &binding, Utc::now().timestamp()));
-        let new_hash_cookie = sign_share_cookie(token, &binding, Some("new-password-hash"), SECRET)
-            .expect("test share cookie should sign");
+        assert!(!verify(
+            token,
+            &cookie,
+            &binding,
+            crate::test_support::test_now().timestamp()
+        ));
+        let new_hash_cookie = sign_share_cookie(
+            token,
+            &binding,
+            Some("new-password-hash"),
+            crate::test_support::test_now().timestamp(),
+            SECRET,
+        )
+        .expect("test share cookie should sign");
         assert!(!verify_share_cookie(
             token,
             &new_hash_cookie,
             &binding,
             Some("old-password-hash"),
-            Utc::now().timestamp(),
+            crate::test_support::test_now().timestamp(),
             SECRET
         ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_tampered_timestamp() {
         let token = "token";
         let binding = binding();
         let cookie = sign(token, &binding);
         let (_, signature) = cookie.split_once('.').unwrap();
-        let forged = format!("{}.{signature}", Utc::now().timestamp() - 120);
+        let forged = format!(
+            "{}.{signature}",
+            crate::test_support::test_now().timestamp() - 120
+        );
 
         // 时间戳改了但签名还是原签名：MAC 覆盖 issued_at，必须拒绝
-        assert!(!verify(token, &forged, &binding, Utc::now().timestamp()));
+        assert!(!verify(
+            token,
+            &forged,
+            &binding,
+            crate::test_support::test_now().timestamp()
+        ));
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn verify_share_cookie_rejects_different_client_binding() {
         let token = "token";
         let original =
@@ -720,7 +738,7 @@ mod tests {
         let same_ipv4_subnet =
             ShareCookieBinding::from_request_parts(Some("Browser A"), Some("203.0.113.99"));
         let cookie = sign(token, &original);
-        let now = Utc::now().timestamp();
+        let now = crate::test_support::test_now().timestamp();
 
         assert!(!verify(token, &cookie, &different_user_agent, now));
         assert!(!verify(token, &cookie, &different_ipv4_subnet, now));
@@ -741,10 +759,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn resolve_share_owner_name_prefers_display_name() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,
@@ -760,8 +774,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             config: None,
         };
         let profile = aster_drive_model::entities::account_profile::Model {
@@ -775,8 +789,8 @@ mod tests {
             avatar_source: aster_drive_model::types::AvatarSource::None,
             avatar_key: None,
             avatar_version: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             config: None,
         };
         let name = resolve_share_owner_name(&user, Some(&profile));
@@ -784,10 +798,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn resolve_share_owner_name_falls_back_to_username() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,
@@ -803,8 +813,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             config: None,
         };
         let name = resolve_share_owner_name(&user, None);
@@ -812,10 +822,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn resolve_share_owner_name_skips_empty_display_name() {
         let user = aster_drive_model::entities::user::Model {
             id: 1,
@@ -831,8 +837,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             config: None,
         };
         let profile = aster_drive_model::entities::account_profile::Model {
@@ -846,8 +852,8 @@ mod tests {
             avatar_source: aster_drive_model::types::AvatarSource::None,
             avatar_key: None,
             avatar_version: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::test_support::test_now(),
+            updated_at: crate::test_support::test_now(),
             config: None,
         };
         let name = resolve_share_owner_name(&user, Some(&profile));

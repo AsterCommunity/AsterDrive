@@ -171,6 +171,7 @@ async fn publish_temp_store(
     let transaction_complete_upload_id = complete_upload_id;
     let transaction_now = now;
     let transaction_policy_snapshot = state.policy_snapshot.clone();
+    let transaction_clock = state.clock().clone();
     let create_result = aster_forge_db::transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
@@ -190,6 +191,7 @@ async fn publish_temp_store(
             let revision_etag = transaction_revision_etag.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
             let now = transaction_now;
+            let clock = transaction_clock.clone();
             let policy_snapshot = transaction_policy_snapshot.clone();
             let publication = task_publication.clone();
             Box::pin(async move {
@@ -231,8 +233,10 @@ async fn publish_temp_store(
                         ..
                     } => crate::services::files::lock::LockWorkspace::Team { team_id },
                 };
-                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                    .await?;
+                crate::services::files::lock::lock_workspace_for_mutation_on(
+                    txn, workspace, &clock,
+                )
+                .await?;
                 if matches!(
                     file_precondition,
                     Some(super::FileWritePrecondition::Missing)
@@ -278,7 +282,9 @@ async fn publish_temp_store(
                 let replaced_file_id = overwrite_ctx.as_ref().map(|ctx| ctx.old_file.id);
                 let replaced_blob_id = overwrite_ctx.as_ref().map(|ctx| ctx.old_file.blob_id);
 
-                let Some(blob) = resolve_publication_blob(txn, &publication_source).await? else {
+                let Some(blob) =
+                    resolve_publication_blob(txn, &publication_source, now, &clock).await?
+                else {
                     // Cleanup or migration won the row before the adoption lock.
                     // The caller will materialize a private candidate outside this Tx.
                     return Ok(None);
@@ -309,7 +315,7 @@ async fn publish_temp_store(
                 .await?;
                 if let Some(upload_id) = complete_upload_id.as_deref()
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
-                        txn, upload_id, result.id,
+                        txn, upload_id, result.id, now,
                     )
                     .await?
                 {
@@ -471,6 +477,8 @@ async fn delete_owned_dedup_candidate(
 async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     publication: &TempBlobPublication,
+    now: chrono::DateTime<chrono::Utc>,
+    clock: &aster_forge_db::clock::TxnClock,
 ) -> Result<Option<file_blob::Model>> {
     match publication {
         TempBlobPublication::ExistingDedup {
@@ -480,7 +488,7 @@ async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>
             policy_id,
         } => {
             crate::services::workspace::storage::try_adopt_existing_dedup_blob_on(
-                txn, *blob_id, hash, *size, *policy_id,
+                txn, clock, *blob_id, hash, *size, *policy_id,
             )
             .await
         }
@@ -493,12 +501,13 @@ async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>
                         verified_blob.size(),
                         verified_blob.policy_id(),
                         verified_blob.storage_path(),
+                        now,
                     )
                     .await?
                     .model
                 }
                 VerifiedTempStoreBlobSource::PreuploadedNonDedup { prepared } => {
-                    persist_preuploaded_blob(txn, prepared).await?
+                    persist_preuploaded_blob(txn, prepared, now).await?
                 }
             };
             Ok(Some(blob))
@@ -655,10 +664,6 @@ mod tests {
     /// on the old row's deduplication key, and the late cleanup must delete
     /// only the claimed generation.
     #[tokio::test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn dedup_upload_during_slow_claimed_cleanup_publishes_its_own_generation() {
         let (state, root, policy, user) = build_test_state().await;
         let replacement =
@@ -674,7 +679,7 @@ mod tests {
         let driver = state.driver_registry().get_driver(&policy).unwrap();
         let old_path = format!("files/{}", uuid::Uuid::new_v4());
         driver.put(&old_path, payload).await.unwrap();
-        let now = chrono::Utc::now();
+        let now = crate::test_support::test_now();
         let old = file_repo::create_blob(
             state.writer_db(),
             aster_drive_model::entities::file_blob::ActiveModel {
@@ -687,13 +692,18 @@ mod tests {
                 updated_at: sea_orm::Set(now),
                 ..Default::default()
             },
+            crate::test_support::test_now(),
         )
         .await
         .unwrap();
         assert!(
-            file_repo::claim_blob_cleanup(state.writer_db(), old.id)
-                .await
-                .unwrap()
+            file_repo::claim_blob_cleanup(
+                state.writer_db(),
+                old.id,
+                crate::test_support::test_now()
+            )
+            .await
+            .unwrap()
         );
 
         let (prepared, staged) = stage_candidate(

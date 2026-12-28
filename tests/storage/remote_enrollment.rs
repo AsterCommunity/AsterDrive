@@ -169,10 +169,6 @@ async fn test_remote_enrollment_rejects_blank_and_unknown_tokens() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_remote_enrollment_preserves_replaced_and_expired_errors() {
     let state = common::setup().await;
     configure_public_site_url(&state).await;
@@ -200,7 +196,8 @@ async fn test_remote_enrollment_preserves_replaced_and_expired_errors() {
             .expect("enrollment session lookup should succeed")
             .expect("enrollment session should exist");
     let mut active = session.into_active_model();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    active.expires_at =
+        Set(aster_drive::runtime::test_support::test_now() - chrono::Duration::seconds(1));
     active
         .update(state.writer_db())
         .await
@@ -395,10 +392,6 @@ async fn test_concurrent_remote_enrollment_single_winner_on_mysql() {
 /// enrollment of the same master) can be taken twice; both read as "not created", so the
 /// enrollment can fall back to the existing binding. Other failures still propagate.
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn test_master_binding_insert_conflicts_read_as_not_created() {
     use aster_drive::db::repository::master_binding_repo;
     use aster_drive_model::entities::master_binding;
@@ -407,7 +400,7 @@ async fn test_master_binding_insert_conflicts_read_as_not_created() {
     let state = common::setup().await;
     let db = state.writer_db();
     let binding = |access_key: &str, storage_namespace: &str| {
-        let now = chrono::Utc::now();
+        let now = aster_drive::runtime::test_support::test_now();
         master_binding::ActiveModel {
             name: Set("master".to_string()),
             master_url: Set("https://master.example.com".to_string()),

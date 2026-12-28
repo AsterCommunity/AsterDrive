@@ -1,8 +1,9 @@
 //! 仓储模块：`lock_namespace_repo`。
 
-use aster_forge_db::lock::{Locked, LockingSelect, touch_one_for_update};
+use aster_forge_db::clock::TxnClock;
+use aster_forge_db::lock::{Locked, LockingSelect, insert_locked, touch_one_for_update};
 use aster_forge_db::transaction::InTransaction;
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
@@ -12,34 +13,53 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::resource_lock_namespace;
 use aster_drive_model::types::LockWorkspaceType;
 
-/// Creates the workspace's lock namespace row when missing (insert-on-conflict
-/// is a no-op), then loads it under an exclusive row lock for the caller's
-/// transaction. Errors if the row vanishes in between.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
+/// Creates the workspace's lock namespace row when missing, then loads it
+/// under an exclusive row lock for the caller's transaction. A created row is
+/// dated from the clock after its insert took the row lock; an existing row
+/// keeps its original timestamps. Errors if the row vanishes in between.
 pub async fn ensure_and_lock<C: InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
+    clock: &TxnClock,
 ) -> Result<resource_lock_namespace::Model> {
-    let now = Utc::now();
-    resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
-        workspace_type: Set(workspace_type),
-        workspace_id: Set(workspace_id),
-        generation: Set(0),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    })
-    .on_conflict_do_nothing_on([
-        resource_lock_namespace::Column::WorkspaceType,
-        resource_lock_namespace::Column::WorkspaceId,
-    ])
-    .exec_without_returning(db)
+    let inserted = insert_locked(
+        db,
+        resource_lock_namespace::ActiveModel {
+            workspace_type: Set(workspace_type),
+            workspace_id: Set(workspace_id),
+            generation: Set(0),
+            created_at: Set(DateTime::UNIX_EPOCH),
+            updated_at: Set(DateTime::UNIX_EPOCH),
+            ..Default::default()
+        },
+    )
     .await
     .map_err(AsterError::from)?;
+    if let Some(inserted) = inserted {
+        inserted
+            .stamp(
+                clock,
+                [
+                    (
+                        resource_lock_namespace::Column::CreatedAt,
+                        TimeDelta::zero(),
+                    ),
+                    (
+                        resource_lock_namespace::Column::UpdatedAt,
+                        TimeDelta::zero(),
+                    ),
+                ],
+            )
+            .await
+            .map_err(|error| match error {
+                aster_forge_db::lock::StampError::Clock(problem) => AsterError::from(problem),
+                aster_forge_db::lock::StampError::Database(error) => AsterError::from(error),
+                aster_forge_db::lock::StampError::RowGone => AsterError::internal_error(
+                    "resource lock namespace disappeared before its stamp",
+                ),
+            })?;
+    }
 
     resource_lock_namespace::Entity::find()
         .filter(resource_lock_namespace::Column::WorkspaceType.eq(workspace_type))
@@ -102,13 +122,10 @@ pub async fn lock_by_id<C: InTransaction>(
 /// Bumps the namespace's generation counter (overflow is an internal error)
 /// and refreshes `updated_at`; a changed generation invalidates cached lock
 /// holders that read the old value.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn increment_generation<C: ConnectionTrait>(
     db: &C,
     namespace: resource_lock_namespace::Model,
+    now: chrono::DateTime<Utc>,
 ) -> Result<resource_lock_namespace::Model> {
     let generation = namespace
         .generation
@@ -116,7 +133,7 @@ pub async fn increment_generation<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::internal_error("resource lock generation overflow"))?;
     let mut active = namespace.into_active_model();
     active.generation = Set(generation);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 
@@ -142,18 +159,13 @@ pub async fn delete_by_workspace<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use sea_orm::{DbBackend, EntityTrait, QueryTrait, Set};
 
     use super::*;
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     fn ensure_namespace_insert_uses_valid_mysql_conflict_syntax() {
-        let now = Utc::now();
+        let now = crate::test_support::test_now();
         let sql = resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
             workspace_type: Set(LockWorkspaceType::Personal),
             workspace_id: Set(42),

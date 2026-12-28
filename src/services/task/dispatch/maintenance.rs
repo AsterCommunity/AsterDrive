@@ -1,7 +1,5 @@
 //! Maintenance and test drivers for the product's Forge task consumers.
 
-use chrono::Utc;
-
 use crate::config::operations;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, TaskRuntimeState};
@@ -19,12 +17,12 @@ pub async fn cleanup_expired(state: &impl TaskRuntimeState) -> Result<u64> {
     Ok(cleaned)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str) -> Result<u64> {
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a task progress update",
+        ))?;
     let retention = chrono::Duration::hours(load_task_retention_hours(state));
     let tasks_root = aster_forge_utils::paths::join_path(temp_root, "tasks");
     let mut entries = match tokio::fs::read_dir(&tasks_root).await {

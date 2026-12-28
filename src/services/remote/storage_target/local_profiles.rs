@@ -1,5 +1,5 @@
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::remote_storage_target_repo;
@@ -26,10 +26,6 @@ pub async fn list<S: FollowerRuntimeState>(
 }
 
 /// Create a follower-owned connector target and encrypted credential record in one transaction.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn create<S: FollowerRuntimeState>(
     state: &S,
     binding: &master_binding::Model,
@@ -42,7 +38,9 @@ pub async fn create<S: FollowerRuntimeState>(
     let connector_id = connection.connector_config.connector_id.clone();
     let connector_config = encode_connector_config(&connection.connector_config)?;
     let target_id = transaction::with_transaction(state.writer_db(), async |txn| {
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a remote storage target transaction"))?;
         let created = remote_storage_target_repo::create(
             txn,
             remote_storage_target::ActiveModel {
@@ -72,10 +70,6 @@ pub async fn create<S: FollowerRuntimeState>(
 /// replaces the connector configuration when a connection is supplied, and
 /// re-encrypts credentials — dropping stale ones when the connector changes.
 /// Fails if the resulting state cannot be reconciled.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn update<S: FollowerRuntimeState>(
     state: &S,
     binding: &master_binding::Model,
@@ -86,6 +80,9 @@ pub async fn update<S: FollowerRuntimeState>(
     let normalized = normalize_update_input(state, &existing, input).await?;
 
     let target_id = transaction::with_transaction(state.writer_db(), async |txn| {
+        let now = state
+            .clock()
+            .now_unlocked(WaitBound::RowLocksOf("a remote storage target transaction"))?;
         let mut active: remote_storage_target::ActiveModel = existing.clone().into();
         active.name = Set(normalized.name);
         if let Some(connection) = normalized.connection.as_ref() {
@@ -97,7 +94,7 @@ pub async fn update<S: FollowerRuntimeState>(
             Set(existing.desired_revision.checked_add(1).ok_or_else(|| {
                 AsterError::internal_error("remote storage target desired_revision overflow")
             })?);
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(now);
         let updated = remote_storage_target_repo::update(txn, active).await?;
         if let Some(connection) = normalized.connection.as_ref() {
             if existing.connector_id.as_deref()
@@ -175,6 +172,9 @@ async fn persist_credential<S: FollowerRuntimeState>(
     target_id: i64,
     connection: &crate::storage::StorageConnectionInput,
 ) -> Result<()> {
+    let now = state
+        .clock()
+        .now_unlocked(WaitBound::RowLocksOf("a remote storage target transaction"))?;
     let connector = state
         .driver_registry()
         .connectors()
@@ -221,6 +221,7 @@ async fn persist_credential<S: FollowerRuntimeState>(
                 connection.connector_config.connector_id.to_string(),
                 schema_version,
                 ciphertext,
+                now,
             )
             .await
             .map(|_| ())

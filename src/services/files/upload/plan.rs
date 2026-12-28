@@ -13,7 +13,7 @@ mod object_storage;
 mod provider;
 mod remote;
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{MapAsterErr, Result, chunk_upload_error_with_code};
@@ -583,10 +583,6 @@ fn record_upload_session_if_created(
 }
 
 /// Persist a staged upload session with its placement decision under the staging admission lock.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn init_chunked_upload_session(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
@@ -602,7 +598,12 @@ async fn init_chunked_upload_session(
     )?;
     let chunk_size = ctx.policy.chunk_size;
     let total_chunks = numbers::calc_total_chunks(ctx.total_size, chunk_size, "chunked upload")?;
-    let expires_at = Utc::now()
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "an upload session transaction",
+        ))?;
+    let expires_at = now
         .checked_add_signed(Duration::hours(24))
         .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
     let session_kind = session_kind_for_transport(transport, UploadTransport::Chunked)?;
@@ -637,6 +638,7 @@ async fn init_chunked_upload_session(
                 provider_session_ciphertext: None,
                 expires_at,
             },
+            now,
         )
         .await?;
         if !inserted {

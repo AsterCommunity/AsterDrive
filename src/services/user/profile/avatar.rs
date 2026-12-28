@@ -3,7 +3,6 @@
 use actix_multipart::Multipart;
 use actix_web::HttpResponse;
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::Set;
 use std::time::{Duration, Instant};
 
@@ -201,10 +200,6 @@ fn record_avatar_publish_observation(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn publish_staged_avatar(
     state: &PrimaryAppState,
     user: &aster_drive_model::entities::user::Model,
@@ -316,7 +311,9 @@ async fn publish_staged_avatar(
                 .await?;
                 *callback_published_prefix.lock() = Some(prefix);
 
-                let now = Utc::now();
+                let now = state
+                    .clock()
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
                 let saved = match current_profile.clone() {
                     Some(current) => {
                         let mut active: account_profile::ActiveModel = current.into();
@@ -398,10 +395,6 @@ async fn publish_staged_avatar(
 ///
 /// Upload sources must go through [`upload_avatar`]; a `None` source on a
 /// user without a profile row is a no-op.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub async fn set_avatar_source(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -433,7 +426,9 @@ pub async fn set_avatar_source(
             return Ok::<_, AsterError>((user, existing, None));
         }
 
-        let now = Utc::now();
+        let now = state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         let saved = match existing.clone() {
             Some(current) => {
                 let next_version = next_avatar_version(Some(&current))?;

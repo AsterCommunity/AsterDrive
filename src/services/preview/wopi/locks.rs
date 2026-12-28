@@ -1,6 +1,6 @@
 //! WOPI 服务子模块：`locks`。
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 
 use crate::config::wopi;
 use crate::errors::{AsterError, Result};
@@ -382,16 +382,14 @@ fn ensure_active_wopi_lock_matches(
     }))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 pub(crate) async fn load_active_lock(
     state: &impl SharedRuntimeState,
     file_id: i64,
 ) -> Result<ActiveWopiLockState> {
     let mut active_locks = Vec::new();
-    let now = Utc::now();
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     for lock in lock::load_after_expiry_cleanup(state, EntityType::File, file_id, now).await? {
         active_locks.push(ActiveWopiLock {
@@ -487,17 +485,15 @@ where
     Err(error)
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn refresh_lock_model(
     state: &impl SharedRuntimeState,
     resolved: &super::session::ResolvedWopiAccess,
     lock: resource_lock::Model,
 ) -> Result<()> {
     let timeout_at = Some(
-        Utc::now()
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .checked_add_signed(Duration::seconds(wopi::lock_ttl_secs(
                 state.runtime_config(),
             )))
@@ -513,10 +509,6 @@ async fn refresh_lock_model(
     Ok(())
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn replace_wopi_lock_model(
     state: &impl SharedRuntimeState,
     resolved: &super::session::ResolvedWopiAccess,
@@ -529,7 +521,9 @@ async fn replace_wopi_lock_model(
         lock: requested_lock.to_string(),
     });
     let timeout_at = Some(
-        Utc::now()
+        state
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
             .checked_add_signed(Duration::seconds(wopi::lock_ttl_secs(
                 state.runtime_config(),
             )))
@@ -566,7 +560,7 @@ async fn mutate_authorized_wopi_lock(
         )
         .await?;
         let grant = access.for_resource_lock(lock).await?;
-        lock::mutate_authorized_lock_on(grant, mutation).await
+        lock::mutate_authorized_lock_on(grant, mutation, state.clock()).await
     })
     .await
 }
