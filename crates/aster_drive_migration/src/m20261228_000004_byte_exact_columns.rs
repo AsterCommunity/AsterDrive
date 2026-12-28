@@ -59,7 +59,6 @@ impl MigrationTrait for Migration {
             .table("mfa_totp_setup_flows", &["flow_token_hash"])
             .table("external_auth_providers", &["key"])
             .table("tags", &["normalized_name"])
-            .table("user_email_claims", &["email"])
             .table("webdav_accounts", &["username"])
             .table(
                 "workspace_activities",
