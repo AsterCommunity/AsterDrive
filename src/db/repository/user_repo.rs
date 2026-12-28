@@ -9,7 +9,7 @@
 //!   `account_profiles`；
 //! - 公开显示名（[`find_public_display_names`]）：经 `AccountStore` 取用户名并合并
 //!   `account_profiles.display_name`；
-//! - 仍待认证流程迁移的旧 `users` 表函数（下方 legacy 段，不得新增调用方）。
+//! - 账号与 profile 的联合投影（`user::Model`）读取。
 //!
 //! 产品查询不拼 `aster_forge_auth_accounts` 的 SQL：需要账号条件的查询通过
 //! `AccountFilter::restrict` 交给 Forge 提供的子查询构造器。

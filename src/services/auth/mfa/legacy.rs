@@ -157,8 +157,7 @@ pub async fn migrate_legacy_mfa_envelopes<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_drive_model::entities::user;
-    use aster_drive_model::types::{MfaPersistentFactorMethod, UserRole, UserStatus};
+    use aster_drive_model::types::MfaPersistentFactorMethod;
     use aster_forge_crypto::{SecretSealer, encrypt_secret};
     use aster_forge_db::ExecuteSql as _;
     use chrono::{DateTime, Utc};
@@ -187,27 +186,9 @@ mod tests {
 
     async fn setup_db() -> DatabaseConnection {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        // Only the three tables the migration reads; the product migrations are exercised by
+        // Only the two tables the migration reads; the product migrations are exercised by
         // integration tests.
         for ddl in [
-            "CREATE TABLE users (
-                id INTEGER PRIMARY KEY,
-                username TEXT NOT NULL,
-                email TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL,
-                status TEXT NOT NULL,
-                must_change_password BOOLEAN NOT NULL DEFAULT 0,
-                session_version BIGINT NOT NULL DEFAULT 1,
-                email_verified_at DATETIME,
-                pending_email TEXT,
-                storage_used BIGINT NOT NULL DEFAULT 0,
-                storage_quota BIGINT NOT NULL DEFAULT 0,
-                policy_group_id BIGINT,
-                created_at DATETIME NOT NULL,
-                updated_at DATETIME NOT NULL,
-                config TEXT
-            )",
             "CREATE TABLE mfa_factors (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id BIGINT NOT NULL,
@@ -236,28 +217,9 @@ mod tests {
         db
     }
 
-    async fn seed_user(db: &DatabaseConnection, id: i64) {
-        let now = FIXTURE_TIME;
-        user::ActiveModel {
-            id: Set(id),
-            username: Set(format!("user{id}")),
-            email: Set(format!("user{id}@example.com")),
-            password_hash: Set("hash".into()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        }
-        .insert(db)
-        .await
-        .unwrap();
-    }
-
     #[tokio::test]
     async fn a_padded_legacy_envelope_migrates_and_opens_without_reseal_and_rerun_is_a_noop() {
         let db = setup_db().await;
-        seed_user(&db, 7).await;
         let aad = factor_aad(7, MfaPersistentFactorMethod::Totp.as_str());
         let legacy = legacy_envelope(&aad, b"JBSWY3DPEHPK3PXP");
         let flow_legacy = legacy_envelope(&setup_flow_aad(7), b"QWERTYUIOPASDFGH");
@@ -328,7 +290,6 @@ mod tests {
     #[tokio::test]
     async fn a_missing_legacy_key_fails_fast_and_names_no_secret() {
         let db = setup_db().await;
-        seed_user(&db, 3).await;
         let aad = factor_aad(3, MfaPersistentFactorMethod::Totp.as_str());
         mfa_factor::ActiveModel {
             user_id: Set(3),

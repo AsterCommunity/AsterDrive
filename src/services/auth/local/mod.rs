@@ -11,7 +11,6 @@ mod sign_in;
 mod validation;
 
 use chrono::{DateTime, Utc};
-use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
@@ -237,29 +236,6 @@ impl From<user::Model> for AuthUserInfo {
             created_at: model.created_at,
             updated_at: model.updated_at,
             config: model.config,
-        }
-    }
-}
-
-impl From<AuthUserInfo> for user::ActiveModel {
-    fn from(info: AuthUserInfo) -> Self {
-        Self {
-            id: Set(info.id),
-            username: Set(info.username),
-            email: Set(info.email),
-            password_hash: sea_orm::ActiveValue::NotSet,
-            role: Set(info.role),
-            status: Set(info.status),
-            must_change_password: Set(info.must_change_password),
-            session_version: Set(info.session_version),
-            email_verified_at: Set(info.email_verified_at),
-            pending_email: Set(info.pending_email),
-            storage_used: Set(info.storage_used),
-            storage_quota: Set(info.storage_quota),
-            policy_group_id: Set(info.policy_group_id),
-            created_at: Set(info.created_at),
-            updated_at: Set(info.updated_at),
-            config: Set(info.config),
         }
     }
 }

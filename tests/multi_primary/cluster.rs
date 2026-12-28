@@ -458,7 +458,6 @@ struct SharedServices {
     smtp: SmtpTestContainer,
     database_url: String,
     redis_url: String,
-    config_topic: String,
     filesystem_root: PathBuf,
     upload_temp_dir: PathBuf,
 }
@@ -535,10 +534,6 @@ impl SharedServices {
             postgres,
             redis,
             smtp,
-            config_topic: format!(
-                "aster_drive.multi_primary_e2e.{}",
-                uuid::Uuid::new_v4().simple()
-            ),
             filesystem_root,
             upload_temp_dir,
         }
@@ -817,7 +812,6 @@ impl ServerProcess {
             .env("ASTER__CACHE__ENDPOINT", &services.redis_url)
             .env("ASTER__CONFIG_SYNC__BACKEND", "redis")
             .env("ASTER__CONFIG_SYNC__ENDPOINT", &services.redis_url)
-            .env("ASTER__CONFIG_SYNC__TOPIC", &services.config_topic)
             .env("ASTER__AUTH__JWT_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__SHARE_COOKIE_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__DIRECT_LINK_SECRET", SHARED_SECRET)
@@ -3514,9 +3508,7 @@ async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Docker, shared PostgreSQL/Redis/S3 and real role processes; waits for lease expiry"]
 async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
-    use aster_drive_model::entities::{
-        file, file_blob, storage_policy, task_resource_publication, user,
-    };
+    use aster_drive_model::entities::{file, file_blob, storage_policy, task_resource_publication};
     use sea_orm::IntoActiveModel;
     use testcontainers::{GenericImage, ImageExt, runners::AsyncRunner};
     let _guard = e2e_lock().lock().await;
@@ -3730,14 +3722,20 @@ async fn split_archive_reuses_a_committed_s3_output_after_worker_sigkill() {
     );
     let files = file::Entity::find().all(&db).await.unwrap();
     let used: i64 = files.iter().map(|file| file.size).sum();
-    let owner = user::Entity::find()
-        .filter(user::Column::Username.eq("admin"))
-        .one(&db)
+    let owner = aster_drive::db::repository::user_repo::find_by_username(
+        &db,
+        &forge.account_store,
+        "admin",
+    )
+    .await
+    .unwrap()
+    .expect("setup administrator should exist");
+    let profile = aster_drive::db::repository::account_profile_repo::find_by_id(&db, owner.id)
         .await
         .unwrap()
-        .unwrap();
+        .expect("setup administrator should have an account profile");
     assert_eq!(
-        owner.storage_used, used,
+        profile.storage_used, used,
         "quota must be charged once per published file"
     );
     for blob in file_blob::Entity::find().all(&db).await.unwrap() {
