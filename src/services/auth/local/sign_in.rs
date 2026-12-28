@@ -214,7 +214,10 @@ async fn available_methods<S: SharedRuntimeState>(
         aster_forge_auth::accounts::EmailStanding::Assumed
             | aster_forge_auth::accounts::EmailStanding::Proven { .. }
     );
-    let email_available = standing_ok && policy.enabled && mail_ready;
+    let email_available = standing_ok
+        && policy.enabled
+        && mail_ready
+        && (!totp_enabled || policy.allow_totp_fallback);
     let mut methods = Vec::new();
     if totp_enabled {
         methods.push(MfaMethod::Totp);

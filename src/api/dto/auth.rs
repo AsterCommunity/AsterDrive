@@ -222,6 +222,9 @@ pub struct ChangePasswordReq {
     pub current_password: String,
     /// New password to set.
     pub new_password: String,
+    /// TOTP second-factor code, required when the account has TOTP enabled.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Query parameters for `/auth/me`.

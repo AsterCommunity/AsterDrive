@@ -56,11 +56,6 @@ pub struct Model {
     pub enabled: bool,
     /// Whether sign-in with an unlinked external identity creates a local account.
     pub auto_provision_enabled: bool,
-    /// Whether a verified email that matches an existing local account is linked
-    /// automatically without explicit confirmation.
-    pub auto_link_verified_email_enabled: bool,
-    /// Whether sign-in requires the provider to assert the email as verified.
-    pub require_email_verified: bool,
     /// Claim name override for the stable subject; `None` uses the protocol default (`sub`).
     pub subject_claim: Option<String>,
     /// Claim name override for the preferred username; `None` uses the protocol default.
@@ -77,6 +72,11 @@ pub struct Model {
     pub avatar_url_claim: Option<String>,
     /// JSON array of email domains allowed to sign in; `None` or empty allows every domain.
     pub allowed_domains: Option<String>,
+    /// JSON array of email domains the provider is authoritative for; `None` or empty for none.
+    pub authoritative_domains: Option<String>,
+    /// Microsoft Entra tenant ID trusted for the authoritative domains; only a Microsoft provider
+    /// configured with that single tenant.
+    pub trusted_tenant: Option<String>,
     /// UTC instant the provider was created.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub created_at: DateTimeUtc,
@@ -108,11 +108,6 @@ impl fmt::Debug for Model {
             .field("scopes", &self.scopes)
             .field("enabled", &self.enabled)
             .field("auto_provision_enabled", &self.auto_provision_enabled)
-            .field(
-                "auto_link_verified_email_enabled",
-                &self.auto_link_verified_email_enabled,
-            )
-            .field("require_email_verified", &self.require_email_verified)
             .field("subject_claim", &self.subject_claim)
             .field("username_claim", &self.username_claim)
             .field("display_name_claim", &self.display_name_claim)
@@ -121,6 +116,8 @@ impl fmt::Debug for Model {
             .field("groups_claim", &self.groups_claim)
             .field("avatar_url_claim", &self.avatar_url_claim)
             .field("allowed_domains", &self.allowed_domains)
+            .field("authoritative_domains", &self.authoritative_domains)
+            .field("trusted_tenant", &self.trusted_tenant)
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()
@@ -160,8 +157,6 @@ mod tests {
             scopes: "openid profile email".to_string(),
             enabled: true,
             auto_provision_enabled: false,
-            auto_link_verified_email_enabled: false,
-            require_email_verified: true,
             subject_claim: None,
             username_claim: None,
             display_name_claim: None,
@@ -170,6 +165,8 @@ mod tests {
             groups_claim: None,
             avatar_url_claim: None,
             allowed_domains: None,
+            authoritative_domains: None,
+            trusted_tenant: None,
             created_at: now,
             updated_at: now,
         };

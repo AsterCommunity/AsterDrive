@@ -36,7 +36,6 @@ async fn admin_provider_kind_api_includes_generic_oauth2_contract() {
     assert_eq!(oauth2["protocol"], "oauth2");
     assert_eq!(oauth2["create_defaults"]["display_name"], "");
     assert_eq!(oauth2["create_defaults"]["options"], serde_json::json!({}));
-    assert_eq!(oauth2["create_defaults"]["require_email_verified"], true);
     assert_eq!(oauth2["default_scopes"], "openid email profile");
     assert_eq!(oauth2["issuer_url_supported"], true);
     assert_eq!(oauth2["issuer_url_required"], false);
@@ -53,7 +52,6 @@ async fn admin_provider_kind_api_includes_generic_oauth2_contract() {
         .expect("GitHub kind should be listed");
     assert_eq!(github["protocol"], "oauth2");
     assert_eq!(github["create_defaults"]["display_name"], "GitHub");
-    assert_eq!(github["create_defaults"]["require_email_verified"], true);
     assert_eq!(github["issuer_url_supported"], false);
     assert_eq!(github["default_scopes"], "read:user user:email");
     assert_eq!(github["issuer_url_required"], false);
@@ -71,7 +69,6 @@ async fn admin_provider_kind_api_includes_generic_oauth2_contract() {
         .expect("QQ kind should be listed");
     assert_eq!(qq["protocol"], "oauth2");
     assert_eq!(qq["create_defaults"]["display_name"], "QQ");
-    assert_eq!(qq["create_defaults"]["require_email_verified"], false);
     assert_eq!(qq["issuer_url_supported"], false);
     assert_eq!(qq["default_scopes"], "get_user_info");
     assert_eq!(qq["issuer_url_required"], false);
@@ -261,8 +258,6 @@ async fn admin_create_and_test_qq_provider_uses_fixed_endpoints_and_defaults() {
     assert_eq!(body["data"]["token_url"], Value::Null);
     assert_eq!(body["data"]["userinfo_url"], Value::Null);
     assert_eq!(body["data"]["scopes"], "get_user_info");
-    assert_eq!(body["data"]["require_email_verified"], false);
-    assert_eq!(body["data"]["auto_link_verified_email_enabled"], false);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/admin/external-auth/providers/test")
@@ -763,11 +758,7 @@ async fn unverified_email_does_not_auto_link_existing_user() {
     let created = create_oauth2_provider_with(
         &app,
         &admin_token,
-        TestOAuth2ProviderOptions {
-            auto_link_verified_email_enabled: true,
-            require_email_verified: false,
-            ..TestOAuth2ProviderOptions::mock(&mock_provider.base_url)
-        },
+        TestOAuth2ProviderOptions::mock(&mock_provider.base_url),
     )
     .await;
     let provider_key = created_provider_key(&created);

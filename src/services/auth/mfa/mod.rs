@@ -8,9 +8,12 @@
 //! the legacy path is removed.
 
 mod crypto;
+mod factor_view;
 pub mod legacy;
 pub(crate) mod legacy_recovery;
 pub mod totp;
+
+pub(crate) use factor_view::totp_enabled_in;
 
 use actix_web::HttpRequest;
 use aster_drive_model::types::{MfaMethod, MfaPersistentFactorMethod};

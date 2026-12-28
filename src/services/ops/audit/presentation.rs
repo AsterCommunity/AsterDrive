@@ -890,14 +890,7 @@ fn detail_message(
             copy_params(
                 details,
                 &mut params,
-                &[
-                    "key",
-                    "issuer_url",
-                    "enabled",
-                    "auto_provision_enabled",
-                    "auto_link_verified_email_enabled",
-                    "require_email_verified",
-                ],
+                &["key", "issuer_url", "enabled", "auto_provision_enabled"],
             );
             Some(message("external_auth_provider_snapshot", params))
         }

@@ -54,7 +54,6 @@ async fn oidc_email_verified_claim_override_is_read_from_id_token_claims() {
             TestOidcProviderOptions {
                 display_name_prefix: case.replace(' ', "-"),
                 auto_provision_enabled: true,
-                require_email_verified: true,
                 email_verified_claim: Some(claim.to_string()),
                 ..TestOidcProviderOptions::mock(&mock_provider.issuer)
             },

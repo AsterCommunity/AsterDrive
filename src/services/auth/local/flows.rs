@@ -14,7 +14,7 @@ use aster_forge_auth::flows::{
     Registration as ForgeRegistration, RegistrationMail, RequestRefused,
 };
 use aster_forge_auth::sessions::{Actor, AdminLock, PasswordChangeProof, Recency};
-use aster_forge_auth::sign_in::FirstFactor;
+use aster_forge_auth::sign_in::{FirstFactor, ReverifyInput};
 use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use aster_forge_validation::email::NormalizedEmail;
 use sea_orm::Set;
@@ -599,6 +599,7 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
     req: &HttpRequest,
     current_password: &str,
     new_password: &str,
+    second_factor_code: Option<&str>,
     delivery: SessionDelivery,
     context: &AuditRequestInfo,
 ) -> Result<PanelSession> {
@@ -609,12 +610,16 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
     let client = RequestClient::of(req)?;
     let lifetimes = token_lifetimes(state.runtime_config())?;
     let kernel = state.account_kernel();
+    let second_factor = second_factor_code
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .map(ReverifyInput::Totp);
     let request = PasswordChangeRequest {
         proof: &proof,
         current: Some(current_password),
         new: new_password,
         source: client.address,
-        second_factor: None,
+        second_factor,
         budget: kernel.mfa_sensitive_budget(),
     };
     match kernel
@@ -728,6 +733,7 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
     password: &str,
     must_change_password: bool,
 ) -> Result<AuthUserInfo> {
+    crate::services::system_setup::require_ready(state.writer_db()).await?;
     let username = parse_username(username)?;
     let email = parse_email(email)?;
     let hash = state

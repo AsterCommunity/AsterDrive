@@ -333,6 +333,7 @@ pub async fn accept_invitation<S>(
 where
     S: SharedRuntimeState,
 {
+    crate::services::system_setup::require_ready(state.writer_db()).await?;
     local::ensure_password_login_enabled(state)?;
     let username = USERNAME_POLICY.parse(username.trim()).map_err(|_| {
         AsterError::validation_error(

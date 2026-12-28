@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel, TryIntoModel as _};
 
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};
 use crate::errors::{AsterError, Result};
@@ -26,6 +26,9 @@ use aster_forge_utils::id;
 
 use super::REDACTED_SECRET;
 use super::normalize::{normalize_secret_create, normalize_secret_update};
+use super::provider_config::{
+    external_auth_provider_config, validate_trusted_tenant, validate_trusted_tenant_parts,
+};
 use super::{
     AdminExternalAuthProviderInfo, CreateExternalAuthProviderInput,
     ExternalAuthProviderCreateDefaults, ExternalAuthProviderKindInfo,
@@ -73,10 +76,6 @@ fn descriptor_to_info(
 fn provider_create_defaults(
     descriptor: &ExternalAuthProviderDescriptor,
 ) -> ExternalAuthProviderCreateDefaults {
-    let require_email_verified = !matches!(
-        descriptor.kind,
-        ExternalAuthProviderKind::Microsoft | ExternalAuthProviderKind::Qq
-    );
     let options = if descriptor.kind == ExternalAuthProviderKind::Microsoft {
         ExternalAuthProviderOptions {
             microsoft: Some(MicrosoftExternalAuthProviderOptions::new("common")),
@@ -96,8 +95,6 @@ fn provider_create_defaults(
         scopes: descriptor.default_scopes.to_string(),
         enabled: true,
         auto_provision_enabled: false,
-        auto_link_verified_email_enabled: false,
-        require_email_verified,
     }
 }
 
@@ -172,8 +169,6 @@ fn provider_to_admin(
         scopes: model.scopes,
         enabled: model.enabled,
         auto_provision_enabled: model.auto_provision_enabled,
-        auto_link_verified_email_enabled: model.auto_link_verified_email_enabled,
-        require_email_verified: model.require_email_verified,
         subject_claim: model.subject_claim,
         username_claim: model.username_claim,
         display_name_claim: model.display_name_claim,
@@ -182,6 +177,10 @@ fn provider_to_admin(
         groups_claim: model.groups_claim,
         avatar_url_claim: model.avatar_url_claim,
         allowed_domains,
+        authoritative_domains: external_auth_normalize::parse_allowed_domains(
+            model.authoritative_domains.as_deref(),
+        )?,
+        trusted_tenant: model.trusted_tenant,
         created_at: model.created_at,
         updated_at: model.updated_at,
     })
@@ -239,38 +238,6 @@ fn admin_manual_endpoint(
         | ExternalAuthProviderKind::Microsoft
         | ExternalAuthProviderKind::Qq => None,
     }
-}
-
-pub(super) fn external_auth_provider_config(
-    provider: &external_auth_provider::Model,
-) -> Result<ExternalAuthProviderConfig> {
-    Ok(ExternalAuthProviderConfig {
-        id: provider.id,
-        key: provider.key.clone(),
-        provider_kind: provider.provider_kind,
-        protocol: provider.protocol,
-        options: parse_external_auth_provider_options(provider.options.as_ref())?,
-        issuer_url: provider.issuer_url.clone(),
-        authorization_url: provider.authorization_url.clone(),
-        token_url: provider.token_url.clone(),
-        userinfo_url: provider.userinfo_url.clone(),
-        client_id: provider.client_id.clone(),
-        client_secret: provider.client_secret.clone(),
-        scopes: provider.scopes.clone(),
-        subject_claim: provider.subject_claim.clone(),
-        username_claim: provider.username_claim.clone(),
-        display_name_claim: provider.display_name_claim.clone(),
-        email_claim: provider.email_claim.clone(),
-        email_verified_claim: provider.email_verified_claim.clone(),
-        groups_claim: provider.groups_claim.clone(),
-        avatar_url_claim: provider.avatar_url_claim.clone(),
-        outbound_http_user_agent: Some(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT.to_string()),
-        outbound_http_client: Some(
-            aster_drive_outbound::ClientConfig::new(aster_drive_outbound::Profile::ExternalAuth)
-                .build()
-                .map_err(|_| AsterError::internal_error("build external auth transport"))?,
-        ),
-    })
 }
 
 fn external_auth_provider_config_from_test_params(
@@ -623,6 +590,16 @@ pub async fn create_provider(
     )?;
     let allowed_domains =
         external_auth_normalize::normalize_allowed_domains(input.allowed_domains)?;
+    let authoritative_domains =
+        external_auth_normalize::normalize_allowed_domains(input.authoritative_domains)?;
+    let trusted_tenant = input
+        .trusted_tenant
+        .as_deref()
+        .map(|tenant| {
+            validate_trusted_tenant_parts(provider_kind, &options, issuer_url.as_deref(), tenant)
+        })
+        .transpose()?
+        .map(|tenant| tenant.as_str().to_owned());
     let now = state_clock_now(state)?;
     let model = external_auth_provider::ActiveModel {
         key: Set(key),
@@ -645,12 +622,6 @@ pub async fn create_provider(
         auto_provision_enabled: Set(input
             .auto_provision_enabled
             .unwrap_or(create_defaults.auto_provision_enabled)),
-        auto_link_verified_email_enabled: Set(input
-            .auto_link_verified_email_enabled
-            .unwrap_or(create_defaults.auto_link_verified_email_enabled)),
-        require_email_verified: Set(input
-            .require_email_verified
-            .unwrap_or(create_defaults.require_email_verified)),
         subject_claim: Set(external_auth_normalize::normalize_optional_claim(
             input.subject_claim,
             "subject_claim",
@@ -680,6 +651,8 @@ pub async fn create_provider(
             "avatar_url_claim",
         )?),
         allowed_domains: Set(allowed_domains),
+        authoritative_domains: Set(authoritative_domains),
+        trusted_tenant: Set(trusted_tenant),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()
@@ -788,12 +761,6 @@ pub async fn update_provider(
     if let Some(value) = input.auto_provision_enabled {
         active.auto_provision_enabled = Set(value);
     }
-    if let Some(value) = input.auto_link_verified_email_enabled {
-        active.auto_link_verified_email_enabled = Set(value);
-    }
-    if let Some(value) = input.require_email_verified {
-        active.require_email_verified = Set(value);
-    }
     if let Some(value) = input.subject_claim.into_option() {
         active.subject_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
@@ -838,6 +805,23 @@ pub async fn update_provider(
     }
     if let Some(value) = input.allowed_domains.into_option() {
         active.allowed_domains = Set(external_auth_normalize::normalize_allowed_domains(value)?);
+    }
+    if let Some(value) = input.authoritative_domains.into_option() {
+        active.authoritative_domains =
+            Set(external_auth_normalize::normalize_allowed_domains(value)?);
+    }
+    if let Some(value) = input.trusted_tenant.into_option() {
+        active.trusted_tenant = Set(value);
+    }
+    // The trusted tenant must fit the provider as it is after this change, whichever of its
+    // kind, options or tenant changed.
+    let changed = active.clone().try_into_model().map_err(AsterError::from)?;
+    if let Some(tenant) = changed.trusted_tenant.as_deref() {
+        active.trusted_tenant = Set(Some(
+            validate_trusted_tenant(&changed, tenant)?
+                .as_str()
+                .to_owned(),
+        ));
     }
     active.updated_at = Set(state_clock_now(state)?);
 
@@ -1016,7 +1000,6 @@ mod tests {
             .iter()
             .find(|kind| kind.kind == ExternalAuthProviderKind::Oidc)
             .expect("OIDC descriptor");
-        assert!(oidc.create_defaults.require_email_verified);
         assert!(oidc.create_defaults.display_name.is_empty());
         assert!(oidc.issuer_url_supported);
         assert_eq!(
@@ -1035,7 +1018,6 @@ mod tests {
             .iter()
             .find(|kind| kind.kind == ExternalAuthProviderKind::Microsoft)
             .expect("Microsoft descriptor");
-        assert!(!microsoft.create_defaults.require_email_verified);
         assert_eq!(microsoft.create_defaults.display_name, "Microsoft");
         assert!(!microsoft.issuer_url_supported);
         assert_eq!(
@@ -1052,7 +1034,6 @@ mod tests {
             .iter()
             .find(|kind| kind.kind == ExternalAuthProviderKind::Qq)
             .expect("QQ descriptor");
-        assert!(!qq.create_defaults.require_email_verified);
         assert_eq!(qq.create_defaults.display_name, "QQ");
         assert_eq!(
             qq.create_defaults.options,
