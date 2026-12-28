@@ -12,7 +12,7 @@ use aster_drive_model::entities::{account_profile, external_auth_provider};
 use aster_drive_model::types::{
     AuditAction, AuditEntityType, AvatarSource, StoredUserConfig, UserRole,
 };
-use aster_forge_audit::AuditLogCreate;
+use aster_forge_audit::AuditLogDraft;
 use aster_forge_auth::accounts::lifecycle::{
     AccountEvent, AdminAction, AdminChange, ExpiredRegistration, Permission, ResetCredentials,
 };
@@ -27,7 +27,7 @@ use aster_forge_auth::flows::{
 use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction::TransactionRef;
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
-use aster_forge_mail::MailOutboxCreate;
+use aster_forge_mail::MailOutboxDraft;
 use aster_forge_validation::email::NormalizedEmail;
 
 use crate::config::auth_runtime::{AUTH_EMAIL_CODE_LOGIN_ENABLED, RuntimeAuthPolicy};
@@ -141,21 +141,13 @@ impl DriveAccountHooks {
         branding::title_or_default(&self.runtime().runtime_config)
     }
 
-    /// The outbox row of `payload` under `template`, with Forge's key, recipient and supersede
-    /// rule (Forge sets them anyway).
+    /// The outbox draft of `payload` and recipient name; Forge fills the key, recipient address
+    /// and supersede rule from the mail flow.
     fn outbox_row(
-        mail: &FlowMail<'_>,
         payload: &MailTemplatePayload,
         recipient_name: Option<&str>,
-    ) -> Result<MailOutboxCreate> {
-        payload
-            .outbox_create(
-                mail.idempotency_key().to_string(),
-                mail.recipient(),
-                recipient_name,
-                mail.supersede(),
-            )
-            .map_err(hook_error)
+    ) -> Result<MailOutboxDraft> {
+        payload.outbox_draft(recipient_name).map_err(hook_error)
     }
 
     /// The link payload of `link` as Drive's template (its full URL for Forge's page), with the
@@ -381,17 +373,17 @@ impl AccountHooks for DriveAccountHooks {
         mail: &FlowMail<'_>,
         _profile: Option<&account_profile::Model>,
         _context: &AuditRequestInfo,
-    ) -> Result<MailOutboxCreate> {
+    ) -> Result<MailOutboxDraft> {
         match mail {
             FlowMail::Link(link) => {
                 let (payload, name) = self.link_payload(link)?;
-                Self::outbox_row(mail, &payload, name.as_deref())
+                Self::outbox_row(&payload, name.as_deref())
             }
             FlowMail::PasswordChanged(notice) => {
                 let username = notice.account().username();
                 let payload =
                     MailTemplatePayload::password_reset_notice(username, &self.site_name());
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             FlowMail::EmailChanged(notice) => {
                 let username = notice.account().username();
@@ -401,7 +393,7 @@ impl AccountHooks for DriveAccountHooks {
                     notice.account().email(),
                     &self.site_name(),
                 );
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             FlowMail::EmailCode(code) => {
                 let username = code.account().username();
@@ -417,7 +409,7 @@ impl AccountHooks for DriveAccountHooks {
                     &self.site_name(),
                     &expires_in,
                 );
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             FlowMail::ExternalMailStep(step) => {
                 let link = step.url(EXTERNAL_MAIL_STEP_PAGE);
@@ -434,7 +426,7 @@ impl AccountHooks for DriveAccountHooks {
                     &self.site_name(),
                     &expires_in,
                 );
-                Self::outbox_row(mail, &payload, None)
+                Self::outbox_row(&payload, None)
             }
             FlowMail::Invitation(invitation) => {
                 let runtime = self.runtime();
@@ -447,7 +439,7 @@ impl AccountHooks for DriveAccountHooks {
                     &self.site_name(),
                     &expires_in,
                 );
-                Self::outbox_row(mail, &payload, None)
+                Self::outbox_row(&payload, None)
             }
             FlowMail::SignInMethodAdded(notice) => {
                 let username = notice.account().username();
@@ -456,24 +448,24 @@ impl AccountHooks for DriveAccountHooks {
                     notice.provider(),
                     &self.site_name(),
                 );
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             FlowMail::SecondFactorRemoved(notice) => {
                 let username = notice.account().username();
                 let payload =
                     MailTemplatePayload::second_factor_removed(username, &self.site_name());
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             FlowMail::AddressTaken(notice) => {
                 let username = notice.account().username();
                 let payload = MailTemplatePayload::address_taken(username, &self.site_name());
-                Self::outbox_row(mail, &payload, Some(username))
+                Self::outbox_row(&payload, Some(username))
             }
             // The notice to the owner of the address an email change asked for: it names neither
             // account, so the requester learns nothing from it.
             FlowMail::AddressInUse(_) => {
                 let payload = MailTemplatePayload::email_address_in_use(&self.site_name());
-                Self::outbox_row(mail, &payload, None)
+                Self::outbox_row(&payload, None)
             }
         }
     }
@@ -482,7 +474,7 @@ impl AccountHooks for DriveAccountHooks {
         &self,
         audit_entry: &FlowAudit<'_>,
         context: &AuditRequestInfo,
-    ) -> Result<Option<AuditLogCreate>> {
+    ) -> Result<Option<AuditLogDraft>> {
         let event = audit_entry.event();
         // Drive writes the creation's product snapshot (role, quota, policy group, generated
         // password flag) itself in `create_with_audit` and the MFA reset's factor counts itself
@@ -547,8 +539,7 @@ impl AccountHooks for DriveAccountHooks {
         if audit_entry.is_repeat() {
             details.insert("repeat".to_string(), serde_json::Value::Bool(true));
         }
-        Ok(Some(AuditLogCreate {
-            idempotency_key: audit_entry.idempotency_key().clone(),
+        Ok(Some(AuditLogDraft {
             user_id: audit_entry
                 .actor()
                 .or_else(|| account.id())

@@ -15,7 +15,7 @@ use aster_forge_auth::flows::{
 };
 use aster_forge_auth::sessions::{Actor, AdminLock, PasswordChangeProof, Recency};
 use aster_forge_auth::sign_in::FirstFactor;
-use aster_forge_db::transaction::with_transaction;
+use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use aster_forge_validation::email::NormalizedEmail;
 use sea_orm::Set;
 
@@ -32,6 +32,7 @@ use crate::errors::{
 };
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error, token_lifetimes};
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::entities::account_profile;
 use aster_drive_model::types::{AvatarSource, StoredUserConfig, UserRole};
@@ -678,9 +679,10 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
             aster_forge_auth::accounts::lifecycle::PasswordChangeDue::Waived,
         ),
     ];
-    let refused = with_transaction(
+    let refused = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<bool> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<bool> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
@@ -691,7 +693,7 @@ pub async fn set_password_with_context<S: SharedRuntimeState>(
             };
             let administered = kernel
                 .flows()
-                .administer_in(held, &changes, context)
+                .administer_in(held, &changes, context, effects.mail_wake())
                 .await
                 .map_err(map_flow_error)?;
             match administered.outcome() {

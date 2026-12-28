@@ -32,34 +32,34 @@ aster_drive_storage = { path = "crates/aster_drive_storage" }
 # Pin all Forge mechanisms together to one AsterForge git revision until
 # 0.1.0-beta.1 is published on crates.io; then back to the exact crates.io
 # versions. Members add only their required features.
-aster_forge_alloc = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_api = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_api_docs_macros = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_audit = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_auth = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_cache = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8", default-features = false }
-aster_forge_config = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_crypto = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_db = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8", default-features = false }
-aster_forge_db_migration = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_events = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_external_auth = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_file_classification = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_http = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_logging = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_tls = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_mail = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_metrics = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_middleware = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_observability = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_panic = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_runtime = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_tasks = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8", default-features = false }
-aster_forge_test = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_utils = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_validation = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_webdav = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
-aster_forge_xml = { git = "https://github.com/AsterCommunity/AsterForge", rev = "ab5fe0f0d3c0827b8bf49e32cdec7ea871b227e8" }
+aster_forge_alloc = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_api = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_api_docs_macros = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_audit = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_auth = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_cache = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f", default-features = false }
+aster_forge_config = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_crypto = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_db = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f", default-features = false }
+aster_forge_db_migration = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_events = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_external_auth = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_file_classification = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_http = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_logging = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_tls = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_mail = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_metrics = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_middleware = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_observability = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_panic = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_runtime = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_tasks = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f", default-features = false }
+aster_forge_test = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_utils = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_validation = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_webdav = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
+aster_forge_xml = { git = "https://github.com/AsterCommunity/AsterForge", rev = "a1294ec6a0b9f0a64f431268325d57fe8ecd5f3f" }
 async-trait = "0.1"
 bytes = "1"
 emojis = "0.9"

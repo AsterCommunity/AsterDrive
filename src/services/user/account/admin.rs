@@ -1,4 +1,4 @@
-use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
+use aster_forge_db::transaction::with_transaction_effects;
 use chrono::{DateTime, Utc};
 use rand::RngExt;
 use sea_orm::Set;
@@ -9,7 +9,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
     auth::{admin_rules, local},
-    commit_effects::StorageCommitEffects,
+    commit_effects::{CommitEffects, StorageCommitEffects},
     ops::audit::{self, AuditContext, AuditRequestInfo},
     user::profile,
     workspace::scope::WorkspaceResourceScope,
@@ -252,9 +252,10 @@ async fn update_with_audit_diff(
         user_agent: None,
     };
     let kernel = state.account_kernel();
-    let (refused, before) = with_transaction(
+    let (refused, before) = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<(bool, UserAuditSnapshot)> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<(bool, UserAuditSnapshot)> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(id), Recency::Any)
@@ -300,7 +301,7 @@ async fn update_with_audit_diff(
             let maybe_administered = if !changes.is_empty() {
                 let administered = kernel
                     .flows()
-                    .administer_in(held, &changes, &context)
+                    .administer_in(held, &changes, &context, effects.mail_wake())
                     .await
                     .map_err(crate::services::auth::kernel::map_flow_error)?;
                 match administered.outcome() {

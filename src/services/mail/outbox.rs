@@ -1,10 +1,10 @@
 //! The mail outbox: the product's side of Forge's outbox dispatcher.
 //!
-//! Business code queues a mail in its own transaction with
-//! [`MailTemplatePayload::outbox_create`] and `MailOutboxStore::create_in`, then notifies
-//! `state.mail_outbox_wakeup()` after the commit. Forge's [`MailOutboxConsumer`] claims due
-//! rows and hands each to [`OutboxMailHandler`], which renders the template, sends it, and
-//! records the sent and failed audits.
+//! Forge's account flows queue their mail through the outbox store inside the transaction;
+//! direct callers compose a [`MailOutboxCreate`] and pass the transaction's
+//! [`MailOutboxWake`], which notifies the dispatcher at the commit boundary. Forge's
+//! [`MailOutboxConsumer`] claims due rows and hands each to [`OutboxMailHandler`], which
+//! renders the template, sends it, and records the sent and failed audits.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use aster_forge_mail::{
     MailOutboxConsumer, MailOutboxCreate, MailOutboxCreateOutcome, MailOutboxDelivery,
     MailOutboxDispatchConfig, MailOutboxDispatchConfigError, MailOutboxDispatchContext,
     MailOutboxEntry, MailOutboxHandler, MailOutboxRetryPolicy, MailOutboxRetryPolicyError,
-    MailOutboxStore, MailOutboxStoreError, MailSender,
+    MailOutboxStore, MailOutboxStoreError, MailOutboxWake, MailSender,
 };
 
 use super::audit as mail_audit;
@@ -71,16 +71,18 @@ pub fn mail_outbox(store: MailOutboxStore, handler: OutboxMailHandler) -> MailOu
 /// Persists one mail into the outbox queue for later dispatch, once per idempotency key.
 ///
 /// Validates the recipient address first and runs inside the caller's transaction without
-/// sending anything itself. Notify the outbox wakeup after the transaction commits.
+/// sending anything itself. `wake` is the transaction's [`MailOutboxWake`]: the commit
+/// boundary notifies the dispatcher only when the transaction may have committed.
 pub async fn enqueue<S: MailRuntimeState>(
     state: &S,
     txn: &impl InTransaction,
     request: MailOutboxCreate,
+    wake: &mut MailOutboxWake,
 ) -> Result<MailOutboxCreateOutcome> {
     crate::services::auth::local::validate_email(&request.to_address)?;
     state
         .mail_outbox_store()
-        .create_in(txn, request)
+        .create_in(txn, request, wake)
         .await
         .map_err(map_outbox_store_error)
 }

@@ -16,7 +16,8 @@ use aster_forge_audit::{
 use aster_forge_db::transaction;
 use aster_forge_mail::{
     DispatchStats, MailDeliveryError, MailMessage, MailOutboxCreate, MailOutboxStatus,
-    MailSendTimeout, MailSender, MailSupersede, RenderedMail, SmtpFailure, StoredMailPayload,
+    MailOutboxWake, MailSendTimeout, MailSender, MailSupersede, RenderedMail, SmtpFailure,
+    StoredMailPayload,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
@@ -100,8 +101,9 @@ fn mail_outbox_request(payload: StoredMailPayload) -> MailOutboxCreate {
 
 /// Enqueues a row through the product's enqueue helper (address validation included).
 async fn enqueue_product_mail(state: &PrimaryAppState, payload: StoredMailPayload) -> i64 {
-    transaction::with_transaction(state.writer_db(), async |txn| {
-        outbox::enqueue(state, txn, mail_outbox_request(payload)).await
+    let wake = MailOutboxWake::new(state.mail_outbox().wakeup().clone());
+    transaction::with_transaction_effects(state.writer_db(), wake, async |txn, wake| {
+        outbox::enqueue(state, txn, mail_outbox_request(payload), wake).await
     })
     .await
     .expect("product mail enqueue should commit")
@@ -111,10 +113,11 @@ async fn enqueue_product_mail(state: &PrimaryAppState, payload: StoredMailPayloa
 
 /// Enqueues a row straight through the Forge store, bypassing product validation.
 async fn store_outbox_row(state: &PrimaryAppState, request: MailOutboxCreate) -> i64 {
-    transaction::with_transaction(state.writer_db(), async |txn| {
+    let wake = MailOutboxWake::new(state.mail_outbox().wakeup().clone());
+    transaction::with_transaction_effects(state.writer_db(), wake, async |txn, wake| {
         state
             .mail_outbox_store()
-            .create_in(txn, request)
+            .create_in(txn, request, wake)
             .await
             .map_err(|error| aster_drive::errors::AsterError::database_operation(error.to_string()))
             .map(|outcome| outcome.into_entry().id)
@@ -306,11 +309,13 @@ async fn test_outbox_rejects_invalid_idempotency_key_without_queueing() {
     let (state, _mailbox) = common::setup_with_mailbox().await;
     let mut request = mail_outbox_request(activation_payload());
     request.idempotency_key = "contains a space".to_string();
-    let error = transaction::with_transaction(state.writer_db(), async |txn| {
-        outbox::enqueue(&state, txn, request).await
-    })
-    .await
-    .expect_err("a key with a space must be refused before writing");
+    let wake = MailOutboxWake::new(state.mail_outbox().wakeup().clone());
+    let error =
+        transaction::with_transaction_effects(state.writer_db(), wake, async |txn, wake| {
+            outbox::enqueue(&state, txn, request, wake).await
+        })
+        .await
+        .expect_err("a key with a space must be refused before writing");
     assert_eq!(error.code(), "E004");
     assert_eq!(
         state

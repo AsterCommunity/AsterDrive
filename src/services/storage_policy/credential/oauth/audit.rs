@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use aster_forge_audit::{AuditLogCreate, AuditRecordError, AuditWriter};
-use aster_forge_utils::idempotency_key::IdempotencyKey;
+use aster_forge_audit::{AuditLogDraft, AuditRecordError, AuditWriter};
 
 use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit::{self, AuditContext};
@@ -99,9 +98,8 @@ impl OauthCredentialPersistence {
 fn oauth_audit_request(
     user_id: i64,
     details: StorageCredentialOauthAuditDetails<'_>,
-) -> std::result::Result<AuditLogCreate, aster_forge_utils::idempotency_key::IdempotencyKeyError> {
-    Ok(AuditLogCreate {
-        idempotency_key: IdempotencyKey::parse(&uuid::Uuid::new_v4().to_string())?,
+) -> AuditLogDraft {
+    AuditLogDraft {
         user_id,
         action: AuditAction::AdminTriggerStorageAction.as_str().to_string(),
         entity_type: AuditEntityType::StoragePolicy.as_str().to_string(),
@@ -110,7 +108,7 @@ fn oauth_audit_request(
         details: Some(storage_credential_oauth_audit_details(details).to_string()),
         ip_address: None,
         user_agent: None,
-    })
+    }
 }
 
 /// Records a storage credential OAuth event from a connector's token provider through the
@@ -120,14 +118,8 @@ pub(crate) async fn write_storage_credential_oauth_audit(
     user_id: i64,
     details: StorageCredentialOauthAuditDetails<'_>,
 ) {
-    let request = match oauth_audit_request(user_id, details) {
-        Ok(request) => request,
-        Err(error) => {
-            tracing::warn!(?error, "storage credential OAuth audit key refused");
-            return;
-        }
-    };
-    if let Err(error) = persistence.audit_writer.record(request).await {
+    let draft = oauth_audit_request(user_id, details);
+    if let Err(error) = persistence.audit_writer.record(draft).await {
         match error {
             AuditRecordError::Invalid { field, problem } => tracing::warn!(
                 %field,

@@ -7,10 +7,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::config::{RuntimeConfig, branding, mail, site_url};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_mail::{
-    MailOutboxCreate, MailSupersede, MailTemplateCatalog, MailTemplateCatalogBuilder,
-    MailTemplateCatalogError, MailTemplateCode, MailTemplateDefinition, RenderedMail,
-    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableGroup, TemplateVariableSpec,
-    render_template,
+    MailOutboxDraft, MailTemplateCatalog, MailTemplateCatalogBuilder, MailTemplateCatalogError,
+    MailTemplateCode, MailTemplateDefinition, RenderedMail, StoredMailPayload,
+    TemplatePlaceholderSet, TemplateVariableGroup, TemplateVariableSpec, render_template,
 };
 use aster_forge_utils::html::escape_html;
 
@@ -439,26 +438,17 @@ impl MailTemplatePayload {
         self.template().code()
     }
 
-    /// The outbox request queueing this mail to `to_address`, once per `idempotency_key`.
+    /// The outbox draft of this mail: its template code, recipient name and stored payload.
     ///
-    /// The outbox store validates `idempotency_key` as text when the request is enqueued.
+    /// Forge's account flows fill the key, recipient address and supersede rule from the flow.
     ///
     /// # Errors
     /// Returns an error when the payload does not serialize.
-    pub fn outbox_create(
-        &self,
-        idempotency_key: String,
-        to_address: &str,
-        to_name: Option<&str>,
-        supersede: MailSupersede,
-    ) -> Result<MailOutboxCreate> {
-        Ok(MailOutboxCreate {
-            idempotency_key,
+    pub fn outbox_draft(&self, to_name: Option<&str>) -> Result<MailOutboxDraft> {
+        Ok(MailOutboxDraft {
             template_code: self.template_code(),
-            to_address: to_address.to_string(),
             to_name: to_name.map(str::to_string),
             payload_json: self.to_stored()?,
-            supersede,
         })
     }
 

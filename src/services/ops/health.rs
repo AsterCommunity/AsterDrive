@@ -315,8 +315,7 @@ mod tests {
     #[tokio::test]
     async fn audit_health_check_degrades_on_refusal_and_recovers() {
         use crate::runtime::SharedRuntimeState as _;
-        use aster_forge_audit::AuditLogCreate;
-        use aster_forge_utils::idempotency_key::IdempotencyKey;
+        use aster_forge_audit::AuditLogDraft;
 
         async fn run_health(
             state: actix_web::web::Data<crate::runtime::PrimaryAppState>,
@@ -343,8 +342,7 @@ mod tests {
         state.audit_writer().begin_drain();
         state
             .audit_writer()
-            .record(AuditLogCreate {
-                idempotency_key: IdempotencyKey::parse("health-refusal").unwrap(),
+            .record(AuditLogDraft {
                 user_id: 0,
                 action: "server_shutdown".into(),
                 entity_type: "system".into(),

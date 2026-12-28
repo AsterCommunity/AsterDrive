@@ -16,7 +16,7 @@ use aster_forge_auth::sessions::{
 use aster_forge_auth::tokens::{Restriction, TokenLifetimes};
 use aster_forge_auth::{AccountId, SessionId};
 use aster_forge_db::clock::WaitBound;
-use aster_forge_db::transaction::with_transaction;
+use aster_forge_db::transaction::{with_transaction, with_transaction_effects};
 use aster_forge_middleware::browser::BrowserHeaders;
 use sea_orm::IntoActiveModel;
 
@@ -30,6 +30,7 @@ use crate::db::repository::{account_profile_repo, auth_session_extra_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::{self, AuditContext, AuditRequestInfo};
 use aster_drive_model::types::{TokenType, UserRole, UserStatus};
 
@@ -590,9 +591,10 @@ pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
 ) -> Result<UserAuditInfo> {
     let kernel = state.account_kernel();
     let changes = [AdminChange::EndSessions];
-    let (refused, account) = with_transaction(
+    let (refused, account) = with_transaction_effects(
         &AuthConnection::new(state.writer_db()),
-        async |auth| -> Result<(bool, Option<aster_forge_auth::accounts::Account>)> {
+        CommitEffects::new(state),
+        async |auth, effects| -> Result<(bool, Option<aster_forge_auth::accounts::Account>)> {
             let AdminLock::Held(held) = kernel
                 .accounts()
                 .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
@@ -604,7 +606,7 @@ pub async fn revoke_user_sessions_with_context<S: SharedRuntimeState>(
             let account = held.target().clone();
             let administered = kernel
                 .flows()
-                .administer_in(held, &changes, context)
+                .administer_in(held, &changes, context, effects.mail_wake())
                 .await
                 .map_err(map_flow_error)?;
             match administered.outcome() {

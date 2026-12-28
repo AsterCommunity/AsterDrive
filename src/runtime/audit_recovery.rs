@@ -27,9 +27,8 @@ pub(super) async fn finish_audit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_audit::AuditLogCreate;
+    use aster_forge_audit::AuditLogDraft;
     use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
-    use aster_forge_utils::idempotency_key::IdempotencyKey;
 
     async fn failed_writer() -> AuditWriter {
         let db = crate::runtime::test_support::open_migrated_database().await;
@@ -50,8 +49,7 @@ mod tests {
         let writer = AuditWriter::new(store);
         writer.start().await.unwrap();
         writer
-            .record(AuditLogCreate {
-                idempotency_key: IdempotencyKey::parse("failed-writer-record").unwrap(),
+            .record(AuditLogDraft {
                 user_id: 0,
                 action: "server_shutdown".into(),
                 entity_type: "system_config".into(),
