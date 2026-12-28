@@ -35,7 +35,7 @@ The new email only takes effect after you click the confirmation link. When the 
 
 ## Changing Your Password
 
-Changing your password requires entering the current password first. In the current version, after a successful password change, the current browser session stays logged in, while sessions on other devices are invalidated and must log in again.
+Changing your password requires the current password first; accounts with an authenticator (TOTP) enabled also need the current authenticator code, and email codes or recovery codes cannot substitute for it. After a successful password change, the current browser session stays logged in, while sessions on other devices are invalidated and must log in again.
 
 If the administrator requires you to change your password, you land directly on a "change password" page after login. There you can only view basic account info, log out, or enter the current password and set a new one; if the administrator reset it, the current password is a temporary one. Normal file, team, share, and admin features stay unavailable until the change succeeds, after which the system returns to the normal signed-in state.
 
@@ -55,7 +55,7 @@ Recovery codes are displayed in plain text only when generated, and each can be 
 
 With MFA enabled, both password login and external identity login require the second factor. Passkey login already completes user verification through device unlock or a security key, so it does not enter the TOTP challenge. Disabling MFA or regenerating recovery codes requires entering the current TOTP code to confirm (recovery codes are not accepted).
 
-If the administrator enabled email-code MFA and your email is verified, the login second-factor page may also show `Email Code`. After you click send, the system sends an 8-digit one-time code to your verified email. The code is valid for 10 minutes by default, but never longer than the remaining time of this login's second-factor flow; the same user cannot resend within 60 seconds by default. In the current implementation, enabling email-code MFA with working mail gives email codes to users with an authenticator enabled as well; the `Allow TOTP Email Fallback` switch does not change this decision yet.
+If the administrator enabled email-code MFA and your email is verified, the login second-factor page may also show `Email Code`. After you click send, the system sends an 8-digit one-time code to your verified email. The code is valid for 10 minutes by default, but never longer than the remaining time of this login's second-factor flow; the same user cannot resend within 60 seconds by default. Accounts without an authenticator use email codes as their second factor; accounts with an authenticator enabled see and can use email codes only when the administrator also enables `Allow TOTP Email Fallback`, and otherwise are offered only the authenticator and recovery codes.
 
 If you lose both the authenticator and all recovery codes, and the site has no usable email-code method, contact the administrator to reset MFA from the user details page.
 

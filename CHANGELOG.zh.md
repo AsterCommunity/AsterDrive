@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）
 
+- **TOTP 账号的邮箱验证码 MFA 兜底开关生效** — `auth_email_code_login_allow_totp_fallback` 现在真正控制已启用 TOTP 的账号是否提供并接受邮箱验证码作为第二因子：关闭时只提供 `totp` 与 `recovery_code`，发送或校验邮箱验证码都会被拒绝；未启用 TOTP 的账号在启用该功能且邮件投递可用时继续使用邮箱验证码 MFA。管理后台与文档同步说明实际行为。
+- **TOTP 账号修改自己的密码** — `PUT /api/v1/auth/password` 新增可选 TOTP `code` 字段并传给 Forge 的确认流程：已启用 TOTP 的账号必须提供（缺少返回 `auth.mfa_factor_required`，错误返回 `auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略该字段。安全设置页和强制改密页在收到 TOTP 要求后提示输入验证码，OpenAPI 与生成的 TypeScript SDK 同步更新。
+- **所有建号入口统一检查系统初始化完成** — 邀请接受、管理员创建用户和外部认证自动建号现在都通过既有 `require_ready` 守卫要求 `setup_state = ready`，在 `needs_admin` 或 `needs_storage` 时返回 `validation.system_not_initialized`，与公开注册一致。
+- **外部认证 provider 策略对齐 Forge** — 从 provider 模型、管理 API、管理后台、审计快照字段和数据库移除 `require_email_verified` 与 `auto_link_verified_email_enabled`，并新增 `authoritative_domains` 与 `trusted_tenant`（迁移 `m20261229_000001_external_auth_provider_policy` 删除旧两列并新增新两列）。`ProviderPolicy` 现在写入这两个字段：权威域名内 provider 已核实的地址按权威处理，新建账号直接处于已证明状态；Microsoft provider 的受信任租户在创建和更新时按 Forge 的单一租户规则校验（非 Microsoft 或不匹配返回 400），规范为小写，运行时若不再匹配则记录警告并按无租户处理。Forge 外部登录从不按邮箱把身份关联到已有账号、未担保地址固定进入邮件补验、是否担保由声明证据判断；更新请求继续携带已移除字段会返回 400。OpenAPI、生成的 SDK 与文档同步更新。
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security
