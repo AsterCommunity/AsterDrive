@@ -371,7 +371,8 @@ pub struct CreateStoragePolicyForcedPurgeInput {
     pub audit_context: crate::services::ops::audit::AuditContext,
 }
 
-/// Durable cursor and counters stored in `background_tasks.runtime_json`.
+/// Durable cursor and counters stored in the Forge task's saved state
+/// (`TaskView::saved_state`, persisted in `aster_forge_tasks.state_json`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct StoragePolicyForcedPurgeRuntime {
     /// Runtime schema version for future compatible decoding.

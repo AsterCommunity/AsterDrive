@@ -60,7 +60,7 @@ cluster 模式允许使用现有 `local` 存储策略，但它属于部署管理
 
 ## 配置、事件与一致性
 
-运行时配置、存储策略、策略组、存储凭据、远程节点拓扑和用户策略组绑定以数据库为权威。写入实例完成数据库事务后，通过 Redis 通知其他实例重新加载对应 snapshot。跨实例 Storage SSE 使用独立的 topic `aster_drive.storage_events`（Redis channel 为 `aster_drive:storage_events:db<N>`），不与配置 reload（`com.astercosm.drive.config_reload`，channel 为 `com:astercosm:drive:config_reload:db<N>`）共用 channel；两者的实际 channel 都带 endpoint 中的 Redis 数据库号，派生规则见[配置同步](/reference/config/config-sync/#通道怎么派生)。
+运行时配置、存储策略、策略组、存储凭据、远程节点拓扑和用户策略组绑定以数据库为权威。写入实例完成数据库事务后，通过 Redis 通知其他实例重新加载对应 snapshot。跨实例 Storage SSE 使用 `com.astercosm.drive` 命名空间下的独立 topic `com.astercosm.drive.storage_events`（Redis channel 为 `com:astercosm:drive:storage_events:db<N>`），不与配置 reload（`com.astercosm.drive.config_reload`，channel 为 `com:astercosm:drive:config_reload:db<N>`）共用 channel；两者的实际 channel 都带 endpoint 中的 Redis 数据库号，派生规则见[配置同步](/reference/config/config-sync/#通道怎么派生)。
 
 Redis pub/sub 不保存历史消息。某个 Primary 断线时，客户端会收到 `sync.required` 并从权威 API 刷新；订阅恢复后，实例会重新加载完整运行时配置和存储拓扑，再继续接收新事件。完整故障语义见[配置同步](/reference/config/config-sync/#redis-故障时会怎样)。
 
