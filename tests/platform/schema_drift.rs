@@ -14,7 +14,8 @@
 //! Forge tables come from `forge_migrations().tables()`, the same set that feeds the copy
 //! plan. Entities whose tables the Forge adoption migrations drop (`users`, `user_profiles`,
 //! `auth_sessions`, the legacy `external_auth_*` tables, `audit_logs`) are not part of the
-//! migrated schema: the legacy entity modules were retired with their tables.
+//! migrated schema: their legacy entity modules were retired with their tables, and the two
+//! surviving projection models (`user`, `auth_session`) are plain structs with no table mapping.
 
 use crate::common;
 

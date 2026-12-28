@@ -237,9 +237,8 @@
     "config": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["configSyncTopic", "extra"],
+      "required": ["extra"],
       "properties": {
-        "configSyncTopic": { "type": "string", "minLength": 1 },
         "extra": {
           "type": "object",
           "additionalProperties": { "type": ["string", "number", "boolean"] }

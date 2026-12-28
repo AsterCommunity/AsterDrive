@@ -628,7 +628,8 @@ pub async fn download_preview(
 }
 
 /// Streams a shared media file for a streaming session, supporting Range-based
-/// playback; each Range request counts against the share's download limit.
+/// playback; the share's download limit is charged once when the session is created,
+/// not for each Range request.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/s/{token}/stream/{session_token}/{filename}",

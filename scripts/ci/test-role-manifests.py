@@ -124,6 +124,19 @@ class RoleManifests(unittest.TestCase):
         rendered = subprocess.check_output(["kubectl", "kustomize", "deploy/kubernetes/overlays/split"], cwd=ROOT, text=True)
         check_split(self, [doc for doc in yaml.safe_load_all(rendered) if doc])
 
+    def test_removed_config_sync_topic_is_not_injected(self):
+        docs = helm()
+        config = next(doc for doc in docs if doc["kind"] == "ConfigMap")
+        self.assertNotIn("ASTER__CONFIG_SYNC__TOPIC", config["data"])
+        for workload in (doc for doc in docs if doc["kind"] == "StatefulSet"):
+            container = workload["spec"]["template"]["spec"]["containers"][0]
+            names = {entry["name"] for entry in container["env"]}
+            self.assertNotIn("ASTER__CONFIG_SYNC__TOPIC", names)
+        with self.assertRaises(subprocess.CalledProcessError):
+            helm("--set", "config.configSyncTopic=aster_drive.config_reload")
+        rendered = subprocess.check_output(["kubectl", "kustomize", "deploy/kubernetes"], cwd=ROOT, text=True)
+        self.assertNotIn("ASTER__CONFIG_SYNC__TOPIC", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

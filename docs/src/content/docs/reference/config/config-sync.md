@@ -84,12 +84,12 @@ ASTER__CONFIG_SYNC__ENDPOINT__PASSWORD=RAW_PASSWORD
 
 ## 通道怎么派生
 
-`[config_sync].topic` 已经移除，reload 通道由产品命名空间和 `config_sync.endpoint` 中的 Redis 数据库号自动派生：
+`[config_sync].topic` 已经移除，reload 和 Storage SSE 通道都由产品命名空间 `com.astercosm.drive` 和 `config_sync.endpoint` 中的 Redis 数据库号自动派生：
 
 | 用途 | topic | Redis channel |
 | --- | --- | --- |
 | 配置 reload | `com.astercosm.drive.config_reload` | `com:astercosm:drive:config_reload:db<N>` |
-| Storage SSE | `aster_drive.storage_events` | `aster_drive:storage_events:db<N>` |
+| Storage SSE | `com.astercosm.drive.storage_events` | `com:astercosm:drive:storage_events:db<N>` |
 
 `<N>` 是 endpoint URL 里选择的 Redis 逻辑数据库号（例如 `redis://redis:6379/2` 的 `2`；未写时是 `0`）。配置 reload 和文件/目录变更事件不会共用 Redis channel。
 

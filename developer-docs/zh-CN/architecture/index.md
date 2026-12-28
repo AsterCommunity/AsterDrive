@@ -251,7 +251,7 @@ runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错�
 - `ConfigValueType`、`ConfigSource`、`ConfigVisibility`、`ConfigValue` 使用 `aster_forge_config`。
 - `aster_forge_system_config` 的 SeaORM entity、通用 CRUD/default seed 由 `aster_forge_config::system::SystemConfigStore` 拥有。
 - `RuntimeConfig` 的进程内快照使用 `aster_forge_config::system::SyncRuntimeConfig`。
-- 跨实例 reload 通知使用 `aster_forge_config::system::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend 和 endpoint；reload channel 由产品命名空间 `com.astercosm.drive` 与 endpoint 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`），配置里的 `topic` 键已移除。当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
+- 跨实例 reload 通知使用 `aster_forge_config::system::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend 和 endpoint；reload channel 由产品命名空间 `com.astercosm.drive` 与 endpoint 中的 Redis 数据库号派生（`com:astercosm:drive:config_reload:db<N>`），Storage SSE topic 也从同一命名空间派生（`com.astercosm.drive.storage_events`，channel `com:astercosm:drive:storage_events:db<N>`），配置里的 `topic` 键已移除。当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
 - primary 和 follower 都在 Forge `background_tasks` component 内运行订阅 worker，并复用 `AsterRuntime` 的 root shutdown token。收到其他 runtime 的通知后，从 writer DB 连接重新加载完整快照，避免可能落后的 reader 造成通知后仍读取旧值。
 - 管理 API 在事务提交、本进程快照与派生缓存更新后发布 `Api` 通知；`aster_drive config set/delete/import` 在数据库提交后发布 `Cli` 通知。通知携带 changed keys，用于观测和派生缓存失效，但接收方仍全量加载权威快照。
 - 默认 backend 为 `disabled`，单实例部署不需要 Redis。启用多实例同步时使用 `backend = "redis"` 和共享 Redis endpoint；同一组实例必须指向同一个 Redis 数据库号，不同部署共用 Redis 时用数据库号隔离。

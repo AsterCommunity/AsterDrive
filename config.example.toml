@@ -45,7 +45,7 @@ default_ttl = 3600
 backend = "disabled" # "disabled" | "redis"
 endpoint = ""
 # endpoint = { base_url = "redis://localhost:6379/0", username = "", password = "RAW_PASSWORD" }
-# reload 通道由产品命名空间和 endpoint 中的 Redis 数据库号派生；旧的 topic 键已移除。
+# reload 与 Storage SSE 通道由产品命名空间和 endpoint 中的 Redis 数据库号派生；旧的 topic 键已移除。
 
 [logging]
 level = "info"            # trace | debug | info | warn | error

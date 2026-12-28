@@ -1,19 +1,21 @@
-//! SeaORM 实体定义：`auth_session`。
+//! Projection model for the retired legacy `auth_sessions` table.
+//!
+//! Forge's `aster_forge_auth_sessions` owns live sessions; the legacy table was dropped by the
+//! account adoption. This plain model is kept only as the shape consumed by the auth flow
+//! snapshot projection and is not a SeaORM entity.
 
-use sea_orm::entity::prelude::*;
+use sea_orm::entity::prelude::DateTimeUtc;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
 /// Live authentication session owning one refresh-token rotation chain.
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-#[sea_orm(table_name = "auth_sessions")]
 pub struct Model {
     /// Session identifier (UUID), handed out inside access/refresh tokens.
-    #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
-    /// Owning account; references `users.id`.
+    /// Owning account.
     pub user_id: i64,
     /// `jti` claim of the refresh token that is currently valid for this session; rotation
     /// swaps it via a compare-and-swap on the previous value.
@@ -38,23 +40,3 @@ pub struct Model {
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub revoked_at: Option<DateTimeUtc>,
 }
-
-/// Declared database relations for this entity.
-#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {
-    /// The owning user account, matched on `user_id` to `users.id`.
-    #[sea_orm(
-        belongs_to = "super::account_profile::Entity",
-        from = "Column::UserId",
-        to = "super::account_profile::Column::Id"
-    )]
-    User,
-}
-
-impl Related<super::account_profile::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::User.def()
-    }
-}
-
-impl ActiveModelBehavior for ActiveModel {}
