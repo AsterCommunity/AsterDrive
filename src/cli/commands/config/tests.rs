@@ -31,7 +31,7 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
     .expect("config CLI test database should connect");
     Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )

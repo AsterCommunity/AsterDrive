@@ -72,7 +72,7 @@ Microsoft Supported account types 和 AsterDrive tenant 的常用对应关系：
 | Authorization URL | Generic OAuth2 必填；OIDC 从 discovery 获取；GitHub / QQ 固定为对应 OAuth endpoint；Google / Microsoft 从固定 discovery 获取 |
 | Token URL | Generic OAuth2 必填；OIDC 从 discovery 获取；GitHub / QQ 固定为对应 OAuth endpoint；Google / Microsoft 从固定 discovery 获取 |
 | UserInfo URL | Generic OAuth2 必填；OIDC 当前主要使用 ID Token claims；GitHub 固定读取 `https://api.github.com/user`；QQ 固定读取 `https://graph.qq.com/user/get_user_info`；Google / Microsoft 当前主要使用 ID Token claims |
-| Client ID / Client Secret | 身份提供商应用凭据；Secret 读取时会脱敏 |
+| Client ID / Client Secret | 身份提供商应用凭据；Secret 用 `auth.mfa_secret_key` 加密落库，读取时脱敏 |
 | 授权范围 | 留空时使用 provider 类型默认值 |
 | 允许邮箱域名 | 限制外部登录和自动创建时可接受的邮箱域名；也作用于已有绑定 |
 | Claim 映射 | 自定义 subject、用户名、显示名、邮箱、邮箱验证状态等字段 |
@@ -117,7 +117,7 @@ AsterDrive 不把邮箱当成唯一身份来源。外部身份会优先按 `iden
 
 | 策略 | 默认值 | 说明 |
 | --- | --- | --- |
-| 自动创建本地用户 | 关 | 开：provider 证明邮箱后首次登录立即创建账号；关：先生成待验证流程，完成邮箱补验后创建账号。两种都仍受公开注册开关和允许邮箱域名约束 |
+| 自动创建本地用户 | 关 | 开：provider 证明邮箱后首次登录立即创建账号；关：先生成待验证流程，完成邮箱补验后创建账号。两种都仍受公开注册开关和允许邮箱域名约束；未配置邮件投递时“关”按立即创建处理 |
 
 每个 provider 还可以配置：
 
@@ -127,14 +127,16 @@ AsterDrive 不把邮箱当成唯一身份来源。外部身份会优先按 `iden
 实际流程由 Forge 判定：
 
 - 已有绑定的外部身份直接匹配 `identity_namespace + subject`；配置的允许邮箱域名也会拒绝已有绑定的登录
-- 新身份邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义）时，固定进入邮箱补验流程；没有可用邮件或公开注册关闭时拒绝
+- 新身份邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义）时，固定进入邮箱补验流程；没有可用邮件或公开注册关闭时拒绝（无邮件时错误码为 `mail.not_configured`，不会创建账号）
 - provider 报出的邮箱已被本地账号占用时，固定要求先登录该本地账号并手动确认绑定，不会按邮箱自动绑定
 - GitHub 读取 `/user/emails` 获取主邮箱与验证信息；拿不到受证明的邮箱时同样走邮箱补验，不会用本地邮箱补验替代 GitHub 的验证语义来直接登录
 - QQ 不返回邮箱，也没有 `email_verified` 语义，首次登录走邮箱补验或绑定已有本地账号，不会按邮箱自动关联已有账号
 - Google 使用 ID Token 的 `email_verified`；未验证或缺失时走邮箱补验，不直接登录
 - Microsoft 不把 `email` 当作已验证主邮箱，也不读取 `email_verified`；邮箱缺失时走邮箱补验 / 账号绑定流程
 
-如果外部身份不能直接登录，用户会走登录并绑定已有账号，或通过邮箱补验继续。绑定页入口是登录后的 `设置 -> 安全 -> 外部身份`；邮箱补验依赖 `管理 -> 系统设置 -> 邮件投递` 的外部登录邮箱验证邮件模版。
+如果外部身份不能直接登录，用户会走登录并绑定已有账号，或通过邮箱补验继续。绑定页入口是登录后的 `设置 -> 安全 -> 外部身份`；邮箱补验依赖 `管理 -> 系统设置 -> 邮件投递` 的外部登录邮箱验证邮件模版。未配置邮件投递时，provider 已证明的地址按“自动创建”立即创建账号，“关闭自动创建”也按立即创建处理。
+
+Provider 的 Client Secret 使用 `auth.mfa_secret_key` 加密后落库，备份、恢复或迁移时必须保留该密钥；更换密钥后已存 Secret 无法解密，登录和连接测试会返回指向 `auth.mfa_secret_key` 的配置错误，需要恢复原密钥或由管理员重新填写 Secret。
 
 ## Claim 映射
 

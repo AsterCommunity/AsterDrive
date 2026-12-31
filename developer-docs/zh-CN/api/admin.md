@@ -503,8 +503,9 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `microsoft` 的租户配置走 `options.microsoft.tenant`，支持 `common`、`organizations`、`consumers` 或具体 tenant UUID；读取详情时会返回规范化后的 `options`
 - `options` 当前主要用于 provider 专用配置；非 Microsoft provider 传 `options.microsoft` 会被拒绝
 - provider kind 的能力、默认 scope 和字段要求来自 `GET /admin/external-auth/provider-kinds`
-- `client_secret` 在读取详情时会脱敏为 `***REDACTED***`，同时返回 `client_secret_configured`
-- `auto_provision_enabled` 控制 provider 证明邮箱后首次登录何时创建本地用户：开=立即创建，关=邮件补验后创建；仍受公开注册开关和 `allowed_domains` 约束
+- `client_secret` 在读取详情时会脱敏为 `***REDACTED***`，同时返回 `client_secret_configured`；密钥以 `auth.mfa_secret_key` 按 provider id 绑定加密存储，创建/更新时写入，`null` 清空，省略或 `***REDACTED***` 保留已存密钥，明文不会离开服务端
+- `auto_provision_enabled` 控制 provider 证明邮箱后首次登录何时创建本地用户：开=立即创建，关=邮件补验后创建；仍受公开注册开关和 `allowed_domains` 约束。未配置邮件投递时，关等同于立即创建（provider 未证明的地址仍返回 `mail.not_configured`）
+- 删除 provider 需要在锁住的 live session 内重新确认调用者仍是管理员，且仍受“最后一个启用的外部登录提供方”保护
 - `allowed_domains` 限制新身份和已有绑定登录可接受的邮箱域名
 - `authoritative_domains` 列出该 provider 具有权威性的邮箱域名；域名内 provider 已核实的地址按权威处理（更新时传 `null` 清空）
 - `trusted_tenant` 是对权威域名受信任的 Microsoft Entra 租户 ID（UUID），必须等于 Microsoft provider 在 `options.microsoft.tenant` 配置的单一租户，保存时规范为小写，更新时传 `null` 清空；修改后仍与已存租户不匹配会返回 400

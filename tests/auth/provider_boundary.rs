@@ -145,7 +145,12 @@ async fn provider(state: &PrimaryAppState, kind: Kind, key: &str) -> external_au
     model.userinfo_url = Set(None);
     model.callback_mode = Set(ExternalAuthCallbackMode::Unified);
     model.auto_provision_enabled = Set(true);
-    model.insert(state.writer_db()).await.unwrap()
+    external_auth::oauth2::insert_external_auth_provider(
+        state,
+        model,
+        Some(external_auth::oauth2::TEST_CLIENT_SECRET),
+    )
+    .await
 }
 
 async fn begin<S, B, E>(app: &S, kind: Kind, key: &str) -> String
@@ -198,7 +203,12 @@ async fn builtins_ignore_persisted_endpoint_overrides_without_fetching_them() {
             true,
         );
         stored.provider_kind = Set(kind);
-        stored.insert(state.writer_db()).await.unwrap();
+        let _stored = external_auth::oauth2::insert_external_auth_provider(
+            &state,
+            stored,
+            Some(external_auth::oauth2::TEST_CLIENT_SECRET),
+        )
+        .await;
         // No injected driver: exercise Forge's production endpoint policy.
         let app = create_test_app!(state);
         let req = test::TestRequest::post()

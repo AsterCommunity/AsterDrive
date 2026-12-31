@@ -1,9 +1,10 @@
-//! Drive's runtime context for one upgrade run: the MFA keys and the clock the TOTP import
-//! decrypts and seals with. Forge's [`ProductContext`](aster_forge_db_migration::ProductContext)
-//! carries it to the preflight and to the migrations that read it.
+//! Drive's runtime context for one upgrade run: the master key (MFA secrets, legacy TOTP import
+//! and external-auth provider client secrets) and the clock. Forge's
+//! [`ProductContext`](aster_forge_db_migration::ProductContext) carries it to the preflight and
+//! to the migrations that read it.
 //!
-//! TODO(1.0): part of the adoption of Forge's MFA tables; remove with the TOTP import when the
-//! history is squashed into a baseline that starts after the adoption (0.1.0).
+//! TODO(1.0): the legacy TOTP import part is removed with the TOTP import when the history is
+//! squashed into a baseline that starts after the adoption (0.1.0).
 
 use std::fmt;
 
@@ -39,7 +40,7 @@ struct MfaMaterial {
 
 /// Drive's runtime context for one migration run.
 ///
-/// `Debug` never shows a key. [`MigrationContext::without_mfa_key`] is for schema-only runs and
+/// `Debug` never shows a key. [`MigrationContext::without_master_key`] is for schema-only runs and
 /// tests on fresh databases; a run that has to import legacy TOTP factors needs the MFA keys.
 #[derive(Clone)]
 pub struct MigrationContext {
@@ -63,11 +64,11 @@ impl MigrationContext {
         }
     }
 
-    /// A context without MFA keys, for runs that create a fresh schema or only step migrations.
-    /// A legacy TOTP factor present when the import runs is refused rather than imported with a
-    /// guessed key.
+    /// A context without the master key, for runs that create a fresh schema or only step
+    /// migrations. A legacy TOTP factor or plaintext provider client secret present when its
+    /// migration runs is refused rather than sealed with a guessed key.
     #[must_use]
-    pub fn without_mfa_key(clock: Clock) -> Self {
+    pub fn without_master_key(clock: Clock) -> Self {
         Self { clock, mfa: None }
     }
 
@@ -80,6 +81,11 @@ impl MigrationContext {
     /// The keys Forge's `TotpImport` seals the imported factors with, when the run has them.
     pub(crate) fn mfa_keys(&self) -> Option<MfaSecretKeys> {
         self.mfa.as_ref().map(|material| material.keys.clone())
+    }
+
+    /// The master key that seals migrated product secrets, when the run has it.
+    pub(crate) fn master_key(&self) -> Option<&MasterKey> {
+        self.mfa.as_ref().map(|material| &material.master_key)
     }
 
     /// Opens one legacy `mfa_factors` envelope: with the current key through the purpose-bound

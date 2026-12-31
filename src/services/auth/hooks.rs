@@ -125,15 +125,22 @@ impl DriveAccountHooks {
                 })
                 .ok()
         });
-        let account_creation = if provider.auto_provision_enabled {
-            aster_forge_auth::external::sign_in::AccountCreation::Immediate
-        } else {
-            aster_forge_auth::external::sign_in::AccountCreation::AfterMailConfirmation
-        };
         let mail = if self.mail_configured() {
             MailAvailability::Available
         } else {
             MailAvailability::Unavailable
+        };
+        // Without mail delivery, a provider stored to create accounts after mail confirmation
+        // creates them at the first sign-in instead: the confirmation it asks for could never be
+        // sent. Forge still refuses an address the provider does not vouch for as
+        // `MailUnavailable` before storing a pending sign-in or queueing mail.
+        let account_creation = match (provider.auto_provision_enabled, mail) {
+            (true, _) | (false, MailAvailability::Unavailable) => {
+                aster_forge_auth::external::sign_in::AccountCreation::Immediate
+            }
+            (false, MailAvailability::Available) => {
+                aster_forge_auth::external::sign_in::AccountCreation::AfterMailConfirmation
+            }
         };
         Ok(ProviderPolicy {
             enabled: provider.enabled,

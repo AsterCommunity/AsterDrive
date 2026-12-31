@@ -41,12 +41,12 @@ This is the HMAC secret for public direct links, preview links, and share stream
 
 ### `mfa_secret_key`
 
-This is the server-side encryption key for MFA/TOTP secrets. When the configuration is generated for the first time, the service automatically writes a random value.
+This is the server-side encryption key for MFA/TOTP secrets and external-auth provider client secrets (each purpose derives its own context). When the configuration is generated for the first time, the service automatically writes a random value.
 
 :::caution[Preserve it during backup and migration]
 If users have already enabled MFA, do not casually replace it while migrating, restoring, or rebuilding `config.toml`.
 
-Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes.
+Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes. Stored external-auth provider client secrets also fail to open: sign-in and connection tests return a configuration error naming this key until the key is restored or an administrator saves the secret again.
 
 This key follows Forge's master-key rule: **32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters**. A key outside the rule refuses startup naming the problem and is never trimmed automatically. The 64-character hex key generated on first start satisfies it.
 :::

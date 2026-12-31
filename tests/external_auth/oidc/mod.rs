@@ -205,7 +205,7 @@ fn oidc_external_auth_provider_model(
         token_url: Set(None),
         userinfo_url: Set(None),
         client_id: Set(TEST_CLIENT_ID.to_string()),
-        client_secret: Set(None),
+        sealed_client_secret: Set(None),
         scopes: Set(scopes.to_string()),
         enabled: Set(enabled),
         auto_provision_enabled: Set(false),

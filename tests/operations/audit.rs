@@ -1714,7 +1714,7 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
     .unwrap();
     aster_drive_migration::Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )

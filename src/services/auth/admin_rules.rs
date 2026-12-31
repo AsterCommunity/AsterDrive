@@ -12,6 +12,21 @@ use aster_forge_db::transaction::InTransaction;
 use crate::db::repository::{account_profile_repo, system_initialization_repo};
 use crate::errors::{AsterError, Result};
 
+/// The role of the live account `account_id`, read in the transaction that holds its lock.
+///
+/// # Errors
+///
+/// An internal error when the live account has no profile row (an inconsistent database), and
+/// the database error.
+pub(crate) async fn role_in<C: InTransaction>(txn: &C, account_id: i64) -> Result<UserRole> {
+    account_profile_repo::find_by_id(txn, account_id)
+        .await?
+        .map(|profile| profile.role)
+        .ok_or_else(|| {
+            AsterError::internal_error(format!("live account #{account_id} has no profile row"))
+        })
+}
+
 /// An account is an active administrator when its product profile carries the
 /// administrator role and its Forge account is active and live.
 pub(crate) fn is_active_administrator(account: &Account, role: UserRole) -> bool {

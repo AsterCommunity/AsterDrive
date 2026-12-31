@@ -482,8 +482,9 @@ Implementation notes:
 - `microsoft` tenant configuration uses `options.microsoft.tenant`, which accepts `common`, `organizations`, `consumers`, or a concrete tenant UUID; provider details return normalized `options`
 - `options` is currently used for provider-specific configuration; `options.microsoft` is rejected for non-Microsoft providers
 - provider capabilities and field requirements come from `GET /admin/external-auth/provider-kinds`
-- `client_secret` is redacted as `***REDACTED***` when reading details, and `client_secret_configured` reports whether a saved secret exists
-- `auto_provision_enabled` controls when a first sign-in creates a local user once the provider proves the email: on = immediately, off = after mail verification; public registration and `allowed_domains` still apply
+- `client_secret` is redacted as `***REDACTED***` when reading details, and `client_secret_configured` reports whether a saved secret exists; secrets are stored sealed with `auth.mfa_secret_key` bound to the provider id, written on create/update, cleared with `null`, kept when omitted or `***REDACTED***`, and never returned in plaintext
+- `auto_provision_enabled` controls when a first sign-in creates a local user once the provider proves the email: on = immediately, off = after mail verification; public registration and `allowed_domains` still apply. When mail delivery is not configured, off acts as immediate (an address the provider does not vouch for is still refused with `mail.not_configured`)
+- Deleting a provider rechecks the caller's live administrator role under the locked live session and still honors the last-enabled-external-provider guard
 - `allowed_domains` restricts accepted email domains for both new identities and linked identities
 - `authoritative_domains` lists email domains this provider is authoritative for; a provider-verified address in them counts as authoritative (`null` clears the list on update)
 - `trusted_tenant` is the Microsoft Entra tenant ID (UUID) trusted for authoritative domains; it must match the single tenant configured in `options.microsoft.tenant` for a Microsoft provider, is stored lowercased, and `null` clears it on update (a change that leaves a stored tenant mismatched is refused with 400)

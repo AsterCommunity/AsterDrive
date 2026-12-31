@@ -827,11 +827,12 @@ async fn finish_callback_rejects_disabled_user_with_existing_identity() {
     );
     disable_user(&state, disabled_user_id).await;
 
-    let provider_model =
-        external_auth_provider_model("oauth2-disabled", &mock_provider.base_url, true)
-            .insert(state.writer_db())
-            .await
-            .expect("provider should insert");
+    let provider_model = insert_external_auth_provider(
+        &state,
+        external_auth_provider_model("oauth2-disabled", &mock_provider.base_url, true),
+        Some(TEST_CLIENT_SECRET),
+    )
+    .await;
     external_auth::insert_forge_identity(
         state.writer_db(),
         disabled_user_id,
