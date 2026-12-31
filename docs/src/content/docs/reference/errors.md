@@ -73,6 +73,10 @@ AsterDrive 的失败响应一般长这样：
 - `auth.refresh_token_stale`：刷新 token 太旧，通常是多端登录、旧页面或旧会话导致。重新登录。
 - `auth.refresh_token_reuse_detected`：检测到 refresh token 重放。系统会拒绝这条会话，建议撤销其他会话并重新登录。
 - `auth.password_change_required`：管理员要求当前账号先修改密码。完成登录后会进入强制改密页面；在改密成功之前，普通 API 会被拒绝。
+- `auth.access_review_pending`：密码重置后的会话必须先完成账号访问检查。前端应进入重置页的 review 步骤；完成前普通 API 会被拒绝。
+- `auth.recent_sign_in_required`：该操作要求最近登录。用密码、TOTP 验证码或 Passkey 确认身份后重试原操作。
+- `auth.sign_in_again`：当前会话已结束，或不再能完成这一步。清掉登录态后重新登录。
+- `auth.current_password_required`：账号已有本地密码，但请求没有提供 `current_password`。请提交当前密码；只有尚无本地密码的账号才能不提供当前密码直接设置首个密码。
 - `auth.account_disabled`：账号被禁用。普通用户只能联系管理员。
 - `auth.registration_disabled`：站点关闭公开注册。让管理员创建账号，或开启注册。
 - `auth.password_login_disabled`：管理员关闭了本地密码登录。改用已启用的 Passkey 或外部登录提供商，或联系管理员。
@@ -338,6 +342,10 @@ WebDAV：
 | `auth.token_missing` / `auth.token_invalid` / `auth.token_expired` | token 缺失、无效或过期。 |
 | `auth.refresh_token_stale` / `auth.refresh_token_reuse_detected` | refresh token 过旧或疑似重放。 |
 | `auth.password_change_required` | 当前账号必须先修改密码。 |
+| `auth.access_review_pending` | 密码重置会话必须先完成账号访问检查。 |
+| `auth.recent_sign_in_required` | 操作需要最近登录确认；确认后重试。 |
+| `auth.sign_in_again` | 会话已结束或失效，需要重新登录。 |
+| `auth.current_password_required` | 账号已有密码但请求未提供 `current_password`。 |
 | `auth.pending_activation` | 账号待激活。 |
 | `auth.contact_verification_invalid` / `auth.contact_verification_expired` | 联系方式验证无效或过期。 |
 | `forbidden` | 无权限，通常会有更具体的权限码。 |

@@ -88,6 +88,11 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_auth_register_activation_enabled_label", "settings_item_auth_register_activation_enabled_desc")
         .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
         .described("Whether newly registered users must activate their account by email before signing in");
+    /// Require an account created by an external sign-in provider to set a local password at its first sign-in; off by default, so external accounts may stay passwordless
+    pub const AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED: Switch = ("auth_external_first_password_required", || Switch::from(false))
+        .i18n("settings_item_auth_external_first_password_required_label", "settings_item_auth_external_first_password_required_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Require an account created by an external sign-in provider to set a local password at its first sign-in; off by default, so external accounts may stay passwordless");
     /// Allowed local-account email addresses and exact ASCII domains. Empty means no allowlist restriction. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form
     pub const AUTH_LOCAL_EMAIL_ALLOWLIST: EmailPolicyList = ("auth_local_email_allowlist", EmailPolicyList::default)
         .i18n("settings_item_auth_local_email_allowlist_label", "settings_item_auth_local_email_allowlist_desc")
@@ -145,6 +150,9 @@ pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY: &str =
 pub const AUTH_ALLOW_USER_REGISTRATION_KEY: &str = AUTH_ALLOW_USER_REGISTRATION.key();
 /// Key of [`AUTH_REGISTER_ACTIVATION_ENABLED`].
 pub const AUTH_REGISTER_ACTIVATION_ENABLED_KEY: &str = AUTH_REGISTER_ACTIVATION_ENABLED.key();
+/// Key of [`AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED`].
+pub const AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED_KEY: &str =
+    AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED.key();
 /// Key of [`AUTH_LOCAL_EMAIL_ALLOWLIST`].
 pub const AUTH_LOCAL_EMAIL_ALLOWLIST_KEY: &str = AUTH_LOCAL_EMAIL_ALLOWLIST.key();
 /// Key of [`AUTH_LOCAL_EMAIL_BLOCKLIST`].
@@ -158,6 +166,9 @@ pub const AUTH_PASSWORD_LOGIN_ENABLED_KEY: &str = AUTH_PASSWORD_LOGIN_ENABLED.ke
 pub const DEFAULT_AUTH_ALLOW_USER_REGISTRATION: bool = true;
 /// Default for `auth_register_activation_enabled`: email activation is required.
 pub const DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED: bool = true;
+/// Default for `auth_external_first_password_required`: external accounts may stay
+/// passwordless.
+pub const DEFAULT_AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED: bool = false;
 /// Default access token TTL in seconds (15 minutes).
 pub const DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS: u64 = 900;
 /// Default refresh token TTL in seconds (7 days).
@@ -198,6 +209,9 @@ pub struct RuntimeAuthPolicy {
     pub password_login_enabled: bool,
     /// Whether new accounts must confirm their email before activation.
     pub register_activation_enabled: bool,
+    /// Whether an account created by an external provider must set a local password at
+    /// its first sign-in.
+    pub external_first_password_required: bool,
     /// Access token TTL in seconds; strictly positive.
     pub access_token_ttl_secs: u64,
     /// Refresh token TTL in seconds; strictly positive.
@@ -241,6 +255,11 @@ impl RuntimeAuthPolicy {
             register_activation_enabled: read_or_default(
                 runtime_config,
                 &AUTH_REGISTER_ACTIVATION_ENABLED,
+            )
+            .get(),
+            external_first_password_required: read_or_default(
+                runtime_config,
+                &AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED,
             )
             .get(),
             passkey_login_enabled: read_or_default(runtime_config, &AUTH_PASSKEY_LOGIN_ENABLED)
@@ -419,11 +438,12 @@ mod tests {
         AUTH_ACCESS_TOKEN_TTL_SECS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY,
         AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY, AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
         AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY, AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY,
-        AUTH_PASSKEY_LOGIN_ENABLED_KEY, AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-        AUTH_REFRESH_TOKEN_TTL_SECS_KEY, AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
-        DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS, DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS,
+        AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED_KEY, AUTH_PASSKEY_LOGIN_ENABLED_KEY,
+        AUTH_PASSWORD_LOGIN_ENABLED_KEY, AUTH_REFRESH_TOKEN_TTL_SECS_KEY,
+        AUTH_REGISTER_ACTIVATION_ENABLED_KEY, DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS,
+        DEFAULT_AUTH_ALLOW_USER_REGISTRATION, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED, DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS, DEFAULT_AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED,
         DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED, DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
         DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
         DEFAULT_AUTH_USER_INVITATION_TTL_SECS, RuntimeAuthPolicy, RuntimeEmailCodeLoginPolicy,
@@ -469,6 +489,10 @@ mod tests {
             DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED
         );
         assert_eq!(
+            policy.external_first_password_required,
+            DEFAULT_AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED
+        );
+        assert_eq!(
             policy.passkey_login_enabled,
             DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED
         );
@@ -491,6 +515,10 @@ mod tests {
         let runtime_config = RuntimeConfig::new();
         runtime_config.apply(config_model(AUTH_ALLOW_USER_REGISTRATION_KEY, "false"));
         runtime_config.apply(config_model(AUTH_REGISTER_ACTIVATION_ENABLED_KEY, "false"));
+        runtime_config.apply(config_model(
+            AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED_KEY,
+            "true",
+        ));
         runtime_config.apply(config_model(AUTH_PASSKEY_LOGIN_ENABLED_KEY, "false"));
         runtime_config.apply(config_model(AUTH_PASSWORD_LOGIN_ENABLED_KEY, "false"));
         runtime_config.apply(config_model(AUTH_ACCESS_TOKEN_TTL_SECS_KEY, "120"));
@@ -500,6 +528,7 @@ mod tests {
 
         assert!(!policy.allow_user_registration);
         assert!(!policy.register_activation_enabled);
+        assert!(policy.external_first_password_required);
         assert!(!policy.passkey_login_enabled);
         assert!(!policy.password_login_enabled);
         assert_eq!(policy.access_token_ttl_secs, 120);
@@ -514,6 +543,10 @@ mod tests {
             AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
             "sometimes",
         ));
+        runtime_config.apply(config_model(
+            AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED_KEY,
+            "maybe",
+        ));
         runtime_config.apply(config_model(AUTH_PASSKEY_LOGIN_ENABLED_KEY, "maybe"));
         runtime_config.apply(config_model(AUTH_PASSWORD_LOGIN_ENABLED_KEY, "maybe"));
 
@@ -526,6 +559,10 @@ mod tests {
         assert_eq!(
             policy.register_activation_enabled,
             DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED
+        );
+        assert_eq!(
+            policy.external_first_password_required,
+            DEFAULT_AUTH_EXTERNAL_FIRST_PASSWORD_REQUIRED
         );
         assert_eq!(
             policy.passkey_login_enabled,

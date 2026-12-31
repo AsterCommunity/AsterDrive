@@ -69,7 +69,9 @@ export type AvatarSource = components["schemas"]["AvatarSource"];
 export type ActionMessageResp = components["schemas"]["ActionMessageResp"];
 export type AuthSessionInfo = components["schemas"]["AuthSessionInfo"];
 export type AuthTokenResp = components["schemas"]["AuthTokenResp"];
+export type AuthTokenStatus = components["schemas"]["AuthTokenStatus"];
 export type LoginResponse = components["schemas"]["LoginResponse"];
+export type ReverifyRequest = components["schemas"]["ReverifyReq"];
 export type CheckResp = components["schemas"]["CheckResp"];
 export type SystemSetupState = components["schemas"]["SystemSetupState"];
 export type ChangePasswordRequest = components["schemas"]["ChangePasswordReq"];
@@ -135,6 +137,7 @@ export type UserPage =
 	components["schemas"]["CursorPage_UserInfo_StringIdCursor"];
 export type UserPreferences = components["schemas"]["UserPreferences"];
 export type UserProfileInfo = components["schemas"]["UserProfileInfo"];
+export type UserEmailStanding = components["schemas"]["UserEmailStanding"];
 export type UserRole = components["schemas"]["UserRole"];
 export type UserSummary = components["schemas"]["UserSummary"];
 export type UserStatus = components["schemas"]["UserStatus"];

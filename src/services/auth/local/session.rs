@@ -42,6 +42,33 @@ pub enum SessionDelivery {
     Bearer,
 }
 
+/// Session state carried by a token pair and `/auth/me`: a full session or a restricted session
+/// that may only finish one step first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AuthTokenStatus {
+    /// Full access session.
+    Authenticated,
+    /// Restricted session whose user must change the password first.
+    PasswordChangeRequired,
+    /// Restricted session whose user must finish the access review opened by a password
+    /// reset first.
+    AccessReviewRequired,
+}
+
+impl AuthTokenStatus {
+    /// The status of a session with `restriction`.
+    #[must_use]
+    pub const fn of(restriction: Restriction) -> Self {
+        match restriction {
+            Restriction::None => Self::Authenticated,
+            Restriction::MustChangePassword => Self::PasswordChangeRequired,
+            Restriction::ReviewAccess => Self::AccessReviewRequired,
+        }
+    }
+}
+
 /// A completed sign-in or refresh whose session was issued by Forge.
 #[derive(Debug)]
 pub struct PanelSession {
@@ -165,6 +192,12 @@ impl PanelSession {
         self.restriction
     }
 
+    /// The session status clients receive on token and `/auth/me` responses.
+    #[must_use]
+    pub const fn auth_token_status(&self) -> AuthTokenStatus {
+        AuthTokenStatus::of(self.restriction)
+    }
+
     /// The issued session id.
     #[must_use]
     pub fn session_id(&self) -> &str {
@@ -175,12 +208,6 @@ impl PanelSession {
     #[must_use]
     pub const fn password_change_required(&self) -> bool {
         matches!(self.restriction, Restriction::MustChangePassword)
-    }
-
-    /// Whether the session must finish the access review before further use.
-    #[must_use]
-    pub const fn access_review_required(&self) -> bool {
-        matches!(self.restriction, Restriction::ReviewAccess)
     }
 }
 
@@ -365,6 +392,21 @@ pub async fn current_live<S: SharedRuntimeState>(
         BrowserAuth::Anonymous => Err(AsterError::auth_token_invalid("no live session")),
         BrowserAuth::Refused(refusal) => Err(refusal_error(refusal)),
     }
+}
+
+/// Authenticates the request's live session and returns the proof of an unrestricted session.
+///
+/// # Errors
+///
+/// `auth_token_invalid` without a live session, the browser transport's CSRF/source refusal, and
+/// the restriction error for a restricted session.
+pub async fn current_session_proof<S: SharedRuntimeState>(
+    state: &S,
+    req: &HttpRequest,
+) -> Result<SessionProof> {
+    let live = current_live(state, req).await?;
+    SessionProof::new(&live)
+        .map_err(|error| session_proof_error(error, "a restricted session cannot continue"))
 }
 
 /// Lists live browser sessions, newest first, enriched with Drive's extras.
@@ -755,7 +797,7 @@ pub async fn finish_access_review_for_request<S: SharedRuntimeState>(
         }
         AccessReviewFinish::NothingToDo => Err(AsterError::conflict("no access review is due")
             .with_api_error_code(ApiErrorCode::AuthAccessReviewNotDue)),
-        AccessReviewFinish::SignInAgain => Err(AsterError::auth_token_invalid(
+        AccessReviewFinish::SignInAgain => Err(crate::errors::auth_sign_in_again(
             "sign in again to finish the access review",
         )),
     }

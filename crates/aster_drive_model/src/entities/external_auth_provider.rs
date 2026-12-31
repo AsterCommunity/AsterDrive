@@ -33,7 +33,7 @@ pub struct Model {
     /// Callback route family the provider registration expects.
     pub callback_mode: ExternalAuthCallbackMode,
     /// Raw JSON object of provider-kind-specific options (e.g. tenant IDs); secrets must
-    /// not be placed here — they belong in `client_secret`.
+    /// not be placed here — they belong in `sealed_client_secret`.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
     pub options: StoredExternalAuthProviderOptions,
     /// OIDC issuer URL used for discovery; required for discovery-based protocols, `None`
@@ -47,9 +47,10 @@ pub struct Model {
     pub userinfo_url: Option<String>,
     /// OAuth client identifier registered at the provider.
     pub client_id: String,
-    /// OAuth client secret registered at the provider; sensitive, never serialized.
+    /// OAuth client secret registered at the provider, sealed with the auth master key and
+    /// bound to this provider's id; sensitive, never serialized.
     #[serde(skip_serializing)]
-    pub client_secret: Option<String>,
+    pub sealed_client_secret: Option<String>,
     /// Space-separated OAuth scope list requested during authorization.
     pub scopes: String,
     /// Whether the provider accepts new sign-ins; disabled providers are hidden and rejected.
@@ -102,8 +103,8 @@ impl fmt::Debug for Model {
             .field("userinfo_url", &self.userinfo_url)
             .field("client_id", &self.client_id)
             .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "***REDACTED***"),
+                "sealed_client_secret",
+                &self.sealed_client_secret.as_ref().map(|_| "***REDACTED***"),
             )
             .field("scopes", &self.scopes)
             .field("enabled", &self.enabled)
@@ -153,7 +154,7 @@ mod tests {
             token_url: None,
             userinfo_url: None,
             client_id: "client-id".to_string(),
-            client_secret: Some("client-secret".to_string()),
+            sealed_client_secret: Some("client-secret".to_string()),
             scopes: "openid profile email".to_string(),
             enabled: true,
             auto_provision_enabled: false,
@@ -173,7 +174,7 @@ mod tests {
 
         let debug = format!("{model:?}");
         assert!(debug.contains(r#"options: "***REDACTED***""#));
-        assert!(debug.contains(r#"client_secret: Some("***REDACTED***")"#));
+        assert!(debug.contains(r#"sealed_client_secret: Some("***REDACTED***")"#));
         assert!(!debug.contains("secret-tenant"));
         assert!(!debug.contains("client-secret"));
     }

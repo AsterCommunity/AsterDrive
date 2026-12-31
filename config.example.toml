@@ -31,7 +31,7 @@ retry_count = 3
 # jwt_secret 至少 32 字节。
 # mfa_secret_key 与 storage_credential_secret_key 按 Forge 主密钥规则校验：
 # 32–1024 个可打印 ASCII 字符，首尾不能有空白，至少 8 个不同字符。
-# 已有 MFA 用户或存储凭据时，备份和迁移必须保留这两个密钥。
+# 已有 MFA 用户、外部认证 provider client secret 或存储凭据时，备份和迁移必须保留这两个密钥。
 password_hash_max_concurrency = 2  # 每个进程同时执行的 Argon2 任务上限；默认最多约占用 128 MiB 工作内存
 
 [cache]

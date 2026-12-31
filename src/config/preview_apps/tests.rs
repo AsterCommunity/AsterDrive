@@ -1,14 +1,14 @@
-//! 预览应用服务测试。
+//! 预览应用配置解析与默认值测试。
 
 #![expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")]
 use serde_json::{Value, json};
 
+use super::{DEFAULT_PUBLIC_PREVIEW_APPS_JSON, PREVIEW_APPS_CONFIG_KEY};
 use super::{
     PreviewAppProvider, PreviewOpenMode, PublicPreviewAppConfig, PublicPreviewAppDefinition,
     default_public_preview_apps, defaults::default_public_preview_apps_json,
     normalize::parse_public_preview_apps_config, normalize_public_preview_apps_config_value,
 };
-use crate::config::preview_apps::{DEFAULT_PUBLIC_PREVIEW_APPS_JSON, PREVIEW_APPS_CONFIG_KEY};
 
 fn minimum_builtin_apps_json() -> Vec<Value> {
     vec![

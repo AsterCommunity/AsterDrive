@@ -12,8 +12,8 @@ use crate::config::bool_like::parse_bool_like;
 use crate::config::definitions::Product;
 use crate::config::definitions::{CONFIG_REGISTRY, MEDIA_PROCESSING_REGISTRY_JSON_KEY};
 use crate::config::media_processing;
+use crate::config::preview_apps as apps;
 use crate::errors::{AsterError, Result};
-use crate::services::preview::apps;
 
 const BOOTSTRAP_ENABLE_VIPS_CLI_ENV: &str = "ASTER_BOOTSTRAP_ENABLE_VIPS_CLI";
 const BOOTSTRAP_ENABLE_FFMPEG_CLI_ENV: &str = "ASTER_BOOTSTRAP_ENABLE_FFMPEG_CLI";
@@ -470,7 +470,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("config repository test db should connect");
-        let ready = Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+        let ready = Migrator::run(&db, MigrationContext::without_master_key(system_clock()))
             .await
             .expect("config repository test migrations should run");
         let store = SystemConfigStore::connect(

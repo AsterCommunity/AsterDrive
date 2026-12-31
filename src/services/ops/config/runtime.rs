@@ -6,14 +6,11 @@ use std::time::Duration;
 
 use aster_forge_config::system::{ConfigCheck, ConfigReloadObservation, ConfigSyncRuntime};
 use aster_forge_events::EventConnectionObservation;
-use aster_forge_utils::reverse_dns::ReverseDns;
 use tokio_util::sync::CancellationToken;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 
-/// The product reverse-DNS namespace for the config-sync channel and runtime id.
-pub const CONFIG_RELOAD_NAMESPACE: ReverseDns = ReverseDns::new("com.astercosm.drive");
 pub const STORAGE_TOPOLOGY_RELOAD_KEY: &str = "__aster_drive.storage_topology";
 pub(crate) const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
 // Redis pub/sub is a prompt reload hint, not durable delivery. Every enabled
@@ -341,13 +338,13 @@ mod tests {
     fn config_sync_settings_are_disabled_by_default() {
         let runtime = aster_forge_config::system::build_config_sync_runtime(
             &ConfigSyncConfig::default(),
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::config::CONFIG_RELOAD_NAMESPACE,
             RuntimeId::generate(),
         )
         .expect("default config sync should be valid");
 
         assert!(!runtime.enabled());
-        assert_eq!(runtime.namespace(), &super::CONFIG_RELOAD_NAMESPACE);
+        assert_eq!(runtime.namespace(), &crate::config::CONFIG_RELOAD_NAMESPACE);
         assert!(!runtime.runtime_id().to_string().is_empty());
     }
 
@@ -358,7 +355,7 @@ mod tests {
                 backend: ConfigSyncBackend::Redis,
                 endpoint: CredentialedUrl::default(),
             },
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::config::CONFIG_RELOAD_NAMESPACE,
             RuntimeId::generate(),
         );
         let Err(error) = result else {
@@ -421,7 +418,7 @@ mod tests {
                 password: None,
             },
             "config_sync.endpoint",
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::config::CONFIG_RELOAD_NAMESPACE,
         )
         .unwrap();
         let Err(error) = notifier.subscribe().await else {
@@ -439,8 +436,10 @@ mod tests {
 
     #[test]
     fn disabled_runtime_still_has_a_namespace() {
-        let runtime =
-            ConfigSyncRuntime::disabled(super::CONFIG_RELOAD_NAMESPACE, RuntimeId::generate());
+        let runtime = ConfigSyncRuntime::disabled(
+            crate::config::CONFIG_RELOAD_NAMESPACE,
+            RuntimeId::generate(),
+        );
         assert!(!runtime.enabled());
     }
 }

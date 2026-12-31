@@ -25,6 +25,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub mod auth_kernel;
 pub mod request_defaults;
 pub mod task_support;
 
@@ -1342,45 +1343,7 @@ pub async fn configure_test_password_hash_runtime(
     // The account kernel's credential verifiers hold a password-hash runtime built at connect;
     // reconnect the kernel so the newly configured policy also governs login and WebDAV
     // admission, matching the runtime config every other password path reads.
-    let hooks_runtime = aster_drive::services::auth::account_runtime::AccountRuntimeHooks {
-        writer: state.writer_db().clone(),
-        driver_registry: std::sync::Arc::clone(&state.driver_registry),
-        runtime_config: state.runtime_config.clone(),
-        config: state.config.clone(),
-        audit_writer: state.audit_writer.clone(),
-        audit_store: state.audit_store.clone(),
-        account_store: state.account_store.clone(),
-        task_queue: state.task_queue.clone(),
-        audit_health_checkpoint: state.audit_health_checkpoint.clone(),
-        clock: state.clock.clone(),
-        system_config: state.system_config.clone(),
-        policy_snapshot: std::sync::Arc::clone(&state.policy_snapshot),
-        cache: state.cache.clone(),
-        config_sync: state.config_sync.clone(),
-        metrics: state.metrics.clone(),
-        storage_change_bus: state.storage_change_bus.clone(),
-    };
-    let (account_kernel, flow_worker) =
-        aster_drive::services::auth::kernel::AccountKernel::connect(
-            aster_drive::services::auth::kernel::AccountKernelInputs {
-                db: state.writer_db(),
-                runtime_config: state.runtime_config.clone(),
-                config: state.config.as_ref(),
-                cache: state.cache.clone(),
-                audit_store: &state.audit_store,
-                mail_wakeup: state.mail_outbox.wakeup().clone(),
-                tasks: state.task_queue.clone(),
-                runtime_id: state.config_sync.runtime_id().clone(),
-                clock: state.clock.clone(),
-                time_source: std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-                rate_limiter: None,
-                hooks_runtime,
-            },
-        )
-        .await
-        .expect("the test account kernel should reconnect");
-    tokio::spawn(flow_worker.run(std::future::pending::<()>()));
-    state.account_kernel = account_kernel;
+    auth_kernel::reconnect(state, true).await;
 }
 
 /// Creates a test account while respecting the production initialization lifecycle.
@@ -2020,6 +1983,8 @@ async fn setup_with_database_url_and_pool_size(
         account_store: forge.account_store.clone(),
         account_kernel,
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+        logging_health: Default::default(),
+        logging_sink_baseline: Default::default(),
         system_config: forge.system_config.clone(),
         runtime_lease_store: forge.runtime_lease_store.clone(),
         scheduled_task_store: forge.scheduled_task_store.clone(),
@@ -2365,7 +2330,7 @@ pub async fn rename_test_account(
     use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
     use aster_forge_auth::{AccountId, AuthConnection};
     use aster_forge_db::transaction::with_transaction_effects;
-    let username = aster_drive::services::auth::kernel::USERNAME_POLICY
+    let username = aster_drive::constants::USERNAME_POLICY
         .parse(username)
         .expect("renamed test username should satisfy the product policy");
     let kernel = state.account_kernel();
@@ -2523,7 +2488,6 @@ macro_rules! create_test_app {
     ($state:expr $(, $registry:expr)?) => {{
         use actix_web::{App, test, web};
         let state = $state;
-        let db = state.writer_db().clone();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = wrap_test_request_defaults!(
             App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -2540,7 +2504,7 @@ macro_rules! create_test_app {
                 ))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limits)
                 }),
         )
         .await
@@ -2840,8 +2804,6 @@ macro_rules! setup_with_webdav {
     (with_state) => {{
         use actix_web::{App, test, web};
         let state = common::setup().await;
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
@@ -2855,8 +2817,8 @@ macro_rules! setup_with_webdav {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
         )
         .await;
@@ -2873,8 +2835,6 @@ macro_rules! setup_with_webdav_and_mail {
         let state = common::setup().await;
         let db = state.writer_db().clone();
         let mail_sender = state.mail_sender.clone();
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
@@ -2888,8 +2848,8 @@ macro_rules! setup_with_webdav_and_mail {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
         )
         .await;

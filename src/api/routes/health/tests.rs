@@ -36,31 +36,58 @@ macro_rules! metrics_app {
 
 #[test]
 fn logging_health_degrades_on_non_zero_sink_counters() {
-    let healthy: super::LoggingHealth = Arc::new(aster_forge_logging::SinkHealth::default);
-    assert!(super::check_logging_health(None).is_ok());
-    assert!(super::check_logging_health(Some(&healthy)).is_ok());
+    let healthy = crate::runtime::LoggingHealth::default();
+    assert!(super::check_logging_health(&healthy).is_ok());
 
-    let dropped: super::LoggingHealth = Arc::new(|| aster_forge_logging::SinkHealth {
+    let dropped = crate::runtime::LoggingHealth::new(|| aster_forge_logging::SinkHealth {
         dropped_lines: 1,
         write_errors: 0,
     });
     assert_eq!(
-        super::check_logging_health(Some(&dropped))
+        super::check_logging_health(&dropped)
             .expect_err("dropped log lines must degrade readiness")
             .dropped_lines,
         1
     );
 
-    let write_errors: super::LoggingHealth = Arc::new(|| aster_forge_logging::SinkHealth {
+    let write_errors = crate::runtime::LoggingHealth::new(|| aster_forge_logging::SinkHealth {
         dropped_lines: 0,
         write_errors: 2,
     });
     assert_eq!(
-        super::check_logging_health(Some(&write_errors))
+        super::check_logging_health(&write_errors)
             .expect_err("refused log writes must degrade readiness")
             .write_errors,
         2
     );
+}
+
+#[actix_web::test]
+async fn ready_returns_503_when_logging_sink_reports_losses() {
+    let mut state = build_test_state(None).await;
+    state.logging_health = crate::runtime::LoggingHealth::new(|| aster_forge_logging::SinkHealth {
+        dropped_lines: 1,
+        write_errors: 0,
+    });
+
+    let response = ready(web::Data::new(state.clone())).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = body::to_bytes(response.into_body())
+        .await
+        .expect("health response body should read");
+    let payload: serde_json::Value =
+        serde_json::from_slice(&body).expect("health response should be valid json");
+    assert_eq!(payload["code"], "config.error");
+    assert_eq!(payload["msg"], super::READY_LOGGING_UNAVAILABLE_MESSAGE);
+
+    let response = follower_ready(web::Data::new(state.follower_view())).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = body::to_bytes(response.into_body())
+        .await
+        .expect("health response body should read");
+    let payload: serde_json::Value =
+        serde_json::from_slice(&body).expect("health response should be valid json");
+    assert_eq!(payload["msg"], super::READY_LOGGING_UNAVAILABLE_MESSAGE);
 }
 
 #[actix_web::test]
@@ -354,6 +381,8 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
             )
             .await,
         audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+        logging_health: Default::default(),
+        logging_sink_baseline: Default::default(),
         system_config: forge_stores.system_config.clone(),
         runtime_lease_store: forge_stores.runtime_lease_store.clone(),
         scheduled_task_store: forge_stores.scheduled_task_store.clone(),
@@ -367,7 +396,7 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
         config: Arc::new(Config::default()),
         cache,
         config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
-            crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+            crate::config::CONFIG_RELOAD_NAMESPACE,
             aster_forge_utils::id::RuntimeId::generate(),
         ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
@@ -470,9 +499,9 @@ async fn readiness_metric_matches_both_role_endpoints_and_dependency_failures() 
                         follower_binding_id.expect("follower binding should exist"),
                     );
                 }
-                follower_ready(web::Data::new(follower_state), None).await
+                follower_ready(web::Data::new(follower_state)).await
             } else {
-                super::primary_ready(web::Data::new(state), None, None).await
+                super::primary_ready(web::Data::new(state), None).await
             };
             let ready = failure == "none";
             assert_eq!(
@@ -677,7 +706,7 @@ async fn cluster_follower_ready_rejects_memory_fallback() {
     configure_cluster(&mut state);
     state.cache = Arc::new(FakeCache::new("memory", false));
 
-    let response = follower_ready(web::Data::new(state.follower_view()), None).await;
+    let response = follower_ready(web::Data::new(state.follower_view())).await;
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = body::to_bytes(response.into_body())

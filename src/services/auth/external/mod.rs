@@ -9,6 +9,7 @@ mod links;
 mod login;
 mod normalize;
 mod provider_config;
+mod provider_test;
 mod providers;
 mod verification;
 
@@ -33,10 +34,11 @@ pub use links::{delete_link_for_request, list_links};
 pub use login::{finish_callback, start_login};
 pub use normalize::callback_redirect_uri;
 pub(crate) use provider_config::validate_trusted_tenant;
+pub use provider_test::{test_provider, test_provider_params};
 pub use providers::{
     create_provider, delete_provider, get_admin_provider, list_admin_providers,
     list_provider_kinds, list_provider_kinds_with_origin, list_public_providers,
-    list_public_providers_by_kind, test_provider, test_provider_params, update_provider,
+    list_public_providers_by_kind, update_provider,
 };
 pub use verification::{confirm_email_verification, start_email_verification};
 

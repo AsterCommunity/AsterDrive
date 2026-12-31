@@ -127,11 +127,10 @@ async fn main() -> std::io::Result<()> {
             .init(loaded_config.notes)
             .map_err(io_other)?,
     );
-    let logging_health: aster_drive::api::routes::health::LoggingHealth = {
+    let logging_health = aster_drive::runtime::LoggingHealth::new({
         let logging = std::sync::Arc::clone(&logging);
-        std::sync::Arc::new(move || logging.sink_health())
-    };
-    aster_drive::api::routes::health::install_process_logging_health(logging_health);
+        move || logging.sink_health()
+    });
     tracing::info!(path = %config_location.path().display(), "configuration loaded");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -157,13 +156,14 @@ async fn main() -> std::io::Result<()> {
 
     match runtime_mode {
         aster_drive::config::node_mode::NodeRuntimeMode::Primary => {
-            let (state, flow_worker) = aster_drive::runtime::startup::prepare_primary(serve_role)
-                .await
-                .map_err(io_other)?;
+            let (state, flow_worker) =
+                aster_drive::runtime::startup::prepare_primary(serve_role, logging_health)
+                    .await
+                    .map_err(io_other)?;
             aster_drive::runtime::assembly::run_primary(state, flow_worker, serve_role).await
         }
         aster_drive::config::node_mode::NodeRuntimeMode::Follower => {
-            let prepared = aster_drive::runtime::startup::prepare_follower()
+            let prepared = aster_drive::runtime::startup::prepare_follower(logging_health)
                 .await
                 .map_err(io_other)?;
             aster_drive::runtime::assembly::run_follower(prepared).await

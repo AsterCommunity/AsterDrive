@@ -21,11 +21,14 @@ interface UsersToolbarProps {
 	keyword: string;
 	roleFilter: string;
 	roleFilterOptions: ReadonlyArray<UserFilterOption>;
+	standingFilter: string;
+	standingFilterOptions: ReadonlyArray<UserFilterOption>;
 	statusFilter: string;
 	statusFilterOptions: ReadonlyArray<UserFilterOption>;
 	onKeywordChange: (value: string) => void;
 	onResetFilters: () => void;
 	onRoleFilterChange: (value: string | null) => void;
+	onStandingFilterChange: (value: string | null) => void;
 	onStatusFilterChange: (value: string | null) => void;
 }
 
@@ -35,9 +38,12 @@ export function UsersToolbar({
 	onKeywordChange,
 	onResetFilters,
 	onRoleFilterChange,
+	onStandingFilterChange,
 	onStatusFilterChange,
 	roleFilter,
 	roleFilterOptions,
+	standingFilter,
+	standingFilterOptions,
 	statusFilter,
 	statusFilterOptions,
 }: UsersToolbarProps) {
@@ -87,6 +93,22 @@ export function UsersToolbar({
 				</SelectTrigger>
 				<SelectContent>
 					{statusFilterOptions.map((option) => (
+						<SelectItem key={option.value} value={option.value}>
+							{option.label}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			<Select
+				items={standingFilterOptions}
+				value={standingFilter}
+				onValueChange={onStandingFilterChange}
+			>
+				<SelectTrigger width="compact">
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					{standingFilterOptions.map((option) => (
 						<SelectItem key={option.value} value={option.value}>
 							{option.label}
 						</SelectItem>

@@ -25,6 +25,7 @@ AsterDrive 当前**不提供统一的 `backup` / `restore` CLI**。
 :::caution[不要丢失 `auth.mfa_secret_key` 和 `auth.storage_credential_secret_key`]
 如果已有用户启用了 MFA，`auth.mfa_secret_key` 丢失或被替换后，原有认证器密钥无法解密。用户会无法用原认证器完成二次验证，只能由管理员逐个重置 MFA 后重新绑定。
 如果存储策略保存过 connector 凭据，`auth.storage_credential_secret_key` 丢失或被替换后，已加密的静态密钥、授权应用 secret 和 OAuth token 都无法解密，需要重新填写静态凭据或重新走 OneDrive 授权。
+如果配置过外部认证 provider，`auth.mfa_secret_key` 丢失或被替换后，已加密的 provider client secret 无法解密，相关外部登录和连接测试会报配置错误，需要恢复原密钥或由管理员重新填写 Secret。
 :::
 
 这里的“本地持久化目录”通常包括：

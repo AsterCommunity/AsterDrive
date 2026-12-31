@@ -1,6 +1,10 @@
 //! Passkey / WebAuthn 业务逻辑。
 
+mod assertion;
 mod challenge;
+mod reverify;
+
+pub use reverify::{finish_reverify, start_reverify};
 
 use base64::Engine as _;
 use chrono::Utc;
@@ -23,12 +27,11 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::{self, LoginResult, RequestClient, SessionDelivery};
 use aster_drive_model::entities::passkey;
 use aster_drive_model::types::StoredPasskeyCredential;
+use aster_forge_auth::AuthConnection;
+use aster_forge_auth::sessions::{Recency, SessionLock, SessionProof};
 use aster_forge_db::clock::WaitBound;
-use aster_forge_utils::{
-    id,
-    net::is_loopback_host,
-    numbers::{u32_to_i64, u64_to_i64},
-};
+use aster_forge_db::transaction::with_transaction;
+use aster_forge_utils::{id, net::is_loopback_host, numbers::u64_to_i64};
 
 const PASSKEY_NAME_MAX_LEN: usize = 128;
 
@@ -109,19 +112,19 @@ struct PasskeyRegistrationChallenge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PasskeyAuthenticationChallenge {
-    state: DiscoverableAuthentication,
+pub(super) struct PasskeyAuthenticationChallenge {
+    pub(super) state: DiscoverableAuthentication,
 }
 
-fn new_flow_id() -> String {
+pub(super) fn new_flow_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn credential_id_to_storage(credential_id: &[u8]) -> String {
+pub(super) fn credential_id_to_storage(credential_id: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(credential_id)
 }
 
-fn user_handle_to_storage(user_handle: Uuid) -> String {
+pub(super) fn user_handle_to_storage(user_handle: Uuid) -> String {
     user_handle.to_string()
 }
 
@@ -166,17 +169,19 @@ fn normalize_passkey_name(name: Option<&str>) -> Result<String> {
     Ok(normalized.to_string())
 }
 
-fn passkey_to_json(passkey: &Passkey) -> Result<serde_json::Value> {
+pub(super) fn passkey_to_json(passkey: &Passkey) -> Result<serde_json::Value> {
     serde_json::to_value(passkey)
         .map_aster_err_ctx("failed to serialize passkey", AsterError::internal_error)
 }
 
-fn stored_passkey_credential(value: &serde_json::Value) -> Result<StoredPasskeyCredential> {
+pub(super) fn stored_passkey_credential(
+    value: &serde_json::Value,
+) -> Result<StoredPasskeyCredential> {
     StoredPasskeyCredential::from_json(value)
         .map_aster_err_ctx("failed to serialize passkey", AsterError::internal_error)
 }
 
-fn passkey_from_json(value: &StoredPasskeyCredential) -> Result<Passkey> {
+pub(super) fn passkey_from_json(value: &StoredPasskeyCredential) -> Result<Passkey> {
     let credential = value.parse().map_aster_err_ctx(
         "failed to parse stored passkey credential JSON",
         AsterError::database_operation,
@@ -251,7 +256,7 @@ fn model_to_info(model: passkey::Model) -> PasskeyInfo {
     }
 }
 
-fn webauthn_error(error: WebauthnError) -> AsterError {
+pub(super) fn webauthn_error(error: WebauthnError) -> AsterError {
     AsterError::auth_invalid_credentials(format!("passkey verification failed: {error}"))
 }
 
@@ -295,7 +300,7 @@ fn primary_public_origin(state: &impl SharedRuntimeState) -> Result<String> {
     }
 }
 
-fn build_webauthn(state: &impl SharedRuntimeState) -> Result<Webauthn> {
+pub(super) fn build_webauthn(state: &impl SharedRuntimeState) -> Result<Webauthn> {
     let origins = site_url::public_site_urls(state.runtime_config());
     let primary_origin = primary_public_origin(state)?;
     let primary = url::Url::parse(&primary_origin).map_aster_err(webauthn_config_error)?;
@@ -316,7 +321,7 @@ fn build_webauthn(state: &impl SharedRuntimeState) -> Result<Webauthn> {
     builder.build().map_err(webauthn_config_error)
 }
 
-fn ensure_passkey_login_enabled(state: &impl SharedRuntimeState) -> Result<()> {
+pub(super) fn ensure_passkey_login_enabled(state: &impl SharedRuntimeState) -> Result<()> {
     if RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).passkey_login_enabled {
         return Ok(());
     }
@@ -346,7 +351,9 @@ fn require_discoverable_registration(options: &mut CreationChallengeResponse) {
     selection.user_verification = UserVerificationPolicy::Required;
 }
 
-fn serialize_login_options(options: &RequestChallengeResponse) -> Result<serde_json::Value> {
+pub(super) fn serialize_login_options(
+    options: &RequestChallengeResponse,
+) -> Result<serde_json::Value> {
     serde_json::to_value(options).map_aster_err_ctx(
         "failed to serialize passkey login options",
         AsterError::internal_error,
@@ -376,7 +383,7 @@ fn ensure_discoverable_registration_result(credential: &RegisterPublicKeyCredent
     Ok(())
 }
 
-fn parse_login_credential(value: serde_json::Value) -> Result<PublicKeyCredential> {
+pub(super) fn parse_login_credential(value: serde_json::Value) -> Result<PublicKeyCredential> {
     serde_json::from_value(value).map_aster_err_ctx(
         "invalid passkey login credential",
         AsterError::validation_error,
@@ -465,18 +472,20 @@ pub async fn start_registration(
 /// Enforces that the credential is discoverable, rejects credential IDs already registered by
 /// any account, and falls back to the name captured at ceremony start when the caller does not
 /// override it. The credential (including backup state and initial sign counter) is persisted
-/// in one insert.
+/// in one insert under the account's lock taken for the request's session, which must have
+/// signed in recently.
 ///
 /// # Errors
-/// Returns challenge-not-found, cross-account, WebAuthn, duplicate-credential, or persistence
-/// errors.
+/// Returns `403 auth.recent_sign_in_required` when the session signed in too long ago (or ended),
+/// challenge-not-found, cross-account, WebAuthn, duplicate-credential, or persistence errors.
 pub async fn finish_registration(
     state: &impl SharedRuntimeState,
-    user_id: i64,
+    proof: &SessionProof,
     flow_id: &str,
     credential: serde_json::Value,
     name: Option<&str>,
 ) -> Result<PasskeyInfo> {
+    let user_id = proof.account().get();
     let webauthn = build_webauthn(state)?;
     let challenge = challenge::take_registration_challenge(state, flow_id).await?;
     if challenge.user_id != user_id {
@@ -495,41 +504,57 @@ pub async fn finish_registration(
         .finish_passkey_registration(&credential, &challenge.state)
         .map_err(webauthn_error)?;
     let credential_id = credential_id_to_storage(passkey.cred_id());
-    if passkey_repo::find_by_credential_id(state.writer_db(), &credential_id)
-        .await?
-        .is_some()
-    {
-        return Err(AsterError::validation_error(
-            "passkey credential already exists",
-        ));
-    }
-
     let final_name = match name {
         Some(name) => normalize_passkey_name(Some(name))?,
         None => challenge.default_name,
     };
     let (credential, transports, backup_eligible, backed_up, sign_count) =
         passkey_metadata(&passkey)?;
-    let now = state.clock().now_unlocked(WaitBound::NoLock)?;
-    let model = passkey::ActiveModel {
-        user_id: Set(user.id),
-        credential_id: Set(credential_id),
-        user_handle: Set(user_handle_to_storage(challenge.user_handle)),
-        credential: Set(credential),
-        name: Set(final_name),
-        transports: Set(transports),
-        backup_eligible: Set(backup_eligible),
-        backed_up: Set(backed_up),
-        sign_count: Set(sign_count),
-        created_at: Set(now),
-        updated_at: Set(now),
-        last_used_at: Set(None),
-        ..Default::default()
-    };
-    let created = model
-        .insert(state.writer_db())
-        .await
-        .map_err(map_unique_passkey_err)?;
+    let user_handle = user_handle_to_storage(challenge.user_handle);
+    let kernel = state.account_kernel();
+    let created = with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> Result<passkey::Model> {
+            let SessionLock::Held(held) = kernel
+                .accounts()
+                .lock_session(auth, proof, Recency::Recent)
+                .await
+                .map_err(AsterError::from)?
+            else {
+                return Err(auth_forbidden_with_code(
+                    ApiErrorCode::AuthRecentSignInRequired,
+                    "confirm it's you to add a passkey",
+                ));
+            };
+            let txn = held.held().auth().transaction();
+            if passkey_repo::find_by_credential_id(&txn, &credential_id)
+                .await?
+                .is_some()
+            {
+                return Err(AsterError::validation_error(
+                    "passkey credential already exists",
+                ));
+            }
+            let now = held.held().locked_at();
+            let model = passkey::ActiveModel {
+                user_id: Set(user_id),
+                credential_id: Set(credential_id),
+                user_handle: Set(user_handle),
+                credential: Set(credential),
+                name: Set(final_name),
+                transports: Set(transports),
+                backup_eligible: Set(backup_eligible),
+                backed_up: Set(backed_up),
+                sign_count: Set(sign_count),
+                created_at: Set(now),
+                updated_at: Set(now),
+                last_used_at: Set(None),
+                ..Default::default()
+            };
+            model.insert(&txn).await.map_err(map_unique_passkey_err)
+        },
+    )
+    .await?;
     Ok(model_to_info(created))
 }
 
@@ -647,103 +672,36 @@ pub async fn finish_login_for_request(
     context: &crate::services::ops::audit::AuditRequestInfo,
 ) -> Result<PasskeyLoginOutcome> {
     ensure_passkey_login_enabled(state)?;
-    let webauthn = build_webauthn(state)?;
-    let challenge = challenge::take_login_challenge(state, flow_id).await?;
-    let credential = parse_login_credential(credential)?;
-    let credential_id = credential_id_to_storage(credential.get_credential_id());
-
-    let (user_handle, discovered_credential_id) = webauthn
-        .identify_discoverable_authentication(&credential)
-        .map_err(webauthn_error)?;
-    let discovered_credential_id = credential_id_to_storage(discovered_credential_id);
-    if discovered_credential_id != credential_id {
-        return Err(AsterError::auth_invalid_credentials(
-            "passkey credential id mismatch",
-        ));
-    }
-    let passkey = passkey_repo::find_by_user_handle_and_credential_id(
-        state.writer_db(),
-        &user_handle_to_storage(user_handle),
-        &credential_id,
+    let asserted = assertion::verify_assertion(state, flow_id, credential, context).await?;
+    let factor = local::passkey_first_factor(&asserted.account, true);
+    let outcome = match local::complete_first_factor(
+        state,
+        &factor,
+        local::FactorRecheck::Passkey {
+            passkey_id: asserted.passkey_id,
+        },
+        delivery,
+        client,
+        context,
     )
     .await?
-    .ok_or_else(|| AsterError::auth_invalid_credentials("passkey not found"))?;
-
-    let account = state
-        .account_kernel()
-        .accounts()
-        .find_in(
-            state.writer_db(),
-            aster_forge_auth::AccountId::new(passkey.user_id),
-        )
-        .await
-        .map_err(AsterError::from)?
-        .ok_or_else(|| AsterError::auth_invalid_credentials("passkey not found"))?;
-    if account.status() != aster_forge_auth::accounts::AccountStatus::Active {
-        return Err(auth_forbidden_with_code(
-            ApiErrorCode::AuthAccountDisabled,
-            "account is disabled",
-        ));
-    }
-    if !account.standing().may_sign_in() {
-        return Err(AsterError::auth_pending_activation(
-            "account pending activation",
-        ));
-    }
-    let mut stored = passkey_from_json(&passkey.credential)?;
-    let result = webauthn
-        .finish_discoverable_authentication_v2(&credential, challenge.state, &stored)
-        .map_err(webauthn_error)?;
-    if !result.user_verified() {
-        return Err(AsterError::auth_invalid_credentials(
-            "passkey user verification required",
-        ));
-    }
-
-    let now = state
-        .clock()
-        .now_unlocked(WaitBound::RowLocksOf("a passkey transaction"))?;
-    let changed = stored.update_credential(&result).ok_or_else(|| {
-        AsterError::auth_invalid_credentials("passkey credential update mismatch")
-    })?;
-    if changed {
-        let credential = stored_passkey_credential(&passkey_to_json(&stored)?)?;
-        if !passkey_repo::update_credential_after_auth(
-            state.writer_db(),
-            passkey.id,
-            credential,
-            result.backup_eligible(),
-            result.backup_state(),
-            u32_to_i64(result.counter()),
-            now,
-        )
-        .await?
-        {
-            return Err(AsterError::auth_invalid_credentials("passkey not found"));
+    {
+        local::FactorCompletion::SignedIn(session) => {
+            local::PasswordLoginOutcome::SignedIn(session)
         }
-    } else if !passkey_repo::touch_last_used(state.writer_db(), passkey.id, now).await? {
-        return Err(AsterError::auth_invalid_credentials("passkey not found"));
-    }
-
-    let factor = local::passkey_first_factor(&account, true);
-    let outcome =
-        match local::complete_first_factor(state, &factor, delivery, client, context).await? {
-            local::FactorCompletion::SignedIn(session) => {
-                local::PasswordLoginOutcome::SignedIn(session)
-            }
-            local::FactorCompletion::MfaRequired(pending) => {
-                local::PasswordLoginOutcome::MfaRequired(pending)
-            }
-            local::FactorCompletion::Refused => {
-                return Err(AsterError::auth_invalid_credentials(
-                    "passkey sign-in refused",
-                ));
-            }
-        };
+        local::FactorCompletion::MfaRequired(pending) => {
+            local::PasswordLoginOutcome::MfaRequired(pending)
+        }
+        local::FactorCompletion::Refused => {
+            return Err(AsterError::auth_invalid_credentials(
+                "passkey sign-in refused",
+            ));
+        }
+    };
     Ok(PasskeyLoginOutcome {
         outcome,
-        passkey_id: passkey.id,
-        passkey_name: passkey.name,
+        passkey_id: asserted.passkey_id,
+        passkey_name: asserted.passkey_name,
     })
 }
 

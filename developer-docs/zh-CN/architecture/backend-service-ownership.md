@@ -17,6 +17,17 @@ src/api/routes/*
 
 如果一个函数同时做了协议解析、业务校验、数据库写入、driver 构造、远端协议调用、UI descriptor 拼装和 audit/registry reload，那就不是“功能完整”，是边界已经混了。继续加代码前先拆出当前改动真正需要的职责。
 
+## 机械守卫
+
+本文的依赖方向由 `scripts/ci/check-layering.py` 在 CI 强制（只检查生产代码，`#[cfg(test)]` 和测试专用文件豁免）：
+
+- `src/api/**` 不引用 `crate::db` 或 `sea_orm`。
+- `src/db/**` 不引用 `crate::services` 或 `crate::runtime`；`src/config/**` 不引用 `crate::services`。
+- 非 API 层只通过 `crate::api::api_error_code`（`services` 额外允许 `crate::api::response::ApiErrorDiagnostic`，`storage` 额外允许 `crate::api::response` 的共享响应封装）引用 API 错误词汇。
+- `crates/` 下的工作区成员 crate 不依赖也不引用根包 `aster_drive`。
+
+OpenAPI 路径注解与 `/api/` actix 注册由 `scripts/ci/check-route-doc-paths.py` 双向校验；登记在脚本里的内部协议、WOPI、SSE 和标签绑定例外只允许收缩。`scripts/ci/check-crates-alone.py` 独立检查每个成员 crate 的默认、无默认和单 feature 构建，避免 workspace feature unification 掩盖缺失依赖。本地可运行 `make guards` 和 `make crates-alone`。
+
 ## 层级所有权
 
 ### Route 层：协议适配

@@ -80,6 +80,8 @@ src/api/routes/*
   -> src/db/repository/* / src/storage/* / src/webdav/*
 ```
 
+依赖方向和分层导入由 `scripts/ci/check-layering.py` 在 CI 强制（基线为空，豁免只收缩）：`api` 不引用 `db` 或 `sea_orm`，`db` 不引用 `services` 或 `runtime`，`config` 不引用 `services`，非 API 层的错误词汇只允许 `api::api_error_code`（services 额外允许 `api::response::ApiErrorDiagnostic`），成员 crate 不依赖根包。OpenAPI 路径注解与 `/api/` actix 注册由 `scripts/ci/check-route-doc-paths.py` 双向校验，`crates/` 成员 crate 的独立 feature 构建由 `scripts/ci/check-crates-alone.py` 检查；本地可跑 `make guards` 和 `make crates-alone`。
+
 - Route 只做 transport、guard、参数提取、调用 service 和响应映射。
 - Service 编排完整 use case，不堆 SQL、wire parser、driver registry 或 UI descriptor 矩阵。
 - Domain helper 承载 normalization、validation、capability、target selection 和 finalization 等可测试规则。

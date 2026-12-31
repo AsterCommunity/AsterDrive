@@ -482,8 +482,9 @@ Implementation notes:
 - `microsoft` tenant configuration uses `options.microsoft.tenant`, which accepts `common`, `organizations`, `consumers`, or a concrete tenant UUID; provider details return normalized `options`
 - `options` is currently used for provider-specific configuration; `options.microsoft` is rejected for non-Microsoft providers
 - provider capabilities and field requirements come from `GET /admin/external-auth/provider-kinds`
-- `client_secret` is redacted as `***REDACTED***` when reading details, and `client_secret_configured` reports whether a saved secret exists
-- `auto_provision_enabled` controls when a first sign-in creates a local user once the provider proves the email: on = immediately, off = after mail verification; public registration and `allowed_domains` still apply
+- `client_secret` is redacted as `***REDACTED***` when reading details, and `client_secret_configured` reports whether a saved secret exists; secrets are stored sealed with `auth.mfa_secret_key` bound to the provider id, written on create/update, cleared with `null`, kept when omitted or `***REDACTED***`, and never returned in plaintext
+- `auto_provision_enabled` controls when a first sign-in creates a local user once the provider proves the email: on = immediately, off = after mail verification; public registration and `allowed_domains` still apply. When mail delivery is not configured, off acts as immediate (an address the provider does not vouch for is still refused with `mail.not_configured`)
+- Deleting a provider rechecks the caller's live administrator role under the locked live session and still honors the last-enabled-external-provider guard
 - `allowed_domains` restricts accepted email domains for both new identities and linked identities
 - `authoritative_domains` lists email domains this provider is authoritative for; a provider-verified address in them counts as authoritative (`null` clears the list on update)
 - `trusted_tenant` is the Microsoft Entra tenant ID (UUID) trusted for authoritative domains; it must match the single tenant configured in `options.microsoft.tenant` for a Microsoft provider, is stored lowercased, and `null` clears it on update (a change that leaves a stored tenant mismatched is refused with 400)
@@ -563,7 +564,7 @@ Policy groups define storage policy selection for users and teams. A group confi
 | `GET` | `/admin/users/invitations` | Paginated user invitations |
 | `POST` | `/admin/users/invitations/{id}/revoke` | Revoke a pending invitation |
 
-User lists support keyword / role / status filtering, `sort_by` / `sort_order`, and cursor pagination: `limit` (default `50`, max `100`) with `after_value` / `after_id`; the response is a `CursorPage` (`next_cursor` is `{ "value": "...", "id": <id> }` or `null`). Avatar responses are raw binary and are not wrapped JSON.
+User lists support keyword / role / status / standing filtering, `sort_by` / `sort_order`, and cursor pagination: `limit` (default `50`, max `100`) with `after_value` / `after_id`; the response is a `CursorPage` (`next_cursor` is `{ "value": "...", "id": <id> }` or `null`). `standing` accepts `awaiting_activation`, `unchecked`, `assumed`, or `proven` and is passed to Forge's `AccountFilter`; the filtered total counts only matching users. User responses include `email_standing` and `email_verified_at` (the owner-proof time, set only for `proven` addresses); `email_verified` remains for compatibility and is `true` for both `assumed` and `proven`. Avatar responses are raw binary and are not wrapped JSON.
 
 `POST /admin/users` accepts an optional `password` and optional `must_change_password`. When `password` is omitted or blank, the server generates a 24-character temporary password, sets `must_change_password = true`, and returns the generated value once in `generated_password`. When a password is provided, `must_change_password` defaults to `false` unless the request explicitly sets it.
 
@@ -648,6 +649,10 @@ Authentication controls include `auth_password_login_enabled`, which defaults to
 leaving administrator password assignment and authenticated password management
 available. Disabling both password and Passkey login requires an enabled external
 provider; the last enabled external provider is then protected from disable/delete.
+`auth_external_first_password_required` defaults to `false`: accounts created by an
+external provider stay passwordless and report `has_password = false` on `/auth/me` until they set
+a first local password through `PUT /auth/password` without `current_password`;
+enabling it makes newly created external accounts owe a first password at their first sign-in.
 
 Archive and WebDAV operational keys include:
 

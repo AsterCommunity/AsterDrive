@@ -348,6 +348,8 @@ mod tests {
                 )
                 .await,
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            logging_health: Default::default(),
+            logging_sink_baseline: Default::default(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
             scheduled_task_store: forge_stores.scheduled_task_store.clone(),
@@ -361,7 +363,7 @@ mod tests {
             config: Arc::new(Config::default()),
             cache,
             config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
-                crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+                crate::config::CONFIG_RELOAD_NAMESPACE,
                 aster_forge_utils::id::RuntimeId::generate(),
             ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),

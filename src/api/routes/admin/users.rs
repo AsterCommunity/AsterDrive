@@ -101,6 +101,7 @@ pub async fn list_users(
             query.keyword.as_deref(),
             query.role,
             query.status,
+            query.standing,
             query.sort_by(),
             query.sort_order(),
         ),

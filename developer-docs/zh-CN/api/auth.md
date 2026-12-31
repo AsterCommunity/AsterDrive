@@ -32,6 +32,9 @@
 | `POST` | `/auth/refresh` | 使用 refresh Cookie 轮换 access/refresh token |
 | `POST` | `/auth/logout` | 清除认证 Cookie |
 | `POST` | `/auth/access-review/finish` | 完成密码重置触发的访问检查并续期当前会话 |
+| `POST` | `/auth/reverify` | 使用密码或 TOTP 验证码确认最近登录并续期当前会话 |
+| `POST` | `/auth/reverify/passkey/start` | 发起 Passkey 最近登录确认挑战 |
+| `POST` | `/auth/reverify/passkey/finish` | 完成 Passkey 最近登录确认 |
 | `GET` | `/auth/me` | 读取当前登录用户信息 |
 | `GET` | `/auth/sessions` | 列出当前用户的活跃登录会话 |
 | `DELETE` | `/auth/sessions/others` | 吊销除当前 refresh session 外的其他会话 |
@@ -69,6 +72,7 @@
 - `POST /auth/setup`：创建首个管理员的唯一入口，仅在系统还没有任何用户时可用
 - `POST /auth/register`：必须在 `setup_state = "ready"` 后使用，并且只会创建普通用户；同时要求 `auth_allow_user_registration = true`，新用户默认配额来自 `default_storage_quota`
 - 开启邮箱激活时，`POST /auth/register` 无论地址可用还是已属于其他账号都返回 `201` 和 `{ "email_verified": false, "requires_activation": true }`：可用地址收到激活邮件，已占用地址的主人收到注册邮箱已被占用通知，且不会为已占用地址创建账号。关闭激活时返回新建用户的资料，已占用的用户名或地址以 `auth.identifier_exists` 拒绝。
+- 如果延迟邮件队列拒绝激活邮件或注册邮箱已被占用通知（邮件 worker 未运行或队列已满），注册响应保持不变，拒绝原因会以 `mail_delivery_failed` 审计事件记录模板代码和错误；系统不会声称邮件已发送，待激活账号可在邮件队列恢复后通过 `POST /auth/register/resend` 重新发送激活邮件。
 - `POST /auth/register/resend`：对“尚未完成激活”的账号重发确认邮件，请求体如下：
 
 ```json
@@ -144,7 +148,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 相关接口：
 
-- `POST /auth/refresh`：只读取 refresh Cookie，原子轮换令牌并写回新的 access/refresh/CSRF Cookie。轮换后 10 秒宽限期内再次使用上一枚 refresh token 会返回当前令牌对；超过宽限期或使用更早的 token 只吊销当前会话（`auth.refresh_token_reuse_detected`）
+- `POST /auth/refresh`：只读取 refresh Cookie，原子轮换令牌并写回新的 access/refresh/CSRF Cookie。轮换后 10 秒宽限期内再次使用上一枚 refresh token 会返回当前令牌对；超过宽限期或使用更早的 token 只吊销当前会话（`auth.refresh_token_reuse_detected`）。响应体与登录一样带有 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）。
 - `POST /auth/logout`：清除认证 Cookie，并按 access Cookie 定位并吊销会话；access 已过期时由 refresh Cookie 定位
 - `GET /auth/me`：既支持 Cookie，也支持 `Authorization: Bearer <jwt>`
 - `GET /auth/sessions`：列出当前用户的活跃浏览器会话；按当前会话 id 标记当前会话
@@ -153,7 +157,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。
 
-`GET /auth/me` 始终返回账号基础字段，包括 `pending_email`、`access_review_required` 和 `reverify_method`（`password`、`passkey`、`totp`、`provider_only` 或 `unavailable`）。它还支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。部分响应中的基础字段仍包含 `pending_email`、`access_review_required` 和 `reverify_method`。
+`GET /auth/me` 始终返回账号基础字段，包括 `email_change_pending`（是否存在待确认的邮箱变更；待确认地址本身不会返回）、`session_status`（`authenticated`、`password_change_required` 或 `access_review_required`）、`has_password`（外部 provider 创建且尚未设置本地密码的账号为 `false`）、`reverify_method`（`password`、`passkey`、`totp`、`provider_only` 或 `unavailable`）、`recent_until` 和 `now`。`recent_until` 是当前会话仍算“最近登录”的截止时间；不再最近时为 `null`，客户端应把它与响应中的服务端时间 `now` 比较，而不是使用浏览器时钟。它还支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。部分响应中的基础字段仍包含 `email_change_pending`、`session_status`、`has_password`、`reverify_method`、`recent_until` 和 `now`。
 
 如果用户的 `must_change_password` 标记为 `true`，且 `auth_password_login_enabled` 仍然启用，成功完成登录后不会直接获得普通应用访问权限，而是返回：
 
@@ -168,13 +172,15 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 }
 ```
 
+登录响应、刷新响应与改密响应的 `status` 字段也使用同一组值；密码重置创建受限访问检查会话时，登录响应返回 `status: "access_review_required"`（见下文“联系方式验证与密码重置”）。
+
 密码登录启用期间，密码登录、MFA 验证完成、Passkey 登录完成和外部认证登录完成都可能返回这个状态。响应仍会写入认证 Cookie，但 access token 只允许走强制改密流程。在 `PUT /auth/password` 成功之前，仅允许访问：
 
 - `GET /auth/me`
 - `PUT /auth/password`
 - `POST /auth/logout`
 
-其他已认证接口会返回 `403` 和 `auth.password_change_required`。用户仍处于 `must_change_password` 状态或 token 带改密 scope 时，`POST /auth/refresh` 也会被拒绝。`PUT /auth/password` 仍然会校验 `current_password`，成功后清除 `must_change_password`、轮换会话，并写入正常认证 Cookie。
+其他已认证接口会返回 `403` 和 `auth.password_change_required`。用户仍处于 `must_change_password` 状态或 token 带改密 scope 时，`POST /auth/refresh` 也会被拒绝。`PUT /auth/password` 对已有本地密码的账号仍要求 `current_password`（没有本地密码的账号不传当前密码即可设置首个密码），成功后清除 `must_change_password`、轮换会话，并写入正常认证 Cookie。
 
 如果用户启用了 TOTP，或者邮箱验证码 MFA 策略对该已验证邮箱用户可用，`POST /auth/login` 不会立即写入认证 Cookie，而是返回：
 
@@ -253,6 +259,15 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 同时会写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。pending sign-in 默认 5 分钟过期；MFA 尝试使用账号级 GCRA 预算（`com.astercosm.drive.mfa-login`，阈值取自 `[rate_limit].auth`，默认 `seconds_per_request = 2`、`burst_size = 5`），每次验证（包括成功）消耗一次，不按 flow 重置，超限返回 `429` 和 `Retry-After`。过期、被消费、Cookie 缺失或不匹配后都必须重新完成第一因子登录。
 
+### 最近登录确认
+
+以下操作要求当前会话处于 Forge 的 10 分钟最近登录窗口内：请求邮箱变更（`POST /auth/email/change`）、注册 Passkey（`POST /auth/passkeys/register/finish`）以及完成外部账号关联（`POST /auth/external-auth/link`）。窗口过期或客户端不确定时，这些接口返回 `403 auth.recent_sign_in_required`；用户确认身份后，用同一会话重试原操作即可。
+
+- `POST /auth/reverify`：请求体为 `{ "password": "..." }` 或 `{ "code": "123456" }`，二者必须且只能提供一个。未启用 TOTP 的账号用密码确认；启用 TOTP 的账号必须用 TOTP 验证码（只给密码返回 `401 auth.mfa_factor_required`）。邮箱验证码和恢复码不能用于此确认。确认成功不写 Cookie、不轮换 token，只刷新当前会话的最近登录时间；错误凭据返回 `401 auth.credentials_failed`，会话已结束返回 `401 auth.sign_in_again`，尝试过多返回 `429`。
+- `POST /auth/reverify/passkey/start` 与 `POST /auth/reverify/passkey/finish`：用当前账号已注册的 Passkey（要求用户验证）确认，挑战与断言校验与 Passkey 登录共用。账号的 Passkey 若出现签名计数器回退或停滞，会记录 `user_passkey_counter_regression` 审计并返回 `401 auth.credentials_failed`。
+- `reverify_method` 为 `provider_only` 时没有可用的就地因子，需要重新通过关联的外部提供商登录；为 `unavailable` 时只能重新登录。`auth.sign_in_again` 表示会话已结束或不再能完成该确认，客户端应退出当前会话并回到登录页。
+- 成功确认会写入 `user_reverify` 审计记录（详情包含 `method`，Passkey 还包含 `passkey_id`）。
+
 ## Passkey 登录与管理
 
 Passkey 使用 WebAuthn 两段式流程。所有 challenge 响应和 credential 请求体都保持 WebAuthn 原始 JSON 结构，由浏览器的 `navigator.credentials.*` 直接消费或回传。
@@ -260,13 +275,13 @@ Passkey 使用 WebAuthn 两段式流程。所有 challenge 响应和 credential 
 登录流程：
 
 - `POST /auth/passkeys/login/start`：显式登录发送 `{}`，自动填充界面发送 `{ "conditional": true }`。两者均使用可发现凭证。
-- `POST /auth/passkeys/login/finish`：请求体是 `{ "flow_id": "...", "credential": { ... } }`；账号由验证通过的 Passkey 决定。成功后和密码登录一样写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。
+- `POST /auth/passkeys/login/finish`：请求体是 `{ "flow_id": "...", "credential": { ... } }`；账号由验证通过的 Passkey 决定。成功后和密码登录一样写入 `drive-access`、`drive-refresh` 和 CSRF Cookie。断言验证失败若由签名计数器回退或停滞引起，服务端记录 `user_passkey_counter_regression` 审计（包含已存 `sign_count`、`passkey_id` 和名称，不含凭据材料），对外仍返回通用的 `401 auth.credentials_failed`。
 
 注册和管理流程需要已登录：
 
 - `GET /auth/passkeys`：返回当前用户的 Passkey 列表
 - `POST /auth/passkeys/register/start`：请求体可传 `{ "name": "MacBook Touch ID" }`
-- `POST /auth/passkeys/register/finish`：请求体是 `{ "flow_id": "...", "credential": { ... }, "name": "MacBook Touch ID" }`
+- `POST /auth/passkeys/register/finish`：请求体是 `{ "flow_id": "...", "credential": { ... }, "name": "MacBook Touch ID" }`。完成注册要求当前会话处于最近登录窗口内，过期返回 `403 auth.recent_sign_in_required`；可先通过 `/auth/reverify` 或 `/auth/reverify/passkey/finish` 确认当前用户。
 - `PATCH /auth/passkeys/{id}`：请求体是 `{ "name": "New name" }`
 - `DELETE /auth/passkeys/{id}`：删除当前用户自己的 Passkey
 
@@ -405,9 +420,8 @@ AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被
 }
 ```
 
-这个接口会校验当前密码；新密码仍然走和注册相同的长度校验。`code` 是 TOTP 第二因子验证码：账号已启用 TOTP 时必须提供（缺少时返回 `401 auth.mfa_factor_required`，错误时返回 `401 auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略 `code`。
-
-- `GET /auth/me`：返回的 `preferences` 除了内置界面偏好外，还可能包含 `preferences.custom`，用于自定义前端读写自己的用户级 KV 配置
+`current_password` 只能对没有本地密码的账号省略或传 `null`（外部 provider 创建的账号）：此时由当前实时会话证明请求且要求登录时间较近，否则返回 `401 auth.token_invalid`。已有本地密码的账号省略当前密码会返回 `400 auth.current_password_required`；当前密码错误会返回 `401 auth.credentials_failed`。外部账号默认保持无本地密码；`auth_external_first_password_required`（默认 `false`）开启后才要求新外部账号在首次登录时设置本地密码。设置后 `GET /auth/me` 的 `has_password` 变为 `true`。新密码仍然走和注册相同的长度校验。`code` 是 TOTP 第二因子验证码：账号已启用 TOTP 时必须提供（缺少时返回 `401 auth.mfa_factor_required`，错误时返回 `401 auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略 `code`。
+- `GET /auth/me`：基础字段包含 `has_password`；返回的 `preferences` 除了内置界面偏好外，还可能包含 `preferences.custom`，用于自定义前端读写自己的用户级 KV 配置
 - `PATCH /auth/preferences`：只会合并请求体里非 `null` 的内置字段，并返回完整的最新偏好对象；当前偏好里也包含 `storage_event_stream_enabled`
   还支持两个和自定义前端有关的字段：
   - `custom`：把任意 JSON 值按 key 合并写入当前用户的自定义偏好
@@ -432,8 +446,9 @@ AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被
 
 - `POST /auth/register/activate`：请求体是 `{ "token": "...", "password": "..." }`，用邮件链接 fragment 中的 token 和注册密码激活账号并登录
 - `POST /auth/email/change/confirm`：请求体是 `{ "token": "..." }`，在已登录会话中确认待处理的邮箱变更；响应 `data` 为 `changed`、`proven` 或 `choose_another`
-- `POST /auth/email/change`：请求体是 `{ "new_email": "new@example.com" }`，会为当前登录用户写入待确认邮箱并发送确认邮件
-- `POST /auth/email/change/resend`：对当前登录用户尚未完成的邮箱变更请求重发确认邮件
+- `POST /auth/email/change`：请求体是 `{ "new_email": "new@example.com" }`，会为当前登录用户写入待确认邮箱并发送确认邮件。该操作要求最近登录窗口，过期返回 `403 auth.recent_sign_in_required`
+- `POST /auth/email/change/resend`：对当前登录用户尚未完成的邮箱变更请求重发确认邮件；会话已结束或不再允许时返回 `401 auth.sign_in_again`
+- 存在待确认邮箱变更时，`/auth/me`、用户列表和管理员用户详情返回 `email_change_pending: true`，但不返回待确认地址本身；原 `pending_email` 字段已移除。
 
 邮箱地址只有在归属确认后才属于账号。规范化后的已确认邮箱上的唯一索引是唯一裁决者：注册、管理员创建、邀请接受、外部登录自动建号和邮箱变更确认都写入已确认地址，并发冲突时只有一个账号获得所有权（失败的注册返回通用的 `400 auth.identifier_exists`）。地址按同一种规范化形式比较，大小写和首尾空白变体视为同一地址。
 
@@ -449,7 +464,7 @@ AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被
 }
 ```
 
-密码重置成功后不需要当前登录态：接口校验 token、写入新密码并直接登录，返回和登录相同的响应（或按策略进入 MFA）。新会话会带上访问检查状态：`GET /auth/me` 返回 `access_review_required = true` 时，受限会话只能访问 `GET /auth/me`、`POST /auth/logout` 和 `POST /auth/access-review/finish`，其他接口返回 `403 auth.access_review_pending`；完成 `POST /auth/access-review/finish` 会结束该账号其他会话并为当前会话签发新凭据。如果重置前邮箱从未确认，账号的通行密钥、关联登录和需要认证的凭据也会被移除。
+密码重置成功后不需要当前登录态：接口校验 token、写入新密码并直接登录，返回和登录相同的响应（或按策略进入 MFA）。新会话可能带访问检查限制：登录响应的 `status` 为 `access_review_required`，`GET /auth/me` 的 `session_status` 同样为 `access_review_required`；受限会话只能访问 `GET /auth/me`、`POST /auth/logout` 和 `POST /auth/access-review/finish`，其他接口返回 `403 auth.access_review_pending`。外部认证回调命中这类受限会话时会直接重定向到 `/reset-password?review=required`；内置面板在收到该状态时也会进入这个页面。完成 `POST /auth/access-review/finish` 会结束该账号其他会话并为当前会话签发新凭据。如果重置前邮箱从未确认，账号的通行密钥、关联登录和需要认证的凭据也会被移除。
 
 ## 头像
 

@@ -201,6 +201,9 @@ export function UsersTableRow({
 					<div className="truncate text-sm text-muted-foreground">
 						{user.email}
 					</div>
+					<Badge variant="outline" className="mt-1 text-[11px]">
+						{t(`standing_${user.email_standing}`)}
+					</Badge>
 				</div>
 			</TableCell>
 			<TableCell>

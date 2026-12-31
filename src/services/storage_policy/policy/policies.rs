@@ -1,9 +1,9 @@
 //! 存储策略服务子模块：`policies`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::AdminPolicySortBy;
 use crate::db::repository::{file_repo, policy_repo, system_initialization_repo};
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
+use crate::pagination::AdminPolicySortBy;
 use crate::runtime::{
     RemoteProtocolRuntimeState, SharedRuntimeState, StorageConnectorRuntimeState, TaskRuntimeState,
 };
@@ -931,6 +931,8 @@ mod tests {
                 )
                 .await,
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            logging_health: Default::default(),
+            logging_sink_baseline: Default::default(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
             scheduled_task_store: forge_stores.scheduled_task_store.clone(),

@@ -9,11 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **最近登录确认（`/auth/reverify`）** — 要求最近登录的操作（请求邮箱变更、注册 Passkey、完成外部账号关联）现在执行 Forge 的 10 分钟最近登录窗口，过期返回 `403 auth.recent_sign_in_required`。已登录用户可通过 `POST /auth/reverify`、`POST /auth/reverify/passkey/start` 和 `POST /auth/reverify/passkey/finish` 使用密码、TOTP 验证码或 Passkey 原地确认，不需要重新登录或轮换 token。`/auth/me` 新增 `recent_until` 和服务端时间 `now`；面板会弹出确认对话框并在成功后重试一次原操作。新增错误码 `auth.recent_sign_in_required` 和 `auth.sign_in_again`；确认成功记录 `user_reverify` 审计。
+- **Passkey 签名计数器回退审计** — Passkey 断言因签名计数器回退或停滞被拒时记录 `user_passkey_counter_regression` 审计（Passkey ID、名称、已存 sign count 和请求元数据，不含凭据材料），对外仍返回通用的 `401 auth.credentials_failed`；Passkey 登录与最近登录确认共用这条验证路径。
+
+- **外部账号保持无本地密码与首次设置本地密码** — 外部登录提供商自动创建的账号现在以无本地密码状态开始，与 Forge 外部登录保持一致。`GET /auth/me` 和用户响应返回 `has_password`；`PUT /auth/password` 仅对没有本地密码的账号允许省略或传 `null` 的 `current_password` 来设置首个本地密码（由近期登录证明，否则返回 `401 auth.token_invalid`），已有本地密码的账号省略当前密码会返回 `400 auth.current_password_required`；设置页和强制改密页在无本地密码时显示不含当前密码字段的首次设密表单。新增 `auth_external_first_password_required` 设置（默认 `false`），开启后可要求新创建的外部账号在首次登录时设置本地密码；Drive 默认仍允许其保持无密码。OpenAPI 与生成的 TypeScript SDK 已同步更新。
+
+- **注册邮件队列拒绝审计** — 延迟邮件队列拒绝注册激活邮件或注册邮箱已被占用通知时，注册响应保持不变，拒绝原因以 `mail_delivery_failed` 审计事件记录模板代码、收件地址和错误，让卡在待激活的账号可被观察；系统不会发送或标记邮件已发送，重发接口仍可恢复。
+
+- **邮件收件人显示名与外部账号变量** — 账号流程邮件现在把用户资料显示名（未设置时回退为用户名）作为信封收件人名称。外部登录邮箱验证和新增外部登录方式模板新增 `{{external_account}}` 变量（外部提供商处的账号登录名或 ID），同步更新 payload、模板变量组、默认正文、后台标签、文档和测试；新增字段前已存储的 payload 解码为空值。
+
 - **WebDAV 账号访问范围、访问模式与启用状态可编辑** — 个人和团队 WebDAV 账号创建后可通过 `PATCH /api/v1/webdav-accounts/{id}` 与 `PATCH /api/v1/teams/{team_id}/webdav-accounts/{account_id}` 编辑，请求体可传 `root_folder_id`（省略保留当前范围，`null` 放开到整个工作空间，或同一工作空间内未进入回收站的目录 ID）、`access_mode`、`is_active` 的任意子集。变更在 WebDAV 协议入口立即生效，提交结果未知时仍会使账号认证缓存失效，并记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）。原根目录被彻底删除后绑定关系保留，列表 `root_folder_path` 为 `null`，不会静默放开整个工作空间；面板编辑弹窗提供相同字段，用户名只读且不提供密码输入。OpenAPI、生成的 TypeScript SDK 与中英文 API 文档同步更新。（#777）
+
+- **日志输出 sink 健康诊断** — 计划系统健康检查的诊断组件新增 `logging`，读取 Forge `LoggingGuard::sink_health` 的累计 `dropped_lines` 与 `write_errors` 计数。组件在任一计数比上一次诊断运行增长时标记为 degraded，故障停止后的下一次运行自动恢复；就绪检查在任一累计计数非零时仍返回 `503 Log output sink degraded`。日志 guard 的读取器现在挂在 primary / follower 运行时状态上，不再使用进程级静态变量。（#948）
+
+- **管理员用户邮箱状态筛选与验证时间** — `GET /api/v1/admin/users` 新增 `standing` 筛选（`awaiting_activation`、`unchecked`、`assumed`、`proven`），通过 Forge `AccountFilter` 执行，可与 `keyword`、`role`、`status` 组合，`total` 只统计筛选后的结果。用户响应新增 `email_standing` 与 `email_verified_at`（仅 `proven` 地址有所有者验证时间）；`email_verified` 为兼容保留，对 `assumed` 和 `proven` 仍为 `true`。管理面板新增邮箱状态筛选，在用户列表与详情显示状态，并对已验证地址显示验证时间；OpenAPI、生成的 TypeScript SDK 与中英文文档同步更新。
 
 - **接入 AsterForge 运行时** — 账号、会话、第二因子、邀请、外部登录、邮件投递、审计日志、运行时设置、后台任务、计划任务和运行租约现在运行在 AsterForge 的共享表与运行时上（`aster_forge_auth`、`aster_forge_mail`、`aster_forge_audit`、`aster_forge_config`、`aster_forge_tasks`、`aster_forge_runtime`、`aster_forge_events`）。首次启动会运行 Forge 的迁移历史（`aster_forge_migrations`）并就地导入现有记录：账号保留原 id 并生成新的 public id，TOTP 因子被导入，旧恢复码在 1.0 前继续可用，后台任务保留 id、状态、尝试次数、步骤、结果和时间，历史 `system_runtime` 记录改由 Forge 的计划任务状态展示，旧的提供方、邮件、审计和配置表在导入后重塑或删除。升级前会先检查旧账号数据，用户名或地址无法解析或规范化后冲突、状态未知、会话版本非法时拒绝升级且不做任何修改。待处理邀请和未使用的邮件链接与验证码会在升级时失效并清除，待确认的邮箱更换被清除。删除账号的数据由 Forge 的 `com.astercosm.forge.auth.account_purge` 任务清理。账号流程和周期清理改由 Forge 计划任务和带类型的运行时设置驱动，已结束的邮件 outbox 行按保留设置清理，列表接口改为 cursor 分页，审计 CSV 导出使用 Forge 的 RFC 4180 编码器，WebDAV 改用 Forge 的 LOCK/PUT/MKCOL/配额处理并为文件声明 RFC 3253 core versioning。**升级前必须停掉所有实例**，并按[升级到 AsterForge 运行时](/ops/upgrade-forge/)操作。（#865、#876、#877、#879、#880、#881、#882、#883、#884、#887、#936、#840）
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
+- **外部认证 provider 密钥加密落库** — `external_auth_providers.client_secret` 改为 `sealed_client_secret`（迁移 `m20261231_000001_seal_external_auth_client_secrets`），使用 AsterForge 的 `SecretSealer`，以 `auth.mfa_secret_key` 为主密钥、`com.astercosm.drive.external-auth/client-secret/v1` 为用途上下文、provider id 为认证数据封存。首次启动会封存已有明文密钥并删除明文列；缺少主密钥时拒绝迁移且保留明文列，已有密文的行不会重复封存，迁移不可回滚。创建先插入行再按 id 写入密文，更新按保留 / 清空 / 替换修改，管理端响应仍只返回脱敏占位和 `client_secret_configured`，明文仅在构建运行时 driver 配置时打开；主密钥不匹配时返回指出 `auth.mfa_secret_key` 与 provider id 的配置错误，不回显密文。相关设计、备份和升级文档说明 `auth.mfa_secret_key` 现在同时保护 provider 密钥。
+
+- **无邮件时的外部账号创建与 provider 删除权限复核** — 未配置邮件投递时，保存为邮件确认后创建账号（`auto_provision_enabled = false`）的外部登录 provider 会在 provider 已证明邮箱时于首次登录直接创建账号；provider 未证明的地址仍以 `mail.not_configured` 拒绝，不创建账号或 pending flow。删除外部认证 provider 时，在锁住 live session 的同一事务内重新确认调用者仍是实时管理员，并发降权或只持有旧路由守卫快照的请求无法删除；管理面板提示和中英文文档同步说明这两项行为。
 
 - **时钟注入** — 代码中的时间读取统一改为经过 AsterForge 的 `Clock`，不再直接调用系统墙钟：运行时状态、仓储、锁与会话过期、令牌、上传租约、WebDAV、后台任务和存储适配器使用注入的时钟，没有运行时状态的底层组件读取进程时钟，耗时测量改用单调 `Instant`。依赖当前时间生成过期时间或容量观测时间戳的存储适配器辅助方法现在接收显式时钟读数（`DirectDownloadRequest::temporary_url`、`StorageCapacityInfo::unsupported`、`StorageCapacityInfo::unavailable`）。（#823）
 
@@ -45,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
+
 - **忽略权限的挂载上的配置文件** — 配置文件放在忽略 `chmod` 的挂载上（例如默认选项的 FAT/vfat）时，服务创建或重写 `config.toml` 会以 `ConfigFileError::NotPrivate` 拒绝启动并指出修复方式（`fmask=0077` / `umask=0077`，或换用其他文件系统），不再悄悄写出他人可读的密钥；缺少配置文件且挂载既不支持不覆盖 rename 也不支持硬链接时会以 `ConfigFileError::CreateUnsupported` 拒绝启动。配置文档说明了配置文件可用的文件系统和挂载选项。（#895）
 
 - **主密钥校验与按用途封装的密文** — MFA 和存储凭据加密密钥改用 Forge 的 `MasterKey` 与 `SecretSealer`：32 到 1024 个可打印 ASCII 字符、首尾不能有空白、至少 8 个不同字符，密文按用途区分。不满足规则的密钥会拒绝启动，不会自动修剪。用带空白或过短密钥封存的旧 MFA 密文需要保留旧密钥完成迁移，否则用户需要重新绑定 MFA；旧版本去掉首尾空白加密的存储凭据在删掉配置里的空白后仍可解密；缺失的密钥会生成并以 `0600` 写回 `config.toml`。（#816）
@@ -68,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
+
 - **邮件与 P-521 签名依赖修复** — `lettre` 升级到 0.11.26，清掉 RUSTSEC-2026-0665 至 RUSTSEC-2026-0669（file transport 路径穿越、行尾转换二次方开销、WASM 可预测 MIME boundary、header 名 CR/LF 注入、SMTP 命令注入）；`p521` 升级到 0.14.1，处理 RUSTSEC-2026-0662（digest/prehash 签名私钥泄漏）。这些 advisory 在 Drive 的邮件发送和 P-521 密钥处理路径上均未确认可达；升级直接移除受影响代码路径，不依赖可达性论证。`deny.toml` 中 `rsa` 时序侧信道例外现在只覆盖经 `openidconnect` 引入的 `rsa 0.9.10`，russh 0.66 与 ssh-key 0.7 stable 已使用修复版 `rsa 0.10.0`。
 
 - **前端依赖** — `papaparse` 升级到 5.7.2，处理引号 CSV 解析二次方时间复杂度 DoS（GHSA-2m3w-6mh6-8j3w）；`vite` 升级到 8.4.5，处理开发服务器远程代码执行（GHSA-p4f5-76q4-ffq7，仅影响开发工具链）；经 `jsdom` 将 `parse5` 升级到 8.1.1，处理低代理配对 DoS（GHSA-wp8c-jm64-5g84，仅测试环境）。
@@ -75,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **依赖刷新** — 刷新兼容 Rust 依赖，并在 Forge 锁定 crate 允许的范围内跟进当前不兼容版本线：Actix Web 4.24.2 / actix-ws 0.5、russh 0.66.2（ssh-key 0.7 stable）、lofty 0.26、zip 9.10、webauthn-rs 0.6.3、serde 1.0.230（ecdsa 0.17.1 解除 yanked），并在 crypto-glue 0.2.3 弃用 rc pin 后将直接依赖 `rsa` 转到 0.10.0 stable。刷新同时消除大量重复 lockfile 条目。`tikv-jemallocator` 维持 0.7、`testcontainers` 维持 0.28，等 Forge 发布使用匹配版本线的 `aster_forge_alloc` / `aster_forge_test` 后再跟进。
 
@@ -112,6 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **AsterForge 运行时与可观测性契约** — 升级已发布 Forge crate 批次，将配置校验和 metrics provider 组装迁移到 Forge，统一 `com.astercosm.drive` / `astercosm-metrics/v1` 指标身份并同步 Grafana／目录过滤；审计恢复继续只供人工核对，不自动重放。未编译的 exporter 视为省略，已编译的 exporter 仅在显式启用时运行。服务启动、`doctor` 和 `database-migrate` 在所选实例配置目录准备私有崩溃报告。`crash.log` 不可用时，服务启动和 CLI 的人类可读输出模式会告警。
 
 - **HTTP 限流** — 以 Forge 基于 governor 的中间件替换 `actix-governor`，不引入 GPL 依赖。现有配额设置和 HTTP 429 错误 envelope 保持不变；`Retry-After` 与 `X-RateLimit-After` 报告相同的重试延迟。（#766）
@@ -139,6 +166,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **存储 provider 协议证据** — 为全部内置 connector 增加中英文官方协议索引、内容复核日期与 SDK/transport 精确版本；`make storage-docs-check` 检查字段/关键协议与引用漂移，独立周检保留链接报告。本地 fixture 与真实云验收分开记录。
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **HTTP 依赖修复** — 将 Actix Web／HTTP 最低版本提高至 4.18.2／3.20.3，修复压缩请求体资源耗尽与畸形 chunked trailer 请求走私。刷新兼容 Rust 依赖，剔除已解决的 crypto-bigint 例外，逐项说明剩余上游例外及仅测试使用的 tar 停维告警。
 
@@ -173,6 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Workspace 与资源授权** — 统一文件服务、上传发布、WebDAV、WOPI、分享、任务与受控管理员读取的当前身份、委托范围和操作检查。阻止团队成员校验遗漏、旧凭据缓存继续授权、跨挂载锁操作、集合锁绕过及管理员降权后的特权任务重试；上传队列与恢复绑定原账号和 workspace。缺少这些绑定的旧浏览器上传／空文件队列记录会被丢弃，升级后须重新选择文件。运行中任务取消先记录意图，不等待 worker 持有的 namespace 锁，同时保留当前资格检查和排队目录任务的原子清理。登出清理私有列表、播放和下载状态，拒绝旧账号的迟到响应回填。保留协议 token／前置条件及既有能力有效期契约。(#745)
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **分享下载计次** — 普通下载／presigned URL 授权发放、归档票据／播放会话初始化时即计一次，后续失败或取消不退款；有效已计次能力的 GET／Range 不重复扣次。在线文档预览不计次。移除退款 worker、断流钩子、计次缓存、队列设置及对应指标。全部 Primary/API writer 须协调升级，升级前的播放会话和打包票据需重新发起。
 
@@ -215,6 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **过期存储兼容清理（破坏性变更）** — 删除旧 placement item 表、远端目标扁平配置列、启动转换器及团队策略绑定的数据库兜底。启用 config sync 的实例每 30 秒后台对账路由与绑定快照；快照发布保护已提交的本地绑定，避免并发 reload 覆盖新值。上传会话必须保存 placement profile 和 revision，文件夹策略覆盖仍允许 rule ID 为空。升级前须在旧版本完成远端目标转换，完成／取消并清理旧 placement 会话，再统一升级所有 writer。预检拒绝未完成转换的数据，不自动删除上传或凭据；降级需要恢复匹配版本的数据库备份。审计的数据库／API 标识、筛选和翻译统一使用 storage target 命名；事务迁移同步规范化历史 action、entity type 和录制白名单，保留日志内容与 action 数字 ID。自定义客户端、筛选及配置备份须更新，并部署配套前端。
 
 - **七牛 Kodo 原生重写** — 使用原生对象 API、固定小缓冲且不设整次传输硬超时的流式代理、不设浏览器整片硬超时的并发可续传分片及私有源站/CDN 下载。源站与 CDN 直连统一使用原生 MIME/缓存头，附件文件名参与签名，Range 不因响应头要求回退中继；内联隔离仍生效。启动升级使用已有加密凭据以有界并发探测验证原生空间和默认 HTTPS 源站，唯一匹配不受无关候选错误影响，再原子转换 V1 配置；保留策略 ID、对象 key 和前缀，验证失败保留原配置，成功后直接丢弃旧 S3 字段，不创建备份。升级前排空旧上传及 multipart 清理任务。下载签名有效期可配置为 1–3600 秒（默认 180），服务端流式读取、缩略图与私有直链共同遵守默认源站限制。浏览器编号分片统一使用 BrowserUploadRequest 和后端声明的回执规则，外部客户端需同步分片请求合同。 (#702)
@@ -229,6 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **服务与运维命令（构建 feature 改名）** — 默认 Cargo feature `cli` 改名为 `operations-cli`，显式 Cargo 与 Docker feature 列表须同步更新。服务启动、`serve all/api/worker`、实例选择、构建详情（`version`）与帮助不依赖该 feature。`version` / `version --json` 无需加载实例配置即可展示 revision、工作树状态、构建目标、profile、features 与时间。所有命令帮助以产品名及版本开头，并区分配置展示、备份、校验和恢复操作。
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **团队根目录写入授权** — 阻止已登录的非成员及已移除成员跨团队初始化上传或创建空文件。上传初始化和空文件创建在分配会话、创建路径或文件前，使用 writer 数据库显式校验当前成员身份；策略快照命中不会跳过授权，正常成员保留写入权限。
 
@@ -277,6 +312,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **弹窗生命周期** — 业务弹窗在退出动画中保留标题、草稿、已加载内容和图片 URL，退出完成后释放展示资源；关闭、重开或切换目标时隔离迟到请求与 mutation 的 UI 回调。桌面详情原位切换，嵌套弹窗保留焦点行为，生成的敏感凭据在关闭时立即遮蔽；并发创建时保留每组 WebDAV 一次性凭据，连接测试使用最新一组；关闭或重开创建表单不会丢弃结果或覆盖新草稿。（#665）
 - **Aster Metrics v1（不兼容）** — 通用 HTTP/DB/process 使用 OTel 语义，产品指标使用 Aster Drive 命名空间，提供版本化 schema 与生成目录。升级须同步查询、告警和 Grafana，旧别名删除。新增原生池状态、响应体生命周期、本地任务 handler 执行与任务快照新鲜度；Grafana 图例和监控文档使用 v1 标签，任务空闲退避限制为不超过 164 秒，为 180 秒快照新鲜度窗口保留抓取余量；OTLP profile resource 由 wire 测试覆盖。仍为显式 Prometheus pull 和可选 OTLP HTTP/protobuf。
 - **回收站导航** — 回收站共用文件浏览器的地址栏、刷新按钮和视图切换，导航及内容对齐方式与普通文件浏览保持一致。
@@ -291,6 +328,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OneDrive 授权回调竞争** — 延迟返回的 OAuth 回调不能再覆盖较新的应用配置或重建已删除的凭据。授权开始时记录的凭据 revision 会作为最终事务写入的前置条件。升级前已经打开但未完成的授权页面需要重新发起授权；已有的已保存授权继续保留。
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **内置外部认证目的地址** — Google、GitHub 与 QQ 登录遵守 Forge 固定的供应商目的地址，数据库内的端点覆盖不能重定向这些 driver。Google 连接测试明确拒绝自定义 issuer，不再接受随后被忽略的覆盖值。
 - **WebDAV 上传接收上限** — PUT 在每块数据写入前校验配置的请求体上限、存储策略边界与 workspace 剩余配额，覆盖无 Content-Length 的上传。超限立即停止读取并清理临时文件或远端暂存对象；已知长度请求在暂存前预检。最终存储策略仍按实际大小路由，配额仍在完成事务中权威校验。（#650）
@@ -319,6 +358,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
+
 - **TLS 证书信任** — 将 `rustls-webpki` 更新至 `0.103.16`，`webpki-roots` / `webpki-root-certs` 更新至 `1.0.10`，拒绝不受信任的 emSign 中间证书密钥并移除受影响的内置根证书，修复 CVE-2026-111943（RUSTSEC-2026-0381/0382/0383）。
 - **TLS 与归档依赖** — 将 `rustls` 更新至 `0.23.46`，覆盖 RUSTSEC-2026-0346 至 RUSTSEC-2026-0349；ZIP 依赖统一到 `zip 9.0.5`，覆盖 RUSTSEC-2026-0367/0368/0369。Swagger UI 改用上游 `10.0.2`，移除 Forge 补丁依赖。Drive 仍在解压前拒绝归档符号链接与不安全路径；这些依赖 advisory 不代表 Drive 的解压路径已被证实可利用。
 - **前端依赖** — 将 `follow-redirects` 更新至 `1.16.1`，修复跨源凭据剥离和敏感请求头处理问题（GHSA-q3jh-wrc6-jgq8、GHSA-8r9p-f939-6h3c）；将 `serialize-javascript` 更新至 `7.1.2`，`postcss-selector-parser` 更新至 `7.1.6`。Selector parser override 同时覆盖 Typography 固定的构建依赖。
@@ -335,6 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **传输与积压观测** — 新增数据面字节数、活动传输及流终态、上传阶段与积压年龄、暂存/容量有效性、Blob 清理积压和远端连接/请求指标。Grafana dashboard 增加环境、角色和 runtime instance 筛选。Drive 数据面之外的 presigned 或重定向流量不可见；采样无效时保留上次值，并明确提供 validity/last-success 信号。
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **会话与授权生命周期** — 本地认证接入 Forge 严格 JWT/session 与 refresh 轮换机制。授权检查 writer 上的当前账号状态；确认 refresh 重用时，账号撤销、会话清理和必要安全审计原子提交。数据库失败不会签发替代凭据。撤销单个会话会立即阻断 refresh，已签发 access token 仍保留文档约定的有效期窗口。
 - **审计持久化与退出** — 每个实例独立持有审计 writer。审计查询、导出与清理先确认缓冲持久化，持久化不完整时明确报错。正常退出、启动失败与 panic 清理先排空 producer 和审计，再关闭数据库与 telemetry。退出时未确认的记录保存到 `data/audit-recovery/`，任何手动重放前均需先核对数据库。
@@ -382,6 +425,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Connector 集群可用性契约** — `StorageConnectorDeploymentScope` 新增 `DeploymentManaged` variant，公开 helper `supports_multi_primary()` 替换为 `is_cluster_eligible()`。外部穷举 match 与 helper 调用方必须适配由部署负责共享状态的新契约。
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **集群中的部署管理文件系统存储** — 现有 `asterdrive.storage.local` connector 现在声明为 `deployment_managed`，多 Primary 部署无需新增重复的共享文件系统 connector 即可使用。部署者负责把每条 policy 路径和 `server.upload_temp_dir` 挂载为共享文件系统，并保证所需的跨实例可见性、持久化、原子 rename/delete 和 advisory lock 语义。Staged upload 继续使用数据库 receipt、完成 claim、lease、清理和重试契约；并发完成冲突现在使用 HTTP 409 和稳定 `upload.status_conflict` 错误码。
 
@@ -440,6 +485,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **管理端详情工作流** — 用户、团队、存储策略、外部认证提供商与远程节点条目改为打开可直接访问的独立详情页，统一返回导航、页面标题、响应式概览和兼容减少动态效果的入场动画；用户资料、策略组、安全设置与远程节点设置采用分段两栏编辑布局，远程节点详情进一步拆成 URL 驱动的“基础信息 / 远程存储目标”子页面，使用 D9 线型标签页和新增、删除时的局部动效；团队概览、成员、审计与危险操作继续使用 URL 驱动的标签页和独立滚动，已有存储策略将当前策略、上下排列的容量信息与基础字段收进 sticky 左栏，右侧继续提供 descriptor 驱动的连接配置、凭据、授权、action、promotion 与上传规则控制，并统一标记 schema 必填字段。存储策略创建器仍在 `/admin/policies/new` 使用多步骤流程；外部认证提供商和远程节点创建器分别使用 `/admin/external-auth/new` 与 `/admin/remote-nodes/new` 的页面级流程，并在创建后进入创建出的详情页，其中远程节点会先交接一次性 enrollment 命令。策略组编辑已有记录保存后留在当前详情页且不会重播本地规则动效，外部认证与远程节点详情保留摘要、诊断和可编辑配置；存储策略创建器的 connector 选择提供紧凑搜索和有界滚动，目录扩展后不会把页面无限拉长。新建用户、邀请用户和新建团队等短操作仍保留在列表页弹窗中。
 
 - **Connector 自有图标资产** — Storage connector 现在自行编译并通过版本化同源后端端点提供图标字节；descriptor 客户端消费结构化 URL、媒体类型和 revision 元数据，不再依赖前端静态路径或核心图标库名称。带版本请求使用 immutable 缓存，无版本请求会在复用前重新验证。
@@ -477,6 +524,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **流式写入 attempt 生命周期** — reverse follower 与 streaming driver 统一使用带唯一 owner、声明大小校验、`stage_attempt` / `commit_attempt` 和结构化 abort outcome 的 `StreamUploadAttempt`；失败清理不再通过目标对象 `exists` 快照推断归属，S3-compatible、Azure 和 Remote 直接原子写入预分配的 opaque final key，不再增加 provider-side 全对象 copy/compose，Local/SFTP 使用独立 staging 后原子 rename，OneDrive 将大于 1 MiB 的 stream 交给 provider upload session，并补充并发、取消、重试、15 分钟 stage timeout、Deferred cleanup metrics 和资源预算契约。
 - **SFTP 原子覆盖能力说明** — 覆盖已有对象要求服务器声明 `posix-rename@openssh.com`；扩展缺失时保留旧对象并返回明确能力错误，不使用带短暂缺失窗口的普通双 rename fallback。
 
@@ -506,6 +555,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
+
 - **审计导出敏感数据与表格注入防护** — 审计列表和 CSV 导出统一递归移除密码、token、secret、credential、session、MFA、外部认证、WOPI 和存储凭据字段，不输出分享 token；用户可控 CSV 文本字段会中和公式前缀，避免在桌面表格软件中被解释为公式。
 
 ### Statistics
@@ -518,6 +569,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.5.0] - 2026-08-20
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **文档站点迁移** — 用户文档与开发者文档统一迁移到 `https://drive.docs.astercosm.com/`，仓库内的站点链接、站点地图、`security.txt`、文档首页入口和文档构建配置同步更新。
 - **D9 无框化前端视觉体系** — 文件浏览器、侧栏、分享、任务、WebDAV、回收站、设置与团队管理页面统一采用以色阶和间距分区的 frameless 设计；暗色主题改为暖炭色层次，文件夹使用填充式 glyph，文件类型 fallback 使用语义色，选中态加入侧栏/目录树指示条，文件区支持尊重 `prefers-reduced-motion` 的入场动画与网格裂列过渡。输入框、表格 hairline、outline 按钮和浮层仍保留必要边界。
@@ -631,6 +684,8 @@ WebDAV 迁移到 AsterForge WebDAV 0.2 协议引擎，加入多 Range 下载、R
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **项目许可证** — AsterDrive 从 MIT 单许可证调整为 `MIT OR Apache-2.0` 双许可证，使用者可任选其一；workspace、前端、文档包元数据以及未来贡献条款同步采用同一声明。
 - **空文件 metadata-only 与事务幂等创建** — `/files/new` 和前端零字节文件流程改为复用不对应 connector object 的 canonical `virtual_empty` Blob，不再上传零字节对象；新增 `Idempotency-Key` 的 writer-transaction claim / replay 契约，并同步收紧下载、WebDAV 审计、预签名、缩略图/预览、归档、删除和完整性审计边界。
 - **头像上传资源边界与同步结果契约** — 内置前端将裁剪结果归一化为最大 1024×1024 WebP，服务端以流式 staging、10 MiB 默认/16 MiB 硬顶源文件限制、1024×1024 dimensions、32 MiB 解码 allocation 和每进程 2 路渲染并发约束头像峰值；Images processor 复用同一 decoder 完成 dimensions 校验与像素解码，避免 JPEG 压缩源被完整读取两遍，并通过等待时长、waiting 和 active 指标区分正常排队与实际渲染；发布前在数据库事务外准备用户目录，最终版本目录冲突时保留现场，事务内只执行一次原子 rename，并通过 publish duration 指标暴露慢存储延迟；上传同步返回 `profile + applied`，并发头像 mutation 覆盖候选或处理失败时保留当前头像，不创建后台任务。
@@ -677,6 +732,8 @@ WebDAV 迁移到 AsterForge WebDAV 0.2 协议引擎，加入多 Range 下载、R
 - **WebDAV 流式传输** — 改进 reader 生命周期和错误传播，默认 Range fallback 保持有界成本，本地 driver 使用原生 seek 只读取请求区间。
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **WebDAV auth cache key 加固** — 新增 `auth.webdav_auth_cache_secret`，Redis 缓存 key 使用 HMAC 派生，降低缓存 key 列表泄漏后的离线密码枚举风险。
 - **WebDAV / archive 资源耗尽防护** — XML control request、目录遍历、归档扫描、Range 数量和响应体均设置明确上限；超限以稳定协议 / API 错误结束。
@@ -743,6 +800,8 @@ WebDAV 迁移到 AsterForge WebDAV 0.2 协议引擎，加入多 Range 下载、R
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **WebDAV PROPFIND 解析合规化**
   - 元素匹配改为严格校验 `DAV:` 命名空间（`is_dav_element`），不再仅按本地名匹配
   - 未知元素按 RFC 4918 §17 视作不存在并跳过，不再报错；重复 `include` 视为非法请求
@@ -777,6 +836,8 @@ WebDAV 迁移到 AsterForge WebDAV 0.2 协议引擎，加入多 Range 下载、R
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **依赖更新** — AsterForge `55dbb87e` → `19e82ace`（7 个 upstream commits）；事务重试 API 从 `TransactionRetryConfig` 迁移到统一的 `RetryConfig::deadlock()` profile，重试退避参数按死锁场景调优
 - **内部：事件传输层抽取** — Redis Pub/Sub 连接 / 重连 / 退避 / 关闭逻辑抽取为独立的 `aster_forge_events` crate，配置同步委托其管理订阅生命周期（纯内部重构，无行为变化）
 
@@ -808,6 +869,8 @@ WebDAV 迁移到 AsterForge WebDAV 0.2 协议引擎，加入多 Range 下载、R
   - metrics 批量注册失败时回滚部分注册；`RUST_LOG` 区分未设置与非法值；panic hook 不再因 stderr 关闭而双重 panic
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **CSRF token 时序侧信道** — double-submit token 校验改为常数时间比较，防止时序分析探测 token 值
 - **外部认证 return path 注入** — return path 拒绝 CR / LF / TAB / NUL 控制字符，防止重定向与日志注入
@@ -877,6 +940,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **内部：存储驱动扩展接口重构** — 移除 `as_presigned()` / `as_list()` / `as_stream_upload()` 等独立 downcast 方法，统一为 `extensions()` 返回 `StorageDriverExtensions`；装饰器整体转发扩展包，新增驱动能力不再需要改动每个包装器（纯内部，无行为变化）
 - **内部：前端工具链** — TypeScript 6 + openapi-typescript（bunx），刷新依赖锁定（纯工具链，无行为变化）
 - **依赖更新** — SeaORM `2.0.0-rc.43` → `2.0.0` 稳定版
@@ -892,6 +957,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **OneDrive 错误消息脱敏** — 客户端错误消息中的敏感上传 URL 统一脱敏，防止 token 泄漏到日志
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **Docker 镜像 libtiff CVE 修复** — Alpine 3.24 仓库仍提供受 CVE-2026-4775 影响的 libtiff 4.7.1，镜像构建从 Alpine edge 仓库锁定 `tiff=4.7.2-r0`，并要求 `ffmpeg>=8.1.2-r0`
 - **OneDrive 上传 URL 防泄漏** — 上传 URL 加密落库（`provider_session_ciphertext`），客户端错误消息统一脱敏
@@ -954,6 +1021,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **上传类型系统重构** — 新增 `UploadSessionKind` 枚举，各数据平面显式建模，不再依赖 provider 字段推断
 - **WebDAV 递归操作迭代化** — 递归 COPY / MOVE 改为迭代式工作队列处理，新增 `extend_unique_failures()` 去重锁冲突报告
 - **远程协议共享函数提取** — 提取 `read_reqwest_response_body_limited()` 等共享响应读取函数；`append_query_pairs()` 泛化为 `AsRef<str>` 减少分配
@@ -967,6 +1036,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **远程列表客户端游标跟踪** — 修复自动游标前进逻辑，并验证游标前进防止无限循环
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **WebDAV 安全修复（GHSA-7797-6gjx-hwgh，CVE 申请中）** — 本版本修复一个已认证 WebDAV 用户可触发的进程级拒绝服务问题，建议所有启用 WebDAV 的实例尽快升级；技术细节将在安全公告发布后披露
 - **远程协议响应限制** — 控制平面响应体限制 1MB，分页列表响应限制 8MB，防御恶意远端响应导致的内存耗尽
@@ -1048,6 +1119,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **admin 日报统计 SystemSetup** — `SystemSetup` 审计 action 计入 admin 日报 new_users 指标
 - **测试账号创建 helper 抽取** — `setup_test_account_via_api` / `create_test_account_via_api` / `create_test_account_at_api_endpoint` 复用，替换各测试文件重复注册样板
 - **内部：前端工具链迁移 TypeScript 7** — tsgo / native-preview 脚本改为增量 TypeScript 7 tsc 检查，新增 tsconfig incremental build info，刷新前端依赖与 Biome schema（纯工具链，无行为变化）
@@ -1061,6 +1134,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **公开分享导航状态抖动** — 保留 compact dropdown 拖拽目标的面包屑 source index；目录树展开状态移到 toggle 按钮；刷新 / 排序时取消 stale load-more；忽略 stale 导航与文件分享响应；离线时公共 auth probe 保持登出
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **外部认证 CSRF / session fixation 防护** — OAuth2 / OIDC 登录流程绑定浏览器 session（HttpOnly cookie + SHA-256 哈希），拒绝未绑定的 legacy flow
 - **远程节点注册 token 重放** — 原子 claim 强制一次性兑换，重放不泄露 bootstrap 凭据
@@ -1128,6 +1203,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - fallback 页面结构与正常前端构建产物保持一致
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **核心基础能力迁移到 AsterForge**
   - 本地 `api-docs-macros` workspace crate 迁移到 `aster_forge_api_docs_macros`
@@ -1313,6 +1390,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **服务层重组为领域模块**（纯内部，无 API / schema 变化）
   - `src/services/` 下扁平 `*_service` 文件 → 按领域嵌套模块树，绝大部分是 `use` 路径迁移
   - 新增 `developer-docs/{en,zh-CN}/backend-service-ownership.md` 服务层责任边界文档
@@ -1355,6 +1434,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **k6 基准测试 token 复用** — `refreshSession` 原本一直复用旧 refresh token；`mixed-ramp.js` / `soak-mixed.js` 每个 VU 改为单独 `login()`
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **SFTP host key 强制固定** — 从盲信任意 host key 收紧到 TOFU + pin，防 MITM；未配置指纹时拒绝连接并回传服务器实际 `SHA256:` 指纹引导管理员确认
 - **S3 remote target 编辑强制 access_key** — 公开凭证每次必须输入，仅 `secret_key` 在未变更时保留原值
@@ -1410,6 +1491,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **条件请求 same-origin 收敛**
   - `file_service::download::build` 在 presigned redirect 前拒绝条件请求（`If-None-Match`），避免浏览器跨 origin 携带条件触发 CORS 预检
   - `preview_link_service` 在响应中携带 canonical ETag，供前端复用缓存
@@ -1459,6 +1542,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **Inline 预览走预签名直链**
   - `file_service::download::build` 中 `should_presign` 从「仅 Attachment」改为「除需 same-origin CSP sandbox 的 inline MIME 类型外均走 presigned redirect」；`build_presigned_redirect_outcome` 接受 `disposition` 参数，content-disposition 不再硬编码 Attachment
   - `preview_link_service::download_file` 由直接调用 `build_stream_outcome_with_disposition_and_range` 改为 `build_download_outcome_with_disposition_and_range`，公开分享预览同样享受预签名
@@ -1492,6 +1577,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **存储策略术语统一（Breaking，向后兼容）**
   - `StoragePolicyOptions` JSON 字段 `s3_upload_strategy` / `s3_download_strategy` → `object_storage_upload_strategy` / `object_storage_download_strategy`，旧名通过 `#[serde(alias = "...")]` 与前端 legacy fallback 继续可用
   - enum 类型 `S3UploadStrategy` / `S3DownloadStrategy` → `ObjectStorageUploadStrategy` / `ObjectStorageDownloadStrategy`（Rust + OpenAPI + 前端 types），枚举值 `relay_stream` / `presigned` 不变
@@ -1502,6 +1589,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - `POST /admin/policies/{id}/storage-authorization/start` 仅接受 `{ "provider": "microsoft_graph" }`，Client ID / Secret / tenant / scopes 必须先保存到 `application_config.microsoft_graph`
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 新增 `secrecy = "0.10"` 依赖，Microsoft Graph `client_secret` / `refresh_token` / `access_token` 用 `SecretString` 包装，仅在调用 Microsoft Graph 时通过 `expose_secret()` 取出
 - `storage_policy` / `managed_follower` / `master_binding` / `managed_ingress_profile` entity 与所有 Microsoft Graph token provider / request 类型手动实现 `Debug`，日志中 `access_key` / `secret_key` 显示为 `***REDACTED***`，每个类型带单元测试断言不泄露明文
@@ -1534,6 +1623,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 连接测试端点新增可选 `policy_id`，S3 / Azure Blob / Tencent COS 在凭据字段为空时复用已保存凭据，管理员改配置时无需重输敏感信息
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **错误处理重构**
   - CORS、加密、shutdown handler、CLI 序列化、时间/时区运算、内存 mail sender mutex 中毒等 panic 路径替换为 `Result` 传播与日志降级
@@ -1629,6 +1720,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **缓存后端精简（Breaking）**
   - 移除 `cache.enabled` 配置项与 noop cache backend，仅保留 memory / Redis
   - CacheBackend trait 新增 `take_bytes` / `delete_many`
@@ -1664,6 +1757,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 大小写敏感文件系统漏排除补全：新增 `assets/**/*admin*`、`assets/**/*musicPlayer*` 小写 / camelCase 变体
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - OneDrive OAuth token 与 Client Secret 用 HKDF 派生密钥 + AES-256-GCM 加密落库，API 与审计只暴露 `client_secret_configured` 布尔状态
 - 存储策略连接诊断在响应中脱敏 SAS token 与 account key
@@ -1757,6 +1852,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 增加用户行级锁（`lock_by_id`）确保并发场景下额度判断准确
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **认证与公开链接密钥隔离（Breaking）**
   - 新增 `auth.share_cookie_secret`、`auth.direct_link_secret`，并将公开分享密码验证 Cookie、公共直链、预览链接和分享流式播放会话从 `auth.jwt_secret` 拆分到专用 HMAC 密钥
@@ -1898,6 +1995,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Security
 
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
+
 - 公开分享密码 Cookie / 公共直链 / 预览链接 / 分享流式播放会话切换到独立 HMAC 密钥
 - 分享密码 Cookie 绑定 user agent 哈希与 IP 子网，阻断跨客户端重放
 - 多部分与直传上传校验实际上传大小、对照策略上限、按真实大小判额
@@ -1979,6 +2078,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **数据库访问类型统一（Breaking on internal API）**
   - `ConnectionTrait` 泛型完全移除
   - 所有服务层和 API 路由使用 `DatabaseConnection` trait object
@@ -2014,6 +2115,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 **AsterDrive `0.3.0-alpha.3` 是 `0.3.0-alpha.2` 的发布流水线修正版。二者在应用代码、数据库迁移、运行时配置和用户可见功能上等价；`alpha.3` 仅用于重新发布完整的 GitHub Release 资产。** `0.3.0-alpha.2` 的首次发布触发了 GitHub immutable release 限制，导致部分归档资产未能上传完成；本版本通过先创建 draft release、上传全部资产后再发布，修复该发布流程问题。由于本次修正只影响 GitHub Release 发布流程，Docker 镜像或镜像内版本元数据可能仍标识为 `0.3.0-alpha.2`，这与 `0.3.0-alpha.3` 的应用层内容等价。
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **发布流程修复**
   - GitHub Release 现在先以 draft 形式创建并上传全部归档资产，再发布为正式 release / prerelease
@@ -2097,6 +2200,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 文件预览增强：新增 `FilePreviewFileSummary` 组件、预览表面组件系统（`PreviewSurface` 系列）
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **CI/CD 优化**
   - GitHub Release 发布流程改进：二进制文件打包成归档文件（tar.gz/zip）后再上传
@@ -2207,6 +2312,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **API 错误码协议统一（Breaking）**
   - 移除后端 `error_code.rs`（数值 `ErrorCode`）与 `subcode.rs`（`ApiSubcode`）
   - 全部 `*_with_subcode` 助手函数重命名为 `*_with_code` 变体
@@ -2299,6 +2406,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 主题切换在组件卸载时的资源清理
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 外部认证 URL 配置校验与专门化检查
 - 本地邮箱策略防止非预期注册
@@ -2443,6 +2552,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - 根 crate 版本从 `0.2.6` 升级到 `0.2.7`
 - **WebDAV 架构重构**
   - HTTP 响应构建器集中化（`webdav/responses.rs`）
@@ -2471,6 +2582,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 改进删除操作的原子性和一致性
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 外部认证 URL 配置校验和专门化检查
 - 本地邮箱策略防止非预期注册
@@ -2600,6 +2713,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - 根 crate 版本从 `0.2.5` 升级到 `0.2.6`
 - **WOPI RSA 安全重构**
   - 生产依赖 `rsa` 移除，`ring` 加入
@@ -2684,6 +2799,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增 `adminSettingsCategoryMetadata.ts`（228 行）和测试（211 行），集中维护分类元数据
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 根 crate 版本从 `0.2.4` 升级到 `0.2.5`
 - **管理后台设置架构重构**
@@ -2775,6 +2892,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 工作区切换器路由切换后恢复下拉菜单展开状态
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 根 crate 版本从 `0.2.3` 升级到 `0.2.4`
 - **前端路由系统重构** — 从单一路由文件拆分为多个专用路由组件
@@ -2874,6 +2993,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增 `UserIdentityGroup.tsx` 组件（49 行），用户身份展示
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 根 crate 版本从 `0.2.2` 升级到 `0.2.3`
 - **远程存储协议重构**
@@ -2986,6 +3107,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - 根 crate 版本从 `0.2.1` 升级到 `0.2.2`
 - 标记 `ApiSubcode` 为 0.3.0 废弃，保留过渡期兼容性
 - 前端错误处理逻辑优先检查 `error.code` 而非 `error.subcode`
@@ -3017,6 +3140,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 修正刷新令牌错误码从 E012 改为 E019
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 登录失败统一返回通用错误消息，避免泄露用户存在性
 - 存储迁移前检查目标路径引用，避免误删已被引用的对象
@@ -3084,6 +3209,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - 根 crate 版本从 `0.2.0-hotfix.1` 升级到 `0.2.1`
 - 上传初始化内部参数统一封装为 `InitUploadParams`，个人空间和团队空间上传初始化共享同一参数模型
 - 上传会话恢复查询默认按当前前端实例过滤，旧客户端不传 `frontend_client_id` 时保留原有兼容行为
@@ -3114,6 +3241,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 修正 README / 关于页面中的测试错误码断言说明
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 邮箱验证码 MFA 默认关闭，必须由管理员显式开启
 - 邮箱验证码只保存哈希值，发送新验证码会使旧的未消费验证码失效
@@ -3158,6 +3287,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **侧边栏拖拽手柄无障碍语义修正** — 将 resize handle 从 `<input type="range">` 改为 `<hr>` + ARIA separator，匹配实际交互语义
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 后端认证中间件缺少 token 时返回 `TokenMissing` (2007)，不再混入凭证错误
 - MFA 相关错误（验证码错误、流程过期、尝试次数超限、因子未启用、恢复码已用）统一映射到 `MfaFailed` (2009)
@@ -3206,6 +3337,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - 文档查看器 iframe 权限按受信任场景细分，Office / Google 等文档预览获得更完整的交互能力
 - 前端布局从固定 `vh` 逐步调整为 `dvh` 与安全区域适配，改善移动端地址栏变化时的可用空间计算
 - 侧边栏拆分为导航、快捷分类、容量展示、内容区和拖拽调整等子组件，降低主组件复杂度
@@ -3221,6 +3354,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 修复部分预览、分享和 MFA 交互测试中的异步状态边界
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 细化 iframe sandbox 策略：外部 Web App 预览继续使用更收紧的沙箱权限，只有受信任文档查看器获得同源、顶层导航和弹窗逃逸能力
 - 文档预览 iframe `allow` 策略显式限定剪贴板、全屏、画中画和自动播放能力，减少无意扩权
@@ -3272,6 +3407,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **数据库连接模型**
   - `AppState` 移除冗余 `db` 字段，统一通过 `writer_db()` / reader handles 访问数据库
   - SQLite 引入读写分离连接池，减少读请求对写连接的占用
@@ -3296,6 +3433,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 修复压缩包预览在非 UTF-8 文件名、编码探测和错误展示上的兼容性问题
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - 新增 MFA secret 加密配置与 TOTP 密钥保护
 - Web 应用嵌入式预览 iframe 增加 `sandbox` 限制
@@ -3334,6 +3473,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - `ApiSubcode` 枚举和 OpenAPI 定义同步扩展
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 文件信息、预览、音乐播放器和分享页的媒体展示逻辑进一步拆分和整理
 - `health_service` 的 ready 检查改为更轻量的实现
@@ -3392,6 +3533,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **音频 / 视频预览架构**
   - 预览组件中的视频流工厂泛化为媒体流工厂
   - 旧的 blob 媒体预览拆分为图片预览、音乐预览和视频预览
@@ -3431,6 +3574,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - HEIF / HEIC 图片优先使用后端派生预览，浏览器不支持原始格式时不再直接显示失败
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **刷新 token 复用检测精细化**
   - 保留 refresh token 复用吊销全部会话的安全策略
@@ -3509,6 +3654,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **存储变更事件**
   - 软删除事件改为 `file.trashed` / `folder.trashed`，`*.deleted` 仅保留给硬删除
   - 新增 `file.purged` / `folder.purged` / `file.version_restored` / `file.version_deleted` 等精细事件
@@ -3547,6 +3694,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 修复输入框编辑时光标跳到末尾的问题，优化焦点态行为
 
 ### Security
+
+- Passkey 注册现在要求最近活跃会话（过期会话返回 `403 auth.recent_sign_in_required`），并在账号锁内重新检查 Passkey 记录；Passkey 断言仅在验证通过后更新计数器和最近使用时间，计数回退按可能的凭据克隆记录审计。
 
 - **Token 签名升级 HMAC-SHA256**
   - 直链 token 新增 v2 格式 `v2.<base62-id>.<HMAC-SHA256>`
@@ -3612,6 +3761,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 本地存储临时文件清理失败不再静默忽略，会记录 warn 日志
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **版本与发布定位**
   - 根 crate 版本从 `0.1.0-rc.2` 升级到 `0.1.0`
@@ -3694,6 +3845,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **文件浏览器批量操作**
   - 批量操作逻辑迁移到独立 hook，减少页面组件状态交织
   - 文件 / 文件夹上下文菜单与选择工具栏的批量行为更一致
@@ -3766,6 +3919,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增 AdminTable 单元测试，覆盖表格结构、样式和排序表头交互
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **数据库 migration 基线**
   - 当前 migration 集合压缩为 `m20260512_000001_baseline_schema`
@@ -3851,6 +4006,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增 Range 下载、分享流式会话、上传初始化碰撞、目录上传、任务调度、归档安全限制等后端集成测试
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **视频预览**
   - 前端视频预览从整段 Blob 拉取改为直接使用 HTTP / 公开分享 / stream session 链接
@@ -3963,6 +4120,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **分享服务性能优化** — 引入多层缓存减少数据库查询，缓存按 scope 前缀批量失效
 - **CI 构建策略优化** — Docker 构建缓存策略优化，Release 工作流架构矩阵扩展
 
@@ -4033,6 +4192,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增空任务文案，避免恢复 / 清空完成任务后的面板状态突兀
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **版本号**
   - Rust crate 版本升级到 `0.1.0-beta.3`
@@ -4136,6 +4297,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **版本号**
   - Rust crate 版本升级到 `0.1.0-beta.2`
 - **Panic 崩溃报告**
@@ -4206,6 +4369,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **版本阶段**
   - Rust crate 版本升级到 `0.1.0-beta.1`
   - 本版本为首个 beta 预发布版本，不是 stable release
@@ -4270,6 +4435,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - **CLI 与缓存模块提取** — 提取 db_shared 模块消除重复，ReservationSet 统一管理缓存预留逻辑
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **数据库迁移**
   - 将历史 23 个 migration 文件合并为单一 baseline 基线，新部署无需逐步执行历史迁移
@@ -4348,6 +4515,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 文件类型图标逻辑优化，图片类扩展名统一显示图片图标，避免非代码文件误用 language icon
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **远程节点 enrollment**
   - `node enroll` 不再要求或接受 ingress policy，follower 接入只负责建立 master binding
@@ -4480,6 +4649,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **媒体处理行为**
   - 缩略图生成从内置 `image` 处理为主，升级为按处理器优先级解析的统一链路
   - 缩略图缓存路径和 ETag 纳入 `thumbnail_processor` 与 `thumbnail_version`，避免不同处理器或版本之间复用错误缓存
@@ -4597,6 +4768,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **上传与下载策略**
   - 统一上传策略解析逻辑，S3 与 remote 存储在初始化阶段按策略自动选择 direct / chunked / presigned 模式
   - 直链下载文档与存储策略说明更新，明确 `?download=1` 在命中 presigned 下载策略时的行为
@@ -4709,6 +4882,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - CI 集成测试支持 Postgres / MySQL 后端
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **存储驱动架构**
   - 引入 trait 扩展机制：`StorageDriver` 拆分为基础 trait + `ListStorageDriver` / `PresignedStorageDriver` / `StreamUploadDriver` 三个能力 trait
@@ -4832,6 +5007,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **服务模块大规模拆分**
   - 12 个大型服务拆分为子模块：`auth_service`→password/registration/session/tokens，`file_service`→common/content/deletion/download/lock/thumbnail/transfer 等
   - `auth.rs` → `auth/mod.rs` + `auth/cookies.rs`，`files.rs` → `access/mutations/upload/versions`
@@ -4935,6 +5112,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **文件浏览器状态管理重构**
   - `fileStore` 拆分为 7 个 slice：`navigationSlice`、`searchSlice`、`selectionSlice`、`clipboardSlice`、`crudSlice`、`preferencesSlice`、`requestSlice`
@@ -5052,6 +5231,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **CLI 模块结构重构**
   - 从 `cli.rs` 单文件拆分为 `cli/config.rs`、`cli/doctor.rs`、`cli/database_migration.rs`、`cli/shared.rs` 模块目录
   - 提取公共工具到 `cli/shared.rs`：OutputFormat、CliTerminalPalette、Success/ErrorEnvelope
@@ -5140,6 +5321,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **预览应用配置 v2**
   - 配置版本升至 v2：移除 `rules` 字段，扩展名列表直接声明在 app 上
@@ -5236,6 +5419,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **缩略图系统**
   - 存储路径引入版本号：`_thumb/v2/{hash...}.webp`，旧路径缩略图自动清理
@@ -5337,6 +5522,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **认证流程重构**
   - `/auth/check` 不再接受 `identifier` 参数，改为返回公开认证状态（注册开关、初始化状态等）
   - 前端登录页改为页面初始化时一次性拉取认证状态，移除输入框防抖检查逻辑
@@ -5416,6 +5603,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **认证服务重构**
   - `issue_tokens_for_user` 改为从运行时配置获取 Token TTL 和 Cookie 策略
@@ -5497,6 +5686,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **Admin 路由重构**
   - 拆分 `admin.rs` 为 8 个子模块：users/policies/teams/shares/config/locks/audit_logs/overview
@@ -5591,6 +5782,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **OpenAPI 可选编译**
   - `utoipa` / `utoipa-swagger-ui` 改为 `optional = true`，新增 `openapi` feature
   - 全项目 `#[derive(ToSchema)]` / `#[derive(IntoParams)]` 改为 `#[cfg_attr]` 条件编译
@@ -5683,6 +5876,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **上传完成逻辑重构**
   - 提取 `create_new_file_from_blob`、`finalize_upload_session_blob`、`finalize_upload_session_file` 公共原语
@@ -5806,6 +6001,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **存储策略对话框重构**
   - 分步创建向导：选择类型 → 配置连接 → 确认规则
   - 编辑模式保留单页布局
@@ -5891,6 +6088,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - Admin 策略编辑新增 S3 参数变更检测与强制保存确认对话框
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **Monaco 编辑器迁移**
   - 从 `@monaco-editor/react` 迁移至原生 `monaco-editor`
@@ -5983,6 +6182,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **审计动作类型安全**
   - 审计日志从字符串字面量重构为 `AuditAction` 枚举
 - **路由层逻辑下沉**
@@ -6056,6 +6257,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **管理后台列表统一分页**
   - 用户、策略、分享、配置、锁、审计日志、用户策略列表统一切换到 offset 分页返回
 - **用户侧部分列表统一分页**
@@ -6119,6 +6322,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 新增 `/folders/{id}/ancestors`，用于恢复深层目录导航路径
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **文件夹树状态管理重构**
   - 前端文件夹树改为按需加载，减少一次性加载整棵树的压力
@@ -6193,6 +6398,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **回收站批量清理重构**
   - `file_service::batch_purge` — 单次事务处理所有 DB 操作，事务后并行物理清理
   - `webdav_service::recursive_purge_folder` 改为先递归收集再批量清理
@@ -6246,6 +6453,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 
 ### Changed
 
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
+
 - **S3 上传流程简化**
   - presigned / multipart 上传不再回读 S3 对象做 SHA256，改用 `s3-{upload_id}` 占位 hash
   - 不再 copy_object 到内容寻址路径，直接以 `files/{upload_id}` 为最终 key
@@ -6295,6 +6504,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - upload panel 进度条及分组显示  
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - 文档站重构，聚焦用户视角，优化导航和结构
 - 文件浏览器视图初始加载性能优化
@@ -6353,6 +6564,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 重构 logo SVG 结构并优化登录页、TopBar 的品牌展示
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **登录页**
   - 重构为双栏品牌布局 + 多步骤认证交互
@@ -6451,6 +6664,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
   - 替代 5 处重复实现
 
 ### Changed
+
+- **会话状态与待确认邮箱投影** — 登录、刷新、改密和完成访问检查的响应新增 `status`（`authenticated`、`password_change_required` 或 `access_review_required`）；`GET /auth/me` 用 `session_status` 取代 `access_review_required`，并新增 `recent_until` 与 `now`。密码重置产生的 `access_review_required` 受限会话会由面板和外部认证回调重定向到 `/reset-password?review=required`，不再进入返回 `403` 的普通接口。`/auth/me`、用户列表、管理员用户详情和面板用布尔值 `email_change_pending` 取代 `pending_email`，不返回待确认地址本身。
 
 - **AppLayout** — 重写为 TopBar + 可折叠 Sidebar + main content 三段式
 - **FolderTree** — 从平铺列表重写为递归懒加载树（展开 / 折叠 / 子文件夹加载）

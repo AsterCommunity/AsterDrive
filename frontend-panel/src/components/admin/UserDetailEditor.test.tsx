@@ -314,9 +314,11 @@ function createUser(overrides: Record<string, unknown> = {}) {
 	return {
 		created_at: "2026-03-28T00:00:00Z",
 		email: "alice@example.com",
+		email_standing: "assumed",
 		email_verified: true,
+		email_verified_at: null,
 		id: 2,
-		pending_email: null,
+		email_change_pending: false,
 		policy_group_id: 1,
 		profile: {
 			avatar: {
@@ -479,7 +481,7 @@ describe("UserDetailEditor", () => {
 	it("renders email verification details from the user model", async () => {
 		renderEditor({
 			email_verified: false,
-			pending_email: "alice+next@example.com",
+			email_change_pending: true,
 		});
 
 		await waitForPolicyLoad();
@@ -488,8 +490,22 @@ describe("UserDetailEditor", () => {
 			screen.getByRole("button", { name: "select-item:unverified" }),
 		).toHaveAttribute("data-selected", "true");
 		expect(
-			screen.getByDisplayValue("alice+next@example.com"),
+			screen.getByDisplayValue("email_change_pending_yes"),
 		).toBeInTheDocument();
+		expect(screen.queryByText("email_verified_at")).not.toBeInTheDocument();
+	});
+
+	it("shows the email standing and verification time for a proven address", async () => {
+		renderEditor({
+			email_standing: "proven",
+			email_verified_at: "2026-06-18T00:00:00Z",
+		});
+
+		await waitForPolicyLoad();
+
+		expect(screen.getAllByText("standing_proven").length).toBeGreaterThan(0);
+		expect(screen.getByText("email_verified_at")).toBeInTheDocument();
+		expect(screen.getByText("date:2026-06-18T00:00:00Z")).toBeInTheDocument();
 	});
 
 	it("shows the invalid assignment warning when the current policy group is unavailable", async () => {

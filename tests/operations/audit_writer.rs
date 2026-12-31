@@ -9,7 +9,7 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::runtime::PrimaryAppState;
-use aster_drive::{api::pagination::AdminAuditLogSortBy, services::ops::audit};
+use aster_drive::{pagination::AdminAuditLogSortBy, services::ops::audit};
 use aster_forge_api::{PageLimit, SortOrder};
 use aster_forge_audit::{
     AuditLogBufferConfig, AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey,

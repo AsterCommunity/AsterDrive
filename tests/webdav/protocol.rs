@@ -359,7 +359,6 @@ impl RunningWebdavServer {
 }
 
 async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer {
-    let db = state.writer_db().clone();
     let webdav_config = state.config.webdav.clone();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .expect("real WebDAV test server should bind to a random local port");
@@ -367,7 +366,6 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
         .local_addr()
         .expect("real WebDAV test server local addr should be available");
     let server = HttpServer::new(move || {
-        let db = db.clone();
         let webdav_config = webdav_config.clone();
         wrap_test_request_defaults!(App::new(), state)
             .wrap(actix_web::middleware::Compress::default())
@@ -375,7 +373,7 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &db))
+            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config))
     })
     .listen(listener)
     .expect("real WebDAV test server should listen")
@@ -561,7 +559,6 @@ async fn setup_with_custom_webdav_config(
     Error = actix_web::Error,
 > {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
 
     test::init_service(
@@ -573,8 +570,8 @@ async fn setup_with_custom_webdav_config(
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db);
-            aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             let _ = &limits;
         }),
     )
@@ -593,7 +590,6 @@ async fn setup_with_webdav_rate_limit(
     PrimaryAppState,
 ) {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(App::new(), state)
@@ -603,7 +599,6 @@ async fn setup_with_webdav_rate_limit(
                 aster_drive::webdav::configure_with_rate_limit(
                     cfg,
                     &webdav_config,
-                    &db,
                     &rate_limit,
                     &network_trust,
                 );
@@ -743,8 +738,6 @@ async fn setup_webdav_with_runtime_config(
     state
         .runtime_config
         .apply(common::system_config_model(key, value));
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
 
     test::init_service(
@@ -756,8 +749,8 @@ async fn setup_webdav_with_runtime_config(
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await
@@ -1553,8 +1546,6 @@ async fn test_webdav_get_supports_binary_range_requests() {
 async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(
@@ -1565,8 +1556,8 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state.clone()))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await;
@@ -1620,8 +1611,6 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
 async fn test_webdav_range_download_audit_is_coalesced_by_default() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(
@@ -1632,8 +1621,8 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state.clone()))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await;
@@ -1735,8 +1724,6 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
 async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(
@@ -1747,8 +1734,8 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state.clone()))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await;
@@ -2590,8 +2577,6 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(App::new(), state)
@@ -2599,8 +2584,8 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2656,8 +2641,6 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(App::new(), state)
@@ -2665,8 +2648,8 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2717,8 +2700,6 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let upload_temp_dir = state.config.server.upload_temp_dir.clone();
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(App::new(), state)
@@ -2726,8 +2707,8 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
     )
     .await;
@@ -2785,8 +2766,6 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
 
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(App::new(), state)
@@ -2794,8 +2773,8 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
     )
     .await;
@@ -4824,8 +4803,6 @@ async fn test_webdav_propfind_allprop_honors_include() {
 async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let app = test::init_service(
         wrap_test_request_defaults!(
             App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -4837,8 +4814,8 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state.clone()))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &WebDavConfig::default(), &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &WebDavConfig::default());
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await;
@@ -5601,8 +5578,6 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
 
     let state = common::setup().await;
     let limits = common::test_rate_limits(&state.config.rate_limit).await;
-    let db1 = state.writer_db().clone();
-    let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
         wrap_test_request_defaults!(
@@ -5613,8 +5588,8 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
         .app_data(web::JsonConfig::default().limit(1024 * 1024))
         .app_data(web::Data::new(state.clone()))
         .configure(move |cfg| {
-            aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-            aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+            aster_drive::webdav::configure(cfg, &webdav_config);
+            aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
         }),
     )
     .await;

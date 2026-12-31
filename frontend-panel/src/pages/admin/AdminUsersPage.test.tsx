@@ -505,6 +505,9 @@ function createUser(overrides: Record<string, unknown> = {}) {
 	return {
 		created_at: "2026-03-28T00:00:00Z",
 		email: "alice@example.com",
+		email_standing: "assumed",
+		email_verified: true,
+		email_verified_at: null,
 		id: 11,
 		profile: {
 			avatar: {
@@ -609,6 +612,7 @@ describe("AdminUsersPage", () => {
 				role: "admin",
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: "disabled",
 			});
 		});
@@ -676,6 +680,7 @@ describe("AdminUsersPage", () => {
 				role: "admin",
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: "disabled",
 			});
 		});
@@ -683,6 +688,59 @@ describe("AdminUsersPage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "clear_filters" }));
 
 		expect(screen.getByTestId("location-search").textContent).toBe("");
+	});
+
+	it("filters users by email standing from the url and updates it through the toolbar", async () => {
+		renderPage("/admin/users?standing=proven&status=active");
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
+				keyword: undefined,
+				limit: 20,
+				role: undefined,
+				sort_by: "created_at",
+				sort_order: "desc",
+				standing: "proven",
+				status: "active",
+			});
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: /show_filters/i }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "select-item:assumed" }),
+		);
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				expect.objectContaining({ standing: "assumed", status: "active" }),
+			);
+		});
+		expect(screen.getByTestId("location-search")).toHaveTextContent(
+			"standing=assumed",
+		);
+		expect(screen.getByTestId("location-search")).toHaveTextContent(
+			"status=active",
+		);
+	});
+
+	it("falls back to the unfiltered list for an unknown email standing in the url", async () => {
+		renderPage("/admin/users?standing=unknown-standing");
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenCalledWith({
+				after_id: undefined,
+				after_value: undefined,
+				keyword: undefined,
+				limit: 20,
+				role: undefined,
+				sort_by: "created_at",
+				sort_order: "desc",
+				standing: undefined,
+				status: undefined,
+			});
+		});
 	});
 
 	it("links to the dedicated invitation management page without loading invitation records", async () => {
@@ -773,6 +831,7 @@ describe("AdminUsersPage", () => {
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: undefined,
 			});
 		});
@@ -788,6 +847,7 @@ describe("AdminUsersPage", () => {
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: undefined,
 			});
 		});
@@ -804,6 +864,7 @@ describe("AdminUsersPage", () => {
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: undefined,
 			});
 		});
@@ -1096,6 +1157,7 @@ describe("AdminUsersPage", () => {
 			role: undefined,
 			sort_by: "created_at",
 			sort_order: "desc",
+			standing: undefined,
 			status: undefined,
 		});
 
@@ -1117,6 +1179,7 @@ describe("AdminUsersPage", () => {
 				role: undefined,
 				sort_by: "created_at",
 				sort_order: "desc",
+				standing: undefined,
 				status: undefined,
 			});
 		});

@@ -6,6 +6,7 @@
 pub mod context;
 mod flows;
 mod password;
+mod reverify;
 mod session;
 mod sign_in;
 mod validation;
@@ -22,8 +23,8 @@ use aster_drive_model::types::{StoredUserConfig, TokenType, UserRole, UserStatus
 
 pub use context::{
     AuthCredential, RequestClient, auth_credential, check_source, cookie_headers,
-    json_with_cookies, normalize_link_token, refusal_error, request_origin,
-    synthetic_request_origin, wants_bearer_tokens, with_cookies,
+    normalize_link_token, refusal_error, request_origin, synthetic_request_origin,
+    wants_bearer_tokens, with_cookies,
 };
 pub(crate) use flows::insert_profile;
 pub use flows::{
@@ -37,15 +38,19 @@ pub use flows::{
 };
 pub(crate) use password::ensure_password_login_enabled;
 pub use password::{change_password, login, set_password};
+pub use reverify::{PasswordReverification, ReverifyCredential, reverify_for_request};
+pub(crate) use reverify::{ReverifyMethod, ReverifyProof, confirm_in_place};
 pub(crate) use session::restriction_error;
 pub(crate) use session::session_proof_error;
 pub use session::{
-    PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
-    authenticate_access_token, authenticate_live, current_live, finish_access_review_for_request,
-    get_current_auth_snapshot, list_auth_sessions, refresh_browser, revoke_auth_session,
-    revoke_other_auth_sessions, revoke_other_sessions_for_request, revoke_session_for_request,
-    revoke_user_sessions, revoke_user_sessions_with_context, sign_out_browser,
+    AuthTokenStatus, PanelRefresh, PanelSession, PanelSignOut, SessionDelivery, auth_user_info,
+    authenticate_access_token, authenticate_live, current_live, current_session_proof,
+    finish_access_review_for_request, get_current_auth_snapshot, list_auth_sessions,
+    refresh_browser, revoke_auth_session, revoke_other_auth_sessions,
+    revoke_other_sessions_for_request, revoke_session_for_request, revoke_user_sessions,
+    revoke_user_sessions_with_context, sign_out_browser,
 };
+pub(crate) use sign_in::FactorRecheck;
 pub use sign_in::{
     EmailCodeOutcome, FactorCompletion, MfaVerifyOutcome, PasswordLoginOutcome, PendingMfa,
     complete_first_factor, invalid_credentials, mfa_code_invalid, mfa_invalid_flow,
@@ -171,13 +176,19 @@ pub struct AuthUserInfo {
     pub status: UserStatus,
     /// Whether a forced password change is outstanding.
     pub must_change_password: bool,
+    /// Whether the account has a local password. An account first created by an external
+    /// provider starts without one and may set a first local password without proving a
+    /// current one.
+    pub has_password: bool,
     /// Account generation.
     pub session_version: i64,
+    /// Who stands behind the current email address.
+    pub email_standing: aster_drive_model::types::UserEmailStanding,
     /// When the current email was verified (proven or assumed).
     pub email_verified_at: Option<DateTime<Utc>>,
-    /// Awaiting-change email address; Forge's public account projection exposes only whether one
-    /// is pending, so this stays `None` until #880 reads the pending address through a flow.
-    pub pending_email: Option<String>,
+    /// Awaiting-change email address is pending confirmation (the address itself stays inside
+    /// Forge's email-change flow and is never exposed here).
+    pub email_change_pending: bool,
     /// Bytes currently attributed to the account.
     pub storage_used: i64,
     /// Byte cap enforced on uploads; negative values mean no explicit quota.
@@ -205,9 +216,11 @@ impl AuthUserInfo {
             role: self.role,
             status: self.status,
             must_change_password: self.must_change_password,
+            has_password: self.has_password,
             session_version: self.session_version,
+            email_standing: self.email_standing,
             email_verified_at: self.email_verified_at,
-            pending_email: self.pending_email,
+            pending_email: None,
             storage_used: self.storage_used,
             storage_quota: self.storage_quota,
             policy_group_id: self.policy_group_id,
@@ -227,9 +240,11 @@ impl From<user::Model> for AuthUserInfo {
             role: model.role,
             status: model.status,
             must_change_password: model.must_change_password,
+            has_password: model.has_password,
             session_version: model.session_version,
+            email_standing: model.email_standing,
             email_verified_at: model.email_verified_at,
-            pending_email: model.pending_email,
+            email_change_pending: model.pending_email.is_some(),
             storage_used: model.storage_used,
             storage_quota: model.storage_quota,
             policy_group_id: model.policy_group_id,
@@ -249,7 +264,9 @@ pub fn auth_user_info_for_account(
         aster_forge_auth::accounts::AccountStatus::Active => UserStatus::Active,
         aster_forge_auth::accounts::AccountStatus::Disabled => UserStatus::Disabled,
     };
-    let email_verified_at = match account.standing() {
+    let standing = account.standing();
+    let email_standing = crate::db::repository::user_repo::user_email_standing(standing);
+    let email_verified_at = match standing {
         aster_forge_auth::accounts::EmailStanding::Proven { at } => Some(at),
         aster_forge_auth::accounts::EmailStanding::Assumed => Some(account.created_at()),
         aster_forge_auth::accounts::EmailStanding::Unchecked
@@ -263,9 +280,11 @@ pub fn auth_user_info_for_account(
         role: profile.map_or(UserRole::User, |profile| profile.role),
         status,
         must_change_password: account.must_change_password(),
+        has_password: account.has_password(),
         session_version,
+        email_standing,
         email_verified_at,
-        pending_email: None,
+        email_change_pending: account.has_pending_email(),
         storage_used: profile.map_or(0, |profile| profile.storage_used),
         storage_quota: profile.map_or(0, |profile| profile.storage_quota),
         policy_group_id: profile.and_then(|profile| profile.policy_group_id),

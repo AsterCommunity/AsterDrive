@@ -79,7 +79,7 @@ pub struct AdminDownloadInitRequest {
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 pub struct AdminDownloadInfo {
     /// Delivery handle carrying the download URL, lifecycle expiry and redirect policy.
-    pub resource: crate::api::dto::files::FileResourceHandle,
+    pub resource: crate::services::files::file::resource_types::FileResourceHandle,
     /// File the download was prepared for.
     pub file_id: i64,
     /// Revision whose content the URL resolves to.

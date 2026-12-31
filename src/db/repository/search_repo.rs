@@ -1,15 +1,15 @@
 //! 仓储模块：`search_repo`。
 
-use crate::api::pagination::SortBy;
+use crate::constants::TAG_PROPERTY_NAMESPACE;
 use crate::errors::{AsterError, Result};
-use crate::services::content::tag::TAG_PROPERTY_NAMESPACE;
+use crate::pagination::SortBy;
 use aster_drive_model::entities::{
     entity_property::{self, Entity as EntityProperty},
     file::{self, Entity as File},
     file_blob,
     folder::{self, Entity as Folder},
 };
-use aster_drive_model::types::EntityType;
+use aster_drive_model::types::{EntityType, FileSearchItem};
 use aster_forge_api::SortOrder;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, sqlite_fts_match_condition, sqlite_match_query,
@@ -20,14 +20,9 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Query;
 use sea_orm::sea_query::extension::postgres::PgExpr;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, ExprTrait, FromQueryResult,
-    JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, ExprTrait, JoinType,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, sea_query::Expr,
 };
-use serde::Serialize;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use utoipa::ToSchema;
-
-type DateTimeUtc = DateTime<Utc>;
 
 const SQLITE_FILES_FTS_TABLE: &str = "files_name_fts";
 const SQLITE_FOLDERS_FTS_TABLE: &str = "folders_name_fts";
@@ -128,49 +123,6 @@ pub struct FolderSearchFilters<'a> {
     pub limit: u64,
     /// Number of items skipped before the first returned item.
     pub offset: u64,
-}
-
-/// Search result file item (includes blob size from JOIN)
-#[derive(Debug, Serialize, FromQueryResult)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct FileSearchItem {
-    /// File id.
-    pub id: i64,
-    /// File name including its extension.
-    pub name: String,
-    /// Id of the containing folder; `None` when the file is at the root.
-    pub folder_id: Option<i64>,
-    /// Id of the blob backing the file content.
-    pub blob_id: i64,
-    /// Owning user for personal files; `None` for team-owned files.
-    pub owner_user_id: Option<i64>,
-    /// Id of the user that created the file, if known.
-    pub created_by_user_id: Option<i64>,
-    /// Display name of the user that created the file.
-    pub created_by_username: String,
-    /// Id of the user that last modified the file, if tracked.
-    pub modified_by_user_id: Option<i64>,
-    /// Display name of the user that last modified the file.
-    pub modified_by_username: Option<String>,
-    /// Time of the last modification, if tracked.
-    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
-    pub modified_at: Option<DateTimeUtc>,
-    /// MIME type of the file content.
-    pub mime_type: String,
-    /// Simple extension of the file.
-    pub extension: String,
-    /// Compound extension such as `tar.gz`, when present.
-    pub compound_extension: Option<String>,
-    /// Classification category of the file.
-    pub file_category: FileCategory,
-    /// Blob size in bytes, projected from the joined blob row.
-    pub size: i64,
-    /// Creation time of the file.
-    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
-    pub created_at: DateTimeUtc,
-    /// Time of the last update to the file.
-    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
-    pub updated_at: DateTimeUtc,
 }
 
 fn name_search_condition(

@@ -8,7 +8,7 @@ import type {
 import type { IconName } from "@/components/ui/icon";
 import type { InternalDragData } from "@/lib/dragDrop";
 import type { Workspace } from "@/lib/workspace";
-import type { TeamInfo, UserInfo } from "@/types/api";
+import type { MeResponse, TeamInfo } from "@/types/api";
 
 export type SidebarResizeHandleElement = HTMLDivElement;
 
@@ -39,7 +39,7 @@ export interface SidebarContentProps
 	storageUsed: number;
 	trashDragOver: boolean;
 	trashPath: string;
-	user: UserInfo | null;
+	user: MeResponse | null;
 	workspace: Workspace;
 	scrollViewportRef: Ref<HTMLDivElement>;
 	onScrollViewport: () => void;

@@ -6,6 +6,7 @@
     expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
 )]
 use crate::api::api_error_code::ApiErrorCode;
+use crate::config::preview_apps as apps;
 use crate::config::{media_processing, operations};
 use crate::db::repository::user_repo;
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
@@ -15,7 +16,6 @@ use crate::services::{
     mail::sender,
     media::processing,
     ops::audit::{self, AuditContext},
-    preview::apps,
     preview::wopi,
     task,
 };
@@ -712,7 +712,8 @@ mod tests {
         generated_preview_app_key_prefix, generated_preview_app_suffix,
         is_generated_wopi_discovery_app,
     };
-    use crate::services::{preview::apps, preview::wopi};
+    use crate::config::preview_apps as apps;
+    use crate::services::preview::wopi;
     use std::collections::BTreeMap;
 
     #[test]

@@ -1,8 +1,8 @@
 //! 团队服务子模块：`admin`。
 
-use crate::api::pagination::AdminTeamSortBy;
 use crate::db::repository::team_repo;
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminTeamSortBy;
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::types::TeamMemberRole;
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};

@@ -24,7 +24,7 @@ pub struct AdminWorkspaceQuery {
     /// When `true`, navigation may enter and list recycled (deleted) entries.
     pub deleted: bool,
     /// Pagination and sorting applied to the folder and file listings.
-    pub pagination: crate::api::pagination::FolderListQuery,
+    pub pagination: crate::pagination::FolderListQuery,
 }
 
 /// One directory listing with its ancestor chain relative to the grant scope.
@@ -184,7 +184,7 @@ pub async fn list_trash(
     state: &impl SharedRuntimeState,
     claims: &Claims,
     access_id: &str,
-    query: crate::api::pagination::TrashListQuery,
+    query: crate::pagination::TrashListQuery,
 ) -> Result<crate::services::files::trash::TrashContents> {
     let grant =
         authorize_admin_content_access(state, claims, access_id, AdminContentOperation::Inspect)

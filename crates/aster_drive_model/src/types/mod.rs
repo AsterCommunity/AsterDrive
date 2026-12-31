@@ -29,6 +29,8 @@ pub mod passkey;
 pub mod preferences;
 /// 资源锁领域原语。
 pub mod resource_lock;
+/// 内容搜索投影类型。
+pub mod search;
 /// 文件列表排序偏好。
 pub mod sort;
 /// 存储凭据 provider 与 Microsoft Graph 云端点类型。

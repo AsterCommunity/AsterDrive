@@ -41,12 +41,12 @@ This is the HMAC secret for public direct links, preview links, and share stream
 
 ### `mfa_secret_key`
 
-This is the server-side encryption key for MFA/TOTP secrets. When the configuration is generated for the first time, the service automatically writes a random value.
+This is the server-side encryption key for MFA/TOTP secrets and external-auth provider client secrets (each purpose derives its own context). When the configuration is generated for the first time, the service automatically writes a random value.
 
 :::caution[Preserve it during backup and migration]
 If users have already enabled MFA, do not casually replace it while migrating, restoring, or rebuilding `config.toml`.
 
-Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes.
+Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes. Stored external-auth provider client secrets also fail to open: sign-in and connection tests return a configuration error naming this key until the key is restored or an administrator saves the secret again.
 
 This key follows Forge's master-key rule: **32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters**. A key outside the rule refuses startup naming the problem and is never trimmed automatically. The 64-character hex key generated on first start satisfies it.
 :::
@@ -129,6 +129,7 @@ The following settings are not in `config.toml`; they are all maintained in the 
 - `auth_passkey_login_enabled` - Whether users may sign in with registered Passkeys
 - `auth_allow_user_registration` - Public registration switch
 - `auth_register_activation_enabled` - Whether newly registered users must complete email activation first
+- `auth_external_first_password_required` - Whether an account created by an external sign-in provider must set a local password at its first sign-in; default `false`, so external accounts may stay passwordless and users can set a first local password later under `Settings -> Security`
 - `auth_local_email_allowlist` - Email addresses or exact domains allowed for local registration and local email changes
 - `auth_local_email_blocklist` - Email addresses or exact domains blocked for local registration and local email changes
 - External authentication email verification, login email code, and related mail templates - maintained in the `Mail Delivery` group

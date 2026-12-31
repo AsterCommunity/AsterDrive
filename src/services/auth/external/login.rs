@@ -60,7 +60,7 @@ pub async fn start_login(
         provider.provider_kind,
         &provider.key,
     )?;
-    let runtime_provider = external_auth_provider_config(&provider)?;
+    let runtime_provider = external_auth_provider_config(state.config(), &provider)?;
     let driver = registry.driver_for_provider(&runtime_provider)?;
     let started = state
         .account_kernel()
@@ -156,7 +156,7 @@ pub async fn finish_callback(
             });
         }
     }
-    let runtime_provider = match external_auth_provider_config(&provider) {
+    let runtime_provider = match external_auth_provider_config(state.config(), &provider) {
         Ok(config) => config,
         Err(error) => {
             return Ok(Answered {

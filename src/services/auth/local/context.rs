@@ -5,7 +5,7 @@
 use std::net::IpAddr;
 
 use actix_web::http::header;
-use actix_web::{HttpMessage as _, HttpRequest, HttpResponse, HttpResponseBuilder};
+use actix_web::{HttpMessage as _, HttpRequest, HttpResponseBuilder};
 use aster_forge_auth::browser::{BrowserRefusal, BrowserSessions, SourceChecked};
 use aster_forge_auth::cookies::CookieIntent;
 use aster_forge_middleware::browser::BrowserHeaders;
@@ -219,21 +219,6 @@ pub fn cookie_headers<S: SharedRuntimeState>(
     Ok(browser(state)
         .transport(&headers.request())
         .response_headers(cookies))
-}
-
-/// Renders a JSON success body with `cookies` set on the response.
-///
-/// # Errors
-///
-/// An internal error when the request has no resolved origin.
-pub fn json_with_cookies<S: SharedRuntimeState, T: serde::Serialize>(
-    state: &S,
-    req: &HttpRequest,
-    cookies: &[CookieIntent],
-    body: T,
-) -> Result<HttpResponse> {
-    Ok(with_cookies(state, req, HttpResponse::Ok(), cookies)?
-        .json(crate::api::response::success(body)))
 }
 
 /// Extracts the bare secret from a mailed link URL (`...#token=SECRET[&pending=...]`) or an old

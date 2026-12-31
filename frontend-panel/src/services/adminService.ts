@@ -158,6 +158,7 @@ export const adminUserService = {
 				after_id: params?.after_id,
 				keyword: params?.keyword,
 				role: params?.role,
+				standing: params?.standing,
 				status: params?.status,
 				sort_by: params?.sort_by,
 				sort_order: params?.sort_order,

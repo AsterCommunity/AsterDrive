@@ -1,11 +1,11 @@
 //! 服务模块：`remote::remote_node`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::AdminRemoteNodeSortBy;
 use crate::db::repository::{follower_enrollment_session_repo, managed_follower_repo, policy_repo};
 use crate::errors::{
     AsterError, Result, precondition_failed_with_code, validation_error_with_code,
 };
+use crate::pagination::AdminRemoteNodeSortBy;
 use crate::runtime::RemoteProtocolRuntimeState;
 use crate::services::remote::capability::RemoteCapabilityResolver;
 use crate::storage::remote_protocol::{
@@ -996,6 +996,8 @@ mod tests {
                 )
                 .await,
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            logging_health: Default::default(),
+            logging_sink_baseline: Default::default(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
             scheduled_task_store: forge_stores.scheduled_task_store.clone(),

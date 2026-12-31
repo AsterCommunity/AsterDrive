@@ -49,7 +49,7 @@ pub fn create_provider(
             &aster_forge_metrics::MetricsIdentity {
                 service_name: "asterdrive".into(),
                 service_version: env!("CARGO_PKG_VERSION").into(),
-                profile_namespace: crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+                profile_namespace: crate::config::CONFIG_RELOAD_NAMESPACE,
                 role: role.as_str().into(),
                 node_mode: Some(node_mode.as_str().into()),
                 instance_id: instance_id.to_owned(),

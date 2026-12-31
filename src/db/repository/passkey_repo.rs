@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
@@ -26,8 +26,8 @@ pub async fn list_for_user(db: &DatabaseConnection, user_id: i64) -> Result<Vec<
 
 /// Loads a passkey only when it belongs to the given user. Returns `None` for
 /// other users' passkeys or unknown ids.
-pub async fn find_by_id_for_user(
-    db: &DatabaseConnection,
+pub async fn find_by_id_for_user<C: ConnectionTrait>(
+    db: &C,
     id: i64,
     user_id: i64,
 ) -> Result<Option<passkey::Model>> {
@@ -41,8 +41,8 @@ pub async fn find_by_id_for_user(
 
 /// Resolves a passkey by its WebAuthn credential id during authentication.
 /// Returns `None` when no credential matches.
-pub async fn find_by_credential_id(
-    db: &DatabaseConnection,
+pub async fn find_by_credential_id<C: ConnectionTrait>(
+    db: &C,
     credential_id: &str,
 ) -> Result<Option<passkey::Model>> {
     Passkey::find()

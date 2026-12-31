@@ -43,6 +43,10 @@ pub use schema::{
 use std::sync::Arc;
 use std::sync::OnceLock;
 
+/// Reverse-DNS namespace of runtime configuration reload and sync state.
+pub const CONFIG_RELOAD_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
+
 static CONFIG: OnceLock<Arc<Config>> = OnceLock::new();
 
 /// 从进程当前目录加载静态配置并写入全局快照，返回加载报告供启动日志使用。

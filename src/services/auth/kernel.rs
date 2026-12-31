@@ -48,14 +48,13 @@ use aster_forge_utils::time::TimeSource;
 use aster_forge_validation::identity::username::UsernamePolicy;
 
 use crate::config::{MasterKeySetting, RateLimitConfig, RuntimeConfig};
+use crate::constants::USERNAME_POLICY;
 use crate::errors::{AsterError, Result};
 use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::hooks::DriveAccountHooks;
 
 mod schema;
 
-/// Drive's one username policy: 4 to 16 ASCII letters, digits, `-` and `_`.
-pub const USERNAME_POLICY: UsernamePolicy = UsernamePolicy::ASCII_4_TO_16;
 /// The prefix of Drive's session cookies (`[__Host-]drive-access`, `-refresh`, `-csrf`).
 pub const COOKIE_PREFIX: &str = "drive";
 /// The login backoff's cache namespace.
@@ -559,6 +558,9 @@ pub(crate) fn flow_policy_with_password_sign_in(
     } else {
         PasswordSignIn::Disabled
     };
+    let external_first_required =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config)
+            .external_first_password_required;
     Ok(FlowPolicy::new(
         USERNAME_POLICY,
         password_sign_in,
@@ -583,7 +585,11 @@ pub(crate) fn flow_policy_with_password_sign_in(
     )
     .with_registration_window(registration_window)
     .with_invitation_lifetime(invitation_lifetime)
-    .with_external_password_change(PasswordChangeDue::Waived))
+    .with_external_password_change(if external_first_required {
+        PasswordChangeDue::Required
+    } else {
+        PasswordChangeDue::Waived
+    }))
 }
 
 /// Verifies every Forge auth table once for the process's account kernel.

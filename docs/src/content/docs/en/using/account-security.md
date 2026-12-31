@@ -37,7 +37,9 @@ The new email only takes effect after you click the confirmation link. When the 
 
 Changing your password requires the current password first; accounts with an authenticator (TOTP) enabled also need the current authenticator code, and email codes or recovery codes cannot substitute for it. After a successful password change, the current browser session stays logged in, while sessions on other devices are invalidated and must log in again.
 
-If the administrator requires you to change your password, you land directly on a "change password" page after login. There you can only view basic account info, log out, or enter the current password and set a new one; if the administrator reset it, the current password is a temporary one. Normal file, team, share, and admin features stay unavailable until the change succeeds, after which the system returns to the normal signed-in state.
+An account created by an external sign-in provider starts without a local password and can stay passwordless. Under `Settings -> Security` it can set a first local password without entering a current password; once set, later changes ask for the current one again.
+
+If the administrator requires you to change your password, you land directly on a "change password" page after login. There you can only view basic account info, log out, or enter the current password and set a new one; if the administrator reset it, the current password is a temporary one. An account without a local password sets its first password there without a current field. Normal file, team, share, and admin features stay unavailable until the change succeeds, after which the system returns to the normal signed-in state.
 
 ## Multi-Factor Authentication (MFA)
 

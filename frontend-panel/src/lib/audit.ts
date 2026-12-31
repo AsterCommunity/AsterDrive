@@ -115,6 +115,8 @@ const AUDIT_ACTION_TONES = {
 	user_external_auth_login: "warning",
 	user_login: "warning",
 	user_passkey_login: "warning",
+	user_passkey_counter_regression: "warning",
+	user_reverify: "info",
 	user_refresh_token_reuse_detected: "warning",
 } as const satisfies Partial<Record<AuditAction, AuditActionTone>>;
 

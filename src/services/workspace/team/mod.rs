@@ -204,7 +204,7 @@ pub(crate) async fn export_team_audit_entries(
         state.clone(),
         audit::AuditExportKind::Team { team_id: team.id },
         filters,
-        crate::api::pagination::AdminAuditLogSortBy::CreatedAt,
+        crate::pagination::AdminAuditLogSortBy::CreatedAt,
         aster_forge_api::SortOrder::Desc,
     )
     .await
@@ -427,7 +427,7 @@ pub(crate) async fn export_admin_team_audit_entries(
         state.clone(),
         audit::AuditExportKind::Team { team_id: team.id },
         filters,
-        crate::api::pagination::AdminAuditLogSortBy::CreatedAt,
+        crate::pagination::AdminAuditLogSortBy::CreatedAt,
         aster_forge_api::SortOrder::Desc,
     )
     .await

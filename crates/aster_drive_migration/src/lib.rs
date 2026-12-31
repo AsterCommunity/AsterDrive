@@ -118,9 +118,11 @@ mod m20261228_000001_drop_user_email_claims;
 mod m20261228_000003_add_name_keys;
 mod m20261228_000004_byte_exact_columns;
 mod m20261229_000001_external_auth_provider_policy;
+mod m20261231_000001_seal_external_auth_client_secrets;
 mod migration_context;
 mod name_keys;
 mod preflight;
+pub mod provider_secrets;
 mod totp_import;
 
 /// Migration name of the merged baseline schema; the anchor every supported
@@ -227,10 +229,13 @@ impl Migrator {
     pub async fn up(database: &DatabaseConnection, steps: Option<u32>) -> Result<(), DbErr> {
         match steps {
             Some(step_count) => <Self as MigratorTrait>::up(database, Some(step_count)).await,
-            None => Self::run(database, MigrationContext::without_mfa_key(system_clock()))
-                .await
-                .map(|_ready| ())
-                .map_err(|error| DbErr::Migration(error.to_string())),
+            None => Self::run(
+                database,
+                MigrationContext::without_master_key(system_clock()),
+            )
+            .await
+            .map(|_ready| ())
+            .map_err(|error| DbErr::Migration(error.to_string())),
         }
     }
 }
@@ -338,6 +343,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261228_000003_add_name_keys::Migration),
             Box::new(m20261228_000004_byte_exact_columns::Migration),
             Box::new(m20261229_000001_external_auth_provider_policy::Migration),
+            Box::new(m20261231_000001_seal_external_auth_client_secrets::Migration),
         ]
     }
 }
@@ -478,7 +484,7 @@ mod tests {
             .await
             .expect("SQLite fixture should connect");
 
-        let ready = Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+        let ready = Migrator::run(&db, MigrationContext::without_master_key(system_clock()))
             .await
             .expect("fresh SQLite schema should migrate");
         assert!(!ready.tables().is_empty());
@@ -542,10 +548,10 @@ mod tests {
         let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
             .await
             .expect("SQLite fixture should connect");
-        Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+        Migrator::run(&db, MigrationContext::without_master_key(system_clock()))
             .await
             .expect("first run should migrate");
-        Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+        Migrator::run(&db, MigrationContext::without_master_key(system_clock()))
             .await
             .expect("second run should be a no-op");
         let history = inspect_migration_history(&db).await.unwrap();

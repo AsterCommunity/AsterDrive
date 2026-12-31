@@ -235,7 +235,7 @@ pub fn external_auth_provider_model(
         token_url: Set(Some(format!("{base_url}/token"))),
         userinfo_url: Set(Some(format!("{base_url}/userinfo"))),
         client_id: Set(TEST_CLIENT_ID.to_string()),
-        client_secret: Set(Some(TEST_CLIENT_SECRET.to_string())),
+        sealed_client_secret: Set(None),
         scopes: Set("read:user user:email".to_string()),
         enabled: Set(enabled),
         auto_provision_enabled: Set(false),
@@ -251,6 +251,37 @@ pub fn external_auth_provider_model(
         updated_at: Set(now),
         ..Default::default()
     }
+}
+
+/// Inserts `model` and, when given, seals `client_secret` for its id with the test master key,
+/// as the admin API does (insert, then write the envelope bound to the row's id).
+pub async fn insert_external_auth_provider(
+    state: &impl SharedRuntimeState,
+    model: external_auth_provider::ActiveModel,
+    client_secret: Option<&str>,
+) -> external_auth_provider::Model {
+    let provider =
+        aster_drive::db::repository::external_auth_provider_repo::create(state.writer_db(), model)
+            .await
+            .expect("provider fixture should insert");
+    let Some(secret) = client_secret else {
+        return provider;
+    };
+    let master_key = state
+        .config()
+        .auth
+        .envelope_master_key(aster_drive::config::MasterKeySetting::Master);
+    let envelope = aster_drive_migration::provider_secrets::seal_client_secret(
+        master_key,
+        provider.id,
+        secret,
+    )
+    .expect("test provider secret should seal");
+    let mut active = provider.clone().into_active_model();
+    active.sealed_client_secret = Set(Some(envelope));
+    aster_drive::db::repository::external_auth_provider_repo::update(state.writer_db(), active)
+        .await
+        .expect("provider fixture secret should store")
 }
 
 pub async fn disable_user(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) {

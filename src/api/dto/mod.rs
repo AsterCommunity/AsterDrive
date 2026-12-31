@@ -39,8 +39,8 @@ pub use auth::{
     AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, AuthTokenResp,
     ChangePasswordReq, CheckResp, ConfirmEmailChangeReq, EmailChangeConfirmed, LoginReq, MeQuery,
     PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, RegisterResp,
-    RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq, UpdateAvatarSourceReq,
-    UpdateProfileReq,
+    RequestEmailChangeReq, ResendRegisterActivationReq, ReverifyReq, SetupReq,
+    UpdateAvatarSourceReq, UpdateProfileReq,
 };
 pub use batch::{
     ArchiveCompressReq, ArchiveDownloadReq, BatchCopyReq, BatchDeleteReq, BatchMoveReq,

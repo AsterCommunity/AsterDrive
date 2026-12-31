@@ -1,8 +1,8 @@
 use reqwest::Url;
 
 use crate::config::cors;
+use crate::config::preview_apps as apps;
 use crate::errors::{AsterError, Result};
-use crate::services::preview::apps;
 
 pub(crate) fn expand_action_url(raw: &str, wopi_src: &str) -> Result<String> {
     let trimmed = raw.trim();

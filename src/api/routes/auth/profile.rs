@@ -74,7 +74,8 @@ pub async fn request_email_change(
             ));
         }
         EmailChangeRequest::SignInAgain => {
-            return Err(AsterError::auth_forbidden(
+            return Err(crate::errors::auth_forbidden_with_code(
+                crate::api::api_error_code::ApiErrorCode::AuthRecentSignInRequired,
                 "confirm it's you to change your email address",
             ));
         }
@@ -127,10 +128,16 @@ pub async fn resend_email_change(
             ))
             .with_retry_after(seconds));
         }
-        Ok(EmailChangeRequest::SameAddress | EmailChangeRequest::SignInAgain) => {
+        Ok(EmailChangeRequest::SameAddress) => {
             apply_auth_mail_response_floor(started_at).await;
             return Err(AsterError::auth_forbidden(
                 "confirm it's you to change your email address",
+            ));
+        }
+        Ok(EmailChangeRequest::SignInAgain) => {
+            apply_auth_mail_response_floor(started_at).await;
+            return Err(crate::errors::auth_sign_in_again(
+                "sign in again to change your email address",
             ));
         }
         Err(error) => {
@@ -181,7 +188,7 @@ pub async fn confirm_email_change(
             ));
         }
         EmailChangeConfirmation::SignInAgain => {
-            return Err(AsterError::auth_token_invalid(
+            return Err(crate::errors::auth_sign_in_again(
                 "sign in again to confirm the email change",
             ));
         }

@@ -10,9 +10,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { mfaSecondFactorFailure } from "@/lib/authErrors";
-import { logger } from "@/lib/logger";
 import {
+	isCurrentPasswordRequiredError,
+	mfaSecondFactorFailure,
+} from "@/lib/authErrors";
+import { logger } from "@/lib/logger";
+import { ACCESS_REVIEW_PATH } from "@/lib/sessionStatus";
+import {
+	firstPasswordSchema,
 	passwordChangeMatchSchema,
 	passwordChangeSchema,
 } from "@/lib/validation";
@@ -118,6 +123,8 @@ export default function ForcePasswordChangePage() {
 	const mustChangePassword = useAuthStore(
 		(s) => s.user?.must_change_password ?? false,
 	);
+	const sessionStatus = useAuthStore((s) => s.user?.session_status);
+	const hasPassword = useAuthStore((s) => s.user?.has_password ?? true);
 	const refreshUser = useAuthStore((s) => s.refreshUser);
 	const syncSession = useAuthStore((s) => s.syncSession);
 	const [formState, dispatchForm] = useReducer(
@@ -131,7 +138,13 @@ export default function ForcePasswordChangePage() {
 	const [totpRequired, setTotpRequired] = useState(false);
 	const { confirmPassword, currentPassword, errors, newPassword } = formState;
 
-	usePageTitle(t("force_password_change_title"));
+	usePageTitle(
+		t(
+			hasPassword
+				? "force_password_change_title"
+				: "force_first_password_title",
+		),
+	);
 
 	if (isChecking) {
 		return (
@@ -144,14 +157,24 @@ export default function ForcePasswordChangePage() {
 		);
 	}
 	if (!isAuthenticated) return <Navigate to="/login" replace />;
-	if (!mustChangePassword) return <Navigate to="/" replace />;
+	if (sessionStatus === "access_review_required") {
+		return <Navigate to={ACCESS_REVIEW_PATH} replace />;
+	}
+	if (!mustChangePassword && sessionStatus !== "password_change_required") {
+		return <Navigate to="/" replace />;
+	}
 
 	const validate = () => {
-		const result = passwordChangeSchema.safeParse({
-			confirmPassword,
-			currentPassword,
-			newPassword,
-		});
+		const result = hasPassword
+			? passwordChangeSchema.safeParse({
+					confirmPassword,
+					currentPassword,
+					newPassword,
+				})
+			: firstPasswordSchema.safeParse({
+					confirmPassword,
+					newPassword,
+				});
 		const nextErrors = result.success
 			? {}
 			: errorsFromIssues(result.error.issues);
@@ -197,17 +220,32 @@ export default function ForcePasswordChangePage() {
 			setSubmitting(true);
 			const code = totpCode.trim();
 			const session = await authService.changePassword({
-				current_password: currentPassword,
+				current_password: hasPassword ? currentPassword : null,
 				new_password: newPassword,
 				...(code ? { code } : {}),
 			});
 			syncSession(session.expiresIn);
-			toast.success(t("force_password_change_success"));
-			navigate("/", { replace: true });
-			void Promise.resolve(refreshUser()).catch((error) => {
+			toast.success(
+				t(
+					hasPassword
+						? "force_password_change_success"
+						: "force_first_password_success",
+				),
+			);
+			try {
+				await refreshUser();
+			} catch (error) {
 				logger.warn("refreshUser after password change failed", error);
-			});
+			}
+			navigate("/", { replace: true });
 		} catch (error) {
+			if (!hasPassword && isCurrentPasswordRequiredError(error)) {
+				// No current-password field exists in first-password mode: the account
+				// got a password meanwhile (another tab), so refresh to the change form.
+				handleApiError(error);
+				await Promise.resolve(refreshUser()).catch(() => undefined);
+				return;
+			}
 			const failure = mfaSecondFactorFailure(error);
 			if (failure) {
 				setTotpRequired(true);
@@ -243,31 +281,42 @@ export default function ForcePasswordChangePage() {
 		<AuthPageShell>
 			<div className="mb-6 space-y-2">
 				<h1 className="text-xl font-semibold tracking-tight">
-					{t("force_password_change_title")}
+					{t(
+						hasPassword
+							? "force_password_change_title"
+							: "force_first_password_title",
+					)}
 				</h1>
 				<p className="text-sm text-muted-foreground">
-					{t("force_password_change_desc")}
+					{t(
+						hasPassword
+							? "force_password_change_desc"
+							: "force_first_password_desc",
+					)}
 				</p>
 			</div>
 			<form onSubmit={handleSubmit} className="space-y-4">
-				<div className="space-y-1.5">
-					<Label htmlFor="force-current-password">
-						{t("settings:settings_password_current")}
-					</Label>
-					<Input
-						id="force-current-password"
-						type="password"
-						value={currentPassword}
-						onChange={(event) => {
-							updateField("currentPassword", event.target.value);
-						}}
-						autoComplete="current-password"
-						aria-invalid={errors.current ? true : undefined}
-					/>
-					{errors.current ? (
-						<p className="text-xs text-destructive">{errors.current}</p>
-					) : null}
-				</div>
+				{hasPassword ? (
+					<div className="space-y-1.5">
+						<Label htmlFor="force-current-password">
+							{t("settings:settings_password_current")}
+						</Label>
+						<Input
+							id="force-current-password"
+							type="password"
+							value={currentPassword}
+							onChange={(event) => {
+								updateField("currentPassword", event.target.value);
+							}}
+							autoComplete="current-password"
+							aria-invalid={errors.current ? true : undefined}
+						/>
+						{errors.current ? (
+							<p className="text-xs text-destructive">{errors.current}</p>
+						) : null}
+					</div>
+				) : null}
+
 				<div className="space-y-1.5">
 					<Label htmlFor="force-new-password">
 						{t("settings:settings_password_new")}
@@ -337,7 +386,11 @@ export default function ForcePasswordChangePage() {
 					) : (
 						<Icon name="Key" className="mr-1 size-4" />
 					)}
-					{t("force_password_change_submit")}
+					{t(
+						hasPassword
+							? "force_password_change_submit"
+							: "force_first_password_submit",
+					)}
 				</Button>
 			</form>
 			<div className="mt-6 border-t pt-4">

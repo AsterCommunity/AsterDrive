@@ -9,7 +9,7 @@ use actix_web::body::MessageBody;
 use actix_web::dev::{Service, ServiceResponse};
 use actix_web::http::StatusCode;
 use actix_web::test;
-use aster_drive::db::repository::{external_auth_provider_repo, passkey_repo, webdav_account_repo};
+use aster_drive::db::repository::{passkey_repo, webdav_account_repo};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::{forge_external_auth_identities, passkey, webdav_account};
 use aster_drive_model::types::StoredPasskeyCredential;
@@ -128,16 +128,16 @@ async fn seed_assumed_credentials(state: &PrimaryAppState, user_id: i64) {
     .insert(state.writer_db())
     .await
     .expect("WebDAV account fixture should insert");
-    let provider = external_auth_provider_repo::create(
-        state.writer_db(),
+    let provider = crate::external_auth::oauth2::insert_external_auth_provider(
+        state,
         crate::external_auth::oauth2::external_auth_provider_model(
             "assumed-reset-provider",
             "https://unused.invalid",
             true,
         ),
+        Some(crate::external_auth::oauth2::TEST_CLIENT_SECRET),
     )
-    .await
-    .expect("provider fixture should insert");
+    .await;
     external_auth::insert_forge_identity(
         state.writer_db(),
         user_id,

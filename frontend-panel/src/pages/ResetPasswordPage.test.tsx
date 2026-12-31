@@ -176,7 +176,7 @@ describe("ResetPasswordPage", () => {
 	beforeEach(() => {
 		mockState.confirmPasswordReset.mockReset();
 		mockState.confirmPasswordReset.mockResolvedValue({
-			status: "password_change_required",
+			status: "access_review_required",
 			expiresIn: 900,
 		});
 		mockState.finishAccessReview.mockReset();
@@ -261,10 +261,10 @@ describe("ResetPasswordPage", () => {
 			});
 		});
 		await waitFor(() => {
-			expect(mockState.me).toHaveBeenCalledTimes(1);
+			expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
 		});
-		expect(mockState.syncSession).not.toHaveBeenCalled();
-		expect(mockState.refreshUser).not.toHaveBeenCalled();
+		expect(mockState.syncSession).toHaveBeenCalledWith(900);
+		expect(mockState.me).not.toHaveBeenCalled();
 		expect(mockState.navigate).not.toHaveBeenCalled();
 		expect(
 			await screen.findByText("reset_password_review_title"),
@@ -280,7 +280,10 @@ describe("ResetPasswordPage", () => {
 			pathname: "/reset-password",
 			search: "",
 		};
-		mockState.me.mockResolvedValueOnce({ must_change_password: true });
+		mockState.confirmPasswordReset.mockResolvedValueOnce({
+			status: "password_change_required",
+			expiresIn: 900,
+		});
 
 		render(<ResetPasswordPage />);
 

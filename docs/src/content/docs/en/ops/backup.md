@@ -25,6 +25,7 @@ At minimum, preserve these together:
 :::caution[Do not lose `auth.mfa_secret_key` or `auth.storage_credential_secret_key`]
 If any users have MFA enabled, losing or replacing `auth.mfa_secret_key` makes existing authenticator secrets impossible to decrypt. Users will no longer be able to complete two-factor verification with their existing authenticator, and an administrator will need to reset MFA for each affected user before they can bind a new one.
 If any storage policy saved connector credentials, losing or replacing `auth.storage_credential_secret_key` makes the encrypted static keys, application secrets, and OAuth tokens impossible to decrypt; static credentials must be re-entered and OneDrive policies re-authorized.
+If any external-auth provider is configured, losing or replacing `auth.mfa_secret_key` makes its encrypted client secrets impossible to decrypt: sign-in and connection tests fail with a configuration error until the key is restored or an administrator saves the secret again.
 :::
 
 Here, "local persistent directories" usually include:

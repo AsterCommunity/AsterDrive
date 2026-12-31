@@ -171,10 +171,12 @@ function user(overrides: Partial<UserInfo> = {}): UserInfo {
 	return {
 		created_at: "2026-03-28T00:00:00Z",
 		email: "alice@example.com",
+		email_standing: "assumed",
 		email_verified: true,
+		email_verified_at: null,
 		id: 11,
 		must_change_password: false,
-		pending_email: null,
+		email_change_pending: false,
 		policy_group_id: null,
 		profile: {
 			avatar: {

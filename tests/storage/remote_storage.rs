@@ -197,6 +197,8 @@ fn follower_view_with_server_port(
         account_store: state.account_store.clone(),
         account_kernel: state.account_kernel.clone(),
         audit_health_checkpoint: state.audit_health_checkpoint.clone(),
+        logging_health: Default::default(),
+        logging_sink_baseline: Default::default(),
         system_config: state.system_config.clone(),
         runtime_lease_store: state.runtime_lease_store.clone(),
         scheduled_task_store: state.scheduled_task_store.clone(),

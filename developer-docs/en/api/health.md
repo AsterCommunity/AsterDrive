@@ -9,7 +9,7 @@ Both `primary` and `follower` nodes register this group.
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` / `HEAD` | `/health` | Liveness check |
-| `GET` / `HEAD` | `/health/ready` | Readiness check covering the database, setup state, and lightweight prerequisites for the active node mode |
+| `GET` / `HEAD` | `/health/ready` | Readiness check covering the database, cache, process log outputs, setup state, and lightweight prerequisites for the active node mode |
 | `GET` | `/health/memory` | Heap statistics, registered only in `debug_assertions + openapi` builds |
 | `GET` | `/health/metrics` | Prometheus metrics; requires the `metrics` feature and explicit `[observability.prometheus].enabled = true` |
 
@@ -36,7 +36,7 @@ variable is unset, the build script falls back to the current UTC time.
 
 ## `GET /health/ready`
 
-This endpoint does more than a database ping. It checks the database and the active cache backend for every deployment profile. The `single` profile remains ready when an unavailable configured remote cache falls back to a healthy memory cache, while diagnostics report that state as degraded. Shared-runtime profiles require both the configured and active backend to be Redis. It then continues according to node mode:
+This endpoint does more than a database ping. It checks the database, the active cache backend, and the process log outputs' cumulative `dropped_lines` / `write_errors` counters for every deployment profile. The `single` profile remains ready when an unavailable configured remote cache falls back to a healthy memory cache, while diagnostics report that state as degraded. Shared-runtime profiles require both the configured and active backend to be Redis. It then continues according to node mode:
 
 - `primary`: validates dynamic cluster topology and the authoritative setup state. `needs_admin` and `needs_storage` return `200` immediately; only `ready` requires a default storage policy, a constructible driver, and that driver's lightweight readiness check
 - `follower`: checks the follower's active storage driver and the state required for binding
@@ -53,7 +53,10 @@ Error responses:
 
 - database unavailable: `503` with `Database unavailable`
 - an unhealthy active cache: `503` with `Cache unavailable`; in cluster deployments, an active backend that differs from configuration also returns `503`, and both the configured and active backend must be Redis
+- the process log outputs dropped a line or refused a write: `503` with `Log output sink degraded`
 - invalid cluster topology, missing default policy, driver-construction failure, or lightweight readiness failure: `503` with `Storage unavailable`
+
+Diagnostics health checks also include a `logging` component over the same Forge log-sink counters. It names the cumulative `dropped_lines` and `write_errors` counters in its message and degrades only while either counter grows since the previous diagnostics run, recovering on the next run once the fault stops; readiness instead fails on any non-zero cumulative counter.
 
 Recommended deployment usage:
 

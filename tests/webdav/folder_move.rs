@@ -122,7 +122,7 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
     assert_eq!(share_row.folder_id, Some(folder.id));
 
     // The share still opens and lists the folder's content: list the shared folder by token.
-    let query: aster_drive::api::pagination::FolderListQuery =
+    let query: aster_drive::pagination::FolderListQuery =
         serde_json::from_value(serde_json::json!({})).expect("empty query should parse");
     let params = aster_drive::services::files::folder::FolderListParams::from_query(&query)
         .expect("empty list query should parse");

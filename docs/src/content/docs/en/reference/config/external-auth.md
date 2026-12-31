@@ -72,7 +72,7 @@ If the identity provider asks for an application type, a login provider is usual
 | Authorization URL | Required for Generic OAuth2; discovered for OIDC; fixed for GitHub / QQ; discovered from Google / Microsoft fixed discovery |
 | Token URL | Required for Generic OAuth2; discovered for OIDC; fixed for GitHub / QQ; discovered from Google / Microsoft fixed discovery |
 | UserInfo URL | Required for Generic OAuth2; OIDC currently primarily uses ID Token claims; GitHub reads `https://api.github.com/user`; QQ reads `https://graph.qq.com/user/get_user_info`; Google / Microsoft currently primarily use ID Token claims |
-| Client ID / Client Secret | Identity-provider application credentials; Secret is redacted when read back |
+| Client ID / Client Secret | Identity-provider application credentials; Secret is stored encrypted with `auth.mfa_secret_key` and redacted when read back |
 | Scopes | Blank uses the provider-kind default |
 | Allowed email domains | Restricts accepted domains for external sign-in and account creation; also applies to linked identities |
 | Claim mapping | Custom subject, username, display name, email, email verification status, and related fields |
@@ -117,7 +117,7 @@ Current effective sign-in policy:
 
 | Policy | Default | Meaning |
 | --- | --- | --- |
-| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: create it after mail verification. Both still honor the public registration switch and allowed email domains |
+| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: create it after mail verification. Both still honor the public registration switch and allowed email domains; without mail delivery Off acts as immediate |
 
 Each provider also supports:
 
@@ -127,14 +127,16 @@ Each provider also supports:
 The actual flow is decided by Forge:
 
 - A linked external identity matches `identity_namespace + subject` directly; configured allowed email domains also reject sign-in for linked identities
-- For a new identity whose email is not proven by the provider (missing, unverified, or a provider without verification semantics), the mail verification flow is always used; it is refused when mail or public registration is unavailable
+- For a new identity whose email is not proven by the provider (missing, unverified, or a provider without verification semantics), the mail verification flow is always used; it is refused when mail or public registration is unavailable (without mail the error code is `mail.not_configured` and no account is created)
 - When the provider-reported email already belongs to a local account, the user must sign in to that local account and confirm linking manually; there is no automatic email binding
 - GitHub reads `/user/emails` for the primary email and verification state; without a proven email it follows the same mail verification flow instead of using local email verification to bypass GitHub's semantics
 - QQ returns no email and has no `email_verified` semantics; first sign-in uses mail verification or links an existing local account
 - Google uses the ID token `email_verified` claim; false or missing values use mail verification instead of direct sign-in
 - Microsoft does not treat `email` as a verified primary email and does not consume `email_verified`; missing email uses the email-verification / account-binding flow
 
-If an external identity cannot log in directly, the user will either log in and link an existing account, or continue through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login email verification template under `Admin -> System Settings -> Mail Delivery`.
+If an external identity cannot log in directly, the user will either log in and link an existing account, or continue through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login email verification template under `Admin -> System Settings -> Mail Delivery`. Without mail delivery, an address the provider proves creates the account at the first sign-in even when auto-create is off; an address the provider does not vouch for is refused.
+
+Each provider's Client Secret is encrypted at rest with `auth.mfa_secret_key`. Preserve that key across backups, restores and migrations: after a key change the stored secret cannot be decrypted, sign-in and connection tests fail with a configuration error naming `auth.mfa_secret_key`, and the key must be restored or an administrator must save the secret again.
 
 ## Claim Mapping
 

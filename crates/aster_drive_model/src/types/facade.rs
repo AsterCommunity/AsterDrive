@@ -24,6 +24,7 @@ pub use super::preferences::{
     UserPreferences,
 };
 pub use super::resource_lock::{LockDepth, LockMode, LockOrigin, LockRootKind, LockWorkspaceType};
+pub use super::search::FileSearchItem;
 pub use super::sort::SortBy;
 pub use super::storage_credential::{
     MicrosoftGraphCloud, MicrosoftGraphTenantError, StorageAuthorizationFlowStatus,
@@ -43,6 +44,6 @@ pub use super::tag::TagScopeType;
 pub use super::task::{BackgroundTaskKind, BackgroundTaskStatus, StoredLockOwnerInfo};
 pub use super::team::TeamMemberRole;
 pub use super::upload_session::{UploadChunkOrdering, UploadScheduling, UploadSessionKind};
-pub use super::user::{AvatarSource, UserRole, UserStatus};
+pub use super::user::{AvatarSource, UserEmailStanding, UserRole, UserStatus};
 pub use super::user_invitation::UserInvitationStatus;
 pub use super::webdav::WebdavAccessMode;

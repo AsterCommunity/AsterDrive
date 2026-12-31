@@ -20,6 +20,7 @@ export function SecuritySettingsView() {
 			description={t("settings:settings_security_desc")}
 		>
 			<div className="space-y-4">
+				{controller.reverifyDialog}
 				<SecuritySummaryCard
 					sessionCount={controller.sessionState.sessions.length}
 					user={controller.user}
@@ -41,6 +42,7 @@ export function SecuritySettingsView() {
 							emailBusy={controller.account.emailBusy}
 							emailError={controller.account.errors.email}
 							errors={controller.account.errors}
+							hasPassword={controller.hasPassword}
 							newEmail={controller.account.newEmail}
 							newPassword={controller.account.newPassword}
 							passwordBusy={controller.account.passwordBusy}

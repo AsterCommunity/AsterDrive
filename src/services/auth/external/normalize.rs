@@ -16,21 +16,29 @@ pub(super) fn normalize_secret_create(value: Option<String>) -> Option<String> {
         .filter(|secret| !secret.is_empty() && secret != REDACTED_SECRET)
 }
 
-pub(super) fn normalize_secret_update(
-    value: NullablePatch<String>,
-    existing: Option<String>,
-) -> Option<String> {
+/// What a PATCH's `client_secret` asks for: keep the stored sealed secret, clear it, or
+/// replace it with a new plaintext value to seal.
+pub(super) enum SecretChange {
+    /// The field was omitted or carried the redacted placeholder.
+    Keep,
+    /// The field was `null` or blank.
+    Clear,
+    /// The field carried a new secret to seal.
+    Replace(String),
+}
+
+pub(super) fn secret_change(value: NullablePatch<String>) -> SecretChange {
     match value.into_option() {
-        None => existing,
-        Some(None) => None,
+        None => SecretChange::Keep,
+        Some(None) => SecretChange::Clear,
         Some(Some(secret)) => {
             let trimmed = secret.trim();
             if trimmed.is_empty() {
-                None
+                SecretChange::Clear
             } else if trimmed == REDACTED_SECRET {
-                existing
+                SecretChange::Keep
             } else {
-                Some(trimmed.to_string())
+                SecretChange::Replace(trimmed.to_string())
             }
         }
     }

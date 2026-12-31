@@ -2132,7 +2132,7 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
 
     let error = Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -2196,7 +2196,7 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
 
     let error = Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -3982,7 +3982,7 @@ async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
         db.execute_sql(invalid_sql).await.unwrap();
         let error = Migrator::run(
             db,
-            aster_drive_migration::MigrationContext::without_mfa_key(
+            aster_drive_migration::MigrationContext::without_master_key(
                 aster_drive_migration::system_clock(),
             ),
         )
@@ -4675,7 +4675,7 @@ async fn account_adoption_imports_accounts_and_clears_open_auth_state() {
 
     if let Err(error) = Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -4940,7 +4940,7 @@ async fn drop_user_email_claims_migration_drops_table_after_adoption_and_is_idem
 
     Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -4962,7 +4962,7 @@ async fn drop_user_email_claims_migration_drops_table_after_adoption_and_is_idem
 
     Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -5052,7 +5052,7 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
 
     Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )
@@ -5074,7 +5074,7 @@ async fn drop_user_invitations_migration_drops_table_after_adoption_and_is_idemp
 
     Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )

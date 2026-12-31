@@ -4,12 +4,15 @@ pub mod assembly;
 mod audit_recovery;
 pub mod components;
 pub mod follower_health;
+mod logging_health;
 pub mod role;
 pub mod shutdown;
 pub mod startup;
 pub mod tasks;
 #[cfg(test)]
 pub(crate) mod test_logs;
+
+pub use logging_health::{LoggingHealth, LoggingHealthRuntimeState, LoggingSinkBaseline};
 
 use crate::config::{Config, RuntimeConfig};
 use crate::services::auth::kernel::AccountKernel;
@@ -44,6 +47,10 @@ pub struct PrimaryAppState {
     pub account_kernel: Arc<AccountKernel>,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
+    /// Reads the process logging guard's cumulative dropped-line and refused-write counters.
+    pub logging_health: LoggingHealth,
+    /// Previous log-sink counters the diagnostics logging check diffs against.
+    pub logging_sink_baseline: LoggingSinkBaseline,
     /// Forge-owned system configuration store.
     pub system_config: aster_forge_config::system::SystemConfigStore,
     /// Forge-owned runtime lease store for singleton leaders.
@@ -101,6 +108,10 @@ pub struct FollowerAppState {
     pub account_kernel: Arc<AccountKernel>,
     /// Health checkpoint advanced by each diagnostics audit-writer probe.
     pub audit_health_checkpoint: AuditHealthCheckpoint,
+    /// Reads the process logging guard's cumulative dropped-line and refused-write counters.
+    pub logging_health: LoggingHealth,
+    /// Previous log-sink counters the diagnostics logging check diffs against.
+    pub logging_sink_baseline: LoggingSinkBaseline,
     /// Forge-owned system configuration store.
     pub system_config: aster_forge_config::system::SystemConfigStore,
     /// Forge-owned runtime lease store for singleton leaders.
@@ -342,6 +353,8 @@ impl From<&PrimaryAppState> for FollowerAppState {
             account_store: state.account_store.clone(),
             account_kernel: state.account_kernel.clone(),
             audit_health_checkpoint: state.audit_health_checkpoint.clone(),
+            logging_health: state.logging_health.clone(),
+            logging_sink_baseline: state.logging_sink_baseline.clone(),
             system_config: state.system_config.clone(),
             runtime_lease_store: state.runtime_lease_store.clone(),
             scheduled_task_store: state.scheduled_task_store.clone(),
@@ -627,7 +640,7 @@ pub mod test_support {
         .expect("test database should open");
         aster_drive_migration::Migrator::run(
             writer.writer(),
-            aster_drive_migration::MigrationContext::without_mfa_key(runtime_test_clock()),
+            aster_drive_migration::MigrationContext::without_master_key(runtime_test_clock()),
         )
         .await
         .expect("test database migrations should succeed");
@@ -712,6 +725,8 @@ pub mod test_support {
             account_store: forge.account_store.clone(),
             account_kernel,
             audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+            logging_health: Default::default(),
+            logging_sink_baseline: Default::default(),
             system_config: forge.system_config.clone(),
             runtime_lease_store: forge.runtime_lease_store.clone(),
             scheduled_task_store: forge.scheduled_task_store.clone(),

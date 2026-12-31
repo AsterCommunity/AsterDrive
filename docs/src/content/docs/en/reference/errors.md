@@ -73,6 +73,10 @@ If login fails, start here:
 - `auth.refresh_token_stale`: refresh token is too old, often caused by multiple devices, an old page, or an old session. Log in again.
 - `auth.refresh_token_reuse_detected`: refresh token replay was detected. The session is rejected; revoke other sessions and log in again.
 - `auth.password_change_required`: an administrator requires this account to change its password first. After login, finish the forced password-change flow; normal APIs are denied until it succeeds.
+- `auth.access_review_pending`: a session created by a password reset must finish the account access review first. The panel should open the reset page's review step; normal APIs are denied until it succeeds.
+- `auth.recent_sign_in_required`: the action needs a recent sign-in. Confirm with the password, a TOTP code, or a passkey and retry the action.
+- `auth.sign_in_again`: the current session has ended or can no longer finish this step. Clear the session and sign in again.
+- `auth.current_password_required`: the account has a local password and the request omitted `current_password`. Submit the current password; only an account without one can set its first password without it.
 - `auth.account_disabled`: the account is disabled. Regular users must contact an administrator.
 - `auth.registration_disabled`: public registration is disabled. Ask an administrator to create an account or enable registration.
 - `auth.password_login_disabled`: local password sign-in is disabled by an administrator. Use an enabled Passkey or external provider, or contact the administrator.
@@ -338,6 +342,10 @@ The following table groups current public `ApiErrorCode` values by handling path
 | `auth.token_missing` / `auth.token_invalid` / `auth.token_expired` | Token is missing, invalid, or expired. |
 | `auth.refresh_token_stale` / `auth.refresh_token_reuse_detected` | Refresh token is stale or replay was detected. |
 | `auth.password_change_required` | The account must change its password before continuing. |
+| `auth.access_review_pending` | A password-reset session must finish the account access review first. |
+| `auth.recent_sign_in_required` | The action needs a recent sign-in; confirm and retry. |
+| `auth.sign_in_again` | The session ended or is no longer valid; sign in again. |
+| `auth.current_password_required` | The account has a password and the request omitted `current_password`. |
 | `auth.pending_activation` | Account is pending activation. |
 | `auth.contact_verification_invalid` / `auth.contact_verification_expired` | Contact verification is invalid or expired. |
 | `forbidden` | Permission denied, usually with a more specific permission code. |

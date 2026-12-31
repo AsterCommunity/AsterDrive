@@ -377,7 +377,7 @@ async fn load_recent_overview_events(
             },
             aster_forge_api::PageLimit::new(event_limit, aster_forge_audit::PAGE_LIMIT_MAX),
             None,
-            crate::api::pagination::AdminAuditLogSortBy::CreatedAt,
+            crate::pagination::AdminAuditLogSortBy::CreatedAt,
             aster_forge_api::SortOrder::Desc,
         ),
         async {

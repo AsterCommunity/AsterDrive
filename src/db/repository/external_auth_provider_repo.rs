@@ -165,8 +165,8 @@ pub async fn find_by_kind_key(
 }
 
 /// Inserts a new provider from the given active model.
-pub async fn create(
-    db: &DatabaseConnection,
+pub async fn create<C: ConnectionTrait>(
+    db: &C,
     model: external_auth_provider::ActiveModel,
 ) -> Result<external_auth_provider::Model> {
     model.insert(db).await.map_err(AsterError::from)

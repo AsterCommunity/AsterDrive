@@ -38,12 +38,14 @@ pub(super) struct CommonRuntimeParts {
     pub cache: Arc<dyn aster_forge_cache::CacheBackend>,
     pub config_sync: ConfigSyncRuntime,
     pub metrics: SharedMetricsRecorder,
+    pub logging_health: crate::runtime::LoggingHealth,
     pub stores: ForgeStores,
 }
 
 pub(super) async fn prepare_common(
     mode: NodeRuntimeMode,
     role: crate::runtime::role::ServeRole,
+    logging_health: crate::runtime::LoggingHealth,
 ) -> Result<CommonRuntimeParts> {
     let cfg = config::get_config();
     // Configs built in memory bypass the loader pipeline, so the runtime entry
@@ -54,7 +56,7 @@ pub(super) async fn prepare_common(
     crate::services::mail::template::validate_template_registry()?;
     let config_sync = aster_forge_config::system::build_config_sync_runtime(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::CONFIG_RELOAD_NAMESPACE,
         aster_forge_utils::id::RuntimeId::generate(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
@@ -119,6 +121,7 @@ pub(super) async fn prepare_common(
         cache,
         config_sync,
         metrics,
+        logging_health,
         stores,
     })
 }

@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::{AdminUserSortBy, SortBy};
+use crate::pagination::{AdminUserSortBy, SortBy};
+use crate::services::auth::local::AuthTokenStatus;
 use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{
     BrowserOpenMode, ColorPreset, LocaleTag, PrefViewMode, ThemeMode, UserConfig,
-    UserPreferences as StoredUserPreferences, UserRole, UserStatus,
+    UserEmailStanding, UserPreferences as StoredUserPreferences, UserRole, UserStatus,
 };
 use aster_forge_api::SortOrder;
 
@@ -159,14 +160,18 @@ pub struct UserCore {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request, before it replaces `email`.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link. The
+    /// pending address itself is not shown.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one.
+    pub has_password: bool,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -216,6 +221,17 @@ impl From<aster_forge_auth::flows::ReverifyMethods> for ReverifyMethod {
     }
 }
 
+/// Session facts `/auth/me` returns with the account projection.
+#[derive(Debug, Clone, Copy)]
+pub struct MeSessionHint {
+    /// The session's restriction.
+    pub status: AuthTokenStatus,
+    /// Until when the session counts as recently signed in.
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when the answer was built.
+    pub now: chrono::DateTime<chrono::Utc>,
+}
+
 /// /auth/me 响应：用户信息 + 偏好设置
 #[derive(Debug, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
@@ -228,20 +244,30 @@ pub struct MeResponse {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
-    /// Whether an access review is due for the account after a password reset; the session
-    /// stays restricted to finishing it until then.
-    pub access_review_required: bool,
+    /// The session's restriction: a full session, or one that must finish a password change
+    /// or the account access review first.
+    pub session_status: AuthTokenStatus,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one and may set a first local password without a current one.
+    pub has_password: bool,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
+    /// Until when the session counts as recently signed in; `null` once it no longer does.
+    /// Compare it with `now`, not the browser's clock.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when it answered.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
+    pub now: chrono::DateTime<chrono::Utc>,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -339,20 +365,29 @@ pub struct MePartialResponse {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
-    /// Whether an access review is due for the account after a password reset; the session
-    /// stays restricted to finishing it until then.
-    pub access_review_required: bool,
+    /// The session's restriction: a full session, or one that must finish a password change
+    /// or the account access review first.
+    pub session_status: AuthTokenStatus,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one and may set a first local password without a current one.
+    pub has_password: bool,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
+    /// Until when the session counts as recently signed in; `null` once it no longer does.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when it answered.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
+    pub now: chrono::DateTime<chrono::Utc>,
     /// Storage policy group assigned by an admin, if any.
     pub policy_group_id: Option<i64>,
     /// When the account was created (UTC).
@@ -392,14 +427,22 @@ pub struct UserInfo {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
+    /// Who stands behind the current email address.
+    pub email_standing: UserEmailStanding,
+    /// When the owner proved the current email address; `null` unless `email_standing` is `proven`.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub email_verified_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one.
+    pub has_password: bool,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -425,6 +468,8 @@ pub struct UserListFilters {
     pub role: Option<UserRole>,
     /// Only list users with this status.
     pub status: Option<UserStatus>,
+    /// Only list accounts whose address has this standing.
+    pub standing: Option<UserEmailStanding>,
     /// Column to sort the results by.
     pub sort_by: AdminUserSortBy,
     /// Direction to sort the results in.
@@ -437,6 +482,7 @@ impl Default for UserListFilters {
             keyword: None,
             role: None,
             status: None,
+            standing: None,
             sort_by: AdminUserSortBy::CreatedAt,
             sort_order: SortOrder::Desc,
         }
@@ -450,6 +496,7 @@ impl UserListFilters {
         keyword: Option<&str>,
         role: Option<UserRole>,
         status: Option<UserStatus>,
+        standing: Option<UserEmailStanding>,
         sort_by: AdminUserSortBy,
         sort_order: SortOrder,
     ) -> Self {
@@ -460,6 +507,7 @@ impl UserListFilters {
                 .map(str::to_owned),
             role,
             status,
+            standing,
             sort_by,
             sort_order,
         }
@@ -480,16 +528,17 @@ pub struct UserSummary {
 
 /// Projects a user row onto the API-facing [`UserCore`] shape, resolving
 /// email verification through the auth policy.
-pub(super) fn user_core(user: &user::Model) -> UserCore {
+pub(super) fn user_core(user: &user::Model, email_change_pending: bool) -> UserCore {
     UserCore {
         id: user.id,
         username: user.username.clone(),
         email: user.email.clone(),
         email_verified: local::is_email_verified(user),
-        pending_email: user.pending_email.clone(),
+        email_change_pending,
         role: user.role,
         status: user.status,
         must_change_password: user.must_change_password,
+        has_password: user.has_password,
         storage_used: user.storage_used,
         storage_quota: user.storage_quota,
         policy_group_id: user.policy_group_id,
