@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetRecentSignIn, needsRecentSignIn } from "@/lib/recentSignIn";
 import {
 	authService,
 	invalidateExternalAuthLinksCache,
@@ -165,7 +166,7 @@ describe("authService", () => {
 				url === "/auth/passkeys/login/finish" ||
 				url === "/auth/password/reset/confirm"
 			) {
-				return { expires_in: 900 };
+				return { expires_in: 900, status: "authenticated" };
 			}
 			if (url === "/auth/passkeys/login/start") {
 				return { flow_id: "login-flow", public_key: {} };
@@ -180,7 +181,7 @@ describe("authService", () => {
 		});
 		mockState.put.mockImplementation((url: string) => {
 			if (url === "/auth/password") {
-				return { expires_in: 900 };
+				return { expires_in: 900, status: "authenticated" };
 			}
 			return undefined;
 		});
@@ -193,6 +194,12 @@ describe("authService", () => {
 		mockState.get.mockImplementation((url: string) => {
 			if (url === "/auth/sessions") {
 				return [];
+			}
+			if (url === "/auth/me") {
+				return Promise.resolve({
+					now: "2026-04-01T08:00:00Z",
+					recent_until: "2026-04-01T08:10:00Z",
+				});
 			}
 			if (url === "/auth/passkeys") {
 				return Promise.resolve([]);
@@ -229,6 +236,7 @@ describe("authService", () => {
 		authService.logout();
 		await expect(authService.refreshToken()).resolves.toEqual({
 			expiresIn: 900,
+			status: "authenticated",
 		});
 		authService.startPasskeyLogin();
 		await expect(
@@ -244,6 +252,7 @@ describe("authService", () => {
 			}),
 		).resolves.toEqual({
 			expiresIn: 900,
+			status: "authenticated",
 		});
 		authService.updateProfile({ display_name: "Alice" });
 		authService.requestEmailChange("alice+next@example.com");
@@ -386,11 +395,14 @@ describe("authService", () => {
 				url === "/auth/passkeys/login/finish" ||
 				url === "/auth/access-review/finish"
 			) {
-				return { expires_in: 0 };
+				return { expires_in: 0, status: "authenticated" };
 			}
 			return undefined;
 		});
-		mockState.put.mockReturnValue({ expires_in: Number.NaN });
+		mockState.put.mockReturnValue({
+			expires_in: Number.NaN,
+			status: "authenticated",
+		});
 		mockState.delete.mockReturnValue({ removed: 0 });
 
 		await expect(authService.login("alice", "secret")).resolves.toEqual({
@@ -405,9 +417,11 @@ describe("authService", () => {
 		});
 		await expect(authService.refreshToken()).resolves.toEqual({
 			expiresIn: 900,
+			status: "authenticated",
 		});
 		await expect(authService.finishAccessReview()).resolves.toEqual({
 			expiresIn: 900,
+			status: "authenticated",
 		});
 		await expect(
 			authService.changePassword({
@@ -416,6 +430,7 @@ describe("authService", () => {
 			}),
 		).resolves.toEqual({
 			expiresIn: 900,
+			status: "authenticated",
 		});
 		await expect(authService.revokeOtherSessions()).resolves.toBe(0);
 	});
@@ -557,10 +572,14 @@ describe("authService", () => {
 	});
 
 	it("finishes access review on the restricted reset session", async () => {
-		mockState.post.mockResolvedValueOnce({ expires_in: 600 });
+		mockState.post.mockResolvedValueOnce({
+			expires_in: 600,
+			status: "authenticated",
+		});
 
 		await expect(authService.finishAccessReview()).resolves.toEqual({
 			expiresIn: 600,
+			status: "authenticated",
 		});
 		expect(mockState.post).toHaveBeenCalledWith("/auth/access-review/finish");
 	});
@@ -1055,5 +1074,82 @@ describe("authService", () => {
 				new File(["avatar"], "avatar.png", { type: "image/png" }),
 			),
 		).rejects.toBe(error);
+	});
+
+	it("records the recent sign-in window from /auth/me", async () => {
+		forgetRecentSignIn();
+		const now = new Date();
+		mockState.get.mockResolvedValueOnce({
+			now: now.toISOString(),
+			recent_until: new Date(now.getTime() + 600_000).toISOString(),
+		});
+		await authService.me();
+		expect(needsRecentSignIn()).toBe(false);
+
+		mockState.get.mockResolvedValueOnce({
+			now: now.toISOString(),
+			recent_until: null,
+		});
+		await authService.me();
+		expect(needsRecentSignIn()).toBe(true);
+	});
+
+	it("confirms recent sign-in and reports restricted session statuses", async () => {
+		mockState.post.mockImplementation((url: string) => {
+			if (url === "/auth/refresh") {
+				return {
+					expires_in: 900,
+					status: "access_review_required",
+				};
+			}
+			if (url === "/auth/reverify") {
+				return Promise.resolve(undefined);
+			}
+			if (url === "/auth/reverify/passkey/start") {
+				return Promise.resolve({ flow_id: "flow-1", public_key: {} });
+			}
+			if (url === "/auth/reverify/passkey/finish") {
+				return Promise.resolve(undefined);
+			}
+			if (url === "/auth/access-review/finish") {
+				return { expires_in: 900, status: "authenticated" };
+			}
+			return undefined;
+		});
+
+		await expect(authService.refreshToken()).resolves.toEqual({
+			expiresIn: 900,
+			status: "access_review_required",
+		});
+		await expect(
+			authService.reverify({ password: "secret" }),
+		).resolves.toBeUndefined();
+		await expect(
+			authService.reverify({ code: "123456" }),
+		).resolves.toBeUndefined();
+		await expect(authService.startPasskeyReverify()).resolves.toEqual({
+			flow_id: "flow-1",
+			public_key: {},
+		});
+		await expect(
+			authService.finishPasskeyReverify("flow-1", { id: "cred" }),
+		).resolves.toBeUndefined();
+		await expect(authService.finishAccessReview()).resolves.toEqual({
+			expiresIn: 900,
+			status: "authenticated",
+		});
+
+		expect(mockState.post).toHaveBeenCalledWith("/auth/reverify", {
+			password: "secret",
+		});
+		expect(mockState.post).toHaveBeenCalledWith("/auth/reverify", {
+			code: "123456",
+		});
+		expect(mockState.post).toHaveBeenCalledWith("/auth/reverify/passkey/start");
+		expect(mockState.post).toHaveBeenCalledWith(
+			"/auth/reverify/passkey/finish",
+			{ flow_id: "flow-1", credential: { id: "cred" } },
+		);
+		expect(mockState.post).toHaveBeenCalledWith("/auth/access-review/finish");
 	});
 });

@@ -1,8 +1,10 @@
+import { forgetRecentSignIn, recordRecentSignIn } from "@/lib/recentSignIn";
 import type {
 	AcceptUserInvitationRequest,
 	ActionMessageResp,
 	AuthSessionInfo,
 	AuthTokenResp,
+	AuthTokenStatus,
 	AvatarSource,
 	AvatarUploadResult,
 	ChangePasswordRequest,
@@ -29,6 +31,7 @@ import type {
 	PatchPasskeyRequest,
 	PublicUserInvitationInfo,
 	RegisterResponse,
+	ReverifyRequest,
 	UpdatePreferencesRequest,
 	UpdateProfileRequest,
 	UserInfo,
@@ -40,6 +43,7 @@ import { api, postForRedirect } from "./http";
 
 export interface AuthSessionState {
 	expiresIn: number;
+	status: AuthTokenStatus;
 }
 
 export type MfaMethod = "totp" | "recovery_code" | "email_code";
@@ -50,6 +54,7 @@ export type EmailChangeConfirmation = "changed" | "proven" | "choose_another";
 export type LoginResult =
 	| { status: "authenticated"; expiresIn: number }
 	| { status: "password_change_required"; expiresIn: number }
+	| { status: "access_review_required"; expiresIn: number }
 	| {
 			status: "mfa_required";
 			flowToken: string;
@@ -170,6 +175,7 @@ export function invalidateExternalAuthLinksCache() {
 }
 
 function invalidateAuthIdentityCaches() {
+	forgetRecentSignIn();
 	invalidatePasskeysCache();
 	invalidateMfaStatusCache();
 	invalidateExternalAuthLinksCache();
@@ -196,6 +202,12 @@ function normalizeLoginResult(data: RawLoginResponse): LoginResult {
 	if (data.status === "password_change_required") {
 		return {
 			status: "password_change_required",
+			expiresIn,
+		};
+	}
+	if (data.status === "access_review_required") {
+		return {
+			status: "access_review_required",
 			expiresIn,
 		};
 	}
@@ -334,12 +346,20 @@ function me(): Promise<MeResponse>;
 function me(fields: MeField[]): Promise<MePartialResponse>;
 function me(fields?: MeField[]) {
 	if (!fields || fields.length === 0) {
-		return api.get<MeResponse>("/auth/me");
+		return api.get<MeResponse>("/auth/me").then((answer) => {
+			recordRecentSignIn(answer);
+			return answer;
+		});
 	}
 	const params: MeQuery = { fields: fields.join(",") };
-	return api.get<MePartialResponse>("/auth/me", {
-		params,
-	});
+	return api
+		.get<MePartialResponse>("/auth/me", {
+			params,
+		})
+		.then((answer) => {
+			recordRecentSignIn(answer);
+			return answer;
+		});
 }
 
 export const authService = {
@@ -418,7 +438,11 @@ export const authService = {
 
 	register: (username: string, email: string, password: string) => {
 		invalidateAuthIdentityCaches();
-		return api.post<RegisterResponse>("/auth/register", { username, email, password });
+		return api.post<RegisterResponse>("/auth/register", {
+			username,
+			email,
+			password,
+		});
 	},
 
 	// The activation link carries its secret in the URL fragment; the page submits
@@ -461,8 +485,21 @@ export const authService = {
 		const data = await api.post<AuthTokenResp>("/auth/access-review/finish");
 		return {
 			expiresIn: Number(data.expires_in) || 900,
+			status: data.status,
 		};
 	},
+
+	reverify: (payload: ReverifyRequest) =>
+		api.post<void>("/auth/reverify", payload),
+
+	startPasskeyReverify: () =>
+		api.post<PasskeyLoginStartResponse>("/auth/reverify/passkey/start"),
+
+	finishPasskeyReverify: (flowId: string, credential: unknown) =>
+		api.post<void>("/auth/reverify/passkey/finish", {
+			flow_id: flowId,
+			credential,
+		}),
 
 	// Forge's invitation flow keeps the one-time token in the path; the page
 	// reads it from the mailed link's fragment and passes it here.
@@ -493,6 +530,7 @@ export const authService = {
 		const data = await api.post<AuthTokenResp>("/auth/refresh");
 		return {
 			expiresIn: Number(data.expires_in) || 900,
+			status: data.status,
 		};
 	},
 
@@ -507,6 +545,7 @@ export const authService = {
 		const data = await api.put<AuthTokenResp>("/auth/password", payload);
 		return {
 			expiresIn: Number(data.expires_in) || 900,
+			status: data.status,
 		};
 	},
 

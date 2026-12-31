@@ -17,6 +17,7 @@ import {
 } from "@/lib/crossTabRefresh";
 import { logger } from "@/lib/logger";
 import { cancelPreferenceSync } from "@/lib/preferenceSync";
+import { forgetRecentSignIn } from "@/lib/recentSignIn";
 import { authService } from "@/services/authService";
 import { clearAccountDownloads } from "@/services/downloadCoordinator";
 import { useDisplayTimeZoneStore } from "@/stores/displayTimeZoneStore";
@@ -25,6 +26,7 @@ import { useMusicPlayerStore } from "@/stores/musicPlayerStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { useThemeStore } from "@/stores/themeStore";
 import type {
+	AuthTokenStatus,
 	MeField,
 	MePartialResponse,
 	MeResponse,
@@ -175,12 +177,14 @@ function cachedUserToOfflineUser(cached: CachedUser | null): MeResponse | null {
 		username: "",
 		email: "",
 		email_verified: false,
-		pending_email: null,
+		email_change_pending: false,
 		role: "user",
 		status: "active",
 		must_change_password: false,
-		access_review_required: false,
+		session_status: "authenticated",
 		reverify_method: "unavailable",
+		recent_until: cached.recent_until ?? null,
+		now: cached.now ?? "",
 		policy_group_id: null,
 		storage_used: 0,
 		storage_quota: 0,
@@ -216,7 +220,7 @@ interface AuthState {
 	refreshUser: (options?: RefreshUserOptions) => Promise<void>;
 	applyUserProfile: (profile: UserProfileInfo) => void;
 	setStorageEventStreamEnabled: (enabled: boolean) => void;
-	syncSession: (expiresIn: number) => void;
+	syncSession: (expiresIn: number, status?: AuthTokenStatus) => void;
 	startAutoRefresh: (delayMs?: number) => void;
 	stopAutoRefresh: () => void;
 }
@@ -247,6 +251,7 @@ function applyLoggedOutState(
 ) {
 	// 身份先失效、请求先取消；不能等服务端 logout 返回后才停止旧操作。
 	setAuthOperationOwner(null);
+	forgetRecentSignIn();
 	sessionEnded = true;
 	activeLogoutEpoch = getLogoutEpoch();
 	inFlightRefresh = null;
@@ -394,12 +399,13 @@ function mergePartialUser(
 		username: partial.username,
 		email: partial.email,
 		email_verified: partial.email_verified,
-		pending_email: partial.pending_email,
+		email_change_pending: partial.email_change_pending,
 		role: partial.role,
 		status: partial.status,
-		access_review_required:
-			partial.access_review_required ?? current.access_review_required,
+		session_status: partial.session_status ?? current.session_status,
 		reverify_method: partial.reverify_method ?? current.reverify_method,
+		recent_until: partial.recent_until ?? current.recent_until,
+		now: partial.now ?? current.now,
 		policy_group_id: partial.policy_group_id,
 		created_at: partial.created_at,
 		updated_at: partial.updated_at,
@@ -500,10 +506,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 		setAuthOperationOwner(null, true);
 		const startedGeneration = getAuthOperationGeneration();
 		const session = await authService.login(identifier, password);
-		if (
-			session.status !== "authenticated" &&
-			session.status !== "password_change_required"
-		) {
+		if (session.status === "mfa_required") {
 			throw new Error("MFA verification is required before session sync");
 		}
 		const user = await authService.me();
@@ -516,7 +519,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 			bootOffline: false,
 			user,
 		});
-		get().syncSession(session.expiresIn);
+		get().syncSession(session.expiresIn, session.status);
 	},
 
 	logout: () => {
@@ -589,7 +592,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 								startedLogoutEpoch !== getLogoutEpoch()
 							)
 								return;
-							get().syncSession(session.expiresIn);
+							get().syncSession(session.expiresIn, session.status);
 						} catch (error) {
 							if (startedLogoutEpoch !== getLogoutEpoch()) return;
 							if (!isStaleRefreshTokenError(error)) {
@@ -720,11 +723,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 		set({ user: nextUser });
 	},
 
-	syncSession: (expiresIn) => {
+	syncSession: (expiresIn, status) => {
 		sessionEnded = false;
 		activeLogoutEpoch = getLogoutEpoch();
 		const expiresAt = Date.now() + expiresIn * 1000;
 		setStoredExpiresAt(expiresAt);
+		const currentUser = get().user;
+		if (status && currentUser && currentUser.session_status !== status) {
+			const nextUser = { ...currentUser, session_status: status };
+			setCachedUser(nextUser);
+			set({ user: nextUser });
+		}
 		set({
 			expiresAt,
 			isAuthenticated: true,

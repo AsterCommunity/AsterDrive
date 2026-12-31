@@ -29,6 +29,10 @@ const MockWebAuthnUnsupportedError = vi.hoisted(
 		},
 );
 
+const mockRecentSignIn = vi.hoisted(() => ({
+	withRecentSignIn: vi.fn(),
+}));
+
 const mockState = vi.hoisted(() => ({
 	authService: {
 		deletePasskey: vi.fn(),
@@ -141,6 +145,14 @@ vi.mock("@/hooks/useApiError", () => ({
 	handleApiError: (...args: unknown[]) => mockState.handleApiError(...args),
 }));
 
+vi.mock("@/hooks/useRecentSignIn", () => ({
+	useRecentSignIn: () => ({
+		reverifyDialog: null,
+		withRecentSignIn: (...args: [() => Promise<unknown>]) =>
+			mockRecentSignIn.withRecentSignIn(...args),
+	}),
+}));
+
 vi.mock("@/lib/format", () => ({
 	formatDateAbsolute: (value: string) => `date:${value}`,
 	formatDateAbsoluteWithOffset: (value: string) => `offset:${value}`,
@@ -222,6 +234,13 @@ describe("SecurityPasskeysSection", () => {
 		mockState.toastError.mockReset();
 		mockState.toastSuccess.mockReset();
 		mockState.webAuthnSupported = true;
+		mockRecentSignIn.withRecentSignIn.mockReset();
+		mockRecentSignIn.withRecentSignIn.mockImplementation(
+			async (action: () => Promise<unknown>) => ({
+				status: "done",
+				value: await action(),
+			}),
+		);
 	});
 
 	it("loads an empty supported passkey list and refreshes errors through the shared handler", async () => {
@@ -497,5 +516,26 @@ describe("SecurityPasskeysSection", () => {
 		await waitFor(() =>
 			expect(mockState.handleApiError).toHaveBeenCalledWith(deleteError),
 		);
+	});
+
+	it("does not start registration when recent sign-in confirmation is cancelled", async () => {
+		mockState.authService.listPasskeys.mockResolvedValue([]);
+		mockRecentSignIn.withRecentSignIn.mockResolvedValueOnce({
+			status: "cancelled",
+		});
+		render(<SecurityPasskeysSection />);
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: /settings:settings_passkeys_add/,
+			}),
+		);
+
+		await waitFor(() =>
+			expect(mockRecentSignIn.withRecentSignIn).toHaveBeenCalledTimes(1),
+		);
+		expect(
+			mockState.authService.startPasskeyRegistration,
+		).not.toHaveBeenCalled();
+		expect(mockState.createPasskeyCredential).not.toHaveBeenCalled();
 	});
 });

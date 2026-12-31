@@ -130,12 +130,13 @@ export default function ResetPasswordPage() {
 				navigate("/", { replace: true });
 				return;
 			}
-			const user = await authService.me();
-			if (user.must_change_password) {
+			if (result.status === "password_change_required") {
 				syncSession(result.expiresIn);
 				await completeSignIn(true);
 				return;
 			}
+			syncSession(result.expiresIn);
+			await refreshUser();
 			setStatus("review");
 		} catch (error) {
 			if (isLinkInvalidAuthError(error)) {

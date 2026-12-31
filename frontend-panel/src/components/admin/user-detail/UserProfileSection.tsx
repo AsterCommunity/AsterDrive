@@ -128,9 +128,13 @@ export function UserProfileSection({
 					/>
 				</div>
 				<div className="space-y-2">
-					<Label>{t("pending_email")}</Label>
+					<Label>{t("email_change_pending")}</Label>
 					<Input
-						value={user.pending_email ?? t("pending_email_none")}
+						value={
+							user.email_change_pending
+								? t("email_change_pending_yes")
+								: t("email_change_pending_no")
+						}
 						readOnly
 						className={ADMIN_CONTROL_HEIGHT_CLASS}
 					/>

@@ -3,6 +3,10 @@ import { createContext, use } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "@/pages/SettingsPage";
 
+const mockRecentSignIn = vi.hoisted(() => ({
+	withRecentSignIn: vi.fn(),
+}));
+
 const mockState = vi.hoisted(() => ({
 	authService: {
 		changePassword: vi.fn(),
@@ -36,9 +40,14 @@ const mockState = vi.hoisted(() => ({
 			created_at: "2026-04-01T08:00:00Z",
 			email: "alice@example.com",
 			email_verified: true,
+			email_change_pending: false,
 			id: 1,
-			pending_email: null,
+			must_change_password: false,
+			now: "2026-04-01T08:00:00Z",
 			policy_group_id: null,
+			recent_until: "2026-04-01T08:10:00Z",
+			reverify_method: "unavailable",
+			session_status: "authenticated",
 			preferences: {
 				storage_event_stream_enabled: true,
 			},
@@ -106,6 +115,14 @@ vi.mock("react-router-dom", () => ({
 	useLocation: () => mockState.location,
 	useNavigate: () => mockState.navigate,
 	useParams: () => ({}),
+}));
+
+vi.mock("@/hooks/useRecentSignIn", () => ({
+	useRecentSignIn: () => ({
+		reverifyDialog: null,
+		withRecentSignIn: (...args: [() => Promise<unknown>]) =>
+			mockRecentSignIn.withRecentSignIn(...args),
+	}),
 }));
 
 vi.mock("@/components/common/ColorPresetPicker", () => ({
@@ -582,7 +599,7 @@ describe("SettingsPage", () => {
 		mockState.authStore.user.preferences.storage_event_stream_enabled = true;
 		mockState.authStore.user.email = "alice@example.com";
 		mockState.authStore.user.email_verified = true;
-		mockState.authStore.user.pending_email = null;
+		mockState.authStore.user.email_change_pending = false;
 		mockState.changeLanguage.mockReset();
 		mockState.displayTimeZoneStore.preference = "browser";
 		mockState.displayTimeZoneStore.setPreference.mockReset();
@@ -609,6 +626,13 @@ describe("SettingsPage", () => {
 			search: "",
 			state: null,
 		};
+		mockRecentSignIn.withRecentSignIn.mockReset();
+		mockRecentSignIn.withRecentSignIn.mockImplementation(
+			async (action: () => Promise<unknown>) => ({
+				status: "done",
+				value: await action(),
+			}),
+		);
 	});
 
 	it("renders current descriptions from the selected theme, language, browser mode, and open mode", () => {
@@ -1022,7 +1046,7 @@ describe("SettingsPage", () => {
 			"settings:settings_email_change_requested",
 		);
 
-		mockState.authStore.user.pending_email = "alice+pending@example.com";
+		mockState.authStore.user.email_change_pending = true;
 		rerender(<SettingsPage section="security" />);
 		fireEvent.click(
 			await screen.findByRole("button", {
@@ -1061,7 +1085,7 @@ describe("SettingsPage", () => {
 			expect(mockState.handleApiError).toHaveBeenCalledWith(requestError);
 		});
 
-		mockState.authStore.user.pending_email = "alice+pending@example.com";
+		mockState.authStore.user.email_change_pending = true;
 		rerender(<SettingsPage section="security" />);
 		fireEvent.click(
 			await screen.findByRole("button", {

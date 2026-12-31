@@ -80,7 +80,7 @@ export function SecurityEmailSection({
 				</div>
 			</div>
 
-			{user?.pending_email ? (
+			{user?.email_change_pending ? (
 				<div className="rounded-xl bg-muted/30 p-4">
 					<div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
 						<div className="space-y-1">
@@ -88,9 +88,7 @@ export function SecurityEmailSection({
 								{t("settings:settings_email_pending")}
 							</p>
 							<p className="text-sm text-muted-foreground">
-								{t("settings:settings_email_pending_desc", {
-									email: user.pending_email,
-								})}
+								{t("settings:settings_email_pending_desc")}
 							</p>
 						</div>
 						<Button

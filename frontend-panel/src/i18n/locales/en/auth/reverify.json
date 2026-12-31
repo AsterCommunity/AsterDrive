@@ -1,0 +1,17 @@
+{
+	"reverify_title": "Confirm it's you",
+	"reverify_desc": "This action needs a recent sign-in. Confirm your identity to continue.",
+	"reverify_password_label": "Current password",
+	"reverify_code_label": "Authenticator code",
+	"reverify_code_placeholder": "123456",
+	"reverify_use_passkey": "Confirm with passkey",
+	"reverify_confirm": "Confirm",
+	"reverify_cancel": "Cancel",
+	"reverify_failed": "The password or code is incorrect. Try again.",
+	"reverify_rate_limited": "Too many attempts. Try again in a moment.",
+	"reverify_session_ended": "Your session has ended. Sign in again.",
+	"reverify_unavailable": "This account has no usable way to confirm here. Sign in again.",
+	"reverify_provider_only": "Sign in again through your linked external provider to confirm your identity.",
+	"reverify_passkey_unsupported": "This browser or environment does not support passkeys.",
+	"reverify_passkey_cancelled": "Passkey verification was cancelled."
+}

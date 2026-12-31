@@ -20,6 +20,7 @@ export function SecuritySettingsView() {
 			description={t("settings:settings_security_desc")}
 		>
 			<div className="space-y-4">
+				{controller.reverifyDialog}
 				<SecuritySummaryCard
 					sessionCount={controller.sessionState.sessions.length}
 					user={controller.user}
