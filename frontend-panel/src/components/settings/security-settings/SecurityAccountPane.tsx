@@ -12,6 +12,7 @@ interface SecurityAccountPaneProps {
 	emailBusy: boolean;
 	emailError?: string;
 	errors: SecurityFormErrors;
+	hasPassword: boolean;
 	newEmail: string;
 	newPassword: string;
 	passwordBusy: boolean;
@@ -37,6 +38,7 @@ export function SecurityAccountPane({
 	emailBusy,
 	emailError,
 	errors,
+	hasPassword,
 	newEmail,
 	newPassword,
 	onConfirmPasswordChange,
@@ -72,6 +74,7 @@ export function SecurityAccountPane({
 				confirmPassword={confirmPassword}
 				currentPassword={currentPassword}
 				errors={errors}
+				hasPassword={hasPassword}
 				newPassword={newPassword}
 				passwordBusy={passwordBusy}
 				onConfirmPasswordChange={onConfirmPasswordChange}

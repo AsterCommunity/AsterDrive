@@ -29,6 +29,8 @@
 	"settings_template_variable_email_desc": "当前需要验证的邮箱地址",
 	"settings_template_variable_provider_name_label": "提供商名称",
 	"settings_template_variable_provider_name_desc": "外部登录提供商的显示名，例如 Google、GitHub 或公司 SSO",
+	"settings_template_variable_external_account_label": "外部账号",
+	"settings_template_variable_external_account_desc": "外部登录提供商处的账号登录名或 ID",
 	"settings_template_variable_code_label": "验证码",
 	"settings_template_variable_code_desc": "当前邮件生成的一次性验证码",
 	"settings_template_variable_site_name_label": "站点名称",

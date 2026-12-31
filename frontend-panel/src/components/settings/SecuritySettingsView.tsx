@@ -41,6 +41,7 @@ export function SecuritySettingsView() {
 							emailBusy={controller.account.emailBusy}
 							emailError={controller.account.errors.email}
 							errors={controller.account.errors}
+							hasPassword={controller.hasPassword}
 							newEmail={controller.account.newEmail}
 							newPassword={controller.account.newPassword}
 							passwordBusy={controller.account.passwordBusy}

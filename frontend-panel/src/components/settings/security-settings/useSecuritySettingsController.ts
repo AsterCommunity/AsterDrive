@@ -9,7 +9,10 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { handleApiError } from "@/hooks/useApiError";
-import { mfaSecondFactorFailure } from "@/lib/authErrors";
+import {
+	isCurrentPasswordRequiredError,
+	mfaSecondFactorFailure,
+} from "@/lib/authErrors";
 import {
 	clearContactVerificationRedirectSearch,
 	getContactVerificationRedirectState,
@@ -271,9 +274,10 @@ export function useSecuritySettingsController() {
 		void loadSessions();
 	}, [loadSessions]);
 
+	const hasPassword = user?.has_password ?? true;
 	const canSubmitPassword =
 		!account.passwordBusy &&
-		account.currentPassword.length > 0 &&
+		(!hasPassword || account.currentPassword.length > 0) &&
 		account.newPassword.length > 0 &&
 		account.confirmPassword.length > 0 &&
 		(!account.totpRequired || account.totpCode.trim().length > 0);
@@ -312,11 +316,14 @@ export function useSecuritySettingsController() {
 
 	const validatePassword = () => {
 		const nextErrors: SecurityFormErrors = {};
-		const currentResult = existingPasswordSchema.safeParse(
-			account.currentPassword,
-		);
-		if (!currentResult.success) {
-			nextErrors.currentPassword = currentResult.error.issues[0]?.message ?? "";
+		if (hasPassword) {
+			const currentResult = existingPasswordSchema.safeParse(
+				account.currentPassword,
+			);
+			if (!currentResult.success) {
+				nextErrors.currentPassword =
+					currentResult.error.issues[0]?.message ?? "";
+			}
 		}
 
 		const newResult = passwordSchema.safeParse(account.newPassword);
@@ -376,14 +383,27 @@ export function useSecuritySettingsController() {
 			dispatchAccount({ type: "set_password_busy", busy: true });
 			const code = account.totpCode.trim();
 			const session = await authService.changePassword({
-				current_password: account.currentPassword,
+				current_password: hasPassword ? account.currentPassword : null,
 				new_password: account.newPassword,
 				...(code ? { code } : {}),
 			});
 			syncSession(session.expiresIn);
 			dispatchAccount({ type: "reset_password_form" });
-			toast.success(t("settings:settings_password_updated"));
+			toast.success(
+				t(
+					hasPassword
+						? "settings:settings_password_updated"
+						: "settings:settings_password_set_updated",
+				),
+			);
 		} catch (error) {
+			if (!hasPassword && isCurrentPasswordRequiredError(error)) {
+				// First-password mode has no current field: the account got a password meanwhile,
+				// so refresh the user to switch to the change form.
+				handleApiError(error);
+				await refreshUser();
+				return;
+			}
 			const failure = mfaSecondFactorFailure(error);
 			if (failure) {
 				dispatchAccount({
@@ -451,6 +471,7 @@ export function useSecuritySettingsController() {
 		canSubmitEmailChange,
 		canSubmitPassword,
 		hasOtherSessions,
+		hasPassword,
 		sessionState,
 		setActivePane,
 		user,

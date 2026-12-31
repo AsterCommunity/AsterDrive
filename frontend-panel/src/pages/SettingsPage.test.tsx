@@ -36,6 +36,7 @@ const mockState = vi.hoisted(() => ({
 			created_at: "2026-04-01T08:00:00Z",
 			email: "alice@example.com",
 			email_verified: true,
+			has_password: true,
 			id: 1,
 			pending_email: null,
 			policy_group_id: null,
@@ -582,6 +583,7 @@ describe("SettingsPage", () => {
 		mockState.authStore.user.preferences.storage_event_stream_enabled = true;
 		mockState.authStore.user.email = "alice@example.com";
 		mockState.authStore.user.email_verified = true;
+		mockState.authStore.user.has_password = true;
 		mockState.authStore.user.pending_email = null;
 		mockState.changeLanguage.mockReset();
 		mockState.displayTimeZoneStore.preference = "browser";
@@ -852,6 +854,72 @@ describe("SettingsPage", () => {
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"settings:settings_passkeys_added",
 		);
+	});
+
+	it("sets a first password for a passwordless account without a current field", async () => {
+		mockState.authStore.user.has_password = false;
+		render(<SettingsPage section="security" />);
+
+		expect(
+			screen.queryByLabelText("settings:settings_password_current"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByText("settings:settings_password_set_section_desc"),
+		).toBeInTheDocument();
+
+		fireEvent.change(screen.getByLabelText("settings:settings_password_new"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.change(
+			screen.getByLabelText("settings:settings_password_confirm"),
+			{ target: { value: "newsecret456" } },
+		);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "settings:settings_password_set_submit",
+			}),
+		);
+
+		await waitFor(() =>
+			expect(mockState.authService.changePassword).toHaveBeenCalledWith({
+				current_password: null,
+				new_password: "newsecret456",
+			}),
+		);
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"settings:settings_password_set_updated",
+		);
+	});
+
+	it("refreshes the user when a first password meets one set meanwhile", async () => {
+		mockState.authStore.user.has_password = false;
+		const refusal = {
+			response: {
+				data: {
+					code: "auth.current_password_required",
+				},
+			},
+		};
+		mockState.authService.changePassword.mockRejectedValueOnce(refusal);
+		render(<SettingsPage section="security" />);
+
+		fireEvent.change(screen.getByLabelText("settings:settings_password_new"), {
+			target: { value: "newsecret456" },
+		});
+		fireEvent.change(
+			screen.getByLabelText("settings:settings_password_confirm"),
+			{ target: { value: "newsecret456" } },
+		);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "settings:settings_password_set_submit",
+			}),
+		);
+
+		await waitFor(() =>
+			expect(mockState.handleApiError).toHaveBeenCalledWith(refusal),
+		);
+		expect(mockState.authStore.refreshUser).toHaveBeenCalledTimes(1);
 	});
 
 	it("saves the password through the security endpoint", async () => {

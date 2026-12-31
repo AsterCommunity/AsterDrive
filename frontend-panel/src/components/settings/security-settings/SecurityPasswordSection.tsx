@@ -10,6 +10,7 @@ interface SecurityPasswordSectionProps {
 	confirmPassword: string;
 	currentPassword: string;
 	errors: SecurityFormErrors;
+	hasPassword: boolean;
 	newPassword: string;
 	passwordBusy: boolean;
 	onConfirmPasswordChange: (value: string) => void;
@@ -26,6 +27,7 @@ export function SecurityPasswordSection({
 	confirmPassword,
 	currentPassword,
 	errors,
+	hasPassword,
 	newPassword,
 	onConfirmPasswordChange,
 	onCurrentPasswordChange,
@@ -45,28 +47,34 @@ export function SecurityPasswordSection({
 					{t("settings:settings_password_section")}
 				</h3>
 				<p className="text-sm text-muted-foreground">
-					{t("settings:settings_password_section_desc")}
+					{t(
+						hasPassword
+							? "settings:settings_password_section_desc"
+							: "settings:settings_password_set_section_desc",
+					)}
 				</p>
 			</div>
 
-			<div className="space-y-2">
-				<Label htmlFor="current-password">
-					{t("settings:settings_password_current")}
-				</Label>
-				<Input
-					id="current-password"
-					type="password"
-					value={currentPassword}
-					disabled={passwordBusy}
-					aria-invalid={errors.currentPassword ? true : undefined}
-					aria-label={t("settings:settings_password_current")}
-					autoComplete="current-password"
-					onChange={(event) => onCurrentPasswordChange(event.target.value)}
-				/>
-				{errors.currentPassword ? (
-					<p className="text-xs text-destructive">{errors.currentPassword}</p>
-				) : null}
-			</div>
+			{hasPassword ? (
+				<div className="space-y-2">
+					<Label htmlFor="current-password">
+						{t("settings:settings_password_current")}
+					</Label>
+					<Input
+						id="current-password"
+						type="password"
+						value={currentPassword}
+						disabled={passwordBusy}
+						aria-invalid={errors.currentPassword ? true : undefined}
+						aria-label={t("settings:settings_password_current")}
+						autoComplete="current-password"
+						onChange={(event) => onCurrentPasswordChange(event.target.value)}
+					/>
+					{errors.currentPassword ? (
+						<p className="text-xs text-destructive">{errors.currentPassword}</p>
+					) : null}
+				</div>
+			) : null}
 
 			<div className="space-y-2">
 				<Label htmlFor="new-password">
@@ -138,7 +146,9 @@ export function SecurityPasswordSection({
 					className="min-w-28"
 					disabled={!canSubmitPassword}
 				>
-					{t("core:save")}
+					{t(
+						hasPassword ? "core:save" : "settings:settings_password_set_submit",
+					)}
 				</Button>
 			</div>
 		</form>

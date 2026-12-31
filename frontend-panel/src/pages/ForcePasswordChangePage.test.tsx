@@ -5,6 +5,7 @@ import ForcePasswordChangePage from "@/pages/ForcePasswordChangePage";
 const mockState = vi.hoisted(() => ({
 	changePassword: vi.fn(),
 	handleApiError: vi.fn(),
+	hasPassword: true,
 	isAuthenticated: true,
 	isChecking: false,
 	loggerWarn: vi.fn(),
@@ -166,6 +167,32 @@ vi.mock("@/lib/validation", () => ({
 				: { success: false, error: { issues } };
 		},
 	},
+	firstPasswordSchema: {
+		safeParse: ({
+			confirmPassword,
+			newPassword,
+		}: {
+			confirmPassword: string;
+			newPassword: string;
+		}) => {
+			const issues = [];
+			if (newPassword.length < 8) {
+				issues.push({
+					message: "password-short",
+					path: ["newPassword"],
+				});
+			}
+			if (newPassword.length > 0 && confirmPassword !== newPassword) {
+				issues.push({
+					message: "validation:password_confirm_mismatch",
+					path: ["confirmPassword"],
+				});
+			}
+			return issues.length === 0
+				? { success: true }
+				: { success: false, error: { issues } };
+		},
+	},
 }));
 
 vi.mock("@/services/authService", () => ({
@@ -182,7 +209,10 @@ vi.mock("@/stores/authStore", () => ({
 			logout: typeof mockState.logout;
 			refreshUser: typeof mockState.refreshUser;
 			syncSession: typeof mockState.syncSession;
-			user: { must_change_password: boolean } | null;
+			user: {
+				has_password: boolean;
+				must_change_password: boolean;
+			} | null;
 		}) => unknown,
 	) =>
 		selector({
@@ -192,7 +222,10 @@ vi.mock("@/stores/authStore", () => ({
 			refreshUser: mockState.refreshUser,
 			syncSession: mockState.syncSession,
 			user: mockState.isAuthenticated
-				? { must_change_password: mockState.mustChangePassword }
+				? {
+						has_password: mockState.hasPassword,
+						must_change_password: mockState.mustChangePassword,
+					}
 				: null,
 		}),
 }));
@@ -213,10 +246,23 @@ function fillPasswordForm({
 	});
 }
 
+function fillFirstPasswordForm({
+	confirm = "newsecret456",
+	next = "newsecret456",
+} = {}) {
+	fireEvent.change(screen.getByLabelText("settings_password_new"), {
+		target: { value: next },
+	});
+	fireEvent.change(screen.getByLabelText("settings_password_confirm"), {
+		target: { value: confirm },
+	});
+}
+
 describe("ForcePasswordChangePage", () => {
 	beforeEach(() => {
 		mockState.changePassword.mockReset();
 		mockState.handleApiError.mockReset();
+		mockState.hasPassword = true;
 		mockState.isAuthenticated = true;
 		mockState.isChecking = false;
 		mockState.loggerWarn.mockReset();
@@ -405,6 +451,56 @@ describe("ForcePasswordChangePage", () => {
 			"force_password_change_success",
 		);
 		expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+	});
+
+	it("sets a first password without a current field for a passwordless account", async () => {
+		mockState.hasPassword = false;
+		render(<ForcePasswordChangePage />);
+
+		expect(
+			screen.queryByLabelText("settings_password_current"),
+		).not.toBeInTheDocument();
+		expect(screen.getByText("force_first_password_title")).toBeInTheDocument();
+		fillFirstPasswordForm();
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: /force_first_password_submit/,
+			}),
+		);
+
+		await waitFor(() => {
+			expect(mockState.changePassword).toHaveBeenCalledWith({
+				current_password: null,
+				new_password: "newsecret456",
+			});
+		});
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"force_first_password_success",
+		);
+		expect(mockState.navigate).toHaveBeenCalledWith("/", { replace: true });
+	});
+
+	it("refreshes to the change form when a first password meets one set meanwhile", async () => {
+		mockState.hasPassword = false;
+		const refusal = {
+			code: "auth.current_password_required",
+		};
+		mockState.changePassword.mockRejectedValueOnce(refusal);
+		render(<ForcePasswordChangePage />);
+		fillFirstPasswordForm();
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: /force_first_password_submit/,
+			}),
+		);
+
+		await waitFor(() => {
+			expect(mockState.handleApiError).toHaveBeenCalledWith(refusal);
+		});
+		expect(mockState.refreshUser).toHaveBeenCalledTimes(1);
+		expect(mockState.navigate).not.toHaveBeenCalled();
 	});
 
 	it("prompts for the authenticator code when TOTP is required", async () => {

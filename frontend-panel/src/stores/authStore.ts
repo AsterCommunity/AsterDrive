@@ -179,6 +179,7 @@ function cachedUserToOfflineUser(cached: CachedUser | null): MeResponse | null {
 		role: "user",
 		status: "active",
 		must_change_password: false,
+		has_password: true,
 		access_review_required: false,
 		reverify_method: "unavailable",
 		policy_group_id: null,

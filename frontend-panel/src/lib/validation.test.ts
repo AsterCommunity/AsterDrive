@@ -94,4 +94,36 @@ describe("validation schemas", () => {
 			),
 		).toBe(true);
 	});
+
+	it("validates a first password without a current password", async () => {
+		const { firstPasswordSchema } = await import("@/lib/validation");
+
+		expect(
+			firstPasswordSchema.safeParse({
+				confirmPassword: "newsecret456",
+				newPassword: "newsecret456",
+			}).success,
+		).toBe(true);
+
+		for (const newPassword of ["a".repeat(7), ""]) {
+			expect(
+				firstPasswordSchema.safeParse({
+					confirmPassword: newPassword,
+					newPassword,
+				}).success,
+			).toBe(false);
+		}
+
+		const mismatch = firstPasswordSchema.safeParse({
+			confirmPassword: "different456",
+			newPassword: "newsecret456",
+		});
+		expect(mismatch.success).toBe(false);
+		if (!mismatch.success) {
+			expect(mismatch.error.issues[0]?.path).toEqual(["confirmPassword"]);
+			expect(mismatch.error.issues[0]?.message).toBe(
+				"validation:password_confirm_mismatch",
+			);
+		}
+	});
 });
