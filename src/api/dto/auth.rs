@@ -26,6 +26,10 @@ pub struct RegisterReq {
 #[derive(Serialize)]
 #[serde(untagged)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a wire response that is either the created user or the small pending shape; boxing would only add an allocation while serializing"
+)]
 pub enum RegisterResp {
     /// The account was created and can sign in (activation disabled).
     Account(UserInfo),
