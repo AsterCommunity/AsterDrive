@@ -3,6 +3,8 @@
 	"settings_item_auth_allow_user_registration_desc": "Controls whether new users can create accounts from the public sign-up flow. When disabled, only the initial setup flow and admin-created accounts remain available.",
 	"settings_item_auth_register_activation_enabled_label": "Require email activation after registration",
 	"settings_item_auth_register_activation_enabled_desc": "Controls whether new users must confirm their email address before they can sign in for the first time.",
+	"settings_item_auth_external_first_password_required_label": "Require first password for external accounts",
+	"settings_item_auth_external_first_password_required_desc": "When enabled, an account created by an external sign-in provider must set a local password at its first sign-in. Off by default: external accounts can stay passwordless and may set a local password later in account security settings.",
 	"settings_item_auth_local_email_allowlist_label": "Local account email allowlist",
 	"settings_item_auth_local_email_allowlist_desc": "Email addresses or exact ASCII domains allowed for local sign-up and local email changes. Leave empty to allow any email that is not blocked. This does not apply to third-party SSO. Internationalized domains must use punycode.",
 	"settings_item_auth_local_email_blocklist_label": "Local account email blocklist",

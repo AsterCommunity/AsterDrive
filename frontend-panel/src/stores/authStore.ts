@@ -182,6 +182,7 @@ function cachedUserToOfflineUser(cached: CachedUser | null): MeResponse | null {
 		status: "active",
 		must_change_password: false,
 		session_status: "authenticated",
+		has_password: true,
 		reverify_method: "unavailable",
 		recent_until: cached.recent_until ?? null,
 		now: cached.now ?? "",

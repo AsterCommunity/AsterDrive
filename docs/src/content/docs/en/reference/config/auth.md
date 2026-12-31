@@ -129,6 +129,7 @@ The following settings are not in `config.toml`; they are all maintained in the 
 - `auth_passkey_login_enabled` - Whether users may sign in with registered Passkeys
 - `auth_allow_user_registration` - Public registration switch
 - `auth_register_activation_enabled` - Whether newly registered users must complete email activation first
+- `auth_external_first_password_required` - Whether an account created by an external sign-in provider must set a local password at its first sign-in; default `false`, so external accounts may stay passwordless and users can set a first local password later under `Settings -> Security`
 - `auth_local_email_allowlist` - Email addresses or exact domains allowed for local registration and local email changes
 - `auth_local_email_blocklist` - Email addresses or exact domains blocked for local registration and local email changes
 - External authentication email verification, login email code, and related mail templates - maintained in the `Mail Delivery` group

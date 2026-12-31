@@ -169,6 +169,9 @@ pub struct UserCore {
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one.
+    pub has_password: bool,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -252,6 +255,9 @@ pub struct MeResponse {
     /// The session's restriction: a full session, or one that must finish a password change
     /// or the account access review first.
     pub session_status: AuthTokenStatus,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one and may set a first local password without a current one.
+    pub has_password: bool,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
@@ -370,6 +376,9 @@ pub struct MePartialResponse {
     /// The session's restriction: a full session, or one that must finish a password change
     /// or the account access review first.
     pub session_status: AuthTokenStatus,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one and may set a first local password without a current one.
+    pub has_password: bool,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
@@ -426,6 +435,9 @@ pub struct UserInfo {
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
+    /// Whether the account has a local password; accounts first created by an external
+    /// provider start without one.
+    pub has_password: bool,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -516,6 +528,7 @@ pub(super) fn user_core(user: &user::Model, email_change_pending: bool) -> UserC
         role: user.role,
         status: user.status,
         must_change_password: user.must_change_password,
+        has_password: user.has_password,
         storage_used: user.storage_used,
         storage_quota: user.storage_quota,
         policy_group_id: user.policy_group_id,

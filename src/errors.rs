@@ -57,7 +57,6 @@ impl AsterErrorPayload {
             retry_after_seconds: None,
         }
     }
-
     fn with_task_stop(mut self, stop: aster_forge_tasks::TaskStop) -> Self {
         self.task_stop = Some(stop);
         self
@@ -494,6 +493,7 @@ impl AsterError {
             | code @ ApiErrorCode::AdminContentReasonRequired
             | code @ ApiErrorCode::AdminContentAuditUnavailable
             | code @ ApiErrorCode::AuthFailed
+            | code @ ApiErrorCode::AuthCurrentPasswordRequired
             | code @ ApiErrorCode::TokenExpired
             | code @ ApiErrorCode::TokenInvalid
             | code @ ApiErrorCode::Forbidden

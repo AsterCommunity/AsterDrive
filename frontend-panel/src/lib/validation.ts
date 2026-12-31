@@ -72,3 +72,23 @@ export const passwordChangeSchema = z
 		newPassword: passwordSchema,
 	})
 	.superRefine(refinePasswordChangeMatch);
+
+/**
+ * Setting a first password on an account that has none (for example one
+ * created by an external sign-in): there is no current password to confirm;
+ * the recent sign-in proves the request.
+ */
+export const firstPasswordSchema = z
+	.object({
+		confirmPassword: z.string(),
+		newPassword: passwordSchema,
+	})
+	.superRefine(({ confirmPassword, newPassword }, ctx) => {
+		if (newPassword.length > 0 && confirmPassword !== newPassword) {
+			ctx.addIssue({
+				code: "custom",
+				message: translateValidation("password_confirm_mismatch"),
+				path: ["confirmPassword"],
+			});
+		}
+	});

@@ -143,6 +143,7 @@ impl UploadBodyContext {
                     | ApiErrorCode::AuthInvitationRevoked
                     | ApiErrorCode::AuthInvitationAccepted
                     | ApiErrorCode::AuthPasswordChangeRequired
+                    | ApiErrorCode::AuthCurrentPasswordRequired
                     | ApiErrorCode::AuthAccessReviewPending
                     | ApiErrorCode::AuthAccessReviewNotDue
                     | ApiErrorCode::AuthRecentSignInRequired

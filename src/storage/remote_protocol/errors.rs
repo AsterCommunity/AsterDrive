@@ -196,6 +196,7 @@ pub(super) fn remote_api_error(code: ApiErrorCode, message: &str) -> Option<Aste
         | ApiErrorCode::AuthInvitationRevoked
         | ApiErrorCode::AuthInvitationAccepted
         | ApiErrorCode::AuthPasswordChangeRequired
+        | ApiErrorCode::AuthCurrentPasswordRequired
         | ApiErrorCode::AuthAccessReviewPending
         | ApiErrorCode::AuthAccessReviewNotDue
         | ApiErrorCode::AuthRecentSignInRequired
@@ -506,6 +507,7 @@ pub fn remote_api_error_kind(code: ApiErrorCode) -> Option<StorageErrorKind> {
         | ApiErrorCode::AuthInvitationRevoked
         | ApiErrorCode::AuthInvitationAccepted
         | ApiErrorCode::AuthPasswordChangeRequired
+        | ApiErrorCode::AuthCurrentPasswordRequired
         | ApiErrorCode::AuthAccessReviewPending
         | ApiErrorCode::AuthAccessReviewNotDue
         | ApiErrorCode::AuthRecentSignInRequired

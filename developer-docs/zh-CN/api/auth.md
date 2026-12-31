@@ -72,6 +72,7 @@
 - `POST /auth/setup`：创建首个管理员的唯一入口，仅在系统还没有任何用户时可用
 - `POST /auth/register`：必须在 `setup_state = "ready"` 后使用，并且只会创建普通用户；同时要求 `auth_allow_user_registration = true`，新用户默认配额来自 `default_storage_quota`
 - 开启邮箱激活时，`POST /auth/register` 无论地址可用还是已属于其他账号都返回 `201` 和 `{ "email_verified": false, "requires_activation": true }`：可用地址收到激活邮件，已占用地址的主人收到注册邮箱已被占用通知，且不会为已占用地址创建账号。关闭激活时返回新建用户的资料，已占用的用户名或地址以 `auth.identifier_exists` 拒绝。
+- 如果延迟邮件队列拒绝激活邮件或注册邮箱已被占用通知（邮件 worker 未运行或队列已满），注册响应保持不变，拒绝原因会以 `mail_delivery_failed` 审计事件记录模板代码和错误；系统不会声称邮件已发送，待激活账号可在邮件队列恢复后通过 `POST /auth/register/resend` 重新发送激活邮件。
 - `POST /auth/register/resend`：对“尚未完成激活”的账号重发确认邮件，请求体如下：
 
 ```json
@@ -156,7 +157,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 
 未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。
 
-`GET /auth/me` 始终返回账号基础字段，包括 `email_change_pending`（是否存在待确认的邮箱变更；待确认地址本身不会返回）、`session_status`（`authenticated`、`password_change_required` 或 `access_review_required`）、`reverify_method`（`password`、`passkey`、`totp`、`provider_only` 或 `unavailable`）、`recent_until` 和 `now`。`recent_until` 是当前会话仍算“最近登录”的截止时间；不再最近时为 `null`，客户端应把它与响应中的服务端时间 `now` 比较，而不是使用浏览器时钟。它还支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。部分响应中的基础字段仍包含 `email_change_pending`、`session_status`、`reverify_method`、`recent_until` 和 `now`。
+`GET /auth/me` 始终返回账号基础字段，包括 `email_change_pending`（是否存在待确认的邮箱变更；待确认地址本身不会返回）、`session_status`（`authenticated`、`password_change_required` 或 `access_review_required`）、`has_password`（外部 provider 创建且尚未设置本地密码的账号为 `false`）、`reverify_method`（`password`、`passkey`、`totp`、`provider_only` 或 `unavailable`）、`recent_until` 和 `now`。`recent_until` 是当前会话仍算“最近登录”的截止时间；不再最近时为 `null`，客户端应把它与响应中的服务端时间 `now` 比较，而不是使用浏览器时钟。它还支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。部分响应中的基础字段仍包含 `email_change_pending`、`session_status`、`has_password`、`reverify_method`、`recent_until` 和 `now`。
 
 如果用户的 `must_change_password` 标记为 `true`，且 `auth_password_login_enabled` 仍然启用，成功完成登录后不会直接获得普通应用访问权限，而是返回：
 
@@ -179,7 +180,7 @@ HTTPS 下名称带 `__Host-` 前缀（`__Host-drive-access`、`__Host-drive-refr
 - `PUT /auth/password`
 - `POST /auth/logout`
 
-其他已认证接口会返回 `403` 和 `auth.password_change_required`。用户仍处于 `must_change_password` 状态或 token 带改密 scope 时，`POST /auth/refresh` 也会被拒绝。`PUT /auth/password` 仍然会校验 `current_password`，成功后清除 `must_change_password`、轮换会话，并写入正常认证 Cookie。
+其他已认证接口会返回 `403` 和 `auth.password_change_required`。用户仍处于 `must_change_password` 状态或 token 带改密 scope 时，`POST /auth/refresh` 也会被拒绝。`PUT /auth/password` 对已有本地密码的账号仍要求 `current_password`（没有本地密码的账号不传当前密码即可设置首个密码），成功后清除 `must_change_password`、轮换会话，并写入正常认证 Cookie。
 
 如果用户启用了 TOTP，或者邮箱验证码 MFA 策略对该已验证邮箱用户可用，`POST /auth/login` 不会立即写入认证 Cookie，而是返回：
 
@@ -419,9 +420,8 @@ AsterDrive 不会按邮箱自动绑定已有账号；provider 报出的邮箱被
 }
 ```
 
-这个接口会校验当前密码；新密码仍然走和注册相同的长度校验。`code` 是 TOTP 第二因子验证码：账号已启用 TOTP 时必须提供（缺少时返回 `401 auth.mfa_factor_required`，错误时返回 `401 auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略 `code`。
-
-- `GET /auth/me`：返回的 `preferences` 除了内置界面偏好外，还可能包含 `preferences.custom`，用于自定义前端读写自己的用户级 KV 配置
+`current_password` 只能对没有本地密码的账号省略或传 `null`（外部 provider 创建的账号）：此时由当前实时会话证明请求且要求登录时间较近，否则返回 `401 auth.token_invalid`。已有本地密码的账号省略当前密码会返回 `400 auth.current_password_required`；当前密码错误会返回 `401 auth.credentials_failed`。外部账号默认保持无本地密码；`auth_external_first_password_required`（默认 `false`）开启后才要求新外部账号在首次登录时设置本地密码。设置后 `GET /auth/me` 的 `has_password` 变为 `true`。新密码仍然走和注册相同的长度校验。`code` 是 TOTP 第二因子验证码：账号已启用 TOTP 时必须提供（缺少时返回 `401 auth.mfa_factor_required`，错误时返回 `401 auth.mfa_code_invalid`），邮箱验证码和恢复码不能用于改密确认；未启用 TOTP 的账号省略 `code`。
+- `GET /auth/me`：基础字段包含 `has_password`；返回的 `preferences` 除了内置界面偏好外，还可能包含 `preferences.custom`，用于自定义前端读写自己的用户级 KV 配置
 - `PATCH /auth/preferences`：只会合并请求体里非 `null` 的内置字段，并返回完整的最新偏好对象；当前偏好里也包含 `storage_event_stream_enabled`
   还支持两个和自定义前端有关的字段：
   - `custom`：把任意 JSON 值按 key 合并写入当前用户的自定义偏好

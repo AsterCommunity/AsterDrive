@@ -29,6 +29,8 @@
 	"settings_template_variable_email_desc": "The email address being verified.",
 	"settings_template_variable_provider_name_label": "Provider Name",
 	"settings_template_variable_provider_name_desc": "The display name of the external sign-in provider, such as Google, GitHub, or company SSO.",
+	"settings_template_variable_external_account_label": "External Account",
+	"settings_template_variable_external_account_desc": "The login or id of the account at the external provider.",
 	"settings_template_variable_code_label": "Code",
 	"settings_template_variable_code_desc": "The one-time code generated for the current email.",
 	"settings_template_variable_site_name_label": "Site Name",

@@ -241,8 +241,11 @@ pub struct UpdateProfileReq {
 #[derive(Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 pub struct ChangePasswordReq {
-    /// Current password, for re-authentication.
-    pub current_password: String,
+    /// Current password, for re-authentication. Omit it (or send `null`) to set the
+    /// first password of an account that has none: the recent sign-in proves the request.
+    /// An account that has a password answers `auth.current_password_required` without it.
+    #[serde(default)]
+    pub current_password: Option<String>,
     /// New password to set.
     pub new_password: String,
     /// TOTP second-factor code, required when the account has TOTP enabled.

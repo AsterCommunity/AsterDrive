@@ -252,6 +252,7 @@ async fn init_upload_for_scope(
             | ApiErrorCode::AuthInvitationRevoked
             | ApiErrorCode::AuthInvitationAccepted
             | ApiErrorCode::AuthPasswordChangeRequired
+            | ApiErrorCode::AuthCurrentPasswordRequired
             | ApiErrorCode::AuthAccessReviewPending
             | ApiErrorCode::AuthAccessReviewNotDue
             | ApiErrorCode::AuthRecentSignInRequired

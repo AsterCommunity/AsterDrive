@@ -288,7 +288,7 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 6. 没有占用且邮箱已受证明时，`auto_provision_enabled = true` 立即创建本地账号，`false` 在邮件补验后创建；创建仍遵循注册开关、邮箱和域名规则。
 7. 需要 MFA 时先完成第二因子再签发 session。若事务执行期间目标用户或 identity 已由另一请求创建，当前补验流程失败并要求重新登录，不转为未经完整认证的已有账号关联。
 
-provider 表不再保存 `require_email_verified` 或 `auto_link_verified_email_enabled`（`m20261229_000001_external_auth_provider_policy` 删除这两列并新增 `authoritative_domains` 与 `trusted_tenant`）：Forge 的登录内核按邮箱声明与权威域名判断担保程度、从不按邮箱自动关联已有账号。Drive 的 `hooks.rs` 把这两列填入 `ProviderPolicy`：权威域名内 provider 已核实的地址算作权威（新建账号直接处于已证明状态）；`trusted_tenant` 只能是 Microsoft provider 配置的单一租户 UUID，保存时经 Forge `microsoft::trusted_tenant` 校验，运行时若已不匹配则记录警告并按 `None` 处理（fail closed）。未配置权威域名/受信任租户时只有 provider 返回的已核实声明能证明邮箱（Microsoft / QQ 除外），其余地址进入邮件补验。自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
+provider 表不再保存 `require_email_verified` 或 `auto_link_verified_email_enabled`（`m20261229_000001_external_auth_provider_policy` 删除这两列并新增 `authoritative_domains` 与 `trusted_tenant`）：Forge 的登录内核按邮箱声明与权威域名判断担保程度、从不按邮箱自动关联已有账号。Drive 的 `hooks.rs` 把这两列填入 `ProviderPolicy`：权威域名内 provider 已核实的地址算作权威（新建账号直接处于已证明状态）；`trusted_tenant` 只能是 Microsoft provider 配置的单一租户 UUID，保存时经 Forge `microsoft::trusted_tenant` 校验，运行时若已不匹配则记录警告并按 `None` 处理（fail closed）。未配置权威域名/受信任租户时只有 provider 返回的已核实声明能证明邮箱（Microsoft / QQ 除外），其余地址进入邮件补验。自动创建用户时，Forge 创建的账号不设本地密码：外部 provider 继续是其登录方式，Drive 默认不强制其设置本地密码（`FlowPolicy::with_external_password_change(PasswordChangeDue::Waived)`）。用户可在 `设置 -> 安全` 中不填当前密码直接设置首个本地密码（由近期登录证明）；`auth_external_first_password_required`（默认 `false`）是可选的运维开关，开启后新创建的外部账号在首次登录时需设置本地密码（`PasswordChangeDue::Required`）。`GET /auth/me` 返回 `has_password`，设置页据此在无本地密码时渲染首次设密表单而不是要求输入当前密码。
 
 ## 浏览器绑定、MFA 与升级
 

@@ -91,6 +91,7 @@ async fn audit_actions_for(state: &PrimaryAppState, action: AuditAction) -> Vec<
         .map(|entry| {
             serde_json::json!({
                 "action": entry.action,
+                "user_id": entry.user_id,
                 "entity_type": entry.entity_type,
                 "entity_id": entry.entity_id,
                 "entity_name": entry.entity_name,
@@ -269,4 +270,140 @@ async fn email_change_to_taken_address_mails_owner_without_naming_accounts() {
     .await;
     let me_body: Value = test::read_body_json(me).await;
     assert_eq!(me_body["data"]["email"], "bobby@example.com");
+}
+
+#[actix_web::test]
+async fn flow_mail_recipient_name_uses_profile_display_name() {
+    let (state, _mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    let (access, _) = login_user!(app, "alice", "password123");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::patch()
+            .uri("/api/v1/auth/profile")
+            .insert_header(("Cookie", common::access_cookie_header(&access)))
+            .insert_header(common::csrf_header_for(&access))
+            .set_json(json!({ "display_name": "Alice Display" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": "alice@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+
+    let outbox = wait_for_outbox(&state, MailTemplate::PasswordReset).await;
+    assert_eq!(outbox.to_name.as_deref(), Some("Alice Display"));
+    let payload: Value =
+        serde_json::from_str(outbox.payload_json.as_ref()).expect("payload should be JSON");
+    assert_eq!(payload["username"], "alice");
+}
+
+#[actix_web::test]
+async fn registration_activation_mail_queue_refusal_is_audited() {
+    let (mut state, mailbox) = fixture().await;
+    common::auth_kernel::reconnect_without_mail_worker(&mut state).await;
+    let app = create_test_app!(state.clone());
+
+    let resp = test::call_service(&app, register_request("fresh", "fresh@example.com")).await;
+    assert_eq!(resp.status(), 201);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["requires_activation"], true);
+    assert_eq!(body["data"]["email_verified"], false);
+
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
+    assert!(
+        mailbox.messages().is_empty(),
+        "the refused queue call sends nothing"
+    );
+
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .expect("audit entries should flush");
+    let entries = audit_actions_for(&state, AuditAction::MailDeliveryFailed).await;
+    assert_eq!(entries.len(), 1);
+    let account_id = entries[0]["user_id"]
+        .as_i64()
+        .expect("the audit names the created account");
+    assert!(account_id > 0);
+    let account = state
+        .account_store()
+        .find_in(
+            state.writer_db(),
+            aster_forge_auth::AccountId::new(account_id),
+        )
+        .await
+        .expect("account lookup should succeed")
+        .expect("registration committed an awaiting-activation account");
+    assert_eq!(account.email(), "fresh@example.com");
+    assert!(matches!(
+        account.standing(),
+        aster_forge_auth::accounts::EmailStanding::AwaitingActivation
+    ));
+    assert_eq!(entries[0]["entity_type"], "mail");
+    let details: Value = serde_json::from_str(
+        entries[0]["details"]
+            .as_str()
+            .expect("details should be stored as JSON"),
+    )
+    .expect("details should parse");
+    assert_eq!(details["template_code"], "register_activation");
+    assert_eq!(details["to_address"], "fresh@example.com");
+    assert!(
+        details["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("worker")),
+        "details should name the refusal: {details}"
+    );
+}
+
+#[actix_web::test]
+async fn registration_taken_address_notice_queue_refusal_is_audited() {
+    let (mut state, mailbox) = fixture().await;
+    common::auth_kernel::reconnect_without_mail_worker(&mut state).await;
+    let app = create_test_app!(state.clone());
+
+    let resp = test::call_service(&app, register_request("prober", "alice@example.com")).await;
+    assert_eq!(resp.status(), 201);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["requires_activation"], true);
+
+    common::flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender)
+        .await;
+    assert!(
+        mailbox.messages().is_empty(),
+        "the refused notice sends nothing"
+    );
+
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .expect("audit entries should flush");
+    let entries = audit_actions_for(&state, AuditAction::MailDeliveryFailed).await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["user_id"], 0);
+    assert_eq!(entries[0]["entity_type"], "mail");
+    let details: Value = serde_json::from_str(
+        entries[0]["details"]
+            .as_str()
+            .expect("details should be stored as JSON"),
+    )
+    .expect("details should parse");
+    assert_eq!(details["template_code"], "address_taken");
+    assert_eq!(details["to_address"], "alice@example.com");
+    assert!(
+        details["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("worker")),
+        "details should name the refusal: {details}"
+    );
 }

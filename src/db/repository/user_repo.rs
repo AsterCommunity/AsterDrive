@@ -94,6 +94,7 @@ pub(crate) fn user_from_account(
         role: profile.map_or(UserRole::User, |profile| profile.role),
         status: user_status_of(account.status()),
         must_change_password: account.must_change_password(),
+        has_password: account.has_password(),
         session_version,
         email_verified_at,
         pending_email: None,

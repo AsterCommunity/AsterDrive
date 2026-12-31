@@ -782,6 +782,7 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `max_versions_per_file`
 - `auth_allow_user_registration`
 - `auth_register_activation_enabled`
+- `auth_external_first_password_required`
 - `auth_local_email_allowlist`
 - `auth_local_email_blocklist`
 - `auth_passkey_login_enabled`

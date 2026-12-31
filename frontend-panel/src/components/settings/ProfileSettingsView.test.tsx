@@ -122,6 +122,7 @@ function user(overrides: Partial<MeResponse> = {}): MeResponse {
 		created_at: "2026-01-01T00:00:00Z",
 		email: "alice@example.test",
 		email_verified: true,
+		has_password: true,
 		id: 7,
 		preferences: {},
 		profile: {

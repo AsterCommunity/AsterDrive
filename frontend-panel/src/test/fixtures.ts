@@ -22,6 +22,7 @@ export function createMeResponse(
 		status: "active",
 		must_change_password: false,
 		session_status: "authenticated",
+		has_password: true,
 		reverify_method: "unavailable",
 		recent_until: "2026-04-08T00:10:00Z",
 		now: "2026-04-08T00:00:00Z",

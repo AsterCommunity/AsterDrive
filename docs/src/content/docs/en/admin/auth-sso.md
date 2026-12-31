@@ -139,6 +139,8 @@ The actual flow is decided by Forge:
 
 QQ returns no email, Microsoft does not treat `email` as a verified primary email, and GitHub primary-email verification details live in [External Authentication](/en/reference/config/external-auth/).
 
+Accounts auto-created by an external provider have no local password. AsterDrive leaves them passwordless by default, so the external provider is the way to sign in; the user can optionally set a first local password under `Settings -> Security` without entering a current password. The `Require first password for external accounts` switch under `Admin -> System Settings -> User Management -> Registration & Login` (default off) makes newly created external accounts set a local password at their first sign-in; accounts created earlier stay passwordless unless an administrator requires a password change.
+
 If an external identity cannot sign in directly, the user either signs in and binds an existing account, or continues through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login verification mail template under `Admin -> System Settings -> Mail Delivery`; see [Mail Delivery](/en/admin/mail/).
 
 Deleting a provider deletes its external identity bindings, but does not delete existing local users. Users view and unbind their own external identities under `Settings -> Security -> External Identities`.

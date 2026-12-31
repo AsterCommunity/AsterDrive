@@ -135,6 +135,10 @@ export function isPasswordChangeRequiredError(error: unknown): boolean {
 	return readRawErrorCode(error) === ApiErrorCode.AuthPasswordChangeRequired;
 }
 
+export function isCurrentPasswordRequiredError(error: unknown): boolean {
+	return readRawErrorCode(error) === ApiErrorCode.AuthCurrentPasswordRequired;
+}
+
 export function mfaSecondFactorFailure(
 	error: unknown,
 ): "required" | "invalid" | null {

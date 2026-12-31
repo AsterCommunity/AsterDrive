@@ -33,6 +33,7 @@ use crate::errors::{
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error, token_lifetimes};
 use crate::services::commit_effects::CommitEffects;
+use crate::services::mail::{audit as mail_audit, template::MailTemplate};
 use crate::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::entities::account_profile;
 use aster_drive_model::types::{AvatarSource, StoredUserConfig, UserRole};
@@ -373,11 +374,20 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
         Reg::Created { account_id, then } => {
             match then {
                 AfterRegistration::Activation(mail) => {
-                    if let Err(error) = kernel
+                    if let Err(refused) = kernel
                         .flows()
                         .queue_registration_mail(mail, context.clone())
                     {
-                        tracing::warn!(%error, "registration activation mail was not queued");
+                        tracing::warn!(%refused, "registration activation mail was not queued");
+                        audit_registration_mail_lost(
+                            state,
+                            context,
+                            account_id.get(),
+                            email_parsed.as_str(),
+                            MailTemplate::RegisterActivation,
+                            &refused,
+                        )
+                        .await;
                     }
                 }
                 AfterRegistration::SignIn(_) => {}
@@ -393,17 +403,57 @@ pub async fn register_with_origin<S: SharedRuntimeState>(
         Reg::Taken(mail) => {
             // Best-effort like the activation mail: a refusal says nothing went out, not that
             // the registration failed, and the response stays "check your mail".
-            if let Err(error) = kernel
+            if let Err(refused) = kernel
                 .flows()
                 .queue_registration_mail(mail, context.clone())
             {
-                tracing::warn!(%error, "taken-address notice was not queued");
+                tracing::warn!(%refused, "taken-address notice was not queued");
+                audit_registration_mail_lost(
+                    state,
+                    context,
+                    0,
+                    email_parsed.as_str(),
+                    MailTemplate::AddressTaken,
+                    &refused,
+                )
+                .await;
             }
             Ok(RegisterOutcome::AddressTaken)
         }
         Reg::EmailTaken => Err(email_taken()),
         Reg::UsernameTaken => Err(username_taken()),
     }
+}
+
+/// Records a registration mail the flows refused to queue: the registration itself committed,
+/// so the account remains awaiting activation (or the address owner unnotified) and the audit
+/// explains why nothing went out.
+async fn audit_registration_mail_lost<S: SharedRuntimeState>(
+    state: &S,
+    context: &AuditRequestInfo,
+    actor_user_id: i64,
+    to_address: &str,
+    template: MailTemplate,
+    refused: &RequestRefused,
+) {
+    let error = refused.to_string();
+    mail_audit::log_delivery_failed(
+        state,
+        mail_audit::MailAuditInput {
+            actor_user_id,
+            ip_address: context.ip_address.as_deref(),
+            user_agent: context.user_agent.as_deref(),
+            to_address,
+            to_name: None,
+            template_code: template.code().as_str(),
+            subject: None,
+            outbox_id: None,
+            attempt_count: None,
+            error: Some(&error),
+            correlation_id: None,
+        },
+    )
+    .await;
 }
 
 /// Queues an activation mail for the account named by `identifier`.
@@ -597,7 +647,7 @@ pub async fn confirm_email_change_for_request<S: SharedRuntimeState>(
 pub async fn change_password_for_request<S: SharedRuntimeState>(
     state: &S,
     req: &HttpRequest,
-    current_password: &str,
+    current_password: Option<&str>,
     new_password: &str,
     second_factor_code: Option<&str>,
     delivery: SessionDelivery,
@@ -616,7 +666,7 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
         .map(ReverifyInput::Totp);
     let request = PasswordChangeRequest {
         proof: &proof,
-        current: Some(current_password),
+        current: current_password,
         new: new_password,
         source: client.address,
         second_factor,
@@ -647,11 +697,12 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
             Err(password_rejected_error(rejected, new_password))
         }
         PasswordChange::SignInAgain => Err(crate::errors::auth_sign_in_again(
-            "sign in again to change the password",
+            "sign in again to change your password",
         )),
-        PasswordChange::CurrentPasswordRequired => {
-            Err(AsterError::validation_error("current password is required"))
-        }
+        PasswordChange::CurrentPasswordRequired => Err(validation_error_with_code(
+            ApiErrorCode::AuthCurrentPasswordRequired,
+            "current password is required",
+        )),
         PasswordChange::SecondFactorNeeded => Err(auth_mfa_failed_with_code(
             ApiErrorCode::AuthMfaFactorRequired,
             "a second-factor code is required",

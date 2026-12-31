@@ -94,6 +94,8 @@ Each group can change separately:
 - Subject
 - Body (HTML)
 
+The external login email verification and new external sign-in method templates expose `{{external_account}}` (the account login or id at the provider). Flow mails use the recipient's profile display name when set, otherwise their username, as the envelope `To` display name.
+
 :::tip[No need to guess variable names]
 The right side of the page lists the magic variables available for the current template — copy from there.
 :::
