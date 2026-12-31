@@ -25,13 +25,14 @@ use super::context::RequestClient;
 use super::session::{PanelSession, SessionDelivery};
 use super::sign_in::{FactorCompletion, PasswordLoginOutcome, complete_first_factor};
 use crate::api::api_error_code::ApiErrorCode;
+use crate::constants::USERNAME_POLICY;
 use crate::db::repository::{account_profile_repo, system_initialization_repo};
 use crate::errors::{
     AsterError, Result, auth_forbidden_with_code, auth_invalid_credentials_with_code,
     auth_mfa_failed_with_code, validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::kernel::{USERNAME_POLICY, map_flow_error, token_lifetimes};
+use crate::services::auth::kernel::{map_flow_error, token_lifetimes};
 use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::entities::account_profile;

@@ -149,7 +149,9 @@ fn public_frontend_download_config(
 }
 
 /// Returns the public preview app registry, keeping the default entries when unset.
-pub fn get_public_preview_apps(state: &impl SharedRuntimeState) -> apps::PublicPreviewAppsConfig {
+pub fn get_public_preview_apps(
+    state: &impl SharedRuntimeState,
+) -> crate::config::preview_apps::PublicPreviewAppsConfig {
     apps::get_public_preview_apps(state)
 }
 

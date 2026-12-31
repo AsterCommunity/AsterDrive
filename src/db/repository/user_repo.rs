@@ -16,10 +16,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::api::pagination::AdminUserSortBy;
 use crate::db::repository::account_profile_repo;
 use crate::db::repository::cursor::{decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminUserSortBy;
 use aster_drive_model::entities::account_profile;
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{UserRole, UserStatus};
@@ -620,7 +620,7 @@ pub async fn find_by_username<C: ConnectionTrait>(
 ) -> Result<Option<user::Model>> {
     let Ok(identifier) = aster_forge_validation::identity::login::LoginIdentifier::parse(
         username,
-        &crate::services::auth::kernel::USERNAME_POLICY,
+        &crate::constants::USERNAME_POLICY,
     ) else {
         return Ok(None);
     };
@@ -665,7 +665,7 @@ pub async fn find_by_username_or_email<C: ConnectionTrait>(
 ) -> Result<Option<user::Model>> {
     let Ok(parsed) = aster_forge_validation::identity::login::LoginIdentifier::parse(
         identifier,
-        &crate::services::auth::kernel::USERNAME_POLICY,
+        &crate::constants::USERNAME_POLICY,
     ) else {
         return Ok(None);
     };

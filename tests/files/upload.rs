@@ -7428,7 +7428,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     assert!(futures::poll!(&mut authentication).is_pending());
 
     // Projection 查询仍走 reader；service 自己还必须从 writer 验证当前产品资格。
-    let query: aster_drive::api::pagination::FolderListQuery =
+    let query: aster_drive::pagination::FolderListQuery =
         serde_json::from_value(serde_json::json!({})).unwrap();
     let params =
         aster_drive::services::files::folder::FolderListParams::from_query(&query).unwrap();
@@ -9470,11 +9470,11 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
     assert!(original.resource.request.url.starts_with(&endpoint));
     assert_eq!(
         original.resource.request.credentials,
-        aster_drive::api::dto::files::FileResourceCredentials::Omit
+        aster_drive::services::files::file::resource_types::FileResourceCredentials::Omit
     );
     assert_eq!(
         original.resource.request.conditional_headers,
-        aster_drive::api::dto::files::FileResourceConditionalHeaders::Forbidden
+        aster_drive::services::files::file::resource_types::FileResourceConditionalHeaders::Forbidden
     );
     aster_drive::services::files::file::update_content(
         &state,

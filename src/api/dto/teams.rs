@@ -5,7 +5,7 @@ use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use validator::{Validate, ValidationError};
 
-use crate::api::pagination::AdminTeamMemberSortBy;
+use crate::pagination::AdminTeamMemberSortBy;
 use aster_forge_api::SortOrder;
 
 /// Default page size for team listings when no limit is requested.

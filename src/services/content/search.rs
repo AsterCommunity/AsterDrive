@@ -7,10 +7,10 @@ use std::collections::HashSet;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::SortBy;
 use crate::db::repository::search_repo::{self, TagSearchFilter, TagSearchMatch};
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
+use crate::pagination::SortBy;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{
     content::tag,
@@ -98,7 +98,7 @@ fn search_validation_error(api_code: ApiErrorCode, message: impl Into<String>) -
 }
 
 fn build_search_file_list_items(
-    files: Vec<search_repo::FileSearchItem>,
+    files: Vec<aster_drive_model::types::FileSearchItem>,
     shared_file_ids: &HashSet<i64>,
     tags_by_entity: &std::collections::HashMap<
         (aster_drive_model::types::EntityType, i64),

@@ -1,4 +1,4 @@
-//! 预览应用服务子模块：`types`。
+//! 预览应用配置类型。
 
 use std::collections::BTreeMap;
 

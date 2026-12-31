@@ -5,11 +5,11 @@ pub use crate::api::dto::folders::*;
 use crate::api::dto::validate_request;
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::api::pagination::FolderListQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::{files, team_scope};
 use crate::errors::{Result, auth_forbidden_with_code};
+use crate::pagination::FolderListQuery;
 use crate::runtime::PrimaryAppState;
 use crate::services::{
     auth::local::Claims, files::folder, ops::audit::AuditContext,

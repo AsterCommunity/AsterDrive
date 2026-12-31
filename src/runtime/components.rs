@@ -63,7 +63,6 @@ pub fn primary_http_component(
     io::Error,
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
-        let configure_db = state.writer_db().clone();
         let trusted = state.config.network_trust.trusted_proxies.clone();
         let shutdown_data = web::Data::new(shutdown_token.clone());
         role_health.shutdown = shutdown_token.clone();
@@ -90,7 +89,6 @@ pub fn primary_http_component(
             .provider()
             .map(web::Data::new);
         let server = HttpServer::new(move || {
-            let db = configure_db.clone();
             let route_config = app_state.config.clone();
             let rate_limits = Arc::clone(&rate_limits);
             let trusted = trusted.clone();
@@ -127,7 +125,6 @@ pub fn primary_http_component(
                     if role.serves_api() {
                         crate::api::configure_primary(
                             cfg,
-                            &db,
                             &route_config.observability,
                             &rate_limits,
                         );

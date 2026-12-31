@@ -129,7 +129,7 @@ async fn test_completed_remote_node_enrollment_rejects_new_token() {
         &state,
         aster_forge_api::PageLimit::new(10, 100),
         None,
-        aster_drive::api::pagination::AdminRemoteNodeSortBy::CreatedAt,
+        aster_drive::pagination::AdminRemoteNodeSortBy::CreatedAt,
         aster_forge_api::SortOrder::Desc,
     )
     .await

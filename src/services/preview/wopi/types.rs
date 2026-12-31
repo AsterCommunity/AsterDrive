@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
+use crate::config::preview_apps as apps;
 use crate::services::ops::audit::AuditRequestInfo;
-use crate::services::preview::apps;
 
 /// Maximum byte length accepted for the `X-WOPI-Lock` / `X-WOPI-OldLock` headers.
 pub(crate) const MAX_WOPI_LOCK_LEN: usize = 1024;

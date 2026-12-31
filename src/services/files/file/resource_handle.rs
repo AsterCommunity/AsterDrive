@@ -2,7 +2,7 @@
     test,
     expect(clippy::indexing_slicing, reason = "test code: a panic fails the test")
 )]
-use crate::api::dto::files::{
+use super::resource_types::{
     FileResourceConditionalHeaders, FileResourceCredentials, FileResourceDeliveryInfo,
     FileResourceDeliveryMode, FileResourceHandle, FileResourceHandleRequest, FileResourceIdentity,
     FileResourceLifecycleInfo, FileResourcePurpose, FileResourceRedirectPolicy,
@@ -398,14 +398,14 @@ mod tests {
     use sea_orm::{ActiveModelTrait, Set};
     use tokio::io::AsyncRead;
 
-    use crate::api::dto::files::{
+    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+    use crate::db::repository::file_repo;
+    use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+    use crate::services::files::file::resource_types::{
         FileResourceConditionalHeaders, FileResourceCredentials, FileResourceDeliveryMode,
         FileResourceHandleRequest, FileResourcePurpose, FileResourceRedirectPolicy,
         FileResourceRepresentation,
     };
-    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
-    use crate::db::repository::file_repo;
-    use crate::runtime::{PrimaryAppState, SharedRuntimeState};
     use crate::services::workspace::storage::WorkspaceStorageScope;
     use crate::services::{mail::sender, media::processing, storage_policy::policy};
     use crate::storage::{DriverRegistry, PolicySnapshot};

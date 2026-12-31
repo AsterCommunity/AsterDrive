@@ -1,6 +1,6 @@
-use crate::api::pagination::AdminLockSortBy;
 use crate::db::repository::lock_repo;
 use crate::errors::Result;
+use crate::pagination::AdminLockSortBy;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::resource_lock;

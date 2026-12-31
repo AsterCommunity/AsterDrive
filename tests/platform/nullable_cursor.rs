@@ -63,7 +63,7 @@ async fn walk_last_probe_pages(
                 state.writer_db(),
                 limit,
                 after.clone(),
-                aster_drive::api::pagination::AdminRemoteNodeSortBy::LastProbeAt,
+                aster_drive::pagination::AdminRemoteNodeSortBy::LastProbeAt,
                 sort_order,
             )
             .await

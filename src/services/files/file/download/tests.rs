@@ -947,12 +947,12 @@ async fn onedrive_strict_filename_mode_requires_provider_name_match() {
 
 #[actix_web::test]
 async fn onedrive_strict_resource_handles_relax_only_authorized_blob_consumers() {
-    use crate::api::dto::files::{
-        FileResourceCredentials, FileResourceDeliveryMode, FileResourceHandleRequest,
-        FileResourcePurpose, FileResourceRepresentation,
-    };
     use crate::services::files::file::resource_handle::{
         FileResourcePathSet, resolve_file_resource_handle,
+    };
+    use crate::services::files::file::resource_types::{
+        FileResourceCredentials, FileResourceDeliveryMode, FileResourceHandleRequest,
+        FileResourcePurpose, FileResourceRepresentation,
     };
     use crate::storage::drivers::onedrive::{
         MicrosoftGraphClient, MicrosoftGraphClientConfig, OneDriveDriver,
@@ -1060,7 +1060,7 @@ async fn onedrive_strict_resource_handles_relax_only_authorized_blob_consumers()
                     assert_eq!(resource.request.credentials, FileResourceCredentials::Omit);
                     assert_eq!(
                         resource.request.conditional_headers,
-                        crate::api::dto::files::FileResourceConditionalHeaders::Forbidden
+                        crate::services::files::file::resource_types::FileResourceConditionalHeaders::Forbidden
                     );
                 } else {
                     assert!(resource.request.url.starts_with("/api/files/1/download?"));

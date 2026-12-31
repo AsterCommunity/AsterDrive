@@ -2365,7 +2365,7 @@ pub async fn rename_test_account(
     use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
     use aster_forge_auth::{AccountId, AuthConnection};
     use aster_forge_db::transaction::with_transaction_effects;
-    let username = aster_drive::services::auth::kernel::USERNAME_POLICY
+    let username = aster_drive::constants::USERNAME_POLICY
         .parse(username)
         .expect("renamed test username should satisfy the product policy");
     let kernel = state.account_kernel();
@@ -2523,7 +2523,6 @@ macro_rules! create_test_app {
     ($state:expr $(, $registry:expr)?) => {{
         use actix_web::{App, test, web};
         let state = $state;
-        let db = state.writer_db().clone();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = wrap_test_request_defaults!(
             App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -2540,7 +2539,7 @@ macro_rules! create_test_app {
                 ))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limits)
                 }),
         )
         .await
@@ -2840,8 +2839,6 @@ macro_rules! setup_with_webdav {
     (with_state) => {{
         use actix_web::{App, test, web};
         let state = common::setup().await;
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
@@ -2855,8 +2852,8 @@ macro_rules! setup_with_webdav {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
         )
         .await;
@@ -2873,8 +2870,6 @@ macro_rules! setup_with_webdav_and_mail {
         let state = common::setup().await;
         let db = state.writer_db().clone();
         let mail_sender = state.mail_sender.clone();
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limits = common::test_app_rate_limits(&state.config.rate_limit).await;
         let app = test::init_service(
@@ -2888,8 +2883,8 @@ macro_rules! setup_with_webdav_and_mail {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
             .configure(move |cfg| {
-                aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limits);
+                aster_drive::webdav::configure(cfg, &webdav_config);
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits);
             }),
         )
         .await;

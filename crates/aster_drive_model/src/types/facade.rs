@@ -24,6 +24,7 @@ pub use super::preferences::{
     UserPreferences,
 };
 pub use super::resource_lock::{LockDepth, LockMode, LockOrigin, LockRootKind, LockWorkspaceType};
+pub use super::search::FileSearchItem;
 pub use super::sort::SortBy;
 pub use super::storage_credential::{
     MicrosoftGraphCloud, MicrosoftGraphTenantError, StorageAuthorizationFlowStatus,

@@ -8,14 +8,13 @@
         reason = "test code: a panic fails the test"
     )
 )]
-use crate::api::dto::files::{
-    ArchivePreviewQuery, DownloadQuery, FileResourceHandleRequest, OpenWopiRequest,
-};
+use crate::api::dto::files::{ArchivePreviewQuery, DownloadQuery, OpenWopiRequest};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
+use crate::services::files::file::resource_types::FileResourceHandleRequest;
 use crate::services::{
     auth::local::Claims,
     files::archive::preview,
@@ -184,7 +183,7 @@ pub async fn get_preview_link(
     params(("id" = i64, Path, description = "File ID")),
     request_body = FileResourceHandleRequest,
     responses(
-        (status = 200, description = "Resolved file resource handle", body = inline(ApiResponse<crate::api::dto::files::FileResourceHandle>)),
+        (status = 200, description = "Resolved file resource handle", body = inline(ApiResponse<crate::services::files::file::resource_types::FileResourceHandle>)),
         (status = 400, description = "Invalid resource handle request"),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 404, description = "File not found"),
@@ -548,7 +547,7 @@ pub(crate) async fn team_get_preview_link(
     ),
     request_body = FileResourceHandleRequest,
     responses(
-        (status = 200, description = "Resolved team file resource handle", body = inline(ApiResponse<crate::api::dto::files::FileResourceHandle>)),
+        (status = 200, description = "Resolved team file resource handle", body = inline(ApiResponse<crate::services::files::file::resource_types::FileResourceHandle>)),
         (status = 400, description = "Invalid resource handle request"),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
@@ -1100,14 +1099,14 @@ pub(crate) fn thumbnail_response(
 #[cfg(test)]
 mod tests {
     use super::{image_preview_response, thumbnail_response};
-    use crate::api::dto::files::{
+    use crate::config::{Config, DatabaseConfig, RateLimitConfig, RuntimeConfig};
+    use crate::db::repository::file_repo;
+    use crate::runtime::PrimaryAppState;
+    use crate::services::files::file::resource_types::{
         FileResourceConditionalHeaders, FileResourceCredentials, FileResourceDeliveryMode,
         FileResourceHandle, FileResourcePurpose, FileResourceRedirectPolicy,
         FileResourceRepresentation,
     };
-    use crate::config::{Config, DatabaseConfig, RateLimitConfig, RuntimeConfig};
-    use crate::db::repository::file_repo;
-    use crate::runtime::PrimaryAppState;
     use crate::services::files::file::{ImagePreviewResult, ThumbnailResult};
     use crate::services::workspace::storage::WorkspaceStorageScope;
     use crate::services::{auth::local, mail::sender, media::processing};
@@ -1476,7 +1475,7 @@ mod tests {
         assert_eq!(handle.delivery.mode, FileResourceDeliveryMode::BlobUrl);
         assert_eq!(handle.delivery.mime_type.as_deref(), Some("image/png"));
 
-        let decoded: crate::api::dto::files::FileResourceHandleRequest =
+        let decoded: crate::services::files::file::resource_types::FileResourceHandleRequest =
             serde_json::from_value(serde_json::json!({
                 "purpose": "preview",
                 "delivery_mode": "blob_url"

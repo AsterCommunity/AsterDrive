@@ -48,14 +48,13 @@ use aster_forge_utils::time::TimeSource;
 use aster_forge_validation::identity::username::UsernamePolicy;
 
 use crate::config::{MasterKeySetting, RateLimitConfig, RuntimeConfig};
+use crate::constants::USERNAME_POLICY;
 use crate::errors::{AsterError, Result};
 use crate::services::auth::account_runtime::AccountRuntimeHooks;
 use crate::services::auth::hooks::DriveAccountHooks;
 
 mod schema;
 
-/// Drive's one username policy: 4 to 16 ASCII letters, digits, `-` and `_`.
-pub const USERNAME_POLICY: UsernamePolicy = UsernamePolicy::ASCII_4_TO_16;
 /// The prefix of Drive's session cookies (`[__Host-]drive-access`, `-refresh`, `-csrf`).
 pub const COOKIE_PREFIX: &str = "drive";
 /// The login backoff's cache namespace.

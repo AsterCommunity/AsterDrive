@@ -3,18 +3,19 @@ use crate::services::workspace::scope::{
     AdminContentOperation, authorize_admin_actor, authorize_admin_content_access,
 };
 use crate::{
-    api::{
-        api_error_code::ApiErrorCode,
-        dto::files::{
-            FileResourceDeliveryMode, FileResourceHandleRequest, FileResourcePurpose,
-            FileResourceRepresentation,
-        },
-    },
+    api::api_error_code::ApiErrorCode,
     db::repository::{file_repo, revision_repo},
     errors::{AsterError, Result},
     runtime::PrimaryAppState,
     services::{
-        auth::local::Claims, files::file, ops::audit, workspace::scope::ensure_file_resource_scope,
+        auth::local::Claims,
+        files::file,
+        files::file::resource_types::{
+            FileResourceDeliveryMode, FileResourceHandleRequest, FileResourcePurpose,
+            FileResourceRepresentation,
+        },
+        ops::audit,
+        workspace::scope::ensure_file_resource_scope,
     },
 };
 use actix_web::http::header::HeaderValue;
@@ -202,12 +203,14 @@ async fn prepare(
     .await?;
     aster_forge_db::transaction::commit(txn).await?;
     if resource.lifecycle.is_none() {
-        resource.lifecycle = Some(crate::api::dto::files::FileResourceLifecycleInfo {
-            expires_at: grant.expires_at,
-        });
+        resource.lifecycle = Some(
+            crate::services::files::file::resource_types::FileResourceLifecycleInfo {
+                expires_at: grant.expires_at,
+            },
+        );
     }
     if resource.request.redirect_policy
-        == crate::api::dto::files::FileResourceRedirectPolicy::MayCrossOrigin
+        == crate::services::files::file::resource_types::FileResourceRedirectPolicy::MayCrossOrigin
     {
         file::record_download_metric(
             state,

@@ -321,7 +321,6 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
 macro_rules! create_test_app_with_cors {
     ($state:expr) => {{
         let state = $state;
-        let db = state.writer_db().clone();
         let limits = common::test_rate_limits(&state.config.rate_limit).await;
         test::init_service(
             wrap_test_request_defaults!(
@@ -334,7 +333,7 @@ macro_rules! create_test_app_with_cors {
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limits)
                 }),
         )
         .await

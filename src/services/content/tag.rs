@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
+use crate::constants::TAG_PROPERTY_NAMESPACE;
 use crate::db::repository::{file_repo, folder_repo, property_repo, tag_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
@@ -22,8 +23,6 @@ use aster_drive_model::entities::tag;
 use aster_drive_model::types::{EntityType, TagScopeType};
 use aster_forge_api::{CursorPage, PageLimit, SortOrderNameIdCursor};
 
-/// System property namespace under which tag associations are stored.
-pub const TAG_PROPERTY_NAMESPACE: &str = "system.tags";
 /// Maximum number of characters allowed in a tag name.
 pub const TAG_NAME_MAX_CHARS: usize = 64;
 const MAX_TAGS_PER_ENTITY: usize = 64;
