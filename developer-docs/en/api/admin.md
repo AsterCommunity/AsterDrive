@@ -648,6 +648,10 @@ Authentication controls include `auth_password_login_enabled`, which defaults to
 leaving administrator password assignment and authenticated password management
 available. Disabling both password and Passkey login requires an enabled external
 provider; the last enabled external provider is then protected from disable/delete.
+`auth_external_first_password_required` defaults to `false`: accounts created by an
+external provider stay passwordless and report `has_password = false` on `/auth/me` until they set
+a first local password through `PUT /auth/password` without `current_password`;
+enabling it makes newly created external accounts owe a first password at their first sign-in.
 
 Archive and WebDAV operational keys include:
 

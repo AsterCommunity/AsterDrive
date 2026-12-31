@@ -129,6 +129,7 @@ done
 - `auth_passkey_login_enabled` —— 是否允许用户用已登记的 Passkey 登录
 - `auth_allow_user_registration` —— 公开注册开关
 - `auth_register_activation_enabled` —— 新注册用户是否必须先完成邮箱激活
+- `auth_external_first_password_required` —— 外部登录创建的新账号是否必须在首次登录时设置本地密码；默认 `false`，外部账号可以保持无密码，用户也可稍后在 `设置 -> 安全` 中设置首个本地密码
 - `auth_local_email_allowlist` —— 本地注册和本地邮箱改绑允许使用的邮箱或精确域名
 - `auth_local_email_blocklist` —— 本地注册和本地邮箱改绑禁止使用的邮箱或精确域名
 - 外部认证邮箱验证、登录邮箱验证码等邮件模版 —— 在 `邮件投递` 分组里维护
