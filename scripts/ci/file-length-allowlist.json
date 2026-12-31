@@ -59,7 +59,6 @@
   "src/storage/remote_protocol/tunnel/client.rs": 2264,
   "src/storage/remote_protocol/tunnel/server/proxy.rs": 1359,
   "src/storage/remote_protocol/tunnel/server/tests.rs": 1499,
-  "src/webdav/auth.rs": 1367,
   "src/webdav/backend/lock.rs": 1815,
   "src/webdav/backend/mod.rs": 1936,
   "src/webdav/handler_tests/mod.rs": 2819,

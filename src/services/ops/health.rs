@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::errors::{AsterError, Result};
-use crate::runtime::{FollowerRuntimeState, RemoteProtocolRuntimeState, SharedRuntimeState};
+use crate::runtime::{
+    FollowerRuntimeState, LoggingHealth, LoggingHealthRuntimeState, LoggingSinkBaseline,
+    RemoteProtocolRuntimeState, SharedRuntimeState,
+};
 use crate::services::remote::remote_node;
 use aster_forge_audit::{AuditWriter, AuditWriterCheckpoint};
 use aster_forge_runtime::{
@@ -18,6 +21,9 @@ const REMOTE_NODES_HEALTH_COMPONENT: &str = "remote_nodes";
 /// component identity.
 pub const AUDIT_HEALTH_CHECK: &str = aster_forge_audit::AUDIT_COMPONENT;
 const AUDIT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Health-report name of the process log outputs' check.
+pub const LOGGING_HEALTH_CHECK: &str = "logging";
+const LOGGING_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Readiness probe for a primary process: deployment topology, system setup
 /// state, and the system default storage policy's driver must all be usable.
@@ -83,11 +89,11 @@ pub async fn check_follower_ready<S: FollowerRuntimeState>(state: &S) -> Result<
     Ok("ready")
 }
 
-/// Runs the primary diagnostics health checks (database, cache, audit writer, remote nodes)
-/// and records the resulting report in metrics.
+/// Runs the primary diagnostics health checks (database, cache, audit writer, log outputs,
+/// remote nodes) and records the resulting report in metrics.
 pub async fn run_primary_system_health_checks<S>(state: &S) -> SystemHealthReport
 where
-    S: RemoteProtocolRuntimeState + Clone + Send + Sync + 'static,
+    S: RemoteProtocolRuntimeState + LoggingHealthRuntimeState + Clone + Send + Sync + 'static,
 {
     tracing::debug!("running primary system health checks");
     let mut registry = RuntimeComponentRegistry::new();
@@ -116,11 +122,11 @@ where
 }
 
 /// Builds the primary instance's health component bundle: the Forge database and cache probes,
-/// the audit writer's refusal/failure health check, and the product-level remote node
-/// diagnostics component.
+/// the audit writer's refusal/failure health check, the process log outputs' counters, and the
+/// product-level remote node diagnostics component.
 pub fn primary_health_component<S>(state: S) -> impl RuntimeComponentBundle + use<S>
 where
-    S: RemoteProtocolRuntimeState + Clone + Send + Sync + 'static,
+    S: RemoteProtocolRuntimeState + LoggingHealthRuntimeState + Clone + Send + Sync + 'static,
 {
     let database = DatabaseHealthComponent::new(state.writer_db().clone());
     let cache = aster_forge_cache::CacheHealthComponent::new(state.cache().clone());
@@ -128,12 +134,17 @@ where
         state.audit_writer().clone(),
         state.audit_health_checkpoint().clone(),
     );
+    let logging = LoggingHealthComponent::new(
+        state.logging_health().clone(),
+        state.logging_sink_baseline().clone(),
+    );
 
     move |registry: &mut RuntimeComponentRegistry| {
         registry
             .register_bundle(database)
             .register_bundle(cache)
-            .register_bundle(audit_writer);
+            .register_bundle(audit_writer)
+            .register_bundle(logging);
         registry
             .component(REMOTE_NODES_HEALTH_COMPONENT)
             .kind(RuntimeComponentKind::Product)
@@ -238,6 +249,76 @@ fn audit_writer_health_report(
     HealthComponentReport::healthy(AUDIT_HEALTH_CHECK, message)
 }
 
+/// The diagnostics bundle for the process log outputs: one `logging` health check that reports
+/// the cumulative dropped-line and refused-write counters and degrades while either grows since
+/// the previous run. Readiness checks the cumulative counters directly; this component never
+/// gates readiness.
+#[must_use = "a component does nothing until it is registered"]
+pub struct LoggingHealthComponent {
+    health: LoggingHealth,
+    baseline: LoggingSinkBaseline,
+}
+
+impl LoggingHealthComponent {
+    /// Builds the logging health check from the reader of the process guard's counters and the
+    /// baseline the runtime state carries across diagnostics runs.
+    pub const fn new(health: LoggingHealth, baseline: LoggingSinkBaseline) -> Self {
+        Self { health, baseline }
+    }
+}
+
+impl RuntimeComponentBundle for LoggingHealthComponent {
+    fn register(
+        self,
+        registry: &mut RuntimeComponentRegistry,
+        _: aster_forge_runtime::Registration,
+    ) {
+        // The baseline lives on the runtime state, not in this registration: every diagnostics
+        // run rebuilds the registry and must compare against the previous run's counters.
+        registry
+            .component(LOGGING_HEALTH_CHECK)
+            .kind(RuntimeComponentKind::Product)
+            .health(
+                LOGGING_HEALTH_CHECK,
+                HealthCheckOptions::required(Some(LOGGING_HEALTH_CHECK_TIMEOUT))
+                    .with_scopes(HealthCheckScopes::diagnostics()),
+                move || {
+                    let health = self.health.clone();
+                    let baseline = Arc::clone(&self.baseline);
+                    async move { logging_health_report(&health, &baseline) }
+                },
+            );
+    }
+}
+
+/// Builds the `logging` report from the guard's cumulative counters: the component degrades on
+/// growth since the previous check and recovers once no further line is lost, while the
+/// cumulative counters stay named either way.
+fn logging_health_report(
+    health: &LoggingHealth,
+    baseline: &Mutex<aster_forge_logging::SinkHealth>,
+) -> HealthComponentReport {
+    let sink = health.read();
+    let grew = {
+        let mut baseline = baseline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let grew = sink.dropped_lines > baseline.dropped_lines
+            || sink.write_errors > baseline.write_errors;
+        *baseline = sink;
+        grew
+    };
+    let message = format!(
+        "dropped_lines {}, write_errors {}",
+        sink.dropped_lines, sink.write_errors
+    );
+    if grew {
+        HealthComponentReport::degraded(LOGGING_HEALTH_CHECK, message)
+    } else {
+        HealthComponentReport::healthy(LOGGING_HEALTH_CHECK, message)
+    }
+}
+
 async fn check_remote_nodes_component<S: RemoteProtocolRuntimeState>(
     state: &S,
 ) -> HealthComponentReport {
@@ -277,6 +358,7 @@ async fn check_remote_nodes_component<S: RemoteProtocolRuntimeState>(
 mod tests {
     use super::{HealthComponentReport, HealthStatus, primary_health_component};
     use aster_forge_runtime::{HealthCheckScope, HealthComponentDetailValue};
+    use std::sync::{Arc, Mutex};
 
     #[tokio::test]
     async fn primary_health_component_registers_complete_drive_diagnostics() {
@@ -291,12 +373,23 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             component_names,
-            vec!["database", "cache", "audit", "remote_nodes"]
+            vec!["database", "cache", "audit", "logging", "remote_nodes"]
         );
 
         let report = registry.run_health(HealthCheckScope::Diagnostics).await;
         assert_eq!(report.status(), HealthStatus::Healthy);
-        assert_eq!(report.components.len(), 4);
+        assert_eq!(report.components.len(), 5);
+        let logging = report
+            .components
+            .iter()
+            .find(|component| component.name == "logging")
+            .expect("logging health component should run");
+        assert!(
+            logging.message.contains("dropped_lines 0")
+                && logging.message.contains("write_errors 0"),
+            "the log sink counters stay readable when healthy: {}",
+            logging.message
+        );
         let remote_nodes = report
             .components
             .iter()
@@ -367,6 +460,74 @@ mod tests {
         let recovered = run_health(state.clone()).await;
         assert_eq!(recovered.status, HealthStatus::Healthy);
         assert!(recovered.message.contains("refused_not_running 1"));
+    }
+
+    #[tokio::test]
+    async fn logging_health_check_degrades_on_growth_and_recovers() {
+        use crate::runtime::LoggingHealth;
+        use aster_forge_logging::SinkHealth;
+
+        async fn run_health(state: crate::runtime::PrimaryAppState) -> HealthComponentReport {
+            let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
+            registry.register_bundle(primary_health_component(state));
+            let report = registry
+                .run_health(aster_forge_runtime::HealthCheckScope::Diagnostics)
+                .await;
+            report
+                .components
+                .into_iter()
+                .find(|component| component.name == super::LOGGING_HEALTH_CHECK)
+                .expect("logging health component should run")
+        }
+
+        let counter = Arc::new(Mutex::new(SinkHealth::default()));
+        let source = Arc::clone(&counter);
+        let mut state = crate::runtime::tasks::test_support::setup_primary_state()
+            .await
+            .get_ref()
+            .clone();
+        state.logging_health = LoggingHealth::new(move || {
+            *source
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+
+        let healthy = run_health(state.clone()).await;
+        assert_eq!(healthy.status, HealthStatus::Healthy);
+
+        *counter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = SinkHealth {
+            dropped_lines: 2,
+            write_errors: 0,
+        };
+        let degraded = run_health(state.clone()).await;
+        assert_eq!(degraded.status, HealthStatus::Degraded);
+        assert!(
+            degraded.message.contains("dropped_lines 2")
+                && degraded.message.contains("write_errors 0"),
+            "the dropped-line count must be visible: {}",
+            degraded.message
+        );
+
+        // No further drop: the cumulative counter stays named and the component recovers.
+        let recovered = run_health(state.clone()).await;
+        assert_eq!(recovered.status, HealthStatus::Healthy);
+        assert!(recovered.message.contains("dropped_lines 2"));
+
+        *counter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = SinkHealth {
+            dropped_lines: 2,
+            write_errors: 1,
+        };
+        let wrote = run_health(state).await;
+        assert_eq!(wrote.status, HealthStatus::Degraded);
+        assert!(
+            wrote.message.contains("dropped_lines 2") && wrote.message.contains("write_errors 1"),
+            "the refused-write count must be visible: {}",
+            wrote.message
+        );
     }
 
     #[tokio::test]

@@ -2020,6 +2020,8 @@ async fn setup_with_database_url_and_pool_size(
         account_store: forge.account_store.clone(),
         account_kernel,
         audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+        logging_health: Default::default(),
+        logging_sink_baseline: Default::default(),
         system_config: forge.system_config.clone(),
         runtime_lease_store: forge.runtime_lease_store.clone(),
         scheduled_task_store: forge.scheduled_task_store.clone(),

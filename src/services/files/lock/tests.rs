@@ -287,6 +287,8 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
             )
             .await,
         audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+        logging_health: Default::default(),
+        logging_sink_baseline: Default::default(),
         system_config: forge_stores.system_config.clone(),
         runtime_lease_store: forge_stores.runtime_lease_store.clone(),
         scheduled_task_store: forge_stores.scheduled_task_store.clone(),
