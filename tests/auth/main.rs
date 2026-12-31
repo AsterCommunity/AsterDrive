@@ -24,6 +24,7 @@ mod password_second_factor;
 mod preferences;
 mod provider_boundary;
 mod provider_policy;
+mod provider_secret;
 mod reset_credentials;
 mod reverify;
 mod setup_readiness;

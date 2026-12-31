@@ -319,7 +319,7 @@ fn migration_context(location: &ConfigLocation) -> Result<MigrationContext> {
             .iter()
             .any(|name| std::env::var_os(name).is_some());
     if !configured {
-        return Ok(MigrationContext::without_mfa_key(clock));
+        return Ok(MigrationContext::without_master_key(clock));
     }
     let config = location.load_read_only(location.is_explicit())?;
     Ok(MigrationContext::new(

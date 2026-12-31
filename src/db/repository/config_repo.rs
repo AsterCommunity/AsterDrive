@@ -470,7 +470,7 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("config repository test db should connect");
-        let ready = Migrator::run(&db, MigrationContext::without_mfa_key(system_clock()))
+        let ready = Migrator::run(&db, MigrationContext::without_master_key(system_clock()))
             .await
             .expect("config repository test migrations should run");
         let store = SystemConfigStore::connect(

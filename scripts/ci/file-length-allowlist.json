@@ -16,7 +16,6 @@
   "src/db/repository/upload_session_repo.rs": 1184,
   "src/errors.rs": 2935,
   "src/runtime/mod.rs": 1107,
-  "src/services/auth/external/providers.rs": 1062,
   "src/services/content/tag.rs": 1069,
   "src/services/files/archive/core/zip_scan/tests.rs": 1151,
   "src/services/files/file/deletion/tests.rs": 1103,

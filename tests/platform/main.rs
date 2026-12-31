@@ -11,6 +11,7 @@ mod cors;
 mod database_backends;
 mod db_indexes;
 mod errors;
+mod external_auth_client_secret_migration;
 mod external_auth_provider_policy_migration;
 mod health;
 mod middleware;

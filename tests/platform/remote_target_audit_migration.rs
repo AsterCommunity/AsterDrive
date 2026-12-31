@@ -302,7 +302,7 @@ async fn assert_invalid_config(db: &DatabaseConnection) {
     // The production entry reports the cause through `operator_detail`, never the stored value.
     let error = Migrator::run(
         db,
-        aster_drive_migration::MigrationContext::without_mfa_key(
+        aster_drive_migration::MigrationContext::without_master_key(
             aster_drive_migration::system_clock(),
         ),
     )

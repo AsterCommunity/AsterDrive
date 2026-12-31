@@ -627,7 +627,7 @@ pub mod test_support {
         .expect("test database should open");
         aster_drive_migration::Migrator::run(
             writer.writer(),
-            aster_drive_migration::MigrationContext::without_mfa_key(runtime_test_clock()),
+            aster_drive_migration::MigrationContext::without_master_key(runtime_test_clock()),
         )
         .await
         .expect("test database migrations should succeed");

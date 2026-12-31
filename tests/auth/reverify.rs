@@ -8,7 +8,7 @@ use actix_web::body::MessageBody;
 use actix_web::dev::{Service, ServiceResponse};
 use actix_web::test;
 use aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY;
-use aster_drive::db::repository::{external_auth_provider_repo, passkey_repo};
+use aster_drive::db::repository::passkey_repo;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::auth::mfa::totp;
 use aster_drive_model::entities::passkey;
@@ -168,16 +168,16 @@ async fn me_reports_the_reverify_method_by_factor_priority_and_password_policy()
         "an active TOTP confirms on its own before the password"
     );
 
-    let provider = external_auth_provider_repo::create(
-        state.writer_db(),
+    let provider = crate::external_auth::oauth2::insert_external_auth_provider(
+        &state,
         crate::external_auth::oauth2::external_auth_provider_model(
             "reverify-provider",
             "https://unused.invalid",
             true,
         ),
+        Some(crate::external_auth::oauth2::TEST_CLIENT_SECRET),
     )
-    .await
-    .expect("provider fixture");
+    .await;
     external_auth::insert_forge_identity(
         state.writer_db(),
         provider_user.id,

@@ -41,7 +41,7 @@ async fn setup() -> Fixture {
     let db = writer.writer().clone();
     let ready: ForgeReady = aster_drive_migration::Migrator::run(
         &db,
-        aster_drive_migration::MigrationContext::without_mfa_key(clock.clone()),
+        aster_drive_migration::MigrationContext::without_master_key(clock.clone()),
     )
     .await
     .expect("owner directory migrations should run");

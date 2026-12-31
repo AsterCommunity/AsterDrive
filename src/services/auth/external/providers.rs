@@ -1,9 +1,13 @@
 use chrono::Utc;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel, TryIntoModel as _};
 
+use crate::api::api_error_code::ApiErrorCode;
+use crate::config::MasterKeySetting;
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
+use crate::services::auth::admin_rules;
+use aster_drive_migration::provider_secrets::seal_client_secret;
 use aster_drive_model::entities::external_auth_provider;
 use aster_drive_model::types::external_auth_provider::{
     ExternalAuthCallbackMode, StoredExternalAuthProviderOptions,
@@ -16,8 +20,7 @@ use aster_forge_external_auth::provider::microsoft::{
 };
 use aster_forge_external_auth::provider::normalize::EndpointRequirement;
 use aster_forge_external_auth::provider::{
-    ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderKind,
-    ExternalAuthProviderOptions, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
+    ExternalAuthProviderDescriptor, ExternalAuthProviderKind, ExternalAuthProviderOptions,
     MicrosoftExternalAuthProviderOptions, ProviderEndpoint, default_registry,
     normalize as external_auth_normalize, parse_external_auth_provider_options,
     serialize_external_auth_provider_options,
@@ -25,19 +28,16 @@ use aster_forge_external_auth::provider::{
 use aster_forge_utils::id;
 
 use super::REDACTED_SECRET;
-use super::normalize::{normalize_secret_create, normalize_secret_update};
-use super::provider_config::{
-    external_auth_provider_config, validate_trusted_tenant, validate_trusted_tenant_parts,
-};
+use super::normalize::{SecretChange, normalize_secret_create, secret_change};
+use super::provider_config::{validate_trusted_tenant, validate_trusted_tenant_parts};
 use super::{
     AdminExternalAuthProviderInfo, CreateExternalAuthProviderInput,
-    ExternalAuthProviderCreateDefaults, ExternalAuthProviderKindInfo,
-    ExternalAuthProviderTestParamsInput, ExternalAuthPublicProvider, ExternalAuthRequestOrigin,
-    UpdateExternalAuthProviderInput,
+    ExternalAuthProviderCreateDefaults, ExternalAuthProviderKindInfo, ExternalAuthPublicProvider,
+    ExternalAuthRequestOrigin, UpdateExternalAuthProviderInput,
 };
 
 /// Reads the process clock outside a transaction for provider timestamps.
-fn state_clock_now(state: &impl SharedRuntimeState) -> Result<chrono::DateTime<Utc>> {
+pub(super) fn state_clock_now(state: &impl SharedRuntimeState) -> Result<chrono::DateTime<Utc>> {
     state
         .clock()
         .now_unlocked(WaitBound::NoLock)
@@ -158,14 +158,10 @@ fn provider_to_admin(
         userinfo_url,
         client_id: model.client_id,
         client_secret: model
-            .client_secret
+            .sealed_client_secret
             .as_ref()
-            .filter(|secret| !secret.is_empty())
             .map(|_| REDACTED_SECRET.to_string()),
-        client_secret_configured: model
-            .client_secret
-            .as_ref()
-            .is_some_and(|secret| !secret.is_empty()),
+        client_secret_configured: model.sealed_client_secret.is_some(),
         scopes: model.scopes,
         enabled: model.enabled,
         auto_provision_enabled: model.auto_provision_enabled,
@@ -240,73 +236,7 @@ fn admin_manual_endpoint(
     }
 }
 
-fn external_auth_provider_config_from_test_params(
-    input: ExternalAuthProviderTestParamsInput,
-) -> Result<ExternalAuthProviderConfig> {
-    let descriptor = default_registry().descriptor_for(input.provider_kind)?;
-    let options = normalize_provider_options_from_test_params(
-        input.provider_kind,
-        input.options,
-        input.issuer_url.as_deref(),
-    )?;
-    Ok(ExternalAuthProviderConfig {
-        id: 0,
-        key: "draft".to_string(),
-        provider_kind: input.provider_kind,
-        protocol: descriptor.protocol,
-        options,
-        issuer_url: normalize_provider_issuer_url_input(
-            input.provider_kind,
-            input.issuer_url,
-            descriptor.requirement(ProviderEndpoint::Issuer),
-            true,
-        )?,
-        authorization_url: external_auth_normalize::normalize_manual_endpoint_input(
-            input.authorization_url,
-            "authorization_url",
-            descriptor.requirement(ProviderEndpoint::Authorization),
-            super::EXTERNAL_AUTH_URL_MAX_LEN,
-        )?,
-        token_url: external_auth_normalize::normalize_manual_endpoint_input(
-            input.token_url,
-            "token_url",
-            descriptor.requirement(ProviderEndpoint::Token),
-            super::EXTERNAL_AUTH_URL_MAX_LEN,
-        )?,
-        userinfo_url: external_auth_normalize::normalize_manual_endpoint_input(
-            input.userinfo_url,
-            "userinfo_url",
-            descriptor.requirement(ProviderEndpoint::Userinfo),
-            super::EXTERNAL_AUTH_URL_MAX_LEN,
-        )?,
-        client_id: external_auth_normalize::normalize_required_field(
-            &input.client_id,
-            "client_id",
-            512,
-        )?,
-        client_secret: normalize_secret_create(input.client_secret),
-        scopes: external_auth_normalize::normalize_scopes_with_default(
-            input.scopes.as_deref(),
-            descriptor.default_scopes,
-            descriptor.protocol,
-        )?,
-        subject_claim: None,
-        username_claim: None,
-        display_name_claim: None,
-        email_claim: None,
-        email_verified_claim: None,
-        groups_claim: None,
-        avatar_url_claim: None,
-        outbound_http_user_agent: Some(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT.to_string()),
-        outbound_http_client: Some(
-            aster_drive_outbound::ClientConfig::new(aster_drive_outbound::Profile::ExternalAuth)
-                .build()
-                .map_err(|_| AsterError::internal_error("build external auth transport"))?,
-        ),
-    })
-}
-
-fn normalize_provider_issuer_url_input(
+pub(super) fn normalize_provider_issuer_url_input(
     provider_kind: ExternalAuthProviderKind,
     value: Option<String>,
     requirement: EndpointRequirement,
@@ -394,7 +324,9 @@ fn normalize_provider_options_from_create(
     normalize_provider_options(provider_kind, options)
 }
 
-fn normalize_provider_options_from_test_params(
+/// Options for an unsaved draft connection test: Microsoft accepts a loopback test issuer in
+/// place of its tenant options, while other kinds normalize as usual.
+pub(super) fn normalize_provider_options_from_test_params(
     provider_kind: ExternalAuthProviderKind,
     options: Option<ExternalAuthProviderOptions>,
     issuer_url: Option<&str>,
@@ -616,7 +548,7 @@ pub async fn create_provider(
         token_url: Set(token_url),
         userinfo_url: Set(userinfo_url),
         client_id: Set(client_id),
-        client_secret: Set(normalize_secret_create(input.client_secret)),
+        sealed_client_secret: Set(None),
         scopes: Set(scopes),
         enabled: Set(input.enabled.unwrap_or(create_defaults.enabled)),
         auto_provision_enabled: Set(input
@@ -657,7 +589,24 @@ pub async fn create_provider(
         updated_at: Set(now),
         ..Default::default()
     };
-    let provider = external_auth_provider_repo::create(state.writer_db(), model).await?;
+    let client_secret = normalize_secret_create(input.client_secret);
+    let master_key = state
+        .config()
+        .auth
+        .envelope_master_key(MasterKeySetting::Master)
+        .clone();
+    let provider = with_transaction(state.writer_db(), async |txn| {
+        let provider = external_auth_provider_repo::create(txn, model).await?;
+        let Some(secret) = client_secret else {
+            return Ok(provider);
+        };
+        // The envelope is bound to the provider's id, so it is written once the row has one.
+        let envelope = seal(&master_key, provider.id, &secret)?;
+        let mut sealed = provider.clone().into_active_model();
+        sealed.sealed_client_secret = Set(Some(envelope));
+        external_auth_provider_repo::update(txn, sealed).await
+    })
+    .await?;
     provider_to_admin(state, origin, provider)
 }
 
@@ -743,11 +692,16 @@ pub async fn update_provider(
             512,
         )?);
     }
-    if input.client_secret.is_present() {
-        active.client_secret = Set(normalize_secret_update(
-            input.client_secret,
-            existing.client_secret.clone(),
-        ));
+    match secret_change(input.client_secret) {
+        SecretChange::Keep => {}
+        SecretChange::Clear => active.sealed_client_secret = Set(None),
+        SecretChange::Replace(secret) => {
+            let master_key = state
+                .config()
+                .auth
+                .envelope_master_key(MasterKeySetting::Master);
+            active.sealed_client_secret = Set(Some(seal(master_key, existing.id, &secret)?));
+        }
     }
     if let Some(scopes) = input.scopes {
         active.scopes = Set(external_auth_normalize::normalize_scopes(
@@ -864,12 +818,6 @@ pub async fn delete_provider(
     by: &aster_forge_auth::sessions::SessionProof,
     id: i64,
 ) -> Result<()> {
-    let provider = external_auth_provider_repo::find_by_id(state.writer_db(), id).await?;
-    if !default_registry().contains(provider.provider_kind) {
-        return Err(AsterError::record_not_found(format!(
-            "external auth provider #{id}"
-        )));
-    }
     let kernel = state.account_kernel();
     let deleted = with_transaction(
         &aster_forge_auth::AuthConnection::new(state.writer_db()),
@@ -883,9 +831,25 @@ pub async fn delete_provider(
                 return Err(AsterError::auth_token_invalid("the session ended"));
             };
             let txn = held.held().auth().transaction();
+            // RequireAdmin ran before the transaction on a request-time snapshot. Role changes
+            // take this same account lock, so the live role is stable once the session is held.
+            if !admin_rules::role_in(&txn, by.account().get())
+                .await?
+                .is_admin()
+            {
+                return Err(auth_forbidden_with_code(
+                    ApiErrorCode::AuthAdminRequired,
+                    "admin role required",
+                ));
+            }
+            let provider = external_auth_provider_repo::find_by_id(&txn, id).await?;
+            if !default_registry().contains(provider.provider_kind) {
+                return Err(AsterError::record_not_found(format!(
+                    "external auth provider #{id}"
+                )));
+            }
             auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
-            let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
-            if current.enabled
+            if provider.enabled
                 && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn)
                     .await?
             {
@@ -905,6 +869,19 @@ pub async fn delete_provider(
         return Ok(());
     }
     Ok(())
+}
+
+/// `secret` sealed for external-auth provider `provider_id`.
+fn seal(
+    master_key: &aster_forge_crypto::MasterKey,
+    provider_id: i64,
+    secret: &str,
+) -> Result<String> {
+    seal_client_secret(master_key, provider_id, secret).map_err(|error| {
+        AsterError::internal_error(format!(
+            "sealing the client secret of external auth provider #{provider_id} failed: {error}"
+        ))
+    })
 }
 
 async fn ensure_external_provider_remains_available<C: ConnectionTrait>(
@@ -930,114 +907,4 @@ fn ensure_external_provider_count(remaining: usize) -> Result<()> {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    use super::ensure_external_provider_count;
-
-    #[test]
-    fn last_external_provider_is_protected() {
-        assert!(ensure_external_provider_count(0).is_err());
-        assert!(ensure_external_provider_count(1).is_ok());
-    }
-}
-
-/// Runs the kind driver's connection test against the provider's stored settings and
-/// records the attempt by bumping `updated_at`.
-pub async fn test_provider(
-    state: &impl SharedRuntimeState,
-    registry: &ExternalAuthProviderRegistry,
-    id: i64,
-) -> Result<ExternalAuthProviderTestResult> {
-    let provider = external_auth_provider_repo::find_by_id(state.writer_db(), id).await?;
-    let runtime_provider = external_auth_provider_config(&provider)?;
-    let result = registry
-        .driver_for_provider(&runtime_provider)
-        .map_err(map_provider_test_error)?
-        .test_provider(&runtime_provider)
-        .await
-        .map_err(map_provider_test_error)?;
-    external_auth_provider_repo::touch_updated_at(state.writer_db(), id, state_clock_now(state)?)
-        .await?;
-    Ok(result)
-}
-
-/// Runs the kind driver's connection test against administrator-supplied settings that
-/// are not persisted, used to verify a draft configuration before creating the provider.
-pub async fn test_provider_params(
-    _state: &impl SharedRuntimeState,
-    registry: &ExternalAuthProviderRegistry,
-    input: ExternalAuthProviderTestParamsInput,
-) -> Result<ExternalAuthProviderTestResult> {
-    let provider = external_auth_provider_config_from_test_params(input)?;
-    registry
-        .driver_for_provider(&provider)
-        .map_err(map_provider_test_error)?
-        .test_provider(&provider)
-        .await
-        .map_err(map_provider_test_error)
-}
-
-/// Administrator provider tests report a wrong reply or configuration as a validation error:
-/// the administrator can fix the submitted settings, while a provider outage stays a service
-/// unavailable from [`From<ExternalAuthError>`].
-fn map_provider_test_error(error: aster_forge_external_auth::ExternalAuthError) -> AsterError {
-    use aster_forge_external_auth::ExternalAuthError as E;
-    if let E::Provider(failure) = &error
-        && failure.class() == aster_forge_external_auth::ProviderFailureClass::Invalid
-    {
-        return AsterError::validation_error(error.to_string());
-    }
-    AsterError::from(error)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_kind_info_exposes_authoritative_create_defaults() {
-        let kinds = list_provider_kinds();
-        let oidc = kinds
-            .iter()
-            .find(|kind| kind.kind == ExternalAuthProviderKind::Oidc)
-            .expect("OIDC descriptor");
-        assert!(oidc.create_defaults.display_name.is_empty());
-        assert!(oidc.issuer_url_supported);
-        assert_eq!(
-            oidc.create_defaults.options,
-            ExternalAuthProviderOptions::default()
-        );
-
-        let generic_oauth2 = kinds
-            .iter()
-            .find(|kind| kind.kind == ExternalAuthProviderKind::GenericOAuth2)
-            .expect("Generic OAuth2 descriptor");
-        assert!(generic_oauth2.issuer_url_supported);
-        assert!(!generic_oauth2.issuer_url_required);
-
-        let microsoft = kinds
-            .iter()
-            .find(|kind| kind.kind == ExternalAuthProviderKind::Microsoft)
-            .expect("Microsoft descriptor");
-        assert_eq!(microsoft.create_defaults.display_name, "Microsoft");
-        assert!(!microsoft.issuer_url_supported);
-        assert_eq!(
-            microsoft
-                .create_defaults
-                .options
-                .microsoft
-                .as_ref()
-                .map(|options| options.tenant.as_str()),
-            Some("common")
-        );
-
-        let qq = kinds
-            .iter()
-            .find(|kind| kind.kind == ExternalAuthProviderKind::Qq)
-            .expect("QQ descriptor");
-        assert_eq!(qq.create_defaults.display_name, "QQ");
-        assert_eq!(
-            qq.create_defaults.options,
-            ExternalAuthProviderOptions::default()
-        );
-    }
-}
+mod tests;

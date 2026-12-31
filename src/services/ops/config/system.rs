@@ -576,7 +576,7 @@ mod tests {
             .expect("config service test db should connect");
         let ready = aster_drive_migration::Migrator::run(
             &db,
-            aster_drive_migration::MigrationContext::without_mfa_key(system_clock()),
+            aster_drive_migration::MigrationContext::without_master_key(system_clock()),
         )
         .await
         .expect("config service test migrations should run");
