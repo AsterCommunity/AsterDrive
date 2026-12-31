@@ -21,6 +21,7 @@ mod oauth2;
 mod oidc;
 mod oidc_claims;
 mod password_second_factor;
+mod passwordless;
 mod preferences;
 mod provider_boundary;
 mod provider_policy;

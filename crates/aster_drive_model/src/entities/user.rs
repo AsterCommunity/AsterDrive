@@ -35,6 +35,10 @@ pub struct Model {
     /// Whether the user must change their password before doing anything
     /// else (e.g. after admin-issued reset).
     pub must_change_password: bool,
+    /// Whether the account has a local password; an account first created by an
+    /// external provider starts without one and may set a first local password without
+    /// proving a current one.
+    pub has_password: bool,
     /// Monotonic counter bumping invalidates all previously issued tokens
     /// and sessions for this user; never serialized.
     #[serde(skip_serializing)]

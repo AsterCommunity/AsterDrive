@@ -27,7 +27,6 @@
   "src/services/files/upload/complete/object_multipart.rs": 1249,
   "src/services/files/upload/ingest/chunk.rs": 1554,
   "src/services/files/upload/ingest/provider_relay/tests.rs": 1024,
-  "src/services/mail/template.rs": 1316,
   "src/services/media/metadata/image/tiff_fallback.rs": 1173,
   "src/services/ops/audit/presentation.rs": 2542,
   "src/services/ops/integrity.rs": 2011,

@@ -25,6 +25,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub mod auth_kernel;
 pub mod request_defaults;
 pub mod task_support;
 
@@ -1342,45 +1343,7 @@ pub async fn configure_test_password_hash_runtime(
     // The account kernel's credential verifiers hold a password-hash runtime built at connect;
     // reconnect the kernel so the newly configured policy also governs login and WebDAV
     // admission, matching the runtime config every other password path reads.
-    let hooks_runtime = aster_drive::services::auth::account_runtime::AccountRuntimeHooks {
-        writer: state.writer_db().clone(),
-        driver_registry: std::sync::Arc::clone(&state.driver_registry),
-        runtime_config: state.runtime_config.clone(),
-        config: state.config.clone(),
-        audit_writer: state.audit_writer.clone(),
-        audit_store: state.audit_store.clone(),
-        account_store: state.account_store.clone(),
-        task_queue: state.task_queue.clone(),
-        audit_health_checkpoint: state.audit_health_checkpoint.clone(),
-        clock: state.clock.clone(),
-        system_config: state.system_config.clone(),
-        policy_snapshot: std::sync::Arc::clone(&state.policy_snapshot),
-        cache: state.cache.clone(),
-        config_sync: state.config_sync.clone(),
-        metrics: state.metrics.clone(),
-        storage_change_bus: state.storage_change_bus.clone(),
-    };
-    let (account_kernel, flow_worker) =
-        aster_drive::services::auth::kernel::AccountKernel::connect(
-            aster_drive::services::auth::kernel::AccountKernelInputs {
-                db: state.writer_db(),
-                runtime_config: state.runtime_config.clone(),
-                config: state.config.as_ref(),
-                cache: state.cache.clone(),
-                audit_store: &state.audit_store,
-                mail_wakeup: state.mail_outbox.wakeup().clone(),
-                tasks: state.task_queue.clone(),
-                runtime_id: state.config_sync.runtime_id().clone(),
-                clock: state.clock.clone(),
-                time_source: std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-                rate_limiter: None,
-                hooks_runtime,
-            },
-        )
-        .await
-        .expect("the test account kernel should reconnect");
-    tokio::spawn(flow_worker.run(std::future::pending::<()>()));
-    state.account_kernel = account_kernel;
+    auth_kernel::reconnect(state, true).await;
 }
 
 /// Creates a test account while respecting the production initialization lifecycle.

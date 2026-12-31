@@ -559,6 +559,9 @@ pub(crate) fn flow_policy_with_password_sign_in(
     } else {
         PasswordSignIn::Disabled
     };
+    let external_first_required =
+        crate::config::auth_runtime::RuntimeAuthPolicy::from_runtime_config(runtime_config)
+            .external_first_password_required;
     Ok(FlowPolicy::new(
         USERNAME_POLICY,
         password_sign_in,
@@ -583,7 +586,11 @@ pub(crate) fn flow_policy_with_password_sign_in(
     )
     .with_registration_window(registration_window)
     .with_invitation_lifetime(invitation_lifetime)
-    .with_external_password_change(PasswordChangeDue::Waived))
+    .with_external_password_change(if external_first_required {
+        PasswordChangeDue::Required
+    } else {
+        PasswordChangeDue::Waived
+    }))
 }
 
 /// Verifies every Forge auth table once for the process's account kernel.

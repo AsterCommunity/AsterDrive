@@ -692,7 +692,7 @@ pub async fn put_password(
     let session = local::change_password_for_request(
         state.get_ref(),
         &req,
-        &body.current_password,
+        body.current_password.as_deref(),
         &body.new_password,
         body.code.as_deref(),
         delivery,

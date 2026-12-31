@@ -171,6 +171,10 @@ pub struct AuthUserInfo {
     pub status: UserStatus,
     /// Whether a forced password change is outstanding.
     pub must_change_password: bool,
+    /// Whether the account has a local password. An account first created by an external
+    /// provider starts without one and may set a first local password without proving a
+    /// current one.
+    pub has_password: bool,
     /// Account generation.
     pub session_version: i64,
     /// When the current email was verified (proven or assumed).
@@ -205,6 +209,7 @@ impl AuthUserInfo {
             role: self.role,
             status: self.status,
             must_change_password: self.must_change_password,
+            has_password: self.has_password,
             session_version: self.session_version,
             email_verified_at: self.email_verified_at,
             pending_email: self.pending_email,
@@ -227,6 +232,7 @@ impl From<user::Model> for AuthUserInfo {
             role: model.role,
             status: model.status,
             must_change_password: model.must_change_password,
+            has_password: model.has_password,
             session_version: model.session_version,
             email_verified_at: model.email_verified_at,
             pending_email: model.pending_email,
@@ -263,6 +269,7 @@ pub fn auth_user_info_for_account(
         role: profile.map_or(UserRole::User, |profile| profile.role),
         status,
         must_change_password: account.must_change_password(),
+        has_password: account.has_password(),
         session_version,
         email_verified_at,
         pending_email: None,

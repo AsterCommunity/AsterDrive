@@ -162,45 +162,47 @@ impl DriveAccountHooks {
         payload.outbox_draft(recipient_name).map_err(hook_error)
     }
 
-    /// The link payload of `link` as Drive's template (its full URL for Forge's page), with the
-    /// template and the greeting.
+    /// The link payload of `link` as Drive's template (its full URL for Forge's page).
     fn link_payload(
         &self,
         link: &aster_forge_auth::flows::LinkMail<'_>,
-    ) -> Result<(MailTemplatePayload, Option<String>)> {
+    ) -> Result<MailTemplatePayload> {
         let username = link.account().username();
         let site = self.site_name();
         Ok(match link.flow() {
-            aster_forge_auth::flows::MailFlow::Activation => (
+            aster_forge_auth::flows::MailFlow::Activation => {
                 MailTemplatePayload::register_activation(
                     username,
                     &link.url(ACTIVATION_PAGE),
                     &site,
-                ),
-                Some(username.to_owned()),
-            ),
-            aster_forge_auth::flows::MailFlow::PasswordReset => (
-                MailTemplatePayload::password_reset(
-                    username,
-                    &link.url(PASSWORD_RESET_PAGE),
-                    &site,
-                ),
-                Some(username.to_owned()),
-            ),
-            aster_forge_auth::flows::MailFlow::EmailChange => (
+                )
+            }
+            aster_forge_auth::flows::MailFlow::PasswordReset => {
+                MailTemplatePayload::password_reset(username, &link.url(PASSWORD_RESET_PAGE), &site)
+            }
+            aster_forge_auth::flows::MailFlow::EmailChange => {
                 MailTemplatePayload::contact_change_confirmation(
                     username,
                     &link.url(EMAIL_CHANGE_PAGE),
                     &site,
-                ),
-                Some(username.to_owned()),
-            ),
+                )
+            }
             aster_forge_auth::flows::MailFlow::AddressTaken => {
                 // Not admitted (`admits_in`).
                 return Err(no_mail("a taken address"));
             }
         })
     }
+}
+
+/// The name a mail greets its recipient by and carries in the envelope: the profile's display
+/// name when set and not blank, the account's username otherwise.
+fn recipient_display_name(profile: Option<&account_profile::Model>, username: &str) -> String {
+    profile
+        .and_then(|profile| profile.display_name.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| username.to_owned(), str::to_owned)
 }
 
 /// The error of a mail Drive does not send for this event yet.
@@ -383,32 +385,36 @@ impl AccountHooks for DriveAccountHooks {
     fn flow_mail(
         &self,
         mail: &FlowMail<'_>,
-        _profile: Option<&account_profile::Model>,
+        profile: Option<&account_profile::Model>,
         _context: &AuditRequestInfo,
     ) -> Result<MailOutboxDraft> {
         match mail {
             FlowMail::Link(link) => {
-                let (payload, name) = self.link_payload(link)?;
-                Self::outbox_row(&payload, name.as_deref())
+                let payload = self.link_payload(link)?;
+                let display_name = recipient_display_name(profile, link.account().username());
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::PasswordChanged(notice) => {
                 let username = notice.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let payload =
                     MailTemplatePayload::password_reset_notice(username, &self.site_name());
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::EmailChanged(notice) => {
                 let username = notice.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let payload = MailTemplatePayload::contact_change_notice(
                     username,
                     notice.to(),
                     notice.account().email(),
                     &self.site_name(),
                 );
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::EmailCode(code) => {
                 let username = code.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let now = self
                     .runtime()
                     .clock
@@ -421,7 +427,7 @@ impl AccountHooks for DriveAccountHooks {
                     &self.site_name(),
                     &expires_in,
                 );
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::ExternalMailStep(step) => {
                 let link = step.url(EXTERNAL_MAIL_STEP_PAGE);
@@ -435,6 +441,7 @@ impl AccountHooks for DriveAccountHooks {
                     step.to(),
                     &link,
                     step.provider(),
+                    step.external_account(),
                     &self.site_name(),
                     &expires_in,
                 );
@@ -455,23 +462,27 @@ impl AccountHooks for DriveAccountHooks {
             }
             FlowMail::SignInMethodAdded(notice) => {
                 let username = notice.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let payload = MailTemplatePayload::external_auth_sign_in_method_added(
                     username,
                     notice.provider(),
+                    notice.external_account(),
                     &self.site_name(),
                 );
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::SecondFactorRemoved(notice) => {
                 let username = notice.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let payload =
                     MailTemplatePayload::second_factor_removed(username, &self.site_name());
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             FlowMail::AddressTaken(notice) => {
                 let username = notice.account().username();
+                let display_name = recipient_display_name(profile, username);
                 let payload = MailTemplatePayload::address_taken(username, &self.site_name());
-                Self::outbox_row(&payload, Some(username))
+                Self::outbox_row(&payload, Some(&display_name))
             }
             // The notice to the owner of the address an email change asked for: it names neither
             // account, so the requester learns nothing from it.
@@ -852,9 +863,47 @@ impl ExternalHooks for DriveAccountHooks {
 
 #[cfg(test)]
 mod tests {
-    use super::is_retryable_hook_error;
+    use super::{is_retryable_hook_error, recipient_display_name};
     use crate::errors::AsterError;
+    use aster_drive_model::entities::account_profile;
+    use aster_drive_model::types::{AvatarSource, UserRole};
     use aster_forge_db::{DatabaseErrorKind, DbError};
+
+    fn profile_with_name(display_name: Option<&str>) -> account_profile::Model {
+        let now = crate::test_support::test_now();
+        account_profile::Model {
+            id: 1,
+            role: UserRole::User,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
+            display_name: display_name.map(str::to_owned),
+            wopi_user_info: None,
+            avatar_source: AvatarSource::None,
+            avatar_key: None,
+            avatar_version: 0,
+            created_at: now,
+            updated_at: now,
+            config: None,
+        }
+    }
+
+    #[test]
+    fn recipient_display_name_prefers_a_set_profile_display_name() {
+        assert_eq!(
+            recipient_display_name(Some(&profile_with_name(Some("  Alice "))), "alice"),
+            "Alice"
+        );
+        assert_eq!(recipient_display_name(None, "alice"), "alice");
+        assert_eq!(
+            recipient_display_name(Some(&profile_with_name(None)), "alice"),
+            "alice"
+        );
+        assert_eq!(
+            recipient_display_name(Some(&profile_with_name(Some("   "))), "alice"),
+            "alice"
+        );
+    }
 
     #[test]
     fn purge_retryability_includes_lost_connections_and_busy_locks_only() {
