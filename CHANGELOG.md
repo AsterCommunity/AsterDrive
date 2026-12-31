@@ -9,11 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Recent sign-in confirmation (`/auth/reverify`)** — Actions that require a recent sign-in (requesting an email change, registering a passkey, completing an external account link) now enforce Forge's ten-minute recent window with `403 auth.recent_sign_in_required`. The signed-in user confirms with the password, a TOTP code, or a passkey through `POST /auth/reverify`, `POST /auth/reverify/passkey/start`, and `POST /auth/reverify/passkey/finish` without signing out or rotating tokens. `/auth/me` now returns `recent_until` and the server time `now`; the panel opens a "confirm it's you" dialog and retries the operation once. New errors are `auth.recent_sign_in_required` and `auth.sign_in_again`; successes write `user_reverify` audit entries.
+- **Passkey signature-counter regression audit** — A passkey assertion rejected because the signature counter fell back or stalled is recorded as `user_passkey_counter_regression` (passkey ID, name, stored sign count, and request metadata; no credential material) while still returning the generic `401 auth.credentials_failed`; passkey login and reverify share this verification path.
+
 - **Editable WebDAV account scope, access mode, and enabled state** — Each personal and team WebDAV account can be edited after creation through `PATCH /api/v1/webdav-accounts/{id}` and `PATCH /api/v1/teams/{team_id}/webdav-accounts/{account_id}`. The body accepts any subset of `root_folder_id` (omit to keep the current scope, `null` for the whole workspace, or a non-trashed folder ID in the same workspace), `access_mode`, and `is_active`. Changes take effect immediately on the WebDAV protocol surface, invalidate the account's auth cache even when the commit outcome is unknown, and emit `webdav_account_update` / `team_webdav_account_update` audit events with before/after folder IDs, resolved paths, access modes, and enabled states. A permanently deleted root folder stays bound and lists `root_folder_path` as `null` instead of silently granting whole-workspace access; the panel edit dialog exposes the same fields with a read-only username and no password field. OpenAPI, the generated TypeScript SDK, and the bilingual API docs are updated. (#777)
 
 - **AsterForge runtime adoption** — Accounts, sessions, second factors, invitations, external sign-in, mail delivery, audit logs, runtime settings, background tasks, scheduled tasks and runtime leases now run on AsterForge's shared tables and runtime (`aster_forge_auth`, `aster_forge_mail`, `aster_forge_audit`, `aster_forge_config`, `aster_forge_tasks`, `aster_forge_runtime`, `aster_forge_events`). The first start runs Forge's migration history (`aster_forge_migrations`) and imports existing rows in place: accounts keep their ids with a new public id, TOTP factors are imported, legacy recovery codes keep working until 1.0, background tasks keep ids, status, attempts, steps, results and timestamps while historical `system_runtime` rows are replaced by Forge scheduled-task status, and the old provider, mail, audit and config tables are reshaped or dropped after import. A preflight refuses malformed or colliding account rows (a username or address that cannot be parsed or collides after canonicalization, an unknown status, an invalid session version) without changing anything. Pending invitations and unconsumed email links and codes stop working and are cleared; a pending email change is cleared. Deleted accounts are purged by Forge's `com.astercosm.forge.auth.account_purge` task. Account flows and periodic cleanups run as Forge scheduled tasks with typed runtime settings, finished mail outbox rows are removed by retention, list endpoints use cursor pagination, audit CSV export uses Forge's RFC 4180 encoder, and WebDAV runs on Forge's LOCK/PUT/MKCOL/quota handling with RFC 3253 core versioning declared for files. **Stop every instance before upgrading** and follow the [upgrade guide](/en/ops/upgrade-forge/). (#865, #876, #877, #879, #880, #881, #882, #883, #884, #887, #936, #840)
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Clock injection** — Time reads now go through AsterForge's `Clock` instead of direct wall-clock calls: runtime state, repositories, lock and session expiry, tokens, upload leases, WebDAV, background tasks and storage adapters receive the injected clock or read the process clock where no runtime state exists, and elapsed-time measurements use monotonic `Instant`s. Storage adapter helpers that derive expiry or capacity timestamps now take the explicit clock reading (`DirectDownloadRequest::temporary_url`, `StorageCapacityInfo::unsupported`, `StorageCapacityInfo::unavailable`). (#823)
 
@@ -45,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
+
 - **Config files on permission-ignoring mounts** — A `config.toml` on a mount that ignores `chmod` (for example FAT/vfat with default options) now refuses startup with `ConfigFileError::NotPrivate` naming the fix (`fmask=0077` / `umask=0077`, or another filesystem) instead of rewriting secrets readable by others; a missing config on a mount supporting neither a no-replace rename nor a hard link refuses with `ConfigFileError::CreateUnsupported`. The configuration docs cover where the file may live and the mount options. (#895)
 
 - **Master key validation and purpose-bound sealing** — The MFA and storage-credential keys use Forge's `MasterKey` and `SecretSealer`: 32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters, sealed under purpose-bound contexts. A non-compliant key refuses startup instead of being trimmed. Legacy MFA envelopes sealed with a padded or too-short key need migration with the old key or users re-enrol MFA; storage credentials sealed with a trimmed key stay readable after the whitespace is removed; missing keys are generated and written back to `config.toml` with `0600`. (#816)
@@ -68,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
+
 - **Mail and P-521 signing dependency fixes** — Update `lettre` to 0.11.26, clearing RUSTSEC-2026-0665 through RUSTSEC-2026-0669 (file-transport path traversal, quadratic line-ending conversion, predictable WASM MIME boundaries, CR/LF header-name injection and SMTP command injection), and `p521` to 0.14.1 for RUSTSEC-2026-0662 (private-key leakage through digest/prehash signing). None of these is confirmed reachable from Drive's mail sending or P-521 key handling; the upgrades remove the affected code paths outright instead of relying on that reasoning. The `rsa` timing-side-channel exception in `deny.toml` now covers only `rsa 0.9.10` via `openidconnect`, since russh 0.66 and ssh-key 0.7 stable use the fixed `rsa 0.10.0`.
 
 - **Frontend dependencies** — Update `papaparse` to 5.7.2 for the quadratic-time quoted CSV parsing denial of service (GHSA-2m3w-6mh6-8j3w), `vite` to 8.4.5 for the network-exposed development server RCE (GHSA-p4f5-76q4-ffq7, development tooling only), and `parse5` to 8.1.1 via `jsdom` for the low-surrogate pairing denial of service (GHSA-wp8c-jm64-5g84, test environment only).
@@ -75,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Dependency refresh** — Refresh compatible Rust dependencies and follow the current incompatible lines where Forge's pinned crates allow: Actix Web 4.24.2 with actix-ws 0.5, russh 0.66.2 with ssh-key 0.7 stable, lofty 0.26, zip 9.10, webauthn-rs 0.6.3, serde 1.0.230 with unyanked ecdsa 0.17.1, and a direct `rsa` requirement on 0.10.0 stable now that crypto-glue 0.2.3 dropped the rc pin. The refresh also removes dozens of duplicate lockfile entries. `tikv-jemallocator` stays on 0.7 and `testcontainers` on 0.28 until Forge publishes `aster_forge_alloc` / `aster_forge_test` versions that use matching lines.
 
@@ -112,6 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **AsterForge runtime and observability contract** — Upgrade the published Forge crate batch, migrate configuration validation and metrics provider assembly to Forge, publish the `com.astercosm.drive` / `astercosm-metrics/v1` metrics identity, update Grafana/catalog filters, and preserve audit recovery reconciliation without automatic replay. Uncompiled exporters are ignored; compiled exporters run only when explicitly enabled. Service startup, `doctor`, and `database-migrate` prepare private crash reporting in the selected instance configuration directory. Service startup and human-readable CLI output warn if `crash.log` is unavailable.
 
 - **HTTP rate limiting** — Replace `actix-governor` with the governor-backed Forge middleware without permitting GPL dependencies. Existing quota settings and HTTP 429 error envelopes remain unchanged; `Retry-After` and `X-RateLimit-After` report the same retry delay. (#766)
@@ -139,6 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Storage provider evidence** — Adds a bilingual official protocol index for every built-in connector, with source review dates, exact SDK/transport versions, field/wire drift checks in `make storage-docs-check`, and a separate weekly link report. Local protocol fixtures and real-provider acceptance remain explicit, separate evidence.
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **HTTP dependency fixes** — Require Actix Web 4.18.2 and Actix HTTP 3.20.3 to fix compressed-body resource exhaustion and malformed chunked-trailer request smuggling. Refresh compatible Rust dependencies; remove the resolved crypto-bigint exception and document the remaining precise upstream exceptions, including test-only tar maintenance.
 
@@ -173,6 +188,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Workspace and resource authorization** — Unify current actor, delegated scope and operation checks across file services, upload publication, WebDAV, WOPI, shares, tasks and governed administrator reads. Reject missing team membership, stale credential approvals, cross-mount lock operations, collection-lock bypasses and privileged task retries after demotion; bind queued uploads and recovery to their original account and workspace. Legacy browser upload/empty-file queue records without these bindings are discarded; reselect the files after upgrading. Running task cancellation records intent without waiting for worker-held namespace locks, retaining current authority checks and atomic queued-folder cleanup. Clear private listings, playback and downloads on logout and reject responses from earlier accounts. Preserve protocol token/precondition behavior and existing capability lifetimes. (#745)
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Share download accounting** — Charge when a download/presigned URL is issued or an archive ticket/playback session is initialized. Later failure or cancellation does not refund the count; valid paid capabilities continue without per-GET/Range charges. Keep online document previews uncounted. Remove the refund worker, abort hooks, count-marker cache, queue setting and related metrics. Upgrade all Primary/API writers together; pre-upgrade stream sessions and archive tickets must restart.
 
@@ -214,6 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Expired storage compatibility (breaking)** — Removes the legacy placement-item table and flattened remote-target columns, the remote startup converter, and the team-assignment database fallback. Config-sync instances reconcile routing/assignment snapshots every 30 seconds to recover missed notifications; snapshot publication preserves committed local assignments during overlapping reloads. Upload sessions require persisted placement profile/revision bindings; folder-policy overrides still allow no rule ID. Before upgrading all writers together, complete remote connector conversion and drain/clean up pre-placement uploads on the previous release. Preflight rejects incomplete state without deleting uploads or credentials; downgrade requires a matching database backup. Audit names use storage-target terminology throughout database/API values, filters and translations. A transactional migration normalizes historical action/entity identifiers and the recorded-action configuration while preserving log content and numeric action IDs. Update custom clients, filters and configuration backups; deploy the matching frontend.
 
 - **OneDrive direct Blob delivery** — In strict filename mode, in-app downloads and safe Blob previews can use Graph direct URLs for renamed files and legacy UUID objects while applying the current AsterDrive save name and MIME. Native downloads, direct URLs, and external viewers retain strict filename fallback; inline sandbox checks remain enforced. (#723)
@@ -228,6 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Service and operations commands (build feature rename)** — The default `cli` Cargo feature is renamed to `operations-cli`; update explicit Cargo and Docker feature lists. Service startup, `serve all/api/worker`, instance selection, build details (`version`), and help remain available without it. `version` / `version --json` report revision, working-tree provenance, target, profile, features and build time without loading instance configuration. Every command help page starts with the product name and package version. Command descriptions explain operator actions, and runtime settings help distinguishes display, backup, validation and restore operations.
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **Team root write authorization** — Upload initialization and empty-file creation verify current team membership against the writer before allocating sessions or creating paths/files. A populated policy snapshot no longer bypasses membership checks; removed members are rejected while authorized members retain access.
 
@@ -276,6 +297,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Dialog lifecycle** — Business dialogs retain their titles, drafts, loaded content and image URLs through exit animations, release presentation resources after exit, and isolate stale requests and mutation UI callbacks when closing, reopening or switching targets. Desktop details switch in place, nested dialogs retain focus behavior, and sensitive generated credentials are masked immediately on close. Overlapping creations retain every one-time WebDAV credential; the connection test uses the newest pair. Closing or reopening the creation form does not discard results or overwrite a new draft. (#665)
 - **Aster Metrics v1 (breaking)** — Adopt standard OTel HTTP/DB/process signals and Aster Drive product instruments with a versioned schema and generated catalog. Update queries, alerts and Grafana with the application; old aliases are removed. Native pool state uses explicit main.writer/main.reader identities; HTTP status attributes retain integer types in OTLP and HEAD completes without false cancellation. Response-body lifetime, local task handler execution and task-snapshot freshness are now observable. Grafana legends and documentation use the v1 label names, task idle backoff stays at or below 164 seconds to leave scrape cadence headroom inside the 180-second freshness window, and OTLP profile resources are wire-tested. Prometheus remains opt-in pull; OTLP HTTP/protobuf remains optional.
 - **Recycle-bin navigation** — The recycle bin uses the file browser address bar, refresh control and view switcher, keeping navigation and content alignment consistent with regular file browsing.
@@ -290,6 +313,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OneDrive authorization races** — A delayed OAuth callback can no longer overwrite a newer application configuration or recreate a deleted credential. Authorization flows retain the saved credential revision through the final transaction. Unfinished authorization pages opened before the upgrade must restart the flow; existing saved authorizations are retained.
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **Built-in external authentication destinations** — Google, GitHub and QQ sign-in use the fixed provider destinations enforced by Forge; persisted endpoint overrides cannot redirect those drivers. Google connection tests reject a custom issuer instead of accepting an ignored override.
 - **WebDAV upload receive limits** — PUT now enforces the configured body limit, storage-policy bounds and remaining workspace quota before writing each chunk, including uploads without Content-Length. Rejected uploads stop reading immediately and clean staging files or partial remote objects; known-length uploads are checked before staging. Final-size routing and transactional quota checks remain authoritative. (#650)
@@ -318,6 +343,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
+
 - **TLS certificate trust** — Update `rustls-webpki` to `0.103.16` and `webpki-roots` / `webpki-root-certs` to `1.0.10`, rejecting the distrusted emSign intermediate keys and removing the affected bundled root for CVE-2026-111943 (RUSTSEC-2026-0381/0382/0383).
 - **TLS and archive dependencies** — Update `rustls` to `0.23.46` for RUSTSEC-2026-0346 through RUSTSEC-2026-0349, and consolidate ZIP dependencies on `zip 9.0.5` for RUSTSEC-2026-0367/0368/0369. Swagger UI uses the upstream `10.0.2` release instead of a Forge patch. Drive continues to reject archive symlinks and unsafe paths before extraction; these dependency advisories do not establish that Drive's extraction path was exploitable.
 - **Frontend dependencies** — Update `follow-redirects` to `1.16.1` for cross-origin credential stripping and sensitive-header handling (GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c), `serialize-javascript` to `7.1.2`, and `postcss-selector-parser` to `7.1.6`. The selector parser override also covers Typography's pinned build dependency.
@@ -334,6 +361,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Transfer and backlog observability** — Add data-plane bytes, active transfers and terminal stream outcomes, upload phases and backlog age, staging/capacity validity, Blob cleanup backlog, and remote connection/request metrics. Update the Grafana dashboard with environment, role and runtime-instance filters. Presigned or redirected traffic outside Drive's data plane is not measured, and an invalid snapshot preserves its last value with explicit validity/last-success signals.
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Session and authorization lifecycle** — Local authentication uses Forge's strict JWT/session and refresh-rotation mechanisms. Authorization checks current writer-side account state; confirmed refresh reuse atomically commits account revocation, session removal and mandatory audit. Database failures do not release replacement credentials. Revoking a single session immediately blocks refresh while already issued access tokens retain their documented expiry window.
 - **Audit persistence and shutdown** — Each instance owns its audit writer. Audit queries, exports and cleanup first require confirmed buffer persistence and report incomplete persistence instead of returning apparently complete results. Normal shutdown, startup failures and panic cleanup drain producers and audit before closing the database and telemetry. Unconfirmed shutdown records are saved under `data/audit-recovery/` and require database reconciliation before any manual replay.
@@ -381,6 +410,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cluster-eligibility connector contract** — `StorageConnectorDeploymentScope` adds the `DeploymentManaged` variant, and its public `supports_multi_primary()` helper is replaced by `is_cluster_eligible()`. External exhaustive matches and helper call sites must handle the new deployment-owned shared-state contract.
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Operator-managed filesystem storage in clusters** — The existing `asterdrive.storage.local` connector is now `deployment_managed` and may be used by multi-Primary deployments without introducing a duplicate shared-filesystem connector. Operators are responsible for mounting every policy path and `server.upload_temp_dir` as shared filesystems with the required cross-instance visibility, durability, atomic rename/delete, and advisory-lock semantics. Staged uploads retain database receipts, completion claims, leases, cleanup, and retry behavior, while concurrent completion conflicts now return HTTP 409 with the stable `upload.status_conflict` code.
 
@@ -443,6 +474,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Admin detail workflows** — User, team, storage policy, external authentication provider, and remote node records now open dedicated, directly addressable detail pages that share consistent back navigation, page headers, responsive summaries, and reduced-motion-aware entrance transitions. User profile, policy-group, security, and remote-node settings use staged two-column editors; remote-node details split basic information and remote storage targets into URL-driven subpages with D9 line tabs and local add/remove transitions; team overview, members, audit, and danger tabs retain URL navigation and independent scrolling; saved storage policies place identity, vertically stacked capacity, and basic fields in a sticky summary column beside descriptor-driven connection, credential, authorization, action, promotion, and upload-rule controls, with required schema fields consistently marked. The storage-policy creator remains multi-step at `/admin/policies/new`; external-provider and remote-node creators use page-level workflows at `/admin/external-auth/new` and `/admin/remote-nodes/new`, opening the created record page, with remote-node creation handing off a one-time enrollment command before opening it. Editing an existing policy group keeps the user on its detail page after saving without replaying local rule animations; external-provider and remote-node details keep summaries and diagnostics beside editable configuration. Creating users, inviting users, and creating teams remain focused dialogs on their list pages.
 
 - **Connector-owned icon assets** — Storage connectors now compile and expose their own icon bytes through a versioned same-origin backend endpoint; descriptor clients consume structured URL, media type, and revision metadata instead of frontend-owned static paths or core icon-library names. Versioned requests use immutable caching, while unversioned requests revalidate before reuse.
@@ -480,6 +513,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Streaming write attempt lifecycle** — Reverse follower and streaming drivers uniformly use `StreamUploadAttempt` with a unique owner, declared size validation, `stage_attempt` / `commit_attempt`, and structured abort outcomes; failed cleanup no longer infers ownership from target-object `exists` snapshots; S3-compatible, Azure, and Remote write directly and atomically to a pre-allocated opaque final key without adding provider-side full-object copy/compose; Local/SFTP use a separate staging area followed by atomic rename; OneDrive hands streams larger than 1 MiB to a provider upload session; plus concurrency, cancellation, retry, 15-minute stage timeout, Deferred cleanup metrics, and resource budget contracts.
 - **SFTP atomic overwrite capability note** — Overwriting an existing object requires the server to declare `posix-rename@openssh.com`; when the extension is missing, the old object is preserved and an explicit capability error is returned, without a plain double-rename fallback that leaves a brief missing window.
 
@@ -507,6 +542,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
+
 - **Audit export sensitive data and spreadsheet injection protection** — Audit lists and CSV exports uniformly remove password, token, secret, credential, session, MFA, external authentication, WOPI, and storage credential fields recursively and never output share tokens; user-controllable CSV text fields neutralize formula prefixes to avoid being interpreted as formulas in desktop spreadsheet software.
 
 ### Statistics
@@ -519,6 +556,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [v0.5.0] - 2026-08-20
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Documentation site migration** — User and developer documentation uniformly migrated to `https://drive.docs.astercosm.com/`, with in-repo site links, the sitemap, `security.txt`, the documentation home entry, and docs build configuration updated in sync.
 - **D9 frameless frontend visual system** — The file browser, sidebar, sharing, tasks, WebDAV, trash, settings, and team management pages uniformly adopt a frameless design partitioned by color scales and spacing; the dark theme moves to warm charcoal layers, folders use filled glyphs, file-type fallbacks use semantic colors, selection adds sidebar/directory-tree indicator bars, and the file area supports entrance animations and grid column-split transitions that respect `prefers-reduced-motion`. Input fields, table hairlines, outline buttons, and overlays retain necessary boundaries.
@@ -632,6 +671,8 @@ Storage policies were refactored from built-in `DriverType` branches and flat fr
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Project license** — AsterDrive moves from a single MIT license to the dual `MIT OR Apache-2.0` license; users may choose either, and workspace, frontend, and documentation package metadata plus future contribution terms adopt the same declaration.
 - **Empty-file metadata-only creation with transactional idempotency** — `/files/new` and the frontend zero-byte file flow now reuse the canonical `virtual_empty` Blob with no corresponding connector object instead of uploading a zero-byte object; added the `Idempotency-Key` writer-transaction claim / replay contract, and tightened download, WebDAV audit, presigning, thumbnail/preview, archive, deletion, and integrity audit boundaries accordingly.
 - **Avatar upload resource bounds and synchronous result contract** — the built-in frontend normalizes crop results to a maximum 1024×1024 WebP, and the server bounds avatar peaks with streaming staging, a 10 MiB default / 16 MiB hard-cap source file limit, 1024×1024 dimensions, a 32 MiB decode allocation, and 2 concurrent renders per process; the images processor reuses the same decoder for dimension validation and pixel decoding, avoiding fully reading JPEG-compressed sources twice, and distinguishes normal queueing from actual rendering via wait-duration, waiting, and active metrics; before publishing it prepares the user directory outside the database transaction, preserves the scene on a final-version directory conflict, performs exactly one atomic rename inside the transaction, and exposes slow-storage latency via a publish duration metric; upload synchronously returns `profile + applied` — a concurrent avatar mutation that overwrites the candidate or fails processing keeps the current avatar without creating a background task.
@@ -678,6 +719,8 @@ Storage policies were refactored from built-in `DriverType` branches and flat fr
 - **WebDAV streaming** — Improved reader lifecycle and error propagation; the default Range fallback keeps bounded cost, and the local driver uses native seek to read only the requested range.
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **WebDAV auth cache key hardening** — Added `auth.webdav_auth_cache_secret`; Redis cache keys are now derived via HMAC, reducing the risk of offline password enumeration after a cache key listing leak.
 - **WebDAV / archive resource exhaustion protection** — XML control requests, directory traversal, archive scanning, Range counts, and response bodies all have explicit limits; exceeding them ends with stable protocol / API errors.
@@ -744,6 +787,8 @@ Storage policies were refactored from built-in `DriverType` branches and flat fr
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **WebDAV PROPFIND parsing compliance**
   - Element matching now strictly validates the `DAV:` namespace (`is_dav_element`) instead of matching by local name only
   - Unknown elements are treated as absent and skipped per RFC 4918 §17 instead of erroring; duplicate `include` is treated as an illegal request
@@ -778,6 +823,8 @@ Storage policies were refactored from built-in `DriverType` branches and flat fr
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Dependency updates** — AsterForge `55dbb87e` → `19e82ace` (7 upstream commits); transaction retry API migrated from `TransactionRetryConfig` to the unified `RetryConfig::deadlock()` profile, with retry backoff parameters tuned for deadlock scenarios
 - **Internal: event transport layer extraction** — Redis Pub/Sub connection / reconnection / backoff / shutdown logic extracted into a standalone `aster_forge_events` crate; config sync delegates subscription lifecycle management to it (purely internal refactor, no behavior change)
 
@@ -809,6 +856,8 @@ Storage policies were refactored from built-in `DriverType` branches and flat fr
   - Metrics batch registration rolls back partial registrations on failure; `RUST_LOG` distinguishes unset from invalid values; panic hook no longer double-panics when stderr is closed
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **CSRF token timing side channel** — double-submit token validation switched to constant-time comparison, preventing timing analysis from probing token values
 - **External auth return path injection** — return path rejects CR / LF / TAB / NUL control characters, preventing redirect and log injection
@@ -878,6 +927,8 @@ OneDrive storage policies add browser direct-connection capability: uploads can 
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Internal: storage driver extension interface refactor** — removed standalone downcast methods like `as_presigned()` / `as_list()` / `as_stream_upload()`, unified into `extensions()` returning `StorageDriverExtensions`; decorators forward the extension bundle wholesale, so new driver capabilities no longer require changing every wrapper (purely internal, no behavior change)
 - **Internal: frontend toolchain** — TypeScript 6 + openapi-typescript (bunx), refreshed dependency lockfile (toolchain only, no behavior change)
 - **Dependency updates** — SeaORM `2.0.0-rc.43` → `2.0.0` stable
@@ -893,6 +944,8 @@ OneDrive storage policies add browser direct-connection capability: uploads can 
 - **OneDrive error message redaction** — sensitive upload URLs in client error messages are uniformly redacted, preventing token leakage into logs
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **Docker image libtiff CVE fix** — the Alpine 3.24 repository still ships libtiff 4.7.1 affected by CVE-2026-4775, so the image build pins `tiff=4.7.2-r0` from the Alpine edge repository and requires `ffmpeg>=8.1.2-r0`
 - **OneDrive upload URL leak prevention** — upload URLs encrypted at rest (`provider_session_ciphertext`), client error messages uniformly redacted
@@ -955,6 +1008,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Upload type system refactor** — added the `UploadSessionKind` enum; each data plane is explicitly modeled instead of inferred from provider fields
 - **WebDAV recursive operations made iterative** — recursive COPY / MOVE now processed via an iterative work queue; added `extend_unique_failures()` to deduplicate lock-conflict reports
 - **Remote protocol shared function extraction** — extracted shared response-reading functions such as `read_reqwest_response_body_limited()`; `append_query_pairs()` generalized to `AsRef<str>` to reduce allocations
@@ -968,6 +1023,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 - **Remote list client cursor tracking** — fixed automatic cursor-advance logic and verified that cursor advancement prevents infinite loops
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **WebDAV security fix (GHSA-7797-6gjx-hwgh, CVE pending)** — this version fixes a process-level denial-of-service issue triggerable by an authenticated WebDAV user; all instances with WebDAV enabled are advised to upgrade as soon as possible; technical details will be disclosed once the security advisory is published
 - **Remote protocol response limits** — control-plane response bodies limited to 1MB, paginated list responses limited to 8MB, defending against memory exhaustion from malicious remote responses
@@ -1049,6 +1106,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Admin daily report counts SystemSetup** — the `SystemSetup` audit action is included in the admin daily report new_users metric
 - **Test account creation helpers extracted** — `setup_test_account_via_api` / `create_test_account_via_api` / `create_test_account_at_api_endpoint` are reused, replacing duplicated registration boilerplate across test files
 - **Internal: frontend toolchain migration to TypeScript 7** — tsgo / native-preview scripts switched to incremental TypeScript 7 tsc checks, added tsconfig incremental build info, refreshed frontend dependencies and Biome schema (toolchain only, no behavior change)
@@ -1062,6 +1121,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 - **Public share navigation state jitter** — preserve the breadcrumb source index of the compact dropdown drag target; directory tree expansion state moved to the toggle button; cancel stale load-more on refresh / sort; ignore stale navigation and file share responses; the public auth probe stays logged out when offline
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **External auth CSRF / session fixation protection** — OAuth2 / OIDC login flows bind to the browser session (HttpOnly cookie + SHA-256 hash), rejecting unbound legacy flows
 - **Remote node registration token replay** — atomic claim enforces one-time redemption; replays do not leak bootstrap credentials
@@ -1129,6 +1190,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
   - Fallback page structure matches the normal frontend build output
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Core infrastructure migrated to AsterForge**
   - The local `api-docs-macros` workspace crate migrated to `aster_forge_api_docs_macros`
@@ -1314,6 +1377,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Service layer reorganized into domain modules** (purely internal, no API / schema changes)
   - Flat `*_service` files under `src/services/` → domain-nested module tree; the vast majority is `use` path migration
   - Added `developer-docs/{en,zh-CN}/backend-service-ownership.md`, a service-layer responsibility boundary document
@@ -1356,6 +1421,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 - **k6 benchmark token reuse** — `refreshSession` kept reusing the old refresh token; `mixed-ramp.js` / `soak-mixed.js` changed to have each VU do its own `login()`
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **SFTP enforced host key pinning** — tightened from blindly trusting any host key to TOFU + pin, preventing MITM; without a configured fingerprint the connection is refused and the server's actual `SHA256:` fingerprint is returned to guide admin confirmation
 - **S3 remote target editing enforces access_key** — public credentials must be entered every time; only `secret_key` keeps its original value when unchanged
@@ -1411,6 +1478,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Conditional requests converged to same-origin**
   - `file_service::download::build` rejects conditional requests (`If-None-Match`) before a presigned redirect, preventing browsers from carrying conditions cross-origin and triggering CORS preflight
   - `preview_link_service` carries a canonical ETag in the response for the frontend to reuse caches
@@ -1460,6 +1529,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Inline previews via presigned direct links**
   - In `file_service::download::build`, `should_presign` changes from "Attachment only" to "presigned redirect for everything except inline MIME types requiring a same-origin CSP sandbox"; `build_presigned_redirect_outcome` accepts a `disposition` parameter, so content-disposition is no longer hardcoded to Attachment
   - `preview_link_service::download_file` switches from calling `build_stream_outcome_with_disposition_and_range` directly to `build_download_outcome_with_disposition_and_range`, so public share previews also benefit from presigned URLs
@@ -1493,6 +1564,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Storage policy terminology unification (Breaking, backward compatible)**
   - `StoragePolicyOptions` JSON fields `s3_upload_strategy` / `s3_download_strategy` → `object_storage_upload_strategy` / `object_storage_download_strategy`; old names remain usable via `#[serde(alias = "...")]` and a frontend legacy fallback
   - Enum types `S3UploadStrategy` / `S3DownloadStrategy` → `ObjectStorageUploadStrategy` / `ObjectStorageDownloadStrategy` (Rust + OpenAPI + frontend types); enum values `relay_stream` / `presigned` unchanged
@@ -1503,6 +1576,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
   - `POST /admin/policies/{id}/storage-authorization/start` only accepts `{ "provider": "microsoft_graph" }`; Client ID / Secret / tenant / scopes must be saved to `application_config.microsoft_graph` first
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - New `secrecy = "0.10"` dependency; Microsoft Graph `client_secret` / `refresh_token` / `access_token` wrapped in `SecretString`, extracted via `expose_secret()` only when calling Microsoft Graph
 - `storage_policy` / `managed_follower` / `master_binding` / `managed_ingress_profile` entities and all Microsoft Graph token provider / request types implement `Debug` manually; `access_key` / `secret_key` appear as `***REDACTED***` in logs, each type with a unit test asserting no plaintext leakage
@@ -1535,6 +1610,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
   - The connection test endpoint adds an optional `policy_id`; S3 / Azure Blob / Tencent COS reuse saved credentials when credential fields are blank, so admins don't need to re-enter sensitive information when changing configuration
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Error-handling refactor**
   - Panic paths in CORS, encryption, shutdown handler, CLI serialization, time/timezone arithmetic, and in-memory mail sender mutex poisoning are replaced with `Result` propagation and log degradation
@@ -1630,6 +1707,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Cache backend streamlining (Breaking)**
   - Removed the `cache.enabled` config option and the noop cache backend, keeping only memory / Redis
   - CacheBackend trait adds `take_bytes` / `delete_many`
@@ -1665,6 +1744,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
   - Fixed missed exclusions on case-sensitive file systems: added lowercase / camelCase variants `assets/**/*admin*`, `assets/**/*musicPlayer*`
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - OneDrive OAuth tokens and client secrets are encrypted at rest with an HKDF-derived key + AES-256-GCM; the API and audit logs expose only the `client_secret_configured` boolean state
 - Storage policy connectivity diagnostics now redact SAS tokens and account keys in responses
@@ -1758,6 +1839,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
   - Added user row-level locking (`lock_by_id`) to ensure accurate quota checks under concurrency
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Auth and public link key isolation (Breaking)**
   - Added `auth.share_cookie_secret` and `auth.direct_link_secret`, splitting the public share password verification cookie, public direct links, preview links, and share streaming playback sessions from `auth.jwt_secret` into dedicated HMAC keys
@@ -1899,6 +1982,8 @@ On the security side, this version contains a WebDAV security fix (GHSA-7797-6gj
 
 ### Security
 
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
+
 - Public share password cookie / public direct link / preview link / share streaming playback sessions switched to dedicated HMAC keys
 - Share password cookie bound to user agent hash and IP subnet, blocking cross-client replay
 - Multipart and direct uploads validate actual uploaded size against the policy limit and count quota by real size
@@ -1980,6 +2065,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Unified database access types (Breaking on internal API)**
   - `ConnectionTrait` generics fully removed
   - All service layers and API routes use the `DatabaseConnection` trait object
@@ -2015,6 +2102,8 @@ No new migrations.
 **AsterDrive `0.3.0-alpha.3` is a release pipeline correction of `0.3.0-alpha.2`. The two are equivalent in application code, database migrations, runtime configuration, and user-visible features; `alpha.3` exists solely to re-publish the complete GitHub Release assets.** The initial release of `0.3.0-alpha.2` triggered GitHub's immutable release restriction, leaving some archive assets un-uploaded; this version fixes the release process by creating a draft release first, uploading all assets, then publishing. Since this correction only affects the GitHub Release publishing process, Docker images or in-image version metadata may still identify as `0.3.0-alpha.2`, which is equivalent in application-layer content to `0.3.0-alpha.3`.
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Release process fix**
   - GitHub Releases are now created as drafts with all archive assets uploaded before being published as an official release / prerelease
@@ -2098,6 +2187,8 @@ No new migrations.
   - File preview enhancements: new `FilePreviewFileSummary` component, preview surface component system (`PreviewSurface` family)
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **CI/CD optimizations**
   - GitHub Release publishing process improvements: binaries packaged into archives (tar.gz/zip) before upload
@@ -2208,6 +2299,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Unified API error code protocol (Breaking)**
   - Removed backend `error_code.rs` (numeric `ErrorCode`) and `subcode.rs` (`ApiSubcode`)
   - All `*_with_subcode` helper functions renamed to `*_with_code` variants
@@ -2300,6 +2393,8 @@ No new migrations.
 - Theme switching resource cleanup on component unmount
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - External auth URL configuration validation and specialized checks
 - Local email policy prevents unintended registrations
@@ -2444,6 +2539,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - Root crate version upgraded from `0.2.6` to `0.2.7`
 - **WebDAV architecture refactor**
   - Centralized HTTP response builders (`webdav/responses.rs`)
@@ -2472,6 +2569,8 @@ No new migrations.
 - Improved atomicity and consistency of delete operations
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - External auth URL configuration validation and specialization checks
 - Local email policies prevent unintended registrations
@@ -2601,6 +2700,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - Root crate version upgraded from `0.2.5` to `0.2.6`
 - **WOPI RSA security refactor**
   - Production dependency `rsa` removed, `ring` added
@@ -2685,6 +2786,8 @@ No new migrations.
   - Added `adminSettingsCategoryMetadata.ts` (228 lines) and tests (211 lines), centrally maintaining category metadata
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - Root crate version upgraded from `0.2.4` to `0.2.5`
 - **Admin console settings architecture refactor**
@@ -2776,6 +2879,8 @@ No new migrations.
   - Workspace switcher restores dropdown expanded state after route changes
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - Root crate version upgraded from `0.2.3` to `0.2.4`
 - **Frontend Routing System Refactoring** — Split from a single routing file into multiple dedicated routing components
@@ -2875,6 +2980,8 @@ No new migrations.
   - New `UserIdentityGroup.tsx` component (49 lines) for user identity display
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - Root crate version upgraded from `0.2.2` to `0.2.3`
 - **Remote Storage Protocol Refactoring**
@@ -2987,6 +3094,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - Root crate version bumped from `0.2.1` to `0.2.2`
 - Marked `ApiSubcode` as deprecated in 0.3.0, keeping transitional compatibility
 - Frontend error handling checks `error.code` first instead of `error.subcode`
@@ -3018,6 +3127,8 @@ No new migrations.
 - Corrected the refresh token error code from E012 to E019
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - Login failures return a uniform generic error message to avoid leaking user existence
 - Check target path references before storage migration to avoid deleting referenced objects by mistake
@@ -3085,6 +3196,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - Root crate version bumped from `0.2.0-hotfix.1` to `0.2.1`
 - Upload initialization internal parameters are unified into `InitUploadParams`; personal and team workspace upload initialization share the same parameter model
 - Upload session resumption queries filter by the current frontend instance by default; legacy clients that omit `frontend_client_id` keep the original compatible behavior
@@ -3115,6 +3228,8 @@ No new migrations.
 - Corrected test error code assertion notes in README / About page
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - Email verification code MFA is disabled by default and must be explicitly enabled by an administrator
 - Email verification codes are stored hashed only; sending a new code invalidates old unconsumed codes
@@ -3159,6 +3274,8 @@ No new migrations.
 - **Sidebar drag handle accessibility semantics fix** — Changed the resize handle from `<input type="range">` to `<hr>` + ARIA separator, matching the actual interaction semantics
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - The backend auth middleware returns `TokenMissing` (2007) when the token is missing, no longer mixing it with credential errors
 - MFA-related errors (wrong code, expired flow, too many attempts, factor not enabled, recovery code already used) are uniformly mapped to `MfaFailed` (2009)
@@ -3207,6 +3324,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - Document viewer iframe permissions are differentiated by trusted scenario; Office / Google and other document previews get more complete interaction capabilities
 - Frontend layout gradually adjusted from fixed `vh` to `dvh` and safe area adaptation, improving usable-space calculation when the mobile address bar changes
 - The sidebar is split into navigation, quick filters, capacity display, content area, and drag-resize subcomponents, reducing main component complexity
@@ -3222,6 +3341,8 @@ No new migrations.
 - Fixed async state boundaries in some preview, share, and MFA interaction tests
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - Refined iframe sandbox policy: external web app previews keep tighter sandbox permissions; only the trusted document viewer gets same-origin, top-level navigation, and popup escape capabilities
 - Document preview iframe `allow` policy explicitly limits clipboard, fullscreen, picture-in-picture, and autoplay capabilities, reducing unintentional privilege expansion
@@ -3273,6 +3394,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Database connection model**
   - Removed the redundant `db` field from `AppState`; database access is unified through `writer_db()` / reader handles
   - SQLite introduced separate read/write connection pools, reducing read requests' occupancy of write connections
@@ -3297,6 +3420,8 @@ No new migrations.
 - Fixed archive preview compatibility issues with non-UTF-8 filenames, encoding detection, and error display
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - Added MFA secret encryption configuration and TOTP key protection
 - Web app embedded preview iframe gained `sandbox` restrictions
@@ -3335,6 +3460,8 @@ No new migrations.
 - `ApiSubcode` enum and OpenAPI definitions extended in sync
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - Media display logic in file info, preview, music player, and share pages further split and reorganized
 - The ready check in `health_service` switched to a lighter implementation
@@ -3393,6 +3520,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Audio / video preview architecture**
   - The video stream factory in preview components was generalized into a media stream factory
   - The old blob media preview was split into image preview, music preview, and video preview
@@ -3432,6 +3561,8 @@ No new migrations.
   - HEIF / HEIC images prefer backend-derived previews, so browsers without native format support no longer fail to display outright
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **Finer-grained refresh token reuse detection**
   - Retains the security policy of revoking all sessions on refresh token reuse
@@ -3510,6 +3641,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Storage change events**
   - Soft-delete events changed to `file.trashed` / `folder.trashed`; `*.deleted` is reserved for hard deletes only
   - Added fine-grained events such as `file.purged` / `folder.purged` / `file.version_restored` / `file.version_deleted`
@@ -3548,6 +3681,8 @@ No new migrations.
   - Fixed the cursor jumping to the end while editing input fields, and improved focus-state behavior
 
 ### Security
+
+- Passkey registration now requires a recent live session (stale sessions answer `403 auth.recent_sign_in_required`) and rechecks the passkey row under the account lock; passkey assertions update counters and last-used state only after verification, and counter regressions are audited as possible credential clones.
 
 - **Token signing upgraded to HMAC-SHA256**
   - Direct-link tokens gained a v2 format `v2.<base62-id>.<HMAC-SHA256>`
@@ -3613,6 +3748,8 @@ No new migrations.
   - Local storage temp-file cleanup failures are no longer silently ignored; a warn log is recorded
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Version and release positioning**
   - Root crate version bumped from `0.1.0-rc.2` to `0.1.0`
@@ -3695,6 +3832,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **File browser batch operations**
   - Batch operation logic migrated to a dedicated hook, reducing state entanglement in page components
   - File / folder context menus and the selection toolbar now behave more consistently for batch actions
@@ -3767,6 +3906,8 @@ No new migrations.
   - Added AdminTable unit tests covering table structure, styles, and sortable header interaction
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Database migration baseline**
   - The current migration set is compressed into `m20260512_000001_baseline_schema`
@@ -3852,6 +3993,8 @@ No new migrations.
   - Added backend integration tests for Range download, share streaming sessions, upload initialization collisions, directory upload, task scheduling, and archive safety limits
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Video preview**
   - Frontend video preview switched from fetching the whole Blob to directly using HTTP / public share / stream session links
@@ -3964,6 +4107,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Share service performance optimization** — Introduced multi-layer caching to reduce database queries, with batch cache invalidation by scope prefix
 - **CI build strategy optimization** — Docker build cache strategy improvements, Release workflow architecture matrix expansion
 
@@ -4034,6 +4179,8 @@ No new migrations.
   - Added empty-task copy to avoid an abrupt panel state after restoring / clearing completed tasks
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Version number**
   - Rust crate version upgraded to `0.1.0-beta.3`
@@ -4137,6 +4284,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Version number**
   - Rust crate version upgraded to `0.1.0-beta.2`
 - **Panic crash report**
@@ -4207,6 +4356,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Version stage**
   - Rust crate version bumped to `0.1.0-beta.1`
   - This is the first beta prerelease, not a stable release
@@ -4271,6 +4422,8 @@ No new migrations.
 - **CLI and cache module extraction** — Extracted the db_shared module to eliminate duplication, and unified cache reservation logic under ReservationSet
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Database migrations**
   - Merged the 23 historical migration files into a single baseline; new deployments no longer need to run historical migrations step by step
@@ -4349,6 +4502,8 @@ No new migrations.
   - File type icon logic optimized: image extensions uniformly show the image icon, avoiding non-code files mistakenly using a language icon
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Remote node enrollment**
   - `node enroll` no longer requires or accepts an ingress policy; follower onboarding is only responsible for establishing the master binding
@@ -4481,6 +4636,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Media processing behavior**
   - Thumbnail generation upgrades from primarily built-in `image` processing to a unified pipeline resolved by processor priority
   - Thumbnail cache paths and ETags now incorporate `thumbnail_processor` and `thumbnail_version`, preventing wrong cache reuse across processors or versions
@@ -4598,6 +4755,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Upload and download strategies**
   - Unified upload strategy resolution logic; S3 and remote storage automatically select direct / chunked / presigned modes at initialization based on policy
   - Updated direct-link download documentation and storage policy descriptions, clarifying the behavior of `?download=1` when the presigned download strategy is hit
@@ -4710,6 +4869,8 @@ No new migrations.
   - CI integration tests now support Postgres / MySQL backends
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Storage driver architecture**
   - Introduced a trait extension mechanism: `StorageDriver` split into a base trait plus three capability traits: `ListStorageDriver` / `PresignedStorageDriver` / `StreamUploadDriver`
@@ -4833,6 +4994,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Large-scale service module splitting**
   - 12 large services split into submodules: `auth_service`→password/registration/session/tokens, `file_service`→common/content/deletion/download/lock/thumbnail/transfer, etc.
   - `auth.rs` → `auth/mod.rs` + `auth/cookies.rs`，`files.rs` → `access/mutations/upload/versions`
@@ -4936,6 +5099,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **File browser state management refactor**
   - `fileStore` split into 7 slices: `navigationSlice`, `searchSlice`, `selectionSlice`, `clipboardSlice`, `crudSlice`, `preferencesSlice`, `requestSlice`
@@ -5053,6 +5218,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **CLI module structure refactor**
   - Split from the single `cli.rs` file into a module directory: `cli/config.rs`, `cli/doctor.rs`, `cli/database_migration.rs`, `cli/shared.rs`
   - Extracted common utilities to `cli/shared.rs`: OutputFormat, CliTerminalPalette, Success/ErrorEnvelope
@@ -5141,6 +5308,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Preview app configuration v2**
   - Config version bumped to v2: `rules` field removed, extension lists declared directly on the app
@@ -5237,6 +5406,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Thumbnail system**
   - Storage paths now versioned: `_thumb/v2/{hash...}.webp`, old-path thumbnails auto-cleaned
@@ -5338,6 +5509,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Authentication flow refactor**
   - `/auth/check` no longer accepts the `identifier` parameter and instead returns public authentication status (registration toggle, setup state, etc.)
   - Frontend login page fetches authentication status once at page initialization, removing debounced input checks
@@ -5417,6 +5590,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Authentication Service Rework**
   - `issue_tokens_for_user` now obtains Token TTL and Cookie policy from runtime configuration
@@ -5498,6 +5673,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Admin Route Restructuring**
   - Split `admin.rs` into 8 submodules: users/policies/teams/shares/config/locks/audit_logs/overview
@@ -5592,6 +5769,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Optional OpenAPI Compilation**
   - `utoipa` / `utoipa-swagger-ui` changed to `optional = true`, with a new `openapi` feature
   - All `#[derive(ToSchema)]` / `#[derive(IntoParams)]` project-wide changed to `#[cfg_attr]` conditional compilation
@@ -5684,6 +5863,8 @@ No new migrations.
 
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Upload completion logic refactor**
   - Extracted the `create_new_file_from_blob`, `finalize_upload_session_blob`, `finalize_upload_session_file` public primitives
@@ -5807,6 +5988,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Storage policy dialog refactor**
   - Step-by-step creation wizard: choose type → configure connection → confirm rules
   - Edit mode retains the single-page layout
@@ -5892,6 +6075,8 @@ No new migrations.
   - Admin policy editing adds S3 parameter change detection with a forced save confirmation dialog
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Monaco editor migration**
   - Migrated from `@monaco-editor/react` to native `monaco-editor`
@@ -5984,6 +6169,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Audit action type safety**
   - Audit logs refactored from string literals to an `AuditAction` enum
 - **Route layer logic pushed down**
@@ -6057,6 +6244,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Admin list pagination unification**
   - Users, policies, shares, configs, locks, audit logs, and user policy lists switched to offset pagination responses
 - **User-side list pagination unification**
@@ -6120,6 +6309,8 @@ No new migrations.
   - Added `/folders/{id}/ancestors` for restoring deep-directory navigation paths
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Folder tree state management refactor**
   - Frontend folder tree switched to on-demand loading, reducing the pressure of loading the whole tree at once
@@ -6194,6 +6385,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **Recycle bin batch purge refactor**
   - `file_service::batch_purge` — handles all DB operations in a single transaction, with parallel physical cleanup afterward
   - `webdav_service::recursive_purge_folder` changed to recursive collection first, then batch purge
@@ -6247,6 +6440,8 @@ No new migrations.
 
 ### Changed
 
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
+
 - **S3 upload flow simplification**
   - presigned / multipart uploads no longer read back the S3 object for SHA256, using an `s3-{upload_id}` placeholder hash instead
   - No longer copy_object to a content-addressed path; uses `files/{upload_id}` directly as the final key
@@ -6296,6 +6491,8 @@ No new migrations.
 - Upload panel progress bars and grouped display
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - Documentation site refactor, user-perspective focused, with improved navigation and structure
 - File browser view initial load performance optimization
@@ -6354,6 +6551,8 @@ No new migrations.
   - Restructured logo SVG and improved brand presentation on the login page and TopBar
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **Login page**
   - Redesigned as a two-column brand layout + multi-step authentication flow
@@ -6452,6 +6651,8 @@ No new migrations.
   - Replaces 5 duplicated implementations
 
 ### Changed
+
+- **Session status and pending email projection** — Login, refresh, password-change, and access-review responses include `status` (`authenticated`, `password_change_required`, or `access_review_required`), and `GET /auth/me` replaces `access_review_required` with `session_status` while adding `recent_until` and `now`. A reset-triggered `access_review_required` session is redirected to `/reset-password?review=required` by the panel and by external-auth callbacks instead of reaching APIs that return `403`. `/auth/me`, user listings, administrator details, and the panel replace `pending_email` with the boolean `email_change_pending`, which never exposes the pending address.
 
 - **AppLayout** — rewritten as a three-part TopBar + collapsible Sidebar + main content layout
 - **FolderTree** — rewritten from a flat list to a recursive lazy-loading tree (expand / collapse / child folder loading)
