@@ -17,6 +17,17 @@ src/api/routes/*
 
 If one function parses protocol details, validates business rules, writes the database, builds a storage driver, calls the remote protocol, shapes a UI descriptor, and reloads audit or registries, the boundary is already mixed. Split out the specific responsibility before adding more logic.
 
+## Mechanical Guards
+
+CI enforces the dependency directions above through `scripts/ci/check-layering.py` (production code only; `#[cfg(test)]` modules and test-only files are exempt):
+
+- `src/api/**` must not reference `crate::db` or `sea_orm`.
+- `src/db/**` must not reference `crate::services` or `crate::runtime`; `src/config/**` must not reference `crate::services`.
+- Non-API layers may reference the API error vocabulary only through `crate::api::api_error_code` (`services` also allows `crate::api::response::ApiErrorDiagnostic`, and `storage` also allows the shared response envelope under `crate::api::response`).
+- Workspace member crates under `crates/` must not depend on or reference the root `aster_drive` package.
+
+`scripts/ci/check-route-doc-paths.py` pins OpenAPI path annotations to `/api/` actix registrations in both directions; the listed internal-protocol, WOPI, SSE, and tag-binding exceptions may only shrink. `scripts/ci/check-crates-alone.py` builds every member crate with default features, no default features, and each feature alone so workspace feature unification cannot hide a missing dependency. Run `make guards` and `make crates-alone` locally.
+
 ## Layer Ownership
 
 ### Route Layer: Protocol Adapters

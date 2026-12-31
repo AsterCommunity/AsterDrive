@@ -107,4 +107,7 @@ node scripts/github/check-actionlint.mjs
 
 ```bash
 git diff --check
+make guards
 ```
+
+`make guards` 包含文件长度、分层、路由文档路径和成员 crate 守卫自测；成员 crate 独立构建可用 `make crates-alone`。

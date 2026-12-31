@@ -104,6 +104,15 @@ cargo nextest run --test <target> <module_or_test_filter>
 
 不要用没有 target 的模糊 filter 触发无关包编译。高风险或公共边界改动完成后，再扩大到 `cargo check`、相关集成测试、Clippy、数据库矩阵或前端检查。
 
+仓库策略守卫不编译 Rust，修改代码或脚本后先运行：
+
+```bash
+make guards
+make crates-alone   # 修改 crates/ 成员 crate、Cargo feature 或依赖边界时
+```
+
+`make guards` 运行文件长度、分层导入、路由文档路径守卫及其自测；`make crates-alone` 独立检查 `crates/` 成员 crate 的默认、无默认和单 feature 构建。分层方向和路由文档例外的权威说明见[后端服务所有权](../architecture/backend-service-ownership.md)，守卫的 `BASELINE`/`ALLOW_UNDOCUMENTED` 只允许收缩。
+
 ## 6. Review comment 工作流
 
 收到 Greptile、CodeRabbit、Gemini 或人工 review comments 时：
