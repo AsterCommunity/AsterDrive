@@ -128,20 +128,20 @@ Current effective sign-in policy:
 
 | Policy | Default | Description |
 | --- | --- | --- |
-| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: verify the email by mail first, then create. Both still honor the public registration switch and allowed email domains |
+| Auto-create local users | Off | On: create the local account immediately once the provider proves the email; Off: verify the email by mail first, then create. Both still honor the public registration switch and allowed email domains; without mail delivery Off acts as immediate for a vouched address |
 
 The actual flow is decided by Forge:
 
 - A linked external identity matches `identity_namespace + subject` directly; configured allowed email domains also reject sign-in for linked identities
 - For a new identity whose email is not proven by the provider (missing, unverified, or a provider without verification semantics), the mail verification flow is always used; it is refused when mail or public registration is unavailable
 - When the provider-reported email already belongs to a local account, the user must sign in to that account and confirm linking manually; there is no automatic email binding
-- When the provider proves the email and no local account uses it, `Auto-create local users` decides immediate creation or creation after mail verification
+- When the provider proves the email and no local account uses it, `Auto-create local users` decides immediate creation or creation after mail verification; without mail delivery a vouched address is created immediately even when the switch is off, while an unvouched address fails with `mail.not_configured`
 
 QQ returns no email, Microsoft does not treat `email` as a verified primary email, and GitHub primary-email verification details live in [External Authentication](/en/reference/config/external-auth/).
 
 If an external identity cannot sign in directly, the user either signs in and binds an existing account, or continues through email verification. The link page is under `Settings -> Security -> External Identities`; email verification depends on the external-login verification mail template under `Admin -> System Settings -> Mail Delivery`; see [Mail Delivery](/en/admin/mail/).
 
-Deleting a provider deletes its external identity bindings, but does not delete existing local users. Users view and unbind their own external identities under `Settings -> Security -> External Identities`.
+Deleting a provider deletes its external identity bindings, but does not delete existing local users; the service rechecks the caller's live administrator role inside the transaction that locks the session. Provider Client Secrets are stored encrypted with `auth.mfa_secret_key`; preserve that key in backups. Users view and unbind their own external identities under `Settings -> Security -> External Identities`.
 
 ## Pre-launch Validation
 

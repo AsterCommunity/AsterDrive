@@ -11,7 +11,8 @@
 | 路由 | `src/api/routes/auth/external_auth.rs` | 匿名 provider 列表、登录发起、回调、邮箱补验、绑定页与用户解绑 |
 | 管理路由 | `src/api/routes/admin/external_auth.rs` | provider kind、provider CRUD、草稿测试、已保存 provider 测试 |
 | 服务聚合 | `src/services/auth/external/mod.rs` | Drive DTO、常量和产品服务导出；复用 Forge profile / provider 类型 |
-| Provider 管理 | `src/services/auth/external/providers.rs` | provider 创建、更新、列表、测试、driver descriptor 映射 |
+| Provider 管理 | `src/services/auth/external/providers.rs` | provider 创建、更新、列表、测试、删除权限复核、driver descriptor 映射 |
+| Provider 秘密 | `src/services/auth/external/provider_config.rs`、`crates/aster_drive_migration/src/provider_secrets.rs` | `client_secret` 以 `auth.mfa_secret_key` 按暴露用途和 provider id 绑定封存；只在构建 driver 配置时解密 |
 | 登录流程 | `src/services/auth/external/login.rs` | 发起登录、消费回调 flow、driver 调用与结果映射 |
 | 账号解析与待绑定流程 | Forge `aster_forge_auth::external::sign_in::ExternalFlows`（Drive 通过 `kernel.external()` 调用） | 身份匹配、邮箱证明判断、邮件补验/绑定意图、自动创建、账号策略（允许域名、注册开关） |
 | 邮箱补验 | `src/services/auth/external/verification.rs` | 触发 Forge pending flow 的邮件补验步骤、确认后继续登录 |
@@ -285,7 +286,7 @@ Generic OAuth2 默认 scope 也是 `openid email profile`，但不会在更新�
 3. 按 `identity_namespace + subject` 匹配已有绑定，身份本身不随邮箱变化重新创建；已有绑定登录前仍执行当前策略。
 4. 新身份的邮箱未被 provider 证明（缺失、未验证或 provider 不提供验证语义，例如 QQ / Microsoft）时固定生成邮件补验 pending flow；没有可用邮件或注册关闭时拒绝。
 5. provider 报出的邮箱已被本地账号占用时固定生成 `SignInToLink` pending flow，用户必须先登录该本地账号再在绑定页手动确认；不会按邮箱自动关联，也没有密码绑定接口。
-6. 没有占用且邮箱已受证明时，`auto_provision_enabled = true` 立即创建本地账号，`false` 在邮件补验后创建；创建仍遵循注册开关、邮箱和域名规则。
+6. 没有占用且邮箱已受证明时，`auto_provision_enabled = true` 立即创建本地账号，`false` 在邮件补验后创建；创建仍遵循注册开关、邮箱和域名规则。邮件投递未配置时，`false` 按立即创建处理（补验邮件永远发不出去）；未受证明的地址仍由 Forge 以 `mail.not_configured` 拒绝，不创建 pending flow。
 7. 需要 MFA 时先完成第二因子再签发 session。若事务执行期间目标用户或 identity 已由另一请求创建，当前补验流程失败并要求重新登录，不转为未经完整认证的已有账号关联。
 
 provider 表不再保存 `require_email_verified` 或 `auto_link_verified_email_enabled`（`m20261229_000001_external_auth_provider_policy` 删除这两列并新增 `authoritative_domains` 与 `trusted_tenant`）：Forge 的登录内核按邮箱声明与权威域名判断担保程度、从不按邮箱自动关联已有账号。Drive 的 `hooks.rs` 把这两列填入 `ProviderPolicy`：权威域名内 provider 已核实的地址算作权威（新建账号直接处于已证明状态）；`trusted_tenant` 只能是 Microsoft provider 配置的单一租户 UUID，保存时经 Forge `microsoft::trusted_tenant` 校验，运行时若已不匹配则记录警告并按 `None` 处理（fail closed）。未配置权威域名/受信任租户时只有 provider 返回的已核实声明能证明邮箱（Microsoft / QQ 除外），其余地址进入邮件补验。自动创建用户时会生成随机内部密码，用户仍可后续通过本地密码重置 / 改密等流程管理账号。
@@ -297,6 +298,14 @@ provider 表不再保存 `require_email_verified` 或 `auto_link_verified_email_
 需要 MFA 时，pending sign-in 使用 `[__Host-]drive-pending-sign-in-<id>` HttpOnly Cookie（5 分钟），与普通本地登录共用 Forge pending sign-in 和第二因子预算/锁顺序。放弃 MFA 不改变身份关联；最终关联再次检查账号 generation、状态、provider 和允许邮箱域名，绑定、flow 消费、因子消费、必要审计及 session 写入共同提交或回滚。
 
 升级会丢弃旧的外部登录与邮箱补验 flow 表；升级前未完成的外部登录、邮箱补验和绑定流程都需要用户重新发起。旧的 `aster_external_recovery_*` / `aster_mfa_binding_*` Cookie 不再被读取。全部认证 writer 应完成升级后再验收新契约，不能用新旧版本混跑宣称边界已经生效。
+
+## Provider 客户端密钥存储
+
+`external_auth_providers.sealed_client_secret` 保存 provider 的 `client_secret` 密文；旧明文列 `client_secret` 已由 `m20261231_000001_seal_external_auth_client_secrets` 移除。封存使用 Forge `SecretSealer`，`SecretContext` 为 `com.astercosm.drive.external-auth/client-secret/v1`，AAD 为 `external_auth_providers:{provider_id}`，主密钥是 `auth.mfa_secret_key`；创建先插入行再按 id 写入密文，更新按 keep / clear / replace 修改密文，读取详情只返回 `client_secret: "***REDACTED***"`（已配置时）和 `client_secret_configured`，明文只在构建 driver 配置时打开一次。
+
+迁移在迁移锁内逐个封存非空明文值后删除明文列；缺少 `auth.mfa_secret_key` 时拒绝迁移并保留明文列等待重试，已有密文的行不会重复封存，迁移不可回滚（`down` 拒绝）。更换或丢失主密钥后，运行时打开密文会返回配置错误并指出 `auth.mfa_secret_key` 与 provider id，不会回显密文；恢复原密钥或由管理员重新填写密钥即可。
+
+删除 provider 时，服务在锁住调用者的 live session 后于同一事务重新读取实时账号角色，确认仍是管理员后才执行 Forge 的删除（包括最后一个可用外部登录 provider 保护）；请求开始时通过路由守卫的管理员快照不足以授权删除。
 
 ## API 文档入口
 
