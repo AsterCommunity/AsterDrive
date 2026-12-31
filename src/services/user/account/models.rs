@@ -8,7 +8,7 @@ use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{
     BrowserOpenMode, ColorPreset, LocaleTag, PrefViewMode, ThemeMode, UserConfig,
-    UserPreferences as StoredUserPreferences, UserRole, UserStatus,
+    UserEmailStanding, UserPreferences as StoredUserPreferences, UserRole, UserStatus,
 };
 use aster_forge_api::SortOrder;
 
@@ -392,6 +392,11 @@ pub struct UserInfo {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
+    /// Who stands behind the current email address.
+    pub email_standing: UserEmailStanding,
+    /// When the owner proved the current email address; `null` unless `email_standing` is `proven`.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub email_verified_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Email awaiting verification after a change request.
     pub pending_email: Option<String>,
     /// Account role controlling admin capabilities.
@@ -425,6 +430,8 @@ pub struct UserListFilters {
     pub role: Option<UserRole>,
     /// Only list users with this status.
     pub status: Option<UserStatus>,
+    /// Only list accounts whose address has this standing.
+    pub standing: Option<UserEmailStanding>,
     /// Column to sort the results by.
     pub sort_by: AdminUserSortBy,
     /// Direction to sort the results in.
@@ -437,6 +444,7 @@ impl Default for UserListFilters {
             keyword: None,
             role: None,
             status: None,
+            standing: None,
             sort_by: AdminUserSortBy::CreatedAt,
             sort_order: SortOrder::Desc,
         }
@@ -450,6 +458,7 @@ impl UserListFilters {
         keyword: Option<&str>,
         role: Option<UserRole>,
         status: Option<UserStatus>,
+        standing: Option<UserEmailStanding>,
         sort_by: AdminUserSortBy,
         sort_order: SortOrder,
     ) -> Self {
@@ -460,6 +469,7 @@ impl UserListFilters {
                 .map(str::to_owned),
             role,
             status,
+            standing,
             sort_by,
             sort_order,
         }

@@ -22,12 +22,13 @@ use crate::db::repository::cursor::{decode_cursor_value, encode_cursor_value};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::account_profile;
 use aster_drive_model::entities::user;
-use aster_drive_model::types::{UserRole, UserStatus};
+use aster_drive_model::types::{UserEmailStanding, UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_auth::AccountId;
 use aster_forge_auth::accounts::{
     Account, AccountCursor, AccountFilter, AccountOrder, AccountPageQuery, AccountScope,
     AccountSearch, AccountSortKey, AccountSortValue, AccountStatus, AccountStore, EmailStanding,
+    StandingKind,
 };
 use aster_forge_db::sort::after_value;
 use aster_forge_db::sort::order_by_column_with_id;
@@ -47,6 +48,8 @@ pub struct AdminUserListFilters<'a> {
     pub role: Option<UserRole>,
     /// Restricts results to this account status (Forge account status).
     pub status: Option<UserStatus>,
+    /// Restricts results to accounts whose address has this standing.
+    pub standing: Option<UserEmailStanding>,
     /// Result ordering key.
     pub sort_by: AdminUserSortBy,
     /// Result ordering direction.
@@ -57,6 +60,26 @@ pub(crate) fn account_status_of(status: UserStatus) -> AccountStatus {
     match status {
         UserStatus::Active => AccountStatus::Active,
         UserStatus::Disabled => AccountStatus::Disabled,
+    }
+}
+
+/// Maps Forge's standing to Drive's API projection.
+pub(crate) fn user_email_standing(standing: EmailStanding) -> UserEmailStanding {
+    match standing {
+        EmailStanding::AwaitingActivation => UserEmailStanding::AwaitingActivation,
+        EmailStanding::Unchecked => UserEmailStanding::Unchecked,
+        EmailStanding::Assumed => UserEmailStanding::Assumed,
+        EmailStanding::Proven { .. } => UserEmailStanding::Proven,
+    }
+}
+
+/// Maps Drive's standing filter to Forge's account filter value.
+pub(crate) fn account_standing(standing: UserEmailStanding) -> StandingKind {
+    match standing {
+        UserEmailStanding::AwaitingActivation => StandingKind::AwaitingActivation,
+        UserEmailStanding::Unchecked => StandingKind::Unchecked,
+        UserEmailStanding::Assumed => StandingKind::Assumed,
+        UserEmailStanding::Proven => StandingKind::Proven,
     }
 }
 
@@ -80,7 +103,9 @@ pub(crate) fn user_from_account(
     let id = account.id().get();
     let created_at = profile.map_or_else(|| account.created_at(), |profile| profile.created_at);
     let updated_at = profile.map_or_else(|| account.created_at(), |profile| profile.updated_at);
-    let email_verified_at = match account.standing() {
+    let standing = account.standing();
+    let email_standing = user_email_standing(standing);
+    let email_verified_at = match standing {
         EmailStanding::Proven { at } => Some(at),
         EmailStanding::Assumed => Some(account.created_at()),
         EmailStanding::Unchecked | EmailStanding::AwaitingActivation => None,
@@ -95,6 +120,7 @@ pub(crate) fn user_from_account(
         status: user_status_of(account.status()),
         must_change_password: account.must_change_password(),
         session_version,
+        email_standing,
         email_verified_at,
         pending_email: None,
         storage_used: profile.map_or(0, |profile| profile.storage_used),
@@ -212,7 +238,7 @@ pub async fn find_cursor(
     };
     let filter = AccountFilter {
         status: filters.status.map(account_status_of),
-        standing: None,
+        standing: filters.standing.map(account_standing),
         search,
     };
 

@@ -103,6 +103,8 @@ pub async fn to_user_info(
         username: core.username,
         email: core.email,
         email_verified: core.email_verified,
+        email_standing: user.email_standing,
+        email_verified_at: proven_at(user),
         pending_email: core.pending_email,
         role: core.role,
         status: core.status,
@@ -133,6 +135,8 @@ pub async fn to_user_infos(
             username: user.username.clone(),
             email: user.email.clone(),
             email_verified: local::is_email_verified(&user),
+            email_standing: user.email_standing,
+            email_verified_at: proven_at(&user),
             pending_email: user.pending_email.clone(),
             role: user.role,
             status: user.status,
@@ -256,6 +260,7 @@ pub async fn list_paginated(
         keyword: filters.keyword.as_deref(),
         role: filters.role,
         status: filters.status,
+        standing: filters.standing,
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
     };
@@ -274,6 +279,17 @@ pub async fn list_paginated(
         page.limit,
         page.next_cursor,
     ))
+}
+
+/// Returns the proof timestamp only for an owner-proven address; assumed addresses have no
+/// owner proof even though they count as verified for sign-in.
+fn proven_at(user: &user::Model) -> Option<chrono::DateTime<chrono::Utc>> {
+    match user.email_standing {
+        aster_drive_model::types::UserEmailStanding::Proven => user.email_verified_at,
+        aster_drive_model::types::UserEmailStanding::AwaitingActivation
+        | aster_drive_model::types::UserEmailStanding::Unchecked
+        | aster_drive_model::types::UserEmailStanding::Assumed => None,
+    }
 }
 
 /// Loads one user for the admin console with an admin-audience profile.

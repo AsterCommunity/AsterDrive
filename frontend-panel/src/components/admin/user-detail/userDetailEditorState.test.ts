@@ -7,7 +7,9 @@ describe("userDetailDraftKey", () => {
 			userDetailDraftKey({
 				created_at: "2026-06-01T00:00:00Z",
 				email: "alice@example.com",
+				email_standing: "proven",
 				email_verified: true,
+				email_verified_at: "2026-06-01T00:00:00Z",
 				id: 42,
 				must_change_password: true,
 				policy_group_id: 7,
@@ -26,7 +28,9 @@ describe("userDetailDraftKey", () => {
 			userDetailDraftKey({
 				created_at: "2026-06-01T00:00:00Z",
 				email: "bob@example.com",
+				email_standing: "unchecked",
 				email_verified: false,
+				email_verified_at: null,
 				id: 43,
 				must_change_password: false,
 				policy_group_id: null,

@@ -47,6 +47,7 @@ import type {
 	CreateUserInvitationRequest,
 	CreateUserReq,
 	StringIdCursor,
+	UserEmailStanding,
 	UserInfo,
 	UserRole,
 	UserStatus,
@@ -75,12 +76,20 @@ const USER_SORT_BY_OPTIONS = [
 const DEFAULT_USER_SORT_BY = "created_at" as const satisfies AdminUserSortBy;
 const DEFAULT_USER_SORT_ORDER = "desc" as const satisfies SortOrder;
 
+const USER_EMAIL_STANDINGS = [
+	"awaiting_activation",
+	"unchecked",
+	"assumed",
+	"proven",
+] as const satisfies readonly UserEmailStanding[];
+
 type ManagedUserQuery = {
 	keyword: string;
 	pageSize: (typeof USER_PAGE_SIZE_OPTIONS)[number];
 	role: "__all__" | UserRole;
 	sortBy: AdminUserSortBy;
 	sortOrder: SortOrder;
+	standing: "__all__" | UserEmailStanding;
 	status: "__all__" | UserStatus;
 };
 
@@ -92,12 +101,21 @@ function parseStatusSearchParam(value: string | null): "__all__" | UserStatus {
 	return value === "active" || value === "disabled" ? value : "__all__";
 }
 
+function parseStandingSearchParam(
+	value: string | null,
+): "__all__" | UserEmailStanding {
+	return (
+		USER_EMAIL_STANDINGS.find((standing) => standing === value) ?? "__all__"
+	);
+}
+
 const MANAGED_USER_QUERY_DEFAULTS = {
 	keyword: "",
 	pageSize: DEFAULT_USER_PAGE_SIZE,
 	role: "__all__",
 	sortBy: DEFAULT_USER_SORT_BY,
 	sortOrder: DEFAULT_USER_SORT_ORDER,
+	standing: "__all__",
 	status: "__all__",
 } satisfies ManagedUserQuery;
 
@@ -114,6 +132,12 @@ const MANAGED_USER_QUERY_SCHEMA = {
 	},
 	sortBy: managedSortByQueryField(USER_SORT_BY_OPTIONS, DEFAULT_USER_SORT_BY),
 	sortOrder: managedSortOrderQueryField(DEFAULT_USER_SORT_ORDER),
+	standing: {
+		keys: ["standing"],
+		parse: (searchParams) =>
+			parseStandingSearchParam(searchParams.get("standing")),
+		serialize: (value) => (value !== "__all__" ? value : undefined),
+	},
 	status: {
 		keys: ["status"],
 		parse: (searchParams) => parseStatusSearchParam(searchParams.get("status")),
@@ -138,6 +162,7 @@ export default function AdminUsersPage() {
 		role: roleFilter,
 		sortBy,
 		sortOrder,
+		standing: standingFilter,
 		status: statusFilter,
 	} = query;
 	const [keyword, setKeyword] = useState(debouncedKeyword);
@@ -205,6 +230,7 @@ export default function AdminUsersPage() {
 				after_id: cursor?.id,
 				keyword: query.keyword.trim() || undefined,
 				role: query.role === "__all__" ? undefined : query.role,
+				standing: query.standing === "__all__" ? undefined : query.standing,
 				status: query.status === "__all__" ? undefined : query.status,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
@@ -219,12 +245,18 @@ export default function AdminUsersPage() {
 	const activeFilterCount =
 		(debouncedKeyword.trim().length > 0 ? 1 : 0) +
 		(roleFilter !== "__all__" ? 1 : 0) +
+		(standingFilter !== "__all__" ? 1 : 0) +
 		(statusFilter !== "__all__" ? 1 : 0);
 	const hasServerFilters = activeFilterCount > 0;
 
 	const resetFilters = () => {
 		setKeyword("");
-		setQuery({ keyword: "", role: "__all__", status: "__all__" });
+		setQuery({
+			keyword: "",
+			role: "__all__",
+			standing: "__all__",
+			status: "__all__",
+		});
 	};
 
 	const handlePageSizeChange = (value: string | null) => {
@@ -245,6 +277,11 @@ export default function AdminUsersPage() {
 	const handleStatusFilterChange = (value: string | null) => {
 		if (!value) return;
 		setQuery({ status: value as "__all__" | UserStatus });
+	};
+
+	const handleStandingFilterChange = (value: string | null) => {
+		if (!value) return;
+		setQuery({ standing: value as "__all__" | UserEmailStanding });
 	};
 
 	const handleSortChange = (
@@ -458,6 +495,13 @@ export default function AdminUsersPage() {
 		{ label: t("core:active"), value: "active" },
 		{ label: t("core:disabled_status"), value: "disabled" },
 	] satisfies ReadonlyArray<{ label: string; value: string }>;
+	const standingFilterOptions = [
+		{ label: t("all_standings"), value: "__all__" },
+		{ label: t("standing_awaiting_activation"), value: "awaiting_activation" },
+		{ label: t("standing_unchecked"), value: "unchecked" },
+		{ label: t("standing_assumed"), value: "assumed" },
+		{ label: t("standing_proven"), value: "proven" },
+	] satisfies ReadonlyArray<{ label: string; value: string }>;
 	const pageSizeOptions = USER_PAGE_SIZE_OPTIONS.map((size) => ({
 		label: t("page_size_option", { count: size }),
 		value: String(size),
@@ -549,11 +593,14 @@ export default function AdminUsersPage() {
 							keyword={keyword}
 							roleFilter={roleFilter}
 							roleFilterOptions={roleFilterOptions}
+							standingFilter={standingFilter}
+							standingFilterOptions={standingFilterOptions}
 							statusFilter={statusFilter}
 							statusFilterOptions={statusFilterOptions}
 							onKeywordChange={handleKeywordChange}
 							onResetFilters={resetFilters}
 							onRoleFilterChange={handleRoleFilterChange}
+							onStandingFilterChange={handleStandingFilterChange}
 							onStatusFilterChange={handleStatusFilterChange}
 						/>
 					}

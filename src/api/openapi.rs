@@ -617,6 +617,7 @@ use utoipa::{Modify, OpenApi};
             crate::services::events::storage_change::StorageChangeWorkspace,
             aster_drive_model::types::UserRole,
             aster_drive_model::types::UserStatus,
+            aster_drive_model::types::UserEmailStanding,
             aster_drive_model::types::UserInvitationStatus,
             aster_drive_model::types::WebdavAccessMode,
             aster_drive_model::types::AvatarSource,

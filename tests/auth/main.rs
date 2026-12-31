@@ -7,6 +7,7 @@ mod common;
 mod external_auth;
 
 mod account_purge;
+mod admin_user_standing;
 mod auth;
 mod contact_verification_races;
 mod email_code_fallback;
