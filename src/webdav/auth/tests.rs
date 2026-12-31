@@ -1,9 +1,4 @@
 //! WebDAV authentication tests.
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "test code: a panic fails the test"
-)]
 use super::{
     WebdavAuthError, WebdavAuthProtection, authenticate_webdav, invalidate_webdav_auth_for_username,
 };
