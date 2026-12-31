@@ -470,7 +470,7 @@ pub async fn verify_totp_setup_for_request(
         }
         SetupOutcome::Rejected => Err(invalid_code()),
         SetupOutcome::Limited(retry_after) => Err(limited_error(retry_after)),
-        SetupOutcome::SignInAgain => Err(AsterError::auth_token_invalid("the session ended")),
+        SetupOutcome::SignInAgain => Err(crate::errors::auth_sign_in_again("the session ended")),
     }
 }
 
@@ -666,7 +666,7 @@ pub async fn delete_factor_for_request(
                 SignInDecision::Rejected => Err(invalid_code()),
                 SignInDecision::Limited { retry_after } => Err(limited_error(retry_after)),
                 SignInDecision::SignInAgain(()) => {
-                    Err(AsterError::auth_token_invalid("the session ended"))
+                    Err(crate::errors::auth_sign_in_again("the session ended"))
                 }
                 SignInDecision::SecondFactorNeeded(()) => Err(factor_required()),
             }
@@ -767,7 +767,7 @@ pub async fn regenerate_recovery_codes_for_request(
                 SignInDecision::Rejected => Err(invalid_code()),
                 SignInDecision::Limited { retry_after } => Err(limited_error(retry_after)),
                 SignInDecision::SignInAgain(()) => {
-                    Err(AsterError::auth_token_invalid("the session ended"))
+                    Err(crate::errors::auth_sign_in_again("the session ended"))
                 }
                 SignInDecision::SecondFactorNeeded(()) => Err(factor_required()),
             }

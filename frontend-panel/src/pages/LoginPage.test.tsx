@@ -670,12 +670,11 @@ describe("LoginPage", () => {
 		expect(mockState.toastSuccess).not.toHaveBeenCalledWith("login_success");
 	});
 
-	it("routes reset-session password change logins to the access review page", async () => {
+	it("routes reset-session logins restricted to the access review to the review page", async () => {
 		mockState.login.mockResolvedValueOnce({
-			status: "password_change_required",
+			status: "access_review_required",
 			expiresIn: 900,
 		});
-		mockState.me.mockResolvedValueOnce({ must_change_password: false });
 
 		render(<LoginPage />);
 
@@ -693,7 +692,7 @@ describe("LoginPage", () => {
 				{ replace: true },
 			);
 		});
-		expect(mockState.me).toHaveBeenCalledTimes(1);
+		expect(mockState.me).not.toHaveBeenCalled();
 		expect(mockState.syncSession).not.toHaveBeenCalled();
 		expect(mockState.refreshUser).not.toHaveBeenCalled();
 		expect(mockState.toastSuccess).not.toHaveBeenCalledWith("login_success");
@@ -707,10 +706,9 @@ describe("LoginPage", () => {
 			methods: ["totp"],
 		});
 		mockState.verifyMfaChallenge.mockResolvedValueOnce({
-			status: "password_change_required",
+			status: "access_review_required",
 			expiresIn: 900,
 		});
-		mockState.me.mockResolvedValueOnce({ must_change_password: false });
 
 		render(<LoginPage />);
 
@@ -734,6 +732,7 @@ describe("LoginPage", () => {
 				{ replace: true },
 			);
 		});
+		expect(mockState.me).not.toHaveBeenCalled();
 		expect(mockState.syncSession).not.toHaveBeenCalled();
 		expect(mockState.refreshUser).not.toHaveBeenCalled();
 	});

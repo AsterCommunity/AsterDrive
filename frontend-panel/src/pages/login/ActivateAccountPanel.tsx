@@ -12,6 +12,7 @@ import {
 	isLinkExpiredAuthError,
 	isLinkInvalidAuthError,
 } from "@/lib/authErrors";
+import { ACCESS_REVIEW_PATH, PASSWORD_CHANGE_PATH } from "@/lib/sessionStatus";
 import { existingPasswordSchema } from "@/lib/validation";
 import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
@@ -81,8 +82,12 @@ export function ActivateAccountPanel({ token }: { token: string }) {
 			}
 			syncSession(result.expiresIn);
 			await refreshUser();
+			if (result.status === "access_review_required") {
+				navigate(ACCESS_REVIEW_PATH, { replace: true });
+				return;
+			}
 			if (result.status === "password_change_required") {
-				navigate("/force-password-change", { replace: true });
+				navigate(PASSWORD_CHANGE_PATH, { replace: true });
 				return;
 			}
 			toast.success(t("activate_account_success"));

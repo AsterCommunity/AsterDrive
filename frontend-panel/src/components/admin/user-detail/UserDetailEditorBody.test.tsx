@@ -174,7 +174,7 @@ function user(overrides: Partial<UserInfo> = {}): UserInfo {
 		email_verified: true,
 		id: 11,
 		must_change_password: false,
-		pending_email: null,
+		email_change_pending: false,
 		policy_group_id: null,
 		profile: {
 			avatar: {

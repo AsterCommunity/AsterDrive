@@ -74,6 +74,7 @@ pub async fn start_registration(
         (status = 200, description = "Passkey registered", body = inline(ApiResponse<passkey::PasskeyInfo>)),
         (status = 400, description = "Invalid passkey registration"),
         (status = 401, description = "Not authenticated"),
+        (status = 403, description = "`auth.recent_sign_in_required`: signed in too long ago, confirm it's you (`/auth/reverify`) and repeat"),
     ),
     security(("bearer" = [])),
 )]
@@ -83,9 +84,10 @@ pub async fn finish_registration(
     claims: web::ReqData<Claims>,
     body: web::Json<PasskeyRegisterFinishReq>,
 ) -> Result<HttpResponse> {
+    let proof = local::current_session_proof(state.get_ref(), &req).await?;
     let passkey = passkey::finish_registration(
         state.get_ref(),
-        claims.user_id,
+        &proof,
         &body.flow_id,
         body.credential.clone(),
         body.name.as_deref(),
@@ -234,7 +236,7 @@ pub async fn start_login(
     operation_id = "finish_passkey_login",
     request_body = PasskeyLoginFinishReq,
     responses(
-        (status = 200, description = "Passkey login successful or password change required, tokens set in HttpOnly cookies", body = inline(ApiResponse<super::LoginResponse>)),
+        (status = 200, description = "Passkey login successful, a restricted session, or an MFA challenge; tokens set in HttpOnly cookies", body = inline(ApiResponse<super::LoginResponse>)),
         (status = 401, description = "Invalid credentials"),
         (status = 403, description = "Passkey login is disabled by administrator policy"),
     ),

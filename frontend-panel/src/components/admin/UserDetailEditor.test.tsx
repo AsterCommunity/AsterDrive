@@ -316,7 +316,7 @@ function createUser(overrides: Record<string, unknown> = {}) {
 		email: "alice@example.com",
 		email_verified: true,
 		id: 2,
-		pending_email: null,
+		email_change_pending: false,
 		policy_group_id: 1,
 		profile: {
 			avatar: {
@@ -479,7 +479,7 @@ describe("UserDetailEditor", () => {
 	it("renders email verification details from the user model", async () => {
 		renderEditor({
 			email_verified: false,
-			pending_email: "alice+next@example.com",
+			email_change_pending: true,
 		});
 
 		await waitForPolicyLoad();
@@ -488,7 +488,7 @@ describe("UserDetailEditor", () => {
 			screen.getByRole("button", { name: "select-item:unverified" }),
 		).toHaveAttribute("data-selected", "true");
 		expect(
-			screen.getByDisplayValue("alice+next@example.com"),
+			screen.getByDisplayValue("email_change_pending_yes"),
 		).toBeInTheDocument();
 	});
 

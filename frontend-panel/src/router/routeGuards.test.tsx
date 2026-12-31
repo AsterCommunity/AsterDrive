@@ -14,6 +14,10 @@ const mockState = vi.hoisted(() => ({
 	user: null as {
 		must_change_password?: boolean;
 		role?: string;
+		session_status?:
+			| "authenticated"
+			| "password_change_required"
+			| "access_review_required";
 	} | null,
 }));
 
@@ -121,6 +125,36 @@ describe("route guards", () => {
 
 		expect(screen.getByTestId("navigate")).toHaveTextContent(
 			"/force-password-change",
+		);
+	});
+
+	it("sends an access-review-restricted session to the review page from every guard", () => {
+		mockState.isAuthenticated = true;
+		mockState.user = {
+			must_change_password: false,
+			role: "admin",
+			session_status: "access_review_required",
+		};
+		const { rerender } = render(<LoginGuard />);
+
+		expect(screen.getByTestId("navigate")).toHaveTextContent(
+			"/reset-password?review=required",
+		);
+		expect(screen.getByTestId("navigate")).toHaveAttribute(
+			"data-replace",
+			"true",
+		);
+
+		rerender(<ProtectedRoute />);
+
+		expect(screen.getByTestId("navigate")).toHaveTextContent(
+			"/reset-password?review=required",
+		);
+
+		rerender(<AdminRoute />);
+
+		expect(screen.getByTestId("navigate")).toHaveTextContent(
+			"/reset-password?review=required",
 		);
 	});
 

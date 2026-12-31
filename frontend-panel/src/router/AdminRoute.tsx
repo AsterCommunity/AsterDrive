@@ -3,6 +3,7 @@ import { Navigate, Outlet } from "react-router-dom";
 import { AdminLookupProvider } from "@/components/admin/AdminLookupProvider";
 import { ensureI18nNamespaces } from "@/i18n";
 import { logger } from "@/lib/logger";
+import { restrictedSessionTarget } from "@/lib/sessionStatus";
 import { useAuthStore } from "@/stores/authStore";
 import { Loading } from "./Loading";
 
@@ -46,8 +47,12 @@ export function AdminRoute() {
 	if (!isAuthenticated && isChecking) return <Loading />;
 	if (!isAuthenticated) return <Navigate to="/login" replace />;
 	if (!user && isChecking) return <Loading />;
-	if (user?.must_change_password) {
-		return <Navigate to="/force-password-change" replace />;
+	const restrictedTarget = restrictedSessionTarget(
+		user?.session_status,
+		user?.must_change_password ?? false,
+	);
+	if (restrictedTarget) {
+		return <Navigate to={restrictedTarget} replace />;
 	}
 	if (user?.role !== "admin") return <Navigate to="/" replace />;
 	if (!adminLocaleReady) return <Loading />;

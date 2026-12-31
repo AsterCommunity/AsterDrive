@@ -281,6 +281,7 @@ async fn finish_login_for_route(
             match local::complete_first_factor(
                 state.get_ref(),
                 &first_factor,
+                local::FactorRecheck::Nothing,
                 SessionDelivery::Browser(checked),
                 &client,
                 &audit_info,
@@ -288,11 +289,7 @@ async fn finish_login_for_route(
             .await?
             {
                 FactorCompletion::SignedIn(session) => {
-                    let target = if session.password_change_required() {
-                        "/force-password-change"
-                    } else {
-                        return_path.as_str()
-                    };
+                    let target = restricted_redirect(&session).unwrap_or(return_path.as_str());
                     let redirect_url =
                         site_url::public_app_url_or_path(state.runtime_config(), target);
                     let response = HttpResponse::Found()
@@ -473,6 +470,7 @@ pub async fn confirm_email_verification(
             let response = match local::complete_first_factor(
                 state.get_ref(),
                 &signed_in.first_factor,
+                local::FactorRecheck::Nothing,
                 SessionDelivery::Browser(checked),
                 &client,
                 &audit_info,
@@ -480,11 +478,8 @@ pub async fn confirm_email_verification(
             .await?
             {
                 FactorCompletion::SignedIn(session) => {
-                    let target = if session.password_change_required() {
-                        "/force-password-change"
-                    } else {
-                        signed_in.return_path.as_str()
-                    };
+                    let target =
+                        restricted_redirect(&session).unwrap_or(signed_in.return_path.as_str());
                     let redirect_url =
                         site_url::public_app_url_or_path(state.runtime_config(), target);
                     issued_intents.extend_from_slice(session.cookies());
@@ -661,6 +656,14 @@ pub async fn decline_link(
     let cookies = CookieHeaders::new(&cookie_values, transport);
     let answered = external::decline_link(state.get_ref(), &body.pending, cookies).await?;
     respond_flow_result(answered.answer, transport, &answered.cookies)
+}
+
+fn restricted_redirect(session: &local::PanelSession) -> Option<&'static str> {
+    match session.auth_token_status() {
+        local::AuthTokenStatus::Authenticated => None,
+        local::AuthTokenStatus::PasswordChangeRequired => Some("/force-password-change"),
+        local::AuthTokenStatus::AccessReviewRequired => Some("/reset-password?review=required"),
+    }
 }
 
 fn page_redirect_response(

@@ -9,7 +9,7 @@
 	"settings_email_status_verified_desc": "当前邮箱已经完成验证，可以用于登录和接收通知",
 	"settings_email_status_unverified_desc": "当前邮箱还没完成验证，部分敏感操作会被限制",
 	"settings_email_pending": "待确认的新邮箱",
-	"settings_email_pending_desc": "{{email}} 正在等待确认。确认后会替换当前邮箱",
+	"settings_email_pending_desc": "新邮箱正在等待确认。确认后会替换当前邮箱",
 	"settings_email_new": "新邮箱",
 	"settings_email_change_hint": "提交后会向新邮箱发送确认链接，点开后才会真正生效",
 	"settings_email_change_requires_verified": "当前账号邮箱未验证前，不能发起邮箱改绑",

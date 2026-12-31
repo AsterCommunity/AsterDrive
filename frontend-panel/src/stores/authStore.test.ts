@@ -533,7 +533,7 @@ describe("useAuthStore", () => {
 		const user = createMeResponse({
 			storage_used: 10,
 			storage_quota: 100,
-			access_review_required: false,
+			session_status: "authenticated",
 			reverify_method: "unavailable",
 		});
 		server.use(
@@ -546,11 +546,13 @@ describe("useAuthStore", () => {
 							username: user.username,
 							email: user.email,
 							email_verified: user.email_verified,
-							pending_email: user.pending_email,
+							email_change_pending: user.email_change_pending,
 							role: user.role,
 							status: user.status,
-							access_review_required: true,
+							session_status: "access_review_required",
 							reverify_method: "password",
+							recent_until: null,
+							now: user.now,
 							policy_group_id: user.policy_group_id,
 							created_at: user.created_at,
 							updated_at: user.updated_at,
@@ -570,7 +572,7 @@ describe("useAuthStore", () => {
 		expect(useAuthStore.getState().user).toMatchObject({
 			storage_used: 42,
 			storage_quota: 100,
-			access_review_required: true,
+			session_status: "access_review_required",
 			reverify_method: "password",
 			profile: user.profile,
 			preferences: user.preferences,

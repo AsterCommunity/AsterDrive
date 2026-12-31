@@ -12,6 +12,7 @@ import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { mfaSecondFactorFailure } from "@/lib/authErrors";
 import { logger } from "@/lib/logger";
+import { ACCESS_REVIEW_PATH } from "@/lib/sessionStatus";
 import {
 	passwordChangeMatchSchema,
 	passwordChangeSchema,
@@ -118,6 +119,7 @@ export default function ForcePasswordChangePage() {
 	const mustChangePassword = useAuthStore(
 		(s) => s.user?.must_change_password ?? false,
 	);
+	const sessionStatus = useAuthStore((s) => s.user?.session_status);
 	const refreshUser = useAuthStore((s) => s.refreshUser);
 	const syncSession = useAuthStore((s) => s.syncSession);
 	const [formState, dispatchForm] = useReducer(
@@ -144,7 +146,12 @@ export default function ForcePasswordChangePage() {
 		);
 	}
 	if (!isAuthenticated) return <Navigate to="/login" replace />;
-	if (!mustChangePassword) return <Navigate to="/" replace />;
+	if (sessionStatus === "access_review_required") {
+		return <Navigate to={ACCESS_REVIEW_PATH} replace />;
+	}
+	if (!mustChangePassword && sessionStatus !== "password_change_required") {
+		return <Navigate to="/" replace />;
+	}
 
 	const validate = () => {
 		const result = passwordChangeSchema.safeParse({
@@ -203,10 +210,12 @@ export default function ForcePasswordChangePage() {
 			});
 			syncSession(session.expiresIn);
 			toast.success(t("force_password_change_success"));
-			navigate("/", { replace: true });
-			void Promise.resolve(refreshUser()).catch((error) => {
+			try {
+				await refreshUser();
+			} catch (error) {
 				logger.warn("refreshUser after password change failed", error);
-			});
+			}
+			navigate("/", { replace: true });
 		} catch (error) {
 			const failure = mfaSecondFactorFailure(error);
 			if (failure) {

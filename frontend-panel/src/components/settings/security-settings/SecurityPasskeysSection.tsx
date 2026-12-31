@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { handleApiError } from "@/hooks/useApiError";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
+import { useRecentSignIn } from "@/hooks/useRecentSignIn";
 import { formatDateAbsolute, formatDateAbsoluteWithOffset } from "@/lib/format";
 import { formatPasskeyDefaultName } from "@/lib/userAgent";
 import {
@@ -46,6 +47,7 @@ export function SecurityPasskeysSection() {
 	const [busyIds, setBusyIds] = useState<Set<number>>(() => new Set());
 	const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
 	const [supported, setSupported] = useState(false);
+	const { withRecentSignIn, reverifyDialog } = useRecentSignIn();
 
 	const loadPasskeys = useCallback(async (options?: { force?: boolean }) => {
 		try {
@@ -77,15 +79,19 @@ export function SecurityPasskeysSection() {
 			);
 		try {
 			setCreating(true);
-			const start = await authService.startPasskeyRegistration({
-				name: finalName,
+			const outcome = await withRecentSignIn(async () => {
+				const start = await authService.startPasskeyRegistration({
+					name: finalName,
+				});
+				const credential = await createPasskeyCredential(start.public_key);
+				return authService.finishPasskeyRegistration(
+					start.flow_id,
+					credential,
+					finalName,
+				);
 			});
-			const credential = await createPasskeyCredential(start.public_key);
-			const created = await authService.finishPasskeyRegistration(
-				start.flow_id,
-				credential,
-				finalName,
-			);
+			if (outcome.status === "cancelled") return;
+			const created = outcome.value;
 			setPasskeys((prev) => [created, ...prev]);
 			setName("");
 			toast.success(t("settings:settings_passkeys_added"));
@@ -165,6 +171,7 @@ export function SecurityPasskeysSection() {
 
 	return (
 		<div className="space-y-4">
+			{reverifyDialog}
 			<div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
 				<div className="space-y-1">
 					<h3 className="text-sm font-semibold">

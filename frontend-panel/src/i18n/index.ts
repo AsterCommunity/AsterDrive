@@ -41,7 +41,7 @@ type LocaleLoadRequest =
 
 const INITIAL_LOCALE_REQUESTS: readonly LocaleLoadRequest[] = [
 	{ namespace: "core", parts: ["common"] },
-	{ namespace: "auth", parts: ["navigation", "setup"] },
+	{ namespace: "auth", parts: ["navigation", "setup", "reverify"] },
 	"login",
 	"validation",
 	{ namespace: "errors", parts: ["generic", "auth"] },
@@ -109,6 +109,7 @@ const SPLIT_NAMESPACE_PARTS: Partial<
 		"password-reset",
 		"contact-verification",
 		"navigation",
+		"reverify",
 	],
 	errors: [
 		"generic",

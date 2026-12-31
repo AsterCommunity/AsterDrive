@@ -1,0 +1,17 @@
+{
+	"reverify_title": "确认是你本人",
+	"reverify_desc": "这项操作需要较新的登录状态，请确认身份后再继续",
+	"reverify_password_label": "当前密码",
+	"reverify_code_label": "认证器验证码",
+	"reverify_code_placeholder": "123456",
+	"reverify_use_passkey": "使用 Passkey 确认",
+	"reverify_confirm": "确认",
+	"reverify_cancel": "取消",
+	"reverify_failed": "密码或验证码不正确，请重试",
+	"reverify_rate_limited": "尝试次数过多，请稍后再试",
+	"reverify_session_ended": "登录会话已失效，请重新登录",
+	"reverify_unavailable": "当前账号没有可用的确认方式，请重新登录",
+	"reverify_provider_only": "请通过已绑定的外部账号重新登录以确认身份",
+	"reverify_passkey_unsupported": "当前浏览器或环境不支持 Passkey",
+	"reverify_passkey_cancelled": "Passkey 验证已取消"
+}

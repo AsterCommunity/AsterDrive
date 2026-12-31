@@ -29,6 +29,10 @@ import {
 	getPasswordResetRedirectState,
 } from "@/lib/passwordResetRedirect";
 import {
+	ACCESS_REVIEW_PATH,
+	restrictedSessionTarget,
+} from "@/lib/sessionStatus";
+import {
 	emailSchema,
 	existingPasswordSchema,
 	passwordSchema,
@@ -50,7 +54,11 @@ import { ApiError } from "@/services/http";
 import { useAuthStore } from "@/stores/authStore";
 import { useFrontendConfigStore } from "@/stores/frontendConfigStore";
 import { useSystemSetupStore } from "@/stores/systemSetupStore";
-import type { ExternalAuthPublicProvider, SystemSetupState } from "@/types/api";
+import type {
+	AuthTokenStatus,
+	ExternalAuthPublicProvider,
+	SystemSetupState,
+} from "@/types/api";
 import { ApiErrorCode } from "@/types/api-helpers";
 import { ActivateAccountPanel } from "./login/ActivateAccountPanel";
 import {
@@ -553,7 +561,7 @@ function useLoginPageController() {
 
 	const finishAuthenticatedLogin = useCallback(
 		async (
-			session: { expiresIn: number },
+			session: { expiresIn: number; status?: AuthTokenStatus },
 			returnPath: string,
 			successMessage: string,
 		) => {
@@ -568,21 +576,19 @@ function useLoginPageController() {
 	);
 
 	const finishPasswordChangeRequiredLogin = useCallback(
-		async (session: { expiresIn: number }) => {
-			const user = await authService.me();
-			if (!user.must_change_password) {
-				// A reset session restricted to the access review also answers with
-				// `password_change_required`; keep the local auth store untouched so
-				// LoginGuard does not bounce straight back into the app.
-				exitAndNavigateTo("/reset-password?review=required");
-				return;
-			}
+		async (session: { expiresIn: number; status?: AuthTokenStatus }) => {
 			syncSession(session.expiresIn);
 			await refreshUser();
 			exitAndNavigateTo("/force-password-change");
 		},
 		[exitAndNavigateTo, refreshUser, syncSession],
 	);
+
+	const finishAccessReviewRequiredLogin = useCallback(() => {
+		// Keep the local auth store untouched so LoginGuard does not bounce straight
+		// back into the app while the reset session only allows the access review.
+		exitAndNavigateTo(ACCESS_REVIEW_PATH);
+	}, [exitAndNavigateTo]);
 
 	const finishPendingAccessReviewLogin = useCallback(
 		async (returnPath: string, successMessage: string) => {
@@ -591,12 +597,15 @@ function useLoginPageController() {
 			const user = await authService.me();
 			await refreshUser();
 			toast.success(successMessage);
+			const restricted = restrictedSessionTarget(
+				user.session_status,
+				user.must_change_password,
+			);
 			exitAndNavigateTo(
-				user.must_change_password
-					? "/force-password-change"
-					: setupState === "needs_storage"
+				restricted ??
+					(setupState === "needs_storage"
 						? "/setup/storage"
-						: returnPath || "/",
+						: returnPath || "/"),
 			);
 		},
 		[exitAndNavigateTo, refreshUser, setupState, syncSession],
@@ -615,6 +624,10 @@ function useLoginPageController() {
 			}
 			if (result.status === "password_change_required") {
 				await finishPasswordChangeRequiredLogin(result);
+				return;
+			}
+			if (result.status === "access_review_required") {
+				finishAccessReviewRequiredLogin();
 				return;
 			}
 			const methods: MfaMethod[] =
@@ -636,6 +649,7 @@ function useLoginPageController() {
 			setShowPassword(false);
 		},
 		[
+			finishAccessReviewRequiredLogin,
 			finishAuthenticatedLogin,
 			finishPasswordChangeRequiredLogin,
 			dispatchAuthFlow,

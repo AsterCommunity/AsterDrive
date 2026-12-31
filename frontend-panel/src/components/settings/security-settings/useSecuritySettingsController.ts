@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { handleApiError } from "@/hooks/useApiError";
+import { useRecentSignIn } from "@/hooks/useRecentSignIn";
 import { mfaSecondFactorFailure } from "@/lib/authErrors";
 import {
 	clearContactVerificationRedirectSearch,
@@ -197,6 +198,7 @@ export function useSecuritySettingsController() {
 		initialSecuritySessionsState,
 	);
 	const [activePane, setActivePane] = useState<SecurityPane>("account");
+	const { withRecentSignIn, reverifyDialog } = useRecentSignIn();
 
 	useEffect(() => {
 		const verification = getContactVerificationRedirectState(search);
@@ -343,7 +345,10 @@ export function useSecuritySettingsController() {
 
 		try {
 			dispatchAccount({ type: "set_email_busy", busy: true });
-			await authService.requestEmailChange(account.newEmail.trim());
+			const outcome = await withRecentSignIn(() =>
+				authService.requestEmailChange(account.newEmail.trim()),
+			);
+			if (outcome.status === "cancelled") return;
 			dispatchAccount({ type: "request_email_change_success" });
 			await refreshUser();
 			toast.success(t("settings:settings_email_change_requested"));
@@ -355,7 +360,7 @@ export function useSecuritySettingsController() {
 	};
 
 	const handleResendEmailChange = async () => {
-		if (!user?.pending_email) return;
+		if (!user?.email_change_pending) return;
 
 		try {
 			dispatchAccount({ type: "set_resending_email_change", busy: true });
@@ -451,6 +456,7 @@ export function useSecuritySettingsController() {
 		canSubmitEmailChange,
 		canSubmitPassword,
 		hasOtherSessions,
+		reverifyDialog,
 		sessionState,
 		setActivePane,
 		user,

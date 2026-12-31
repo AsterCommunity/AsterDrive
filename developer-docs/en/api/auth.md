@@ -32,6 +32,9 @@ All paths below are relative to `/api/v1`.
 | `POST` | `/auth/refresh` | Rotate access / refresh token using refresh cookie |
 | `POST` | `/auth/logout` | Clear auth cookies |
 | `POST` | `/auth/access-review/finish` | Finish the access review opened by a password reset and renew the session |
+| `POST` | `/auth/reverify` | Confirm a recent sign-in with the password or a TOTP code and renew the current session |
+| `POST` | `/auth/reverify/passkey/start` | Start a passkey recent-sign-in confirmation challenge |
+| `POST` | `/auth/reverify/passkey/finish` | Finish a passkey recent-sign-in confirmation |
 | `GET` | `/auth/me` | Read current user info |
 | `GET` | `/auth/sessions` | List current user's active login sessions |
 | `DELETE` | `/auth/sessions/others` | Revoke all sessions except the current refresh session |
@@ -141,7 +144,7 @@ Over HTTPS the names carry the `__Host-` prefix (`__Host-drive-access`, `__Host-
 
 Related endpoints:
 
-- `POST /auth/refresh`: reads only the refresh cookie, atomically rotates the pair, and issues new access/refresh/CSRF cookies. Reusing the immediately previous refresh token within the 10-second grace window returns the current pair; reusing it after the window, or presenting any earlier token, revokes that session only (`auth.refresh_token_reuse_detected`).
+- `POST /auth/refresh`: reads only the refresh cookie, atomically rotates the pair, and issues new access/refresh/CSRF cookies. Reusing the immediately previous refresh token within the 10-second grace window returns the current pair; reusing it after the window, or presenting any earlier token, revokes that session only (`auth.refresh_token_reuse_detected`). Like login, the body carries `status` (`authenticated`, `password_change_required`, or `access_review_required`).
 - `POST /auth/logout`: clears auth cookies and revokes the session named by the access cookie, or by the refresh cookie when the access token is expired.
 - `GET /auth/me`: supports cookies and `Authorization: Bearer <jwt>`
 - `GET /auth/sessions`: lists active browser sessions; the caller's session is marked from its session id
@@ -150,7 +153,7 @@ Related endpoints:
 
 Unknown identifiers, wrong passwords, disabled accounts and accounts pending activation all return the same `401 auth.credentials_failed`. The server verifies the password first (a dummy hash for unknown identifiers) and only then checks account state, so all four rejections run one Argon2 verification and look identical (its cost follows the stored hash's parameters; the dummy uses the default work factor); a disabled or unactivated account gets the same error even with the right password, and no response reveals whether an account exists or what state it is in. The transparent password-hash upgrade runs only for a login that succeeds.
 
-`GET /auth/me` supports a `fields` query such as `GET /auth/me?fields=profile,preferences,quota,session`. Supported groups are `profile`, `preferences`, `quota`, and `session`. Missing or empty fields returns the full model; unknown fields return `400`.
+`GET /auth/me` always returns base account fields: `email_change_pending` (whether an email change waits for confirmation; the pending address itself is never returned), `session_status` (`authenticated`, `password_change_required`, or `access_review_required`), `reverify_method` (`password`, `passkey`, `totp`, `provider_only`, or `unavailable`), `recent_until`, and `now`. `recent_until` is when the session stops counting as recently signed in; it is `null` when it no longer does, and clients compare it with the response's server time `now`, not the browser clock. It also supports a `fields` query such as `GET /auth/me?fields=profile,preferences,quota,session`. Supported groups are `profile`, `preferences`, `quota`, and `session`. Missing or empty fields returns the full model; unknown fields return `400`. Partial responses keep the same base fields (`email_change_pending`, `session_status`, `reverify_method`, `recent_until`, and `now`).
 
 If `must_change_password` is set for the user while `auth_password_login_enabled` is enabled, successful login completion returns `password_change_required` instead of normal app access:
 
@@ -165,6 +168,8 @@ If `must_change_password` is set for the user while `auth_password_login_enabled
 }
 ```
 
+Login, refresh, and password-change responses carry the same `status` values. When a password reset creates a restricted access-review session, the login response returns `status: "access_review_required"` (see "Password reset confirmation" below).
+
 While password login remains enabled, this can happen after password login, MFA challenge verification, passkey login finish, or external-auth login finish. The response writes auth cookies, but the access token is scoped to the forced password-change flow. Until `PUT /auth/password` succeeds, only these authenticated routes are allowed:
 
 - `GET /auth/me`
@@ -172,6 +177,15 @@ While password login remains enabled, this can happen after password login, MFA 
 - `POST /auth/logout`
 
 Other authenticated routes return `403` with `auth.password_change_required`. `POST /auth/refresh` is also rejected while the user still has `must_change_password` or the token carries password-change scope. `PUT /auth/password` still validates `current_password`, clears `must_change_password` after success, rotates sessions, and writes a normal auth cookie pair.
+
+### Recent sign-in confirmation
+
+The following actions require the current session to be inside Forge's ten-minute recent-sign-in window: requesting an email change (`POST /auth/email/change`), registering a passkey (`POST /auth/passkeys/register/finish`), and completing an external account link (`POST /auth/external-auth/link`). When the window is over or the client is unsure, these endpoints answer `403 auth.recent_sign_in_required`; after confirming identity, the user repeats the same operation with the same session.
+
+- `POST /auth/reverify`: body is either `{ "password": "..." }` or `{ "code": "123456" }`, exactly one of the two. Accounts without active TOTP confirm with the password; accounts with active TOTP need a TOTP code (a password alone answers `401 auth.mfa_factor_required`). Email codes and recovery codes are not accepted. Success sets no cookie and rotates no token; it only renews the current session's recent sign-in time. Wrong credentials answer `401 auth.credentials_failed`, an ended session answers `401 auth.sign_in_again`, and too many attempts answer `429`.
+- `POST /auth/reverify/passkey/start` and `POST /auth/reverify/passkey/finish`: confirm with a passkey registered on the signed-in account (user verification required), sharing challenge and assertion verification with passkey login. A signature-counter fallback or stall records a `user_passkey_counter_regression` audit entry and still answers `401 auth.credentials_failed`.
+- `reverify_method = provider_only` offers no in-place factor and requires signing in again through the linked external provider; `unavailable` requires a fresh sign-in. `auth.sign_in_again` means the session ended or can no longer finish this confirmation, so the client should clear the session and return to login.
+- A successful confirmation records a `user_reverify` audit entry (details include `method`, plus `passkey_id` for a passkey).
 
 ## MFA login flow
 
@@ -242,13 +256,13 @@ Passkey uses a two-step WebAuthn flow. Challenge responses and credential reques
 Login:
 
 - `POST /auth/passkeys/login/start`: send `{}` for explicit login or `{ "conditional": true }` for conditional UI. Both use discoverable credentials.
-- `POST /auth/passkeys/login/finish`: body is `{ "flow_id": "...", "credential": { ... } }`; the verified passkey determines the account. Success writes the same cookies as password login.
+- `POST /auth/passkeys/login/finish`: body is `{ "flow_id": "...", "credential": { ... } }`; the verified passkey determines the account. Success writes the same cookies as password login. If assertion verification fails because the signature counter fell back or stalled, the server records a `user_passkey_counter_regression` audit entry (stored `sign_count`, `passkey_id`, and name; no credential material) and still answers the generic `401 auth.credentials_failed`.
 
 Registration and management require login:
 
 - `GET /auth/passkeys`
 - `POST /auth/passkeys/register/start`: body may include `{ "name": "MacBook Touch ID" }`
-- `POST /auth/passkeys/register/finish`: body is `{ "flow_id": "...", "credential": { ... }, "name": "MacBook Touch ID" }`
+- `POST /auth/passkeys/register/finish`: body is `{ "flow_id": "...", "credential": { ... }, "name": "MacBook Touch ID" }`. Finishing registration requires the current session to be inside the recent-sign-in window; a stale session answers `403 auth.recent_sign_in_required` and can confirm first through `/auth/reverify` or `/auth/reverify/passkey/finish`.
 - `PATCH /auth/passkeys/{id}` with `{ "name": "New name" }`
 - `DELETE /auth/passkeys/{id}`
 
@@ -351,16 +365,16 @@ The `oidc` driver uses discovery, PKCE, nonce, and ID Token validation. The `gen
 
 An email address belongs to one account only once its ownership is confirmed. The unique index on the normalized confirmed account email is the single arbiter: registration, admin creation, invitation acceptance, external-auth provisioning and email-change confirmation all write the confirmed address, so a concurrent conflict leaves exactly one owner (a losing registration answers the generic `400 auth.identifier_exists`). Addresses compare in one normalized form, so case and surrounding-whitespace variants collide.
 
-A pending email change does not reserve its target. Starting a change returns the same answer whether the address is free or belongs to another account; a free address receives the verification link, while another account's address receives a notice at that address instead of a link. The pending address never resolves login, password reset or email-code sign-in. When a confirmation finds the target already confirmed elsewhere, the account's email stays unchanged and the response is `choose_another`.
+A pending email change does not reserve its target. Starting a change returns the same answer whether the address is free or belongs to another account; a free address receives the verification link, while another account's address receives a notice at that address instead of a link. The pending address never resolves login, password reset or email-code sign-in. When a confirmation finds the target already confirmed elsewhere, the account's email stays unchanged and the response is `choose_another`. Starting a change requires a recent sign-in (`403 auth.recent_sign_in_required` otherwise); resending or confirming a change returns `401 auth.sign_in_again` when the session ended or can no longer finish it. While a change is pending, `/auth/me`, user listings, and administrator user details return `email_change_pending: true` without exposing the pending address; the former `pending_email` field was removed.
 
 ## Password reset confirmation
 
-`POST /auth/password/reset/confirm` does not require an existing login: it validates the token, writes the new password, and signs the account in with the same response as login (or enters MFA according to policy). The new session records an access review when required: `GET /auth/me` returns `access_review_required = true`, and a restricted session may only call `GET /auth/me`, `POST /auth/logout`, and `POST /auth/access-review/finish`; other routes answer `403 auth.access_review_pending`. Calling `POST /auth/access-review/finish` ends the account's other sessions and issues fresh credentials for the current session. If the account's email was never confirmed before the reset, its passkeys, linked external sign-ins, and credentials requiring authentication are removed as well.
+`POST /auth/password/reset/confirm` does not require an existing login: it validates the token, writes the new password, and signs the account in with the same response as login (or enters MFA according to policy). The new session may carry an access-review restriction: the login response has `status: "access_review_required"`, and `GET /auth/me` reports `session_status = "access_review_required"`. A restricted session may only call `GET /auth/me`, `POST /auth/logout`, and `POST /auth/access-review/finish`; other routes answer `403 auth.access_review_pending`. External-auth callbacks that land on such a session redirect to `/reset-password?review=required`, and the built-in panel enters that page when it sees the status. Calling `POST /auth/access-review/finish` ends the account's other sessions and issues fresh credentials for the current session. If the account's email was never confirmed before the reset, its passkeys, linked external sign-ins, and credentials requiring authentication are removed as well.
 
 ## Profile, preferences, avatars, and events
 
 - `PUT /auth/password` changes the signed-in user's password with `{ "current_password": "...", "new_password": "...", "code": "123456" }`. `code` is the TOTP second-factor code and is required when the account has TOTP enabled (`401 auth.mfa_factor_required` without it, `401 auth.mfa_code_invalid` for a wrong code); email codes and recovery codes are not accepted for a password change, and accounts without TOTP omit `code`
-- `GET /auth/me` always includes base account fields such as `pending_email`, `access_review_required`, and `reverify_method` (`password`, `passkey`, `totp`, `provider_only`, or `unavailable`), both in the full response and in `fields` partial responses
+- `GET /auth/me` always includes base account fields: `email_change_pending`, `session_status`, `reverify_method`, `recent_until`, and `now`, both in the full response and in `fields` partial responses
 - `PATCH /auth/preferences` updates structured user preferences (including `preferences.custom` KV entries and `remove_custom_keys` used by custom frontends; custom keys cannot reuse built-in preference names)
 - `PATCH /auth/profile` updates display profile fields
 - `POST /auth/profile/avatar/upload` synchronously renders an uploaded avatar and returns

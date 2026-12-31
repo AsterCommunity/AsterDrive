@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { handleApiError } from "@/hooks/useApiError";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { useRecentSignIn } from "@/hooks/useRecentSignIn";
 import { isLinkInvalidAuthError } from "@/lib/authErrors";
 import { authService } from "@/services/authService";
 import type { ExternalLinkDescription } from "@/types/api";
@@ -36,6 +37,7 @@ export function ExternalAuthLinkPanel({
 		pending.length > 0 ? { kind: "loading" } : { kind: "start-again" },
 	);
 	const [busy, setBusy] = useState<"none" | "link" | "decline">("none");
+	const { withRecentSignIn, reverifyDialog } = useRecentSignIn();
 
 	usePageTitle(t("external_auth_link_title"));
 
@@ -70,7 +72,11 @@ export function ExternalAuthLinkPanel({
 		if (!description || busy !== "none") return;
 		try {
 			setBusy("link");
-			const status = await authService.completeExternalAuthLink(pending);
+			const outcome = await withRecentSignIn(() =>
+				authService.completeExternalAuthLink(pending),
+			);
+			if (outcome.status === "cancelled") return;
+			const status = outcome.value;
 			toast.success(
 				t(
 					status === "already_linked"
@@ -120,6 +126,7 @@ export function ExternalAuthLinkPanel({
 
 	return (
 		<>
+			{reverifyDialog}
 			<LoginHeader title={title} description={text} />
 			{description ? (
 				<div className="mb-4 space-y-1 rounded-lg bg-muted/30 p-3 text-xs text-muted-foreground">

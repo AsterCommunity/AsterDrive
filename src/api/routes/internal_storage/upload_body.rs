@@ -145,6 +145,8 @@ impl UploadBodyContext {
                     | ApiErrorCode::AuthPasswordChangeRequired
                     | ApiErrorCode::AuthAccessReviewPending
                     | ApiErrorCode::AuthAccessReviewNotDue
+                    | ApiErrorCode::AuthRecentSignInRequired
+                    | ApiErrorCode::AuthSignInAgain
                     | ApiErrorCode::AvatarFileRequired
                     | ApiErrorCode::AvatarUploadReadFailed
                     | ApiErrorCode::AvatarProcessorUnavailable

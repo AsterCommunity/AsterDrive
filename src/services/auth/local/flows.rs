@@ -646,8 +646,8 @@ pub async fn change_password_for_request<S: SharedRuntimeState>(
         PasswordChange::PasswordRejected(rejected) => {
             Err(password_rejected_error(rejected, new_password))
         }
-        PasswordChange::SignInAgain => Err(AsterError::auth_token_invalid(
-            "credentials changed while authorizing password change",
+        PasswordChange::SignInAgain => Err(crate::errors::auth_sign_in_again(
+            "sign in again to change the password",
         )),
         PasswordChange::CurrentPasswordRequired => {
             Err(AsterError::validation_error("current password is required"))
@@ -771,7 +771,7 @@ pub async fn create_user_by_admin<S: SharedRuntimeState>(
                 Created::UsernameTaken => Err(username_taken()),
                 Created::EmailTaken(_) => Err(email_taken()),
                 Created::Refused => Ok(None),
-                Created::SignInAgain => Err(AsterError::auth_token_invalid(
+                Created::SignInAgain => Err(crate::errors::auth_sign_in_again(
                     "administrator session ended",
                 )),
             }
@@ -808,7 +808,16 @@ pub async fn sign_in_factor_for_request<S: SharedRuntimeState>(
     context: &AuditRequestInfo,
 ) -> Result<PasswordLoginOutcome> {
     let client = RequestClient::of(req)?;
-    match complete_first_factor(state, factor, delivery, &client, context).await? {
+    match complete_first_factor(
+        state,
+        factor,
+        super::sign_in::FactorRecheck::Nothing,
+        delivery,
+        &client,
+        context,
+    )
+    .await?
+    {
         FactorCompletion::SignedIn(session) => Ok(PasswordLoginOutcome::SignedIn(session)),
         FactorCompletion::MfaRequired(pending) => Ok(PasswordLoginOutcome::MfaRequired(pending)),
         FactorCompletion::Refused => {

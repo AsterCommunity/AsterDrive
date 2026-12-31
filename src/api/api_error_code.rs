@@ -171,6 +171,8 @@ define_api_error_codes! {
     AuthPasswordChangeRequired => "auth.password_change_required",
     AuthAccessReviewPending => "auth.access_review_pending",
     AuthAccessReviewNotDue => "auth.access_review_not_due",
+    AuthRecentSignInRequired => "auth.recent_sign_in_required",
+    AuthSignInAgain => "auth.sign_in_again",
 
     // profile/avatar/media processing: avatar upload and rendering failures.
     AvatarFileRequired => "avatar.file_required",

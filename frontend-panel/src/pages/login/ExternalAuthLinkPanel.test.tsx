@@ -2,6 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExternalAuthLinkPanel } from "@/pages/login/ExternalAuthLinkPanel";
 
+const mockRecentSignIn = vi.hoisted(() => ({
+	withRecentSignIn: vi.fn(),
+}));
+
 const mockState = vi.hoisted(() => ({
 	completeExternalAuthLink: vi.fn(),
 	declineExternalAuthLink: vi.fn(),
@@ -33,6 +37,14 @@ vi.mock("@/hooks/useApiError", () => ({
 
 vi.mock("@/hooks/usePageTitle", () => ({
 	usePageTitle: vi.fn(),
+}));
+
+vi.mock("@/hooks/useRecentSignIn", () => ({
+	useRecentSignIn: () => ({
+		reverifyDialog: null,
+		withRecentSignIn: (...args: [() => Promise<unknown>]) =>
+			mockRecentSignIn.withRecentSignIn(...args),
+	}),
 }));
 
 vi.mock("@/services/authService", () => ({
@@ -104,6 +116,13 @@ describe("ExternalAuthLinkPanel", () => {
 		mockState.handleApiError.mockReset();
 		mockState.navigate.mockReset();
 		mockState.toastSuccess.mockReset();
+		mockRecentSignIn.withRecentSignIn.mockReset();
+		mockRecentSignIn.withRecentSignIn.mockImplementation(
+			async (action: () => Promise<unknown>) => ({
+				status: "done",
+				value: await action(),
+			}),
+		);
 	});
 
 	it("asks a signed-out visitor to sign in and returns to the link page", () => {
@@ -210,5 +229,29 @@ describe("ExternalAuthLinkPanel", () => {
 			screen.getByText("external_auth_link_start_again_title"),
 		).toBeInTheDocument();
 		expect(mockState.describeExternalAuthLink).not.toHaveBeenCalled();
+	});
+
+	it("abandons linking when the recent sign-in confirmation is cancelled", async () => {
+		mockRecentSignIn.withRecentSignIn.mockResolvedValueOnce({
+			status: "cancelled",
+		});
+		render(
+			<ExternalAuthLinkPanel
+				pending="pend-1"
+				returnPath="/files"
+				signedIn={true}
+			/>,
+		);
+		const submit = await screen.findByRole("button", {
+			name: /external_auth_link_submit/,
+		});
+		fireEvent.click(submit);
+
+		await waitFor(() =>
+			expect(mockRecentSignIn.withRecentSignIn).toHaveBeenCalledTimes(1),
+		);
+		expect(mockState.completeExternalAuthLink).not.toHaveBeenCalled();
+		expect(mockState.toastSuccess).not.toHaveBeenCalled();
+		expect(mockState.navigate).not.toHaveBeenCalled();
 	});
 });

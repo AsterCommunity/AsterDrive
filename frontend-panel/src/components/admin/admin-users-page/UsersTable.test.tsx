@@ -161,7 +161,7 @@ const user = (overrides: Partial<UserInfo> = {}): UserInfo => ({
 	email: "alice@example.com",
 	email_verified: true,
 	id: 11,
-	pending_email: null,
+	email_change_pending: false,
 	policy_group_id: null,
 	profile: {
 		avatar: {

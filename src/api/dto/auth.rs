@@ -26,10 +26,6 @@ pub struct RegisterReq {
 #[derive(Serialize)]
 #[serde(untagged)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a wire response that is either the created user or the small pending shape; boxing would only add an allocation while serializing"
-)]
 pub enum RegisterResp {
     /// The account was created and can sign in (activation disabled).
     Account(UserInfo),
@@ -143,6 +139,8 @@ pub enum EmailChangeConfirmed {
 pub struct AuthTokenResp {
     /// Access token lifetime in seconds.
     pub expires_in: u64,
+    /// Whether the session is full or restricted to a step it must finish first.
+    pub status: crate::services::auth::local::AuthTokenStatus,
     /// Access token for a Bearer client (never set for browser cookie sessions).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
@@ -179,6 +177,18 @@ pub enum LoginResponse {
         #[serde(skip_serializing_if = "Option::is_none")]
         refresh_token: Option<String>,
     },
+    /// A password reset signed the account in, but the session must finish the account
+    /// access review first.
+    AccessReviewRequired {
+        /// Access token lifetime in seconds.
+        expires_in: u64,
+        /// Access token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        access_token: Option<String>,
+        /// Refresh token for a Bearer client (never set for browser cookie sessions).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refresh_token: Option<String>,
+    },
     /// First factor verified; a second-factor challenge must be completed.
     MfaRequired {
         /// Opaque token identifying the pending MFA flow.
@@ -188,6 +198,19 @@ pub enum LoginResponse {
         /// Second-factor methods available for this account.
         methods: Vec<aster_drive_model::types::MfaMethod>,
     },
+}
+
+/// Request body for confirming a recent sign-in (`/auth/reverify`), with the account's
+/// password or a TOTP code.
+#[derive(Deserialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+pub struct ReverifyReq {
+    /// Account password; required when confirming with a TOTP `code`.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// TOTP code; required when confirming with the account's password.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Generic message-only response (used after email operations).

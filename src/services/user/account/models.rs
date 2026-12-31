@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
 use crate::api::pagination::{AdminUserSortBy, SortBy};
+use crate::services::auth::local::AuthTokenStatus;
 use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{
@@ -159,8 +160,9 @@ pub struct UserCore {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request, before it replaces `email`.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link. The
+    /// pending address itself is not shown.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
@@ -216,6 +218,17 @@ impl From<aster_forge_auth::flows::ReverifyMethods> for ReverifyMethod {
     }
 }
 
+/// Session facts `/auth/me` returns with the account projection.
+#[derive(Debug, Clone, Copy)]
+pub struct MeSessionHint {
+    /// The session's restriction.
+    pub status: AuthTokenStatus,
+    /// Until when the session counts as recently signed in.
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when the answer was built.
+    pub now: chrono::DateTime<chrono::Utc>,
+}
+
 /// /auth/me 响应：用户信息 + 偏好设置
 #[derive(Debug, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
@@ -228,20 +241,27 @@ pub struct MeResponse {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
-    /// Whether an access review is due for the account after a password reset; the session
-    /// stays restricted to finishing it until then.
-    pub access_review_required: bool,
+    /// The session's restriction: a full session, or one that must finish a password change
+    /// or the account access review first.
+    pub session_status: AuthTokenStatus,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
+    /// Until when the session counts as recently signed in; `null` once it no longer does.
+    /// Compare it with `now`, not the browser's clock.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when it answered.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
+    pub now: chrono::DateTime<chrono::Utc>,
     /// Bytes of storage currently consumed by the account.
     pub storage_used: i64,
     /// Maximum storage allowed for the account, in bytes.
@@ -339,20 +359,26 @@ pub struct MePartialResponse {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
     pub status: UserStatus,
     /// Whether the user must change their password before continuing.
     pub must_change_password: bool,
-    /// Whether an access review is due for the account after a password reset; the session
-    /// stays restricted to finishing it until then.
-    pub access_review_required: bool,
+    /// The session's restriction: a full session, or one that must finish a password change
+    /// or the account access review first.
+    pub session_status: AuthTokenStatus,
     /// How the account can confirm it is you in place for an action that asks for a recent
     /// sign-in, or `provider_only` to sign in again through a linked external provider.
     pub reverify_method: ReverifyMethod,
+    /// Until when the session counts as recently signed in; `null` once it no longer does.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
+    pub recent_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// The server's time when it answered.
+    #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = String))]
+    pub now: chrono::DateTime<chrono::Utc>,
     /// Storage policy group assigned by an admin, if any.
     pub policy_group_id: Option<i64>,
     /// When the account was created (UTC).
@@ -392,8 +418,8 @@ pub struct UserInfo {
     pub email: String,
     /// Whether the current email address has been verified.
     pub email_verified: bool,
-    /// Email awaiting verification after a change request.
-    pub pending_email: Option<String>,
+    /// Whether a change of the account's email address waits for its confirmation link.
+    pub email_change_pending: bool,
     /// Account role controlling admin capabilities.
     pub role: UserRole,
     /// Account status controlling login and activity.
@@ -480,13 +506,13 @@ pub struct UserSummary {
 
 /// Projects a user row onto the API-facing [`UserCore`] shape, resolving
 /// email verification through the auth policy.
-pub(super) fn user_core(user: &user::Model) -> UserCore {
+pub(super) fn user_core(user: &user::Model, email_change_pending: bool) -> UserCore {
     UserCore {
         id: user.id,
         username: user.username.clone(),
         email: user.email.clone(),
         email_verified: local::is_email_verified(user),
-        pending_email: user.pending_email.clone(),
+        email_change_pending,
         role: user.role,
         status: user.status,
         must_change_password: user.must_change_password,

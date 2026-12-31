@@ -9,7 +9,7 @@
 	"settings_email_status_verified_desc": "This email is verified and can be used for sign-in and security notifications.",
 	"settings_email_status_unverified_desc": "This email is not verified yet, so some sensitive actions stay blocked.",
 	"settings_email_pending": "Pending new email",
-	"settings_email_pending_desc": "{{email}} is waiting for confirmation. It replaces the current email only after verification.",
+	"settings_email_pending_desc": "A new email address is waiting for confirmation. It replaces the current email only after verification.",
 	"settings_email_new": "New email",
 	"settings_email_change_hint": "A confirmation link is sent to the new address. The change takes effect only after it is confirmed.",
 	"settings_email_change_requires_verified": "The current account email must be verified before it can be changed.",

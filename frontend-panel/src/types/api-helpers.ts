@@ -118,6 +118,8 @@ export const ApiErrorCode = {
 	AuthPasswordChangeRequired: "auth.password_change_required",
 	AuthAccessReviewPending: "auth.access_review_pending",
 	AuthAccessReviewNotDue: "auth.access_review_not_due",
+	AuthRecentSignInRequired: "auth.recent_sign_in_required",
+	AuthSignInAgain: "auth.sign_in_again",
 	AvatarFileRequired: "avatar.file_required",
 	AvatarUploadReadFailed: "avatar.upload_read_failed",
 	AvatarProcessorUnavailable: "avatar.processor_unavailable",
