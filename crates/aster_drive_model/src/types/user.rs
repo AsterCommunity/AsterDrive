@@ -47,6 +47,23 @@ impl UserStatus {
     }
 }
 
+/// Who stands behind the account's email address.
+///
+/// Mirrors Forge's `EmailStanding` without the proof timestamp: products filter and present it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UserEmailStanding {
+    /// Registered and not activated yet; the account cannot sign in.
+    AwaitingActivation,
+    /// May sign in; nobody vouched for the address.
+    Unchecked,
+    /// May sign in; the instance's rules accepted the address without a mailed proof.
+    Assumed,
+    /// May sign in; the owner proved the address.
+    Proven,
+}
+
 /// 用户头像来源
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]

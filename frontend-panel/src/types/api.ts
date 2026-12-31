@@ -137,6 +137,7 @@ export type UserPage =
 	components["schemas"]["CursorPage_UserInfo_StringIdCursor"];
 export type UserPreferences = components["schemas"]["UserPreferences"];
 export type UserProfileInfo = components["schemas"]["UserProfileInfo"];
+export type UserEmailStanding = components["schemas"]["UserEmailStanding"];
 export type UserRole = components["schemas"]["UserRole"];
 export type UserSummary = components["schemas"]["UserSummary"];
 export type UserStatus = components["schemas"]["UserStatus"];

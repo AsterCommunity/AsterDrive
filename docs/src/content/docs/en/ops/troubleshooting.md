@@ -29,13 +29,14 @@ Check in this order:
 
 ### `/health` 200 but `/health/ready` 503
 
-`/health` checks process liveness. Primary `/health/ready` checks the database, cache, setup state and lightweight default-driver readiness; it does not prove complete object read/write acceptance.
+`/health` checks process liveness. Primary `/health/ready` checks the database, cache, log output sink, setup state and lightweight default-driver readiness; it does not prove complete object read/write acceptance.
 
 A follower without enabled master bindings returns `200 + needs_binding`, meaning configuration is pending. All-disabled bindings are intentionally offline. Once bindings are enabled, each must successfully pull the master control plane within the configured freshness window or readiness returns 503. The default is 90 seconds; when all configured bindings, including disabled ones still polled for state changes, exceed the eight-request control-plane concurrency, the effective window expands to cover the queued pull batches (for example, nine bindings require 120 seconds). Configure `server.follower.master_readiness_timeout_secs` above 60 seconds; restart is required. Communication evidence is rebuilt after process restart. Direct and reverse-tunnel modes use the same checks.
 
 Distinguish by the `code` in the 503 response:
 
 - `database.error`: DB cannot connect. Check connection string, network, username, and password first.
+- `config.error` with message `Log output sink degraded`: the log output queue dropped lines or refused writes (for example a full disk or closed pipe). Check the log file path, mount, and disk space; the process keeps running, but logs are incomplete and readiness keeps failing.
 - `storage.*` related error code: on a primary, the default storage policy cannot start. For S3, check endpoint, credentials, and bucket existence. For local storage, check path permissions. On a follower, `storage.transient` can instead mean that an enabled master binding has stale control-plane communication; check the binding configuration and follower control-plane logs first.
 
 ### Configuration Changes Do Not Take Effect

@@ -25,7 +25,6 @@ use aster_forge_api::SortOrder;
     all(debug_assertions, feature = "openapi"),
     derive(IntoParams, ToSchema)
 )]
-/// Query parameters for the admin user list.
 pub struct AdminUserListQuery {
     /// Case-insensitive partial match against username or email.
     pub keyword: Option<String>,
@@ -33,6 +32,8 @@ pub struct AdminUserListQuery {
     pub role: Option<aster_drive_model::types::UserRole>,
     /// Filter by account status.
     pub status: Option<aster_drive_model::types::UserStatus>,
+    /// Filter by the address's standing (`proven` is the owner-verified address).
+    pub standing: Option<aster_drive_model::types::UserEmailStanding>,
     /// Sort key; defaults to `created_at` when omitted.
     pub sort_by: Option<AdminUserSortBy>,
     /// Sort direction; defaults to descending when omitted.
@@ -190,7 +191,6 @@ pub struct PromoteStoragePolicyConnectorReq {
     all(debug_assertions, feature = "openapi"),
     derive(IntoParams, ToSchema)
 )]
-/// Query parameters for deleting a storage policy.
 pub struct DeletePolicyQuery {
     /// When `true`, also permanently purge every remaining reference to the policy.
     #[serde(default)]
@@ -243,7 +243,6 @@ pub struct StorageConnectorCatalogQuery {
     all(debug_assertions, feature = "openapi"),
     derive(IntoParams, ToSchema)
 )]
-/// Query for connector-owned admin UI localization resources.
 pub struct StorageConnectorLocalizationCatalogQuery {
     /// Which connectors the catalog should include; defaults to [`StorageConnectorCatalogContext::Manage`].
     #[serde(default)]
@@ -470,7 +469,6 @@ pub struct ExecuteConfigActionResp {
     all(debug_assertions, feature = "openapi"),
     derive(IntoParams, ToSchema)
 )]
-/// Query parameters for the admin task list.
 pub struct AdminTaskListQuery {
     /// Filter by background task kind.
     pub kind: Option<aster_drive_model::types::BackgroundTaskKind>,
@@ -536,7 +534,6 @@ pub struct DryRunStoragePolicyMigrationReq {
     all(debug_assertions, feature = "openapi"),
     derive(IntoParams, ToSchema)
 )]
-/// Query parameters for the admin team list.
 pub struct AdminTeamListQuery {
     /// Case-insensitive partial match against team name or description.
     pub keyword: Option<String>,

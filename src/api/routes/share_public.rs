@@ -1427,6 +1427,8 @@ mod tests {
             audit_store: forge_stores.audit_store.clone(),
             account_store: forge_stores.account_store.clone(),
             audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+            logging_health: Default::default(),
+            logging_sink_baseline: Default::default(),
             system_config: forge_stores.system_config.clone(),
             runtime_lease_store: forge_stores.runtime_lease_store.clone(),
             scheduled_task_store: forge_stores.scheduled_task_store.clone(),

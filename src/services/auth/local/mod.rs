@@ -182,6 +182,8 @@ pub struct AuthUserInfo {
     pub has_password: bool,
     /// Account generation.
     pub session_version: i64,
+    /// Who stands behind the current email address.
+    pub email_standing: aster_drive_model::types::UserEmailStanding,
     /// When the current email was verified (proven or assumed).
     pub email_verified_at: Option<DateTime<Utc>>,
     /// Awaiting-change email address is pending confirmation (the address itself stays inside
@@ -216,6 +218,7 @@ impl AuthUserInfo {
             must_change_password: self.must_change_password,
             has_password: self.has_password,
             session_version: self.session_version,
+            email_standing: self.email_standing,
             email_verified_at: self.email_verified_at,
             pending_email: None,
             storage_used: self.storage_used,
@@ -239,6 +242,7 @@ impl From<user::Model> for AuthUserInfo {
             must_change_password: model.must_change_password,
             has_password: model.has_password,
             session_version: model.session_version,
+            email_standing: model.email_standing,
             email_verified_at: model.email_verified_at,
             email_change_pending: model.pending_email.is_some(),
             storage_used: model.storage_used,
@@ -260,7 +264,9 @@ pub fn auth_user_info_for_account(
         aster_forge_auth::accounts::AccountStatus::Active => UserStatus::Active,
         aster_forge_auth::accounts::AccountStatus::Disabled => UserStatus::Disabled,
     };
-    let email_verified_at = match account.standing() {
+    let standing = account.standing();
+    let email_standing = crate::db::repository::user_repo::user_email_standing(standing);
+    let email_verified_at = match standing {
         aster_forge_auth::accounts::EmailStanding::Proven { at } => Some(at),
         aster_forge_auth::accounts::EmailStanding::Assumed => Some(account.created_at()),
         aster_forge_auth::accounts::EmailStanding::Unchecked
@@ -276,6 +282,7 @@ pub fn auth_user_info_for_account(
         must_change_password: account.must_change_password(),
         has_password: account.has_password(),
         session_version,
+        email_standing,
         email_verified_at,
         email_change_pending: account.has_pending_email(),
         storage_used: profile.map_or(0, |profile| profile.storage_used),

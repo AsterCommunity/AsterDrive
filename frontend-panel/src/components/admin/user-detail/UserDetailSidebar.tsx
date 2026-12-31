@@ -69,6 +69,9 @@ export function UserDetailSidebar({
 									? t("core:active")
 									: t("core:disabled_status")}
 							</Badge>
+							<Badge variant="outline">
+								{t(`standing_${user.email_standing}`)}
+							</Badge>
 						</div>
 					</div>
 				</div>
@@ -89,6 +92,16 @@ export function UserDetailSidebar({
 								{formatDateAbsolute(user.created_at)}
 							</p>
 						</div>
+						{user.email_verified_at ? (
+							<div className="space-y-1">
+								<p className="text-xs uppercase tracking-wide text-muted-foreground">
+									{t("email_verified_at")}
+								</p>
+								<p className="text-sm text-foreground">
+									{formatDateAbsolute(user.email_verified_at)}
+								</p>
+							</div>
+						) : null}
 					</div>
 
 					<div className="space-y-3 border-t pt-5 max-lg:space-y-2">

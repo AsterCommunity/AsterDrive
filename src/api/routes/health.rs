@@ -4,13 +4,14 @@ use crate::api::api_error_code::ApiErrorCode;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::{HealthResponse, MemoryStatsResponse, SystemInfoResponse};
-use crate::runtime::{FollowerAppState, PrimaryAppState, SharedRuntimeState};
+use crate::runtime::{
+    FollowerAppState, LoggingHealth, LoggingHealthRuntimeState, PrimaryAppState, SharedRuntimeState,
+};
 use crate::services::ops::health;
 use actix_web::{HttpResponse, web};
 use aster_forge_logging::SinkHealth;
 use aster_forge_metrics::ObservabilityConfig;
 use aster_forge_runtime::HealthStatus;
-use std::sync::Arc;
 
 /// The Basic realm of the Prometheus scrape route.
 #[cfg(feature = "metrics")]
@@ -22,29 +23,10 @@ const READY_CACHE_UNAVAILABLE_MESSAGE: &str = "Cache unavailable";
 const READY_STORAGE_UNAVAILABLE_MESSAGE: &str = "Storage unavailable";
 const READY_LOGGING_UNAVAILABLE_MESSAGE: &str = "Log output sink degraded";
 
-/// Reads the cumulative log-sink counters from the process logging guard. It is a boxed
-/// closure because the guard exists only after logging is initialized in the process entrypoint:
-/// the closure owns the `Arc<LoggingGuard>` it reads from, which a bare function pointer cannot
-/// capture.
-pub type LoggingHealth = Arc<dyn Fn() -> SinkHealth + Send + Sync>;
-
-/// The process entrypoint's reader, for readiness probes that run outside the app-data
-/// registration (the runtime state carries no logging handle). Installing once is enough: the
-/// closure reads the guard's live counters on every call.
-static PROCESS_LOGGING_HEALTH: std::sync::OnceLock<LoggingHealth> = std::sync::OnceLock::new();
-
-/// Makes `health` the process-wide logging health reader for readiness probes.
-pub fn install_process_logging_health(health: LoggingHealth) {
-    drop(PROCESS_LOGGING_HEALTH.set(health));
-}
-
 /// Checks the process log outputs' health: zero dropped lines and zero refused writes is
-/// healthy; any non-zero counter is degraded and readiness fails.
-fn check_logging_health(logging: Option<&LoggingHealth>) -> Result<(), SinkHealth> {
-    let Some(logging) = logging.or_else(|| PROCESS_LOGGING_HEALTH.get()) else {
-        return Ok(());
-    };
-    let health = logging();
+/// healthy; any non-zero cumulative counter is degraded and readiness fails.
+fn check_logging_health(logging: &LoggingHealth) -> Result<(), SinkHealth> {
+    let health = logging.read();
     if health.dropped_lines == 0 && health.write_errors == 0 {
         Ok(())
     } else {
@@ -135,7 +117,6 @@ pub async fn health(role: Option<web::Data<crate::runtime::role::RoleHealth>>) -
 pub async fn primary_ready(
     state: web::Data<PrimaryAppState>,
     role: Option<web::Data<crate::runtime::role::RoleHealth>>,
-    logging: Option<web::Data<LoggingHealth>>,
 ) -> HttpResponse {
     if let Err(error) = state
         .get_ref()
@@ -157,7 +138,7 @@ pub async fn primary_ready(
             .role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_cache_error(error);
     }
-    if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
+    if let Err(health) = check_logging_health(state.get_ref().logging_health()) {
         state
             .metrics
             .forge_recorder()
@@ -194,10 +175,7 @@ pub async fn primary_ready(
 
 /// Follower readiness probe: checks database, cache, and the follower storage
 /// binding before reporting ready.
-pub async fn follower_ready(
-    state: web::Data<FollowerAppState>,
-    logging: Option<web::Data<LoggingHealth>>,
-) -> HttpResponse {
+pub async fn follower_ready(state: web::Data<FollowerAppState>) -> HttpResponse {
     if let Err(error) = state
         .get_ref()
         .writer_db()
@@ -218,7 +196,7 @@ pub async fn follower_ready(
             .role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_cache_error(error);
     }
-    if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
+    if let Err(health) = check_logging_health(state.get_ref().logging_health()) {
         state
             .metrics
             .forge_recorder()
@@ -307,7 +285,7 @@ fn ready_storage_error(error: crate::errors::AsterError) -> HttpResponse {
 /// Convenience wrapper around `primary_ready` without a role-health handle, used by
 /// tests and in-process checks.
 pub async fn ready(state: web::Data<PrimaryAppState>) -> HttpResponse {
-    primary_ready(state, None, None).await
+    primary_ready(state, None).await
 }
 
 /// Returns heap allocation statistics (allocated and peak, in MB) for diagnostics.

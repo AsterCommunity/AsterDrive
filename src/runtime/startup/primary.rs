@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 /// 准备主节点运行时（配置和日志应在此之前初始化）
 pub async fn prepare_primary(
     role: crate::runtime::role::ServeRole,
+    logging_health: crate::runtime::LoggingHealth,
 ) -> Result<(PrimaryAppState, FlowWorker)> {
-    let common = prepare_common(NodeRuntimeMode::Primary, role).await?;
+    let common = prepare_common(NodeRuntimeMode::Primary, role, logging_health).await?;
 
     let runtime_config = Arc::new(
         crate::config::RuntimeConfig::with_password_hash_max_concurrency(
@@ -94,6 +95,8 @@ pub async fn prepare_primary(
         account_store: common.stores.account_store,
         account_kernel,
         audit_health_checkpoint,
+        logging_health: common.logging_health,
+        logging_sink_baseline: Default::default(),
         system_config: common.stores.system_config,
         runtime_lease_store: common.stores.runtime_lease_store,
         scheduled_task_store: common.stores.scheduled_task_store,

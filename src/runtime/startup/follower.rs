@@ -16,10 +16,13 @@ pub struct PreparedFollowerRuntime {
 }
 
 /// 准备从节点运行时（配置和日志应在此之前初始化）
-pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
+pub async fn prepare_follower(
+    logging_health: crate::runtime::LoggingHealth,
+) -> Result<PreparedFollowerRuntime> {
     let common = prepare_common(
         NodeRuntimeMode::Follower,
         crate::runtime::role::ServeRole::All,
+        logging_health,
     )
     .await?;
     let runtime_config = Arc::new(
@@ -81,6 +84,8 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
             account_store: common.stores.account_store,
             account_kernel,
             audit_health_checkpoint,
+            logging_health: common.logging_health,
+            logging_sink_baseline: Default::default(),
             system_config: common.stores.system_config,
             runtime_lease_store: common.stores.runtime_lease_store,
             scheduled_task_store: common.stores.scheduled_task_store,

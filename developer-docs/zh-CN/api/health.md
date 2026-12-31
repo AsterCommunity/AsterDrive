@@ -9,7 +9,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` / `HEAD` | `/health` | 存活检查 |
-| `GET` / `HEAD` | `/health/ready` | 就绪检查，包含数据库、setup 状态和节点模式对应的轻量前置条件 |
+| `GET` / `HEAD` | `/health/ready` | 就绪检查，包含数据库、缓存、日志输出、setup 状态和节点模式对应的轻量前置条件 |
 | `GET` | `/health/memory` | 堆内存统计，仅 `debug_assertions + openapi feature` 构建注册 |
 | `GET` | `/health/metrics` | Prometheus 指标，需要 `metrics` feature 和显式静态启用 |
 
@@ -36,7 +36,7 @@
 
 ## `GET /health/ready`
 
-这条接口不是只看数据库。所有 deployment profile 都会检查数据库和实际 cache backend。`single` profile 在配置的远端 cache 启动失败并回退到健康的 memory cache 时保持 ready，同时在诊断健康报告中标记为 degraded；要求共享运行时状态的 profile 则要求配置和实际 backend 都是 Redis。随后按节点模式继续：
+这条接口不是只看数据库。所有 deployment profile 都会检查数据库、实际 cache backend 以及进程日志输出的累计 `dropped_lines` / `write_errors` 计数。`single` profile 在配置的远端 cache 启动失败并回退到健康的 memory cache 时保持 ready，同时在诊断健康报告中标记为 degraded；要求共享运行时状态的 profile 则要求配置和实际 backend 都是 Redis。随后按节点模式继续：
 
 - `primary`：检查动态 cluster 拓扑和权威 setup 状态。`needs_admin` / `needs_storage` 直接以 `200` 返回；只有进入 `ready` 后才要求默认存储策略存在、driver 可实例化，并执行该 driver 的轻量 readiness 检查
 - `follower`：检查 follower 当前的存储驱动和绑定所需状态
@@ -53,7 +53,10 @@
 
 - 数据库不可用：`503`，消息是 `Database unavailable`
 - 实际 cache 不健康：`503`，消息是 `Cache unavailable`；cluster 中实际 backend 与配置不一致也返回 `503`，并要求配置和实际 backend 都是 Redis
+- 进程日志输出丢行或写入失败：`503`，消息是 `Log output sink degraded`
 - cluster 拓扑、默认策略、driver 构造或轻量 readiness 检查失败：`503`，消息是 `Storage unavailable`
+
+诊断健康检查还包含一个 `logging` 组件，读取同一组 Forge 日志 sink 计数。消息里写明累计 `dropped_lines` 与 `write_errors`，仅在任一计数比上一次诊断运行增长时标记为 degraded，故障停止后的下一次运行即恢复；就绪检查则在任一累计计数非零时直接失败。
 
 部署建议：
 

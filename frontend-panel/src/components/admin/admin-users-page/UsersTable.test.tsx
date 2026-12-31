@@ -159,7 +159,9 @@ vi.mock("@/lib/format", () => ({
 const user = (overrides: Partial<UserInfo> = {}): UserInfo => ({
 	created_at: "2026-03-28T00:00:00Z",
 	email: "alice@example.com",
+	email_standing: "assumed",
 	email_verified: true,
+	email_verified_at: null,
 	id: 11,
 	email_change_pending: false,
 	policy_group_id: null,
@@ -221,6 +223,19 @@ describe("UsersTable", () => {
 		fireEvent.click(deleteButton);
 
 		expect(onDeleteUser).not.toHaveBeenCalled();
+	});
+
+	it("shows the email standing under the address", () => {
+		renderTable({
+			users: [
+				user({
+					email_standing: "proven",
+					email_verified_at: "2026-06-18T00:00:00Z",
+				}),
+			],
+		});
+
+		expect(screen.getByText("standing_proven")).toBeInTheDocument();
 	});
 
 	it("runs delete actions without opening the row detail", () => {
