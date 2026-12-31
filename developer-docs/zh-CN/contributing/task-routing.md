@@ -18,6 +18,7 @@
 | Code review fixes | [工程工作流](./engineering-workflow.md) | review 引用路径、当前 diff、相邻测试 | 逐条验证真伪；每批 focused compile/test |
 | GitHub Actions、PR 标签、CI 评论和合并流程 | [GitHub 自动化](./github-automation.md) | `.github/workflows/`、`.github/aster-automation.json`、`scripts/github/check-actionlint.mjs`、仓库 labels / ruleset；共享引擎见 `AsterCommunity/aster-automation` | 配置验证、workflow 静态检查、`git diff --check` |
 | 文档修改 | [文档贡献指南](./documentation.md) | `developer-docs/` 或 `docs/` | 开发者文档跑 `developer-docs:build`；用户文档跑 `docs:build` |
+| 分层、路由文档或仓库策略守卫 | [后端服务所有权](../architecture/backend-service-ownership.md) | `scripts/ci/check-*.py`、`.github/workflows/rust.yml` | `make guards`；涉及 `crates/` 或 feature 时跑 `make crates-alone` |
 
 ## 文件、工作空间与上传
 

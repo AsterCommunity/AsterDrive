@@ -8,9 +8,9 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
 };
 
-use crate::api::pagination::AdminLockSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminLockSortBy;
 use aster_drive_model::entities::resource_lock::{self, Entity as ResourceLock};
 use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockRootKind};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};

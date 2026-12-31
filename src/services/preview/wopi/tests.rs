@@ -20,7 +20,7 @@ use super::targets::{
 use super::types::{
     DiscoveredWopiApp, WOPI_FILE_NAME_MAX_LEN, WopiCheckFileInfo, WopiRequestSource,
 };
-use crate::services::preview::apps::{
+use crate::config::preview_apps::{
     PreviewAppProvider, PreviewOpenMode, PublicPreviewAppConfig, PublicPreviewAppDefinition,
 };
 

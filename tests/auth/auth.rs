@@ -12,9 +12,9 @@ use actix_web::body::MessageBody;
 use actix_web::cookie::SameSite;
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
-use aster_drive::api::pagination::AdminAuditLogSortBy;
 use aster_drive::config::branding::DEFAULT_BRANDING_TITLE;
 use aster_drive::db::repository::{passkey_repo, user_repo};
+use aster_drive::pagination::AdminAuditLogSortBy;
 use aster_drive::runtime::SharedRuntimeState;
 use aster_drive::services::auth::local;
 use aster_drive_model::entities::passkey;
@@ -3635,7 +3635,6 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
     let app = {
         use actix_web::{App, test, web};
 
-        let db = state.writer_db().clone();
         test::init_service(
             wrap_test_request_defaults!(
                 App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -3646,7 +3645,7 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
             .app_data(web::Data::new(shutdown_token.clone()))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits)
             }),
         )
         .await
@@ -3677,7 +3676,6 @@ async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
     let app = {
         use actix_web::{App, test, web};
 
-        let db = state.writer_db().clone();
         test::init_service(
             wrap_test_request_defaults!(
                 App::new().wrap(aster_forge_middleware::security_headers::actix::default_headers()),
@@ -3688,7 +3686,7 @@ async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
             .app_data(web::Data::new(shutdown_token.clone()))
             .app_data(web::Data::new(state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
+                aster_drive::api::configure_primary(cfg, &Default::default(), &limits)
             }),
         )
         .await

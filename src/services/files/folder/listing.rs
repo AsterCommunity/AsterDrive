@@ -27,13 +27,13 @@ pub struct FolderListParams {
     pub(crate) folder_cursor: Option<(String, i64)>,
     pub(crate) file_limit: u64,
     pub(crate) file_cursor: Option<(String, i64)>,
-    pub(crate) sort_by: crate::api::pagination::SortBy,
+    pub(crate) sort_by: crate::pagination::SortBy,
     pub(crate) sort_order: aster_forge_api::SortOrder,
 }
 
 impl FolderListParams {
     /// Builds listing parameters from the query, rejecting malformed cursors.
-    pub fn from_query(query: &crate::api::pagination::FolderListQuery) -> Result<Self> {
+    pub fn from_query(query: &crate::pagination::FolderListQuery) -> Result<Self> {
         Ok(Self {
             folder_limit: query.folder_limit(),
             folder_cursor: query.folder_cursor()?,
@@ -73,7 +73,7 @@ pub(crate) async fn build_folder_contents(
         folders
             .last()
             .map(|folder| aster_forge_api::StringIdCursor {
-                value: crate::api::pagination::folder_cursor_value(folder, params.sort_by),
+                value: crate::pagination::folder_cursor_value(folder, params.sort_by),
                 id: folder.id,
             })
     } else {
@@ -81,7 +81,7 @@ pub(crate) async fn build_folder_contents(
     };
     let next_file_cursor = if file_count == params.file_limit && params.file_limit > 0 {
         files.last().map(|f| aster_forge_api::StringIdCursor {
-            value: crate::api::pagination::file_cursor_value(f, params.sort_by),
+            value: crate::pagination::file_cursor_value(f, params.sort_by),
             id: f.id,
         })
     } else {

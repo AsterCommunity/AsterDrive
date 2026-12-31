@@ -18,7 +18,7 @@ tracing.workspace = true
 url.workspace = true
 thiserror.workspace = true
 futures.workspace = true
-tokio = { workspace = true, features = ["net", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]

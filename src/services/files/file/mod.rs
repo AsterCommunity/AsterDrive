@@ -9,6 +9,8 @@ mod lock;
 mod metadata;
 pub(crate) use metadata::build_authorized_file_info;
 mod resource_handle;
+/// Resolved file-resource access types.
+pub mod resource_types;
 mod thumbnail;
 mod transfer;
 

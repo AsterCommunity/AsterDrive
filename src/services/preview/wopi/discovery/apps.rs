@@ -1,3 +1,4 @@
+use crate::config::preview_apps as config_apps;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::preview::apps;
@@ -17,7 +18,7 @@ pub fn allowed_origins(state: &impl SharedRuntimeState) -> Vec<String> {
     let mut origins = Vec::new();
 
     for app in apps::get_public_preview_apps(state).apps {
-        if app.provider != apps::PreviewAppProvider::Wopi {
+        if app.provider != config_apps::PreviewAppProvider::Wopi {
             continue;
         }
         for origin in trusted_origins_for_app(&app) {
@@ -45,9 +46,9 @@ pub async fn discover_apps(
 }
 
 pub(crate) fn parse_wopi_app_config(
-    app: &apps::PublicPreviewAppDefinition,
+    app: &config_apps::PublicPreviewAppDefinition,
 ) -> Result<WopiAppConfig> {
-    if app.provider != apps::PreviewAppProvider::Wopi {
+    if app.provider != config_apps::PreviewAppProvider::Wopi {
         return Err(AsterError::validation_error(format!(
             "app '{}' is not a WOPI provider",
             app.key

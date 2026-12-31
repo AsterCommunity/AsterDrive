@@ -6448,10 +6448,7 @@ export interface components {
             kind?: components["schemas"]["BackgroundTaskKind"] | null;
             status?: components["schemas"]["BackgroundTaskStatus"] | null;
         };
-        /**
-         * @description Query parameters for the admin task list.
-         *     Query parameters for the admin task list.
-         */
+        /** @description Query parameters for the admin task list. */
         AdminTaskListQuery: {
             kind?: components["schemas"]["BackgroundTaskKind"] | null;
             status?: components["schemas"]["BackgroundTaskStatus"] | null;
@@ -6495,10 +6492,7 @@ export interface components {
             /** @description Last row update time. */
             updated_at: string;
         };
-        /**
-         * @description Query parameters for the admin team list.
-         *     Query parameters for the admin team list.
-         */
+        /** @description Query parameters for the admin team list. */
         AdminTeamListQuery: {
             /**
              * @description Filter by archive state (`true` = archived, `false` = active, the
@@ -6557,16 +6551,14 @@ export interface components {
             /** @description When the invitation row last changed (UTC). */
             updated_at: string;
         };
-        /**
-         * @description Query parameters for the admin user list.
-         *     Query parameters for the admin user list.
-         */
+        /** @description Query parameters for the admin user list. */
         AdminUserListQuery: {
             /** @description Case-insensitive partial match against username or email. */
             keyword?: string | null;
             role?: components["schemas"]["UserRole"] | null;
             sort_by?: components["schemas"]["AdminUserSortBy"] | null;
             sort_order?: components["schemas"]["SortOrder"] | null;
+            standing?: components["schemas"]["UserEmailStanding"] | null;
             status?: components["schemas"]["UserStatus"] | null;
         };
         /**
@@ -9351,8 +9343,12 @@ export interface components {
                 email: string;
                 /** @description Whether a change of the account's email address waits for its confirmation link. */
                 email_change_pending: boolean;
+                /** @description Who stands behind the current email address. */
+                email_standing: components["schemas"]["UserEmailStanding"];
                 /** @description Whether the current email address has been verified. */
                 email_verified: boolean;
+                /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                email_verified_at?: string | null;
                 /**
                  * @description Whether the account has a local password; accounts first created by an external
                  *     provider start without one.
@@ -9483,10 +9479,7 @@ export interface components {
             /** @description Cursor timestamp. */
             value: string;
         };
-        /**
-         * @description Query parameters for deleting a storage policy.
-         *     Query parameters for deleting a storage policy.
-         */
+        /** @description Query parameters for deleting a storage policy. */
         DeletePolicyQuery: {
             /** @description When `true`, also permanently purge every remaining reference to the policy. */
             force?: boolean;
@@ -13425,10 +13418,7 @@ export interface components {
             /** @description Per-connector bundles for the requested locale. */
             resources: components["schemas"]["StorageConnectorLocalizationBundle"][];
         };
-        /**
-         * @description Query for connector-owned admin UI localization resources.
-         *     Query for connector-owned admin UI localization resources.
-         */
+        /** @description Query for connector-owned admin UI localization resources. */
         StorageConnectorLocalizationCatalogQuery: {
             /** @description Which connectors the catalog should include; defaults to [`StorageConnectorCatalogContext::Manage`]. */
             context?: components["schemas"]["StorageConnectorCatalogContext"];
@@ -15467,6 +15457,13 @@ export interface components {
             /** @description Unique login name. */
             username: string;
         };
+        /**
+         * @description Who stands behind the account's email address.
+         *
+         *     Mirrors Forge's `EmailStanding` without the proof timestamp: products filter and present it.
+         * @enum {string}
+         */
+        UserEmailStanding: "awaiting_activation" | "unchecked" | "assumed" | "proven";
         /** @description 通用用户响应：核心字段 + profile */
         UserInfo: {
             /** @description When the account was created (UTC). */
@@ -15475,8 +15472,12 @@ export interface components {
             email: string;
             /** @description Whether a change of the account's email address waits for its confirmation link. */
             email_change_pending: boolean;
+            /** @description Who stands behind the current email address. */
+            email_standing: components["schemas"]["UserEmailStanding"];
             /** @description Whether the current email address has been verified. */
             email_verified: boolean;
+            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+            email_verified_at?: string | null;
             /**
              * @description Whether the account has a local password; accounts first created by an external
              *     provider start without one.
@@ -22989,6 +22990,8 @@ export interface operations {
                 role?: components["schemas"]["UserRole"] | null;
                 /** @description Filter by account status. */
                 status?: components["schemas"]["UserStatus"] | null;
+                /** @description Filter by the address's standing (`proven` is the owner-verified address). */
+                standing?: components["schemas"]["UserEmailStanding"] | null;
                 /** @description Sort key; defaults to `created_at` when omitted. */
                 sort_by?: components["schemas"]["AdminUserSortBy"] | null;
                 /** @description Sort direction; defaults to descending when omitted. */
@@ -23394,8 +23397,12 @@ export interface operations {
                             email: string;
                             /** @description Whether a change of the account's email address waits for its confirmation link. */
                             email_change_pending: boolean;
+                            /** @description Who stands behind the current email address. */
+                            email_standing: components["schemas"]["UserEmailStanding"];
                             /** @description Whether the current email address has been verified. */
                             email_verified: boolean;
+                            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                            email_verified_at?: string | null;
                             /**
                              * @description Whether the account has a local password; accounts first created by an external
                              *     provider start without one.
@@ -23565,8 +23572,12 @@ export interface operations {
                             email: string;
                             /** @description Whether a change of the account's email address waits for its confirmation link. */
                             email_change_pending: boolean;
+                            /** @description Who stands behind the current email address. */
+                            email_standing: components["schemas"]["UserEmailStanding"];
                             /** @description Whether the current email address has been verified. */
                             email_verified: boolean;
+                            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                            email_verified_at?: string | null;
                             /**
                              * @description Whether the account has a local password; accounts first created by an external
                              *     provider start without one.
@@ -23948,8 +23959,12 @@ export interface operations {
                             email: string;
                             /** @description Whether a change of the account's email address waits for its confirmation link. */
                             email_change_pending: boolean;
+                            /** @description Who stands behind the current email address. */
+                            email_standing: components["schemas"]["UserEmailStanding"];
                             /** @description Whether the current email address has been verified. */
                             email_verified: boolean;
+                            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                            email_verified_at?: string | null;
                             /**
                              * @description Whether the account has a local password; accounts first created by an external
                              *     provider start without one.
@@ -24489,8 +24504,12 @@ export interface operations {
                             email: string;
                             /** @description Whether a change of the account's email address waits for its confirmation link. */
                             email_change_pending: boolean;
+                            /** @description Who stands behind the current email address. */
+                            email_standing: components["schemas"]["UserEmailStanding"];
                             /** @description Whether the current email address has been verified. */
                             email_verified: boolean;
+                            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                            email_verified_at?: string | null;
                             /**
                              * @description Whether the account has a local password; accounts first created by an external
                              *     provider start without one.
@@ -26509,8 +26528,12 @@ export interface operations {
                             email: string;
                             /** @description Whether a change of the account's email address waits for its confirmation link. */
                             email_change_pending: boolean;
+                            /** @description Who stands behind the current email address. */
+                            email_standing: components["schemas"]["UserEmailStanding"];
                             /** @description Whether the current email address has been verified. */
                             email_verified: boolean;
+                            /** @description When the owner proved the current email address; `null` unless `email_standing` is `proven`. */
+                            email_verified_at?: string | null;
                             /**
                              * @description Whether the account has a local password; accounts first created by an external
                              *     provider start without one.

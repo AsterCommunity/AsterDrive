@@ -286,7 +286,7 @@ fn build_cli_config_sync_runtime(
 ) -> Result<aster_forge_config::system::ConfigSyncRuntime> {
     aster_forge_config::system::build_config_sync_runtime(
         &config.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::CONFIG_RELOAD_NAMESPACE,
         RuntimeId::generate(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)

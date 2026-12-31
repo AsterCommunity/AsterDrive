@@ -396,7 +396,7 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
         config: Arc::new(Config::default()),
         cache,
         config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
-            crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+            crate::config::CONFIG_RELOAD_NAMESPACE,
             aster_forge_utils::id::RuntimeId::generate(),
         ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),

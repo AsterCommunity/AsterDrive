@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use crate::services::preview::apps;
+use crate::config::preview_apps as apps;
 use crate::services::preview::wopi::proof::WopiProofKeySet;
 
 #[derive(Debug, Clone)]

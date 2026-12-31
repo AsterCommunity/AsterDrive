@@ -56,7 +56,7 @@ pub(super) async fn prepare_common(
     crate::services::mail::template::validate_template_registry()?;
     let config_sync = aster_forge_config::system::build_config_sync_runtime(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::CONFIG_RELOAD_NAMESPACE,
         aster_forge_utils::id::RuntimeId::generate(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)?;

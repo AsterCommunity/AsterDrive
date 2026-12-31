@@ -1,19 +1,23 @@
 //! Admin observability service for files and file blobs.
 
+/// Service-owned admin file and blob models.
+pub mod models;
+
 use std::collections::{HashMap, HashSet};
 
-use crate::api::dto::admin::{
-    AdminFileBlobDetail, AdminFileBlobHashKind, AdminFileBlobHealth, AdminFileBlobInfo,
-    AdminFileBlobListQuery, AdminFileBlobReferenceFile, AdminFileBlobReferenceVersion,
-    AdminFileBlobSummary, AdminFileDetail, AdminFileInfo, AdminFileListQuery,
-    AdminFileVersionSummary,
-};
+use crate::db::repository::file_repo::{BlobHashKindFilter, BlobHealthFilter};
 use crate::db::repository::{file_repo, revision_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{files::lock, user::account, user::profile};
 use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_history};
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
+use models::{
+    AdminFileBlobDetail, AdminFileBlobHashKind, AdminFileBlobHealth, AdminFileBlobInfo,
+    AdminFileBlobListQuery, AdminFileBlobReferenceFile, AdminFileBlobReferenceVersion,
+    AdminFileBlobSummary, AdminFileDetail, AdminFileInfo, AdminFileListQuery,
+    AdminFileVersionSummary,
+};
 
 /// Lists files across all workspaces for the admin console, paginated.
 ///
@@ -146,8 +150,8 @@ pub async fn list_blobs(
         after,
         file_repo::AdminFileBlobFilters {
             uploader_user_id: query.uploader_user_id,
-            health: query.health,
-            hash_kind: query.hash_kind,
+            health: query.health.map(blob_health_filter),
+            hash_kind: query.hash_kind.map(blob_hash_kind_filter),
             hash: query.hash.as_deref(),
             policy_id: query.policy_id,
             storage_path: query.storage_path.as_deref(),
@@ -397,6 +401,22 @@ fn summarize_blob_uploader_refs(
         .collect()
 }
 
+fn blob_health_filter(health: AdminFileBlobHealth) -> BlobHealthFilter {
+    match health {
+        AdminFileBlobHealth::Healthy => BlobHealthFilter::Healthy,
+        AdminFileBlobHealth::Orphan => BlobHealthFilter::Orphan,
+        AdminFileBlobHealth::RefCountMismatch => BlobHealthFilter::RefCountMismatch,
+        AdminFileBlobHealth::CleanupClaimed => BlobHealthFilter::CleanupClaimed,
+    }
+}
+
+fn blob_hash_kind_filter(kind: AdminFileBlobHashKind) -> BlobHashKindFilter {
+    match kind {
+        AdminFileBlobHashKind::ContentSha256 => BlobHashKindFilter::ContentSha256,
+        AdminFileBlobHashKind::Opaque => BlobHashKindFilter::Opaque,
+    }
+}
+
 fn blob_health(recorded_ref_count: i32, actual_ref_count: i64) -> AdminFileBlobHealth {
     if recorded_ref_count == file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT {
         AdminFileBlobHealth::CleanupClaimed
@@ -465,7 +485,8 @@ fn blob_hash_kind(hash: &str) -> AdminFileBlobHashKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdminFileBlobHashKind, AdminFileBlobHealth, blob_hash_kind, blob_health};
+    use super::models::{AdminFileBlobHashKind, AdminFileBlobHealth};
+    use super::{blob_hash_kind, blob_health};
 
     #[test]
     fn blob_hash_kind_detects_content_sha256() {

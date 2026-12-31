@@ -1,8 +1,8 @@
 //! 仓储模块：`team_repo`。
 
-use crate::api::pagination::AdminTeamSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminTeamSortBy;
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::search_query::{

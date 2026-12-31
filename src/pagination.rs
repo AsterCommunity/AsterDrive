@@ -1,4 +1,6 @@
-//! API 分页查询参数、游标类型与响应模型共享定义。
+//! 分页查询参数、游标类型与排序枚举的共享定义。
+//!
+//! 路由、服务和仓储都依赖这里的产品查询契约；放在 crate 根模块避免下层反向依赖 API 层。
 
 use crate::errors::Result;
 use aster_drive_model::entities::{file, folder};

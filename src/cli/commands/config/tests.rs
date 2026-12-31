@@ -67,7 +67,7 @@ async fn test_runtime() -> (
     let notifier = Arc::new(aster_forge_config::system::InMemoryConfigNotifier::default());
     let published = notifier.published();
     let runtime = aster_forge_config::system::ConfigSyncRuntime::new(
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::CONFIG_RELOAD_NAMESPACE,
         aster_forge_utils::id::RuntimeId::generate(),
         notifier as aster_forge_config::system::SharedConfigChangeNotifier,
     );

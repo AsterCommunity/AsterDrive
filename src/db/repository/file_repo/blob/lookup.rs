@@ -7,9 +7,9 @@ use sea_orm::{
     QuerySelect, Set, TryInsertResult, sea_query::Expr,
 };
 
-use crate::api::pagination::AdminFileBlobSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminFileBlobSortBy;
 use aster_drive_model::entities::file_blob::{self, Entity as FileBlob};
 use aster_drive_model::types::file_blob::FileBlobBacking;
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
@@ -19,6 +19,7 @@ use aster_forge_db::sort::{
     order_by_column_with_id, order_by_column_with_nulls,
 };
 
+use super::filters::{BlobHashKindFilter, BlobHealthFilter};
 use super::ref_count::increment_blob_ref_count;
 
 /// Outcome of a deduplicating blob adoption: the blob row now backing the file, and
@@ -72,9 +73,9 @@ pub struct AdminFileBlobFilters<'a> {
     /// Restrict to blobs referenced by at least one file created by this user.
     pub uploader_user_id: Option<i64>,
     /// Restrict to blobs matching the admin health class (orphan, mismatch, claimed).
-    pub health: Option<crate::api::dto::admin::AdminFileBlobHealth>,
+    pub health: Option<super::filters::BlobHealthFilter>,
     /// Restrict to content SHA-256 or opaque hash blobs.
-    pub hash_kind: Option<crate::api::dto::admin::AdminFileBlobHashKind>,
+    pub hash_kind: Option<super::filters::BlobHashKindFilter>,
     /// Case-insensitive substring match on the blob hash.
     pub hash: Option<&'a str>,
     /// Restrict to blobs stored under this policy.
@@ -802,7 +803,6 @@ pub async fn find_admin_blobs_paginated(
     if let Some(size_max) = filters.size_max {
         query = query.filter(file_blob::Column::Size.lte(size_max));
     }
-    use crate::api::dto::admin::{AdminFileBlobHashKind, AdminFileBlobHealth};
     use aster_drive_model::entities::{file, file_revision, file_revision_history};
     use sea_orm::sea_query::{Query, SimpleExpr};
 
@@ -825,8 +825,8 @@ pub async fn find_admin_blobs_paginated(
             "file_blobs.hash",
         ));
         query = query.filter(match kind {
-            AdminFileBlobHashKind::ContentSha256 => content,
-            AdminFileBlobHashKind::Opaque => content.not(),
+            BlobHashKindFilter::ContentSha256 => content,
+            BlobHashKindFilter::Opaque => content.not(),
         });
     }
     if let Some(health) = filters.health {
@@ -886,15 +886,15 @@ pub async fn find_admin_blobs_paginated(
             .clone()
             .ne(super::cleanup::BLOB_CLEANUP_CLAIMED_REF_COUNT);
         let condition = match health {
-            AdminFileBlobHealth::CleanupClaimed => sea_orm::Condition::all()
+            BlobHealthFilter::CleanupClaimed => sea_orm::Condition::all()
                 .add(recorded.eq(super::cleanup::BLOB_CLEANUP_CLAIMED_REF_COUNT)),
-            AdminFileBlobHealth::RefCountMismatch => sea_orm::Condition::all()
+            BlobHealthFilter::RefCountMismatch => sea_orm::Condition::all()
                 .add(not_claimed)
                 .add(recorded.ne(actual)),
-            AdminFileBlobHealth::Orphan => sea_orm::Condition::all()
+            BlobHealthFilter::Orphan => sea_orm::Condition::all()
                 .add(recorded.eq(0))
                 .add(actual.eq(0)),
-            AdminFileBlobHealth::Healthy => sea_orm::Condition::all()
+            BlobHealthFilter::Healthy => sea_orm::Condition::all()
                 .add(not_claimed)
                 .add(recorded.clone().eq(actual))
                 .add(recorded.ne(0)),

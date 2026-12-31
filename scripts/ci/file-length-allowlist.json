@@ -5,7 +5,6 @@
   "crates/aster_drive_model/src/types/audit.rs": 1608,
   "crates/aster_drive_storage/src/connector_descriptor.rs": 4917,
   "crates/aster_drive_storage/src/traits/extensions.rs": 1206,
-  "src/api/dto/admin.rs": 1247,
   "src/api/routes/admin/policies.rs": 1024,
   "src/api/routes/files/access.rs": 1783,
   "src/api/routes/internal_storage.rs": 1238,

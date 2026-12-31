@@ -89,7 +89,6 @@ fn display_command(program: &str, args: &[String]) -> String {
 }
 
 pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer {
-    let db = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let mut rate_limit = aster_drive::config::RateLimitConfig::default();
     rate_limit.auth.enabled = false;
@@ -100,7 +99,6 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
         .local_addr()
         .expect("real WebDAV client test server local addr should be available");
     let server = HttpServer::new(move || {
-        let db = db.clone();
         let webdav_config = webdav_config.clone();
         let rate_limit = rate_limit.clone();
         let network_trust = network_trust.clone();
@@ -114,7 +112,6 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
                 aster_drive::webdav::configure_with_rate_limit(
                     cfg,
                     &webdav_config,
-                    &db,
                     &rate_limit,
                     &network_trust,
                 )

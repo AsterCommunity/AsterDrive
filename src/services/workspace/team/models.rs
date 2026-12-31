@@ -6,7 +6,7 @@ use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::AdminTeamMemberSortBy;
+use crate::pagination::AdminTeamMemberSortBy;
 use crate::services::user::account;
 use aster_drive_model::types::{TeamMemberRole, UserStatus};
 use aster_forge_api::{SortOrder, StringIdCursor};

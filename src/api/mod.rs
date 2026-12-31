@@ -9,7 +9,6 @@ mod follower;
 pub mod middleware;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 pub mod openapi;
-pub mod pagination;
 mod primary;
 pub mod response;
 pub mod routes;

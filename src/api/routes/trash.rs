@@ -3,10 +3,10 @@
 use crate::api::dto::TrashItemPath;
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
-use crate::api::pagination::TrashListQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
+use crate::pagination::TrashListQuery;
 use crate::runtime::PrimaryAppState;
 use crate::services::{
     auth::local::Claims, files::trash, ops::audit, task, workspace::storage::WorkspaceStorageScope,

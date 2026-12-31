@@ -23,8 +23,8 @@ use aster_drive_model::types::{StoredUserConfig, TokenType, UserRole, UserStatus
 
 pub use context::{
     AuthCredential, RequestClient, auth_credential, check_source, cookie_headers,
-    json_with_cookies, normalize_link_token, refusal_error, request_origin,
-    synthetic_request_origin, wants_bearer_tokens, with_cookies,
+    normalize_link_token, refusal_error, request_origin, synthetic_request_origin,
+    wants_bearer_tokens, with_cookies,
 };
 pub(crate) use flows::insert_profile;
 pub use flows::{

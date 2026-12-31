@@ -1,6 +1,7 @@
 //! `file_repo` 仓储子模块：`blob`。
 
 mod cleanup;
+mod filters;
 mod lookup;
 mod maintenance;
 mod ref_count;
@@ -13,6 +14,7 @@ pub use cleanup::{
     BLOB_CLEANUP_CLAIMED_REF_COUNT, claim_blob_cleanup, count_blobs_by_policy, delete_blob,
     delete_blobs, delete_claimed_blob_generation, set_blob_ref_count,
 };
+pub use filters::{BlobHashKindFilter, BlobHealthFilter};
 pub use lookup::{
     AdminFileBlobFilters, FindOrCreateBlobResult, StoragePolicyBlobHashKindSummary,
     StoragePolicyBlobSummary, StoragePolicyMissingBlobSummary,

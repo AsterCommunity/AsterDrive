@@ -1,13 +1,12 @@
 //! 管理员 API 路由：`files` / `file-blobs` observability and maintenance.
 
-use crate::api::dto::admin::{
-    AdminFileBlobListQuery, AdminFileListQuery, CreateBlobMaintenanceTaskReq,
-};
+use crate::api::dto::admin::CreateBlobMaintenanceTaskReq;
 use crate::api::dto::validate_request;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
+use crate::services::files::admin::models::{AdminFileBlobListQuery, AdminFileListQuery};
 use crate::services::{auth::local::Claims, files::admin, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
@@ -23,7 +22,7 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     operation_id = "admin_list_files",
     params(LimitQuery, SortValueIdCursorQuery, AdminFileListQuery),
     responses(
-        (status = 200, description = "List files with current blob summary", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileInfo, StringIdCursor>>)),
+        (status = 200, description = "List files with current blob summary", body = inline(ApiResponse<CursorPage<crate::services::files::admin::models::AdminFileInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -53,7 +52,7 @@ pub async fn list_files(
     operation_id = "admin_get_file",
     params(("id" = i64, Path, description = "File ID")),
     responses(
-        (status = 200, description = "File details with current blob and version summaries", body = inline(ApiResponse<crate::api::dto::admin::AdminFileDetail>)),
+        (status = 200, description = "File details with current blob and version summaries", body = inline(ApiResponse<crate::services::files::admin::models::AdminFileDetail>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
@@ -76,7 +75,7 @@ pub async fn get_file(
     operation_id = "admin_list_file_blobs",
     params(LimitQuery, SortValueIdCursorQuery, AdminFileBlobListQuery),
     responses(
-        (status = 200, description = "List file blobs", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileBlobInfo, StringIdCursor>>)),
+        (status = 200, description = "List file blobs", body = inline(ApiResponse<CursorPage<crate::services::files::admin::models::AdminFileBlobInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -106,7 +105,7 @@ pub async fn list_file_blobs(
     operation_id = "admin_get_file_blob",
     params(("id" = i64, Path, description = "File blob ID")),
     responses(
-        (status = 200, description = "File blob details with file and version references", body = inline(ApiResponse<crate::api::dto::admin::AdminFileBlobDetail>)),
+        (status = 200, description = "File blob details with file and version references", body = inline(ApiResponse<crate::services::files::admin::models::AdminFileBlobDetail>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),

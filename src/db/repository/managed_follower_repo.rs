@@ -1,8 +1,8 @@
 //! 仓储模块：`managed_follower_repo`。
 
-use crate::api::pagination::AdminRemoteNodeSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminRemoteNodeSortBy;
 use aster_drive_model::entities::managed_follower::{self, Entity as ManagedFollower};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::sort::{

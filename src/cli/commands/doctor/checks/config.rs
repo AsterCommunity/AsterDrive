@@ -188,11 +188,12 @@ pub(in crate::cli::commands::doctor) fn doctor_preview_apps_check(
             crate::config::preview_apps::DEFAULT_PUBLIC_PREVIEW_APPS_JSON.to_string()
         });
 
-    let normalized =
-        match crate::services::preview::apps::normalize_public_preview_apps_config_value(&raw) {
-            Ok(normalized) => normalized,
-            Err(err) => {
-                return DoctorCheck {
+    let normalized = match crate::config::preview_apps::normalize_public_preview_apps_config_value(
+        &raw,
+    ) {
+        Ok(normalized) => normalized,
+        Err(err) => {
+            return DoctorCheck {
                     name: "preview_apps",
                     label: "Preview app registry",
                     status: DoctorStatus::Fail,
@@ -203,10 +204,10 @@ pub(in crate::cli::commands::doctor) fn doctor_preview_apps_check(
                             .to_string(),
                     ),
                 };
-            }
-        };
+        }
+    };
 
-    let parsed: crate::services::preview::apps::PublicPreviewAppsConfig = match serde_json::from_str(
+    let parsed: crate::config::preview_apps::PublicPreviewAppsConfig = match serde_json::from_str(
         &normalized,
     ) {
         Ok(parsed) => parsed,
@@ -231,7 +232,7 @@ pub(in crate::cli::commands::doctor) fn doctor_preview_apps_check(
         .apps
         .iter()
         .filter(|app| {
-            app.enabled && app.provider == crate::services::preview::apps::PreviewAppProvider::Wopi
+            app.enabled && app.provider == crate::config::preview_apps::PreviewAppProvider::Wopi
         })
         .count();
     let details = vec![

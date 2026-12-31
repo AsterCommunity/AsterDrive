@@ -450,18 +450,13 @@ pub(crate) fn ensure_system_file_name_allowed(
 }
 
 /// 注册 WebDAV 路由
-pub fn configure(
-    cfg: &mut web::ServiceConfig,
-    webdav_config: &WebDavConfig,
-    db: &sea_orm::DatabaseConnection,
-) {
+pub fn configure(cfg: &mut web::ServiceConfig, webdav_config: &WebDavConfig) {
     let config = crate::config::try_get_config()
         .map(|config| (*config).clone())
         .unwrap_or_default();
     configure_with_rate_limit(
         cfg,
         webdav_config,
-        db,
         &config.rate_limit,
         &config.network_trust,
     );
@@ -473,7 +468,6 @@ pub fn configure(
 pub fn configure_with_rate_limit(
     cfg: &mut web::ServiceConfig,
     webdav_config: &WebDavConfig,
-    _db: &sea_orm::DatabaseConnection,
     rate_limit: &RateLimitConfig,
     network_trust: &NetworkTrustConfig,
 ) {

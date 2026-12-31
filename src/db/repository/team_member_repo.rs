@@ -1,10 +1,10 @@
 //! 仓储模块：`team_member_repo`。
 
-use crate::api::pagination::AdminTeamMemberSortBy;
 use crate::db::repository::cursor;
 use crate::db::repository::team_repo::team_keyword_condition;
 use crate::db::repository::{account_profile_repo, user_repo};
 use crate::errors::{AsterError, Result};
+use crate::pagination::AdminTeamMemberSortBy;
 use aster_drive_model::entities::{
     team,
     team_member::{self, Entity as TeamMember},

@@ -8,7 +8,6 @@ use aster_forge_metrics::ObservabilityConfig;
 /// frontend asset service.
 pub fn configure_primary(
     cfg: &mut web::ServiceConfig,
-    db: &sea_orm::DatabaseConnection,
     observability: &ObservabilityConfig,
     limits: &super::middleware::rate_limit::RateLimits,
 ) {
@@ -55,7 +54,6 @@ pub fn configure_primary(
         crate::webdav::configure_with_rate_limit(
             cfg,
             &config.webdav,
-            db,
             &config.rate_limit,
             &config.network_trust,
         );
