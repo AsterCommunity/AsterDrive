@@ -135,7 +135,8 @@ pub async fn complete_link(
     let answer = match completed.answer {
         LinkCompletion::Linked => Ok(ExternalLinkStatus::Linked),
         LinkCompletion::AlreadyLinked => Ok(ExternalLinkStatus::AlreadyLinked),
-        LinkCompletion::SignInAgain => Err(AsterError::auth_forbidden(
+        LinkCompletion::SignInAgain => Err(crate::errors::auth_forbidden_with_code(
+            crate::api::api_error_code::ApiErrorCode::AuthRecentSignInRequired,
             "confirm it's you to link this account",
         )),
         LinkCompletion::NotLinked(reason) => Err(not_linked(reason)),

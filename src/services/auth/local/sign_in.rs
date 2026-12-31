@@ -74,6 +74,41 @@ pub enum PasswordLoginOutcome {
     },
 }
 
+/// What a first factor relied on that the account's lock must find again before the sign-in
+/// completes.
+#[derive(Clone, Copy, Debug)]
+pub enum FactorRecheck {
+    /// Nothing besides the account (a password or an external provider: Forge checks the
+    /// session version).
+    Nothing,
+    /// The passkey that signed: removing a passkey ends no session, so its row is read again under
+    /// the account's lock.
+    Passkey {
+        /// The passkey row.
+        passkey_id: i64,
+    },
+}
+
+impl FactorRecheck {
+    /// Whether what the factor relied on still belongs to `account_id` in this transaction.
+    pub(crate) async fn holds(
+        self,
+        txn: &impl sea_orm::ConnectionTrait,
+        account_id: i64,
+    ) -> Result<bool> {
+        match self {
+            Self::Nothing => Ok(true),
+            Self::Passkey { passkey_id } => {
+                Ok(crate::db::repository::passkey_repo::find_by_id_for_user(
+                    txn, passkey_id, account_id,
+                )
+                .await?
+                .is_some())
+            }
+        }
+    }
+}
+
 /// Outcome of a first-factor completion (password, passkey, external callback).
 pub enum FactorCompletion {
     /// A session was issued.
@@ -129,7 +164,7 @@ pub enum EmailCodeOutcome {
     Missing,
 }
 
-fn mfa_error(error: MfaStoreError) -> AsterError {
+pub(super) fn mfa_error(error: MfaStoreError) -> AsterError {
     AsterError::database_operation(format!("MFA operation failed: {error}"))
 }
 
@@ -245,6 +280,7 @@ enum FirstFactorAttempt {
 async fn step_first_factor<S: SharedRuntimeState>(
     state: &S,
     factor: &FirstFactor,
+    recheck: FactorRecheck,
     input: SecondFactorInput<'_>,
     lifetimes: TokenLifetimes,
     client: &RequestClient,
@@ -264,6 +300,12 @@ async fn step_first_factor<S: SharedRuntimeState>(
                 SignInLock::AccessReviewInProgress => return Err(access_review_pending()),
                 SignInLock::Refused => return Ok(FirstFactorAttempt::Refused),
             };
+            if !recheck
+                .holds(&pending.auth().transaction(), pending.account().id().get())
+                .await?
+            {
+                return Ok(FirstFactorAttempt::Refused);
+            }
             let account = pending.account().clone();
             let email_codes = kernel
                 .flows()
@@ -311,6 +353,7 @@ async fn step_first_factor<S: SharedRuntimeState>(
 pub async fn complete_first_factor<S: SharedRuntimeState>(
     state: &S,
     factor: &FirstFactor,
+    recheck: FactorRecheck,
     delivery: SessionDelivery,
     client: &RequestClient,
     context: &AuditRequestInfo,
@@ -319,6 +362,7 @@ pub async fn complete_first_factor<S: SharedRuntimeState>(
     match step_first_factor(
         state,
         factor,
+        recheck,
         SecondFactorInput::None,
         lifetimes,
         client,
@@ -370,7 +414,16 @@ pub async fn sign_in_with_password<S: SharedRuntimeState>(
             });
         }
     };
-    match complete_first_factor(state, &factor, delivery, client, context).await? {
+    match complete_first_factor(
+        state,
+        &factor,
+        FactorRecheck::Nothing,
+        delivery,
+        client,
+        context,
+    )
+    .await?
+    {
         FactorCompletion::SignedIn(session) => Ok(PasswordLoginOutcome::SignedIn(session)),
         FactorCompletion::MfaRequired(pending) => Ok(PasswordLoginOutcome::MfaRequired(pending)),
         FactorCompletion::Refused => {

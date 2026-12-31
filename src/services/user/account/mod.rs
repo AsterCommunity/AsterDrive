@@ -10,8 +10,9 @@ pub use admin::{
     create_with_audit, force_delete, force_delete_with_audit, update, update_with_audit,
 };
 pub use models::{
-    MePartialResponse, MeResponse, MeResponseField, MeResponseFields, ReverifyMethod,
-    UpdatePreferencesReq, UserCore, UserInfo, UserListFilters, UserPreferences, UserSummary,
+    MePartialResponse, MeResponse, MeResponseField, MeResponseFields, MeSessionHint,
+    ReverifyMethod, UpdatePreferencesReq, UserCore, UserInfo, UserListFilters, UserPreferences,
+    UserSummary,
 };
 pub use preferences::{get_preferences, parse_preferences, update_preferences};
 pub use queries::{

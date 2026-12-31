@@ -5,8 +5,8 @@ pub use crate::api::dto::auth::{
     ChangePasswordReq, CheckResp, ConfirmEmailChangeReq, EmailChangeConfirmed, LoginReq,
     LoginResponse, MeQuery, PasskeyLoginFinishReq, PasskeyLoginStartReq, PasskeyRegisterFinishReq,
     PasskeyRegisterStartReq, PasswordResetConfirmReq, PasswordResetRequestReq, PatchPasskeyReq,
-    RegisterReq, RegisterResp, RequestEmailChangeReq, ResendRegisterActivationReq, SetupReq,
-    UpdateAvatarSourceReq, UpdateProfileReq,
+    RegisterReq, RegisterResp, RequestEmailChangeReq, ResendRegisterActivationReq, ReverifyReq,
+    SetupReq, UpdateAvatarSourceReq, UpdateProfileReq,
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
@@ -64,6 +64,7 @@ pub mod mfa;
 pub mod passkeys;
 pub mod profile;
 pub mod public;
+pub mod reverify;
 pub mod session;
 
 /// Builds the `/api/v1/auth` route scope with per-route-group rate limiting.
@@ -184,6 +185,20 @@ pub fn routes(
                 .wrap(JwtAuth)
                 .wrap(limiters.api())
                 .route(web::get().to(me)),
+        )
+        .service(
+            web::scope("/reverify")
+                .wrap(JwtAuth)
+                .wrap(limiters.auth())
+                .route("", web::post().to(reverify::reverify))
+                .route(
+                    "/passkey/start",
+                    web::post().to(reverify::start_passkey_reverify),
+                )
+                .route(
+                    "/passkey/finish",
+                    web::post().to(reverify::finish_passkey_reverify),
+                ),
         )
         .service(
             web::scope("/sessions")

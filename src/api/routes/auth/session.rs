@@ -34,22 +34,23 @@ fn bearer_tokens(session: &PanelSession) -> (Option<String>, Option<String>) {
 
 fn login_response_body(session: &PanelSession) -> LoginResponse {
     let (access_token, refresh_token) = bearer_tokens(session);
-    let restricted = matches!(
-        session.restriction(),
-        Restriction::MustChangePassword | Restriction::ReviewAccess
-    );
-    if restricted {
-        LoginResponse::PasswordChangeRequired {
-            expires_in: session.expires_in(),
+    let expires_in = session.expires_in();
+    match session.auth_token_status() {
+        local::AuthTokenStatus::Authenticated => LoginResponse::Authenticated {
+            expires_in,
             access_token,
             refresh_token,
-        }
-    } else {
-        LoginResponse::Authenticated {
-            expires_in: session.expires_in(),
+        },
+        local::AuthTokenStatus::PasswordChangeRequired => LoginResponse::PasswordChangeRequired {
+            expires_in,
             access_token,
             refresh_token,
-        }
+        },
+        local::AuthTokenStatus::AccessReviewRequired => LoginResponse::AccessReviewRequired {
+            expires_in,
+            access_token,
+            refresh_token,
+        },
     }
 }
 
@@ -106,6 +107,7 @@ fn auth_token_body(session: &PanelSession) -> AuthTokenResp {
     let (access_token, refresh_token) = bearer_tokens(session);
     AuthTokenResp {
         expires_in: session.expires_in(),
+        status: session.auth_token_status(),
         access_token,
         refresh_token,
     }
@@ -516,10 +518,21 @@ pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Resu
 )]
 pub async fn me(
     state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
     claims: web::ReqData<Claims>,
     query: web::Query<MeQuery>,
 ) -> Result<HttpResponse> {
     let access_token_expires_at = i64::try_from(claims.exp).unwrap_or(i64::MAX);
+    let live = local::current_live(state.get_ref(), &req).await?;
+    let now = state
+        .clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .map_err(|error| AsterError::internal_error(error.to_string()))?;
+    let session = account::MeSessionHint {
+        status: local::AuthTokenStatus::of(live.restriction()),
+        recent_until: live.recent_until(),
+        now,
+    };
     match query.selected_fields()? {
         Some(fields) => {
             let resp = account::get_me_partial(
@@ -527,13 +540,19 @@ pub async fn me(
                 claims.user_id,
                 access_token_expires_at,
                 fields,
+                session,
             )
             .await?;
             Ok(HttpResponse::Ok().json(crate::api::response::success(resp)))
         }
         None => {
-            let resp =
-                account::get_me(state.get_ref(), claims.user_id, access_token_expires_at).await?;
+            let resp = account::get_me(
+                state.get_ref(),
+                claims.user_id,
+                access_token_expires_at,
+                session,
+            )
+            .await?;
             Ok(HttpResponse::Ok().json(crate::api::response::success(resp)))
         }
     }

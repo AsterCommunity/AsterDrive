@@ -198,6 +198,8 @@ pub(super) fn remote_api_error(code: ApiErrorCode, message: &str) -> Option<Aste
         | ApiErrorCode::AuthPasswordChangeRequired
         | ApiErrorCode::AuthAccessReviewPending
         | ApiErrorCode::AuthAccessReviewNotDue
+        | ApiErrorCode::AuthRecentSignInRequired
+        | ApiErrorCode::AuthSignInAgain
         | ApiErrorCode::AvatarFileRequired
         | ApiErrorCode::AvatarUploadReadFailed
         | ApiErrorCode::AvatarProcessorUnavailable
@@ -506,6 +508,8 @@ pub fn remote_api_error_kind(code: ApiErrorCode) -> Option<StorageErrorKind> {
         | ApiErrorCode::AuthPasswordChangeRequired
         | ApiErrorCode::AuthAccessReviewPending
         | ApiErrorCode::AuthAccessReviewNotDue
+        | ApiErrorCode::AuthRecentSignInRequired
+        | ApiErrorCode::AuthSignInAgain
         | ApiErrorCode::AvatarFileRequired
         | ApiErrorCode::AvatarUploadReadFailed
         | ApiErrorCode::AvatarProcessorUnavailable

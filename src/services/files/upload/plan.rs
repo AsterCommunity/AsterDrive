@@ -254,6 +254,8 @@ async fn init_upload_for_scope(
             | ApiErrorCode::AuthPasswordChangeRequired
             | ApiErrorCode::AuthAccessReviewPending
             | ApiErrorCode::AuthAccessReviewNotDue
+            | ApiErrorCode::AuthRecentSignInRequired
+            | ApiErrorCode::AuthSignInAgain
             | ApiErrorCode::AvatarFileRequired
             | ApiErrorCode::AvatarUploadReadFailed
             | ApiErrorCode::AvatarProcessorUnavailable

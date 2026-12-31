@@ -149,7 +149,7 @@ fn invitation_status_error(status: UserInvitationStatus) -> AsterError {
 }
 
 fn sign_in_again() -> AsterError {
-    AsterError::auth_token_invalid("administrator session ended")
+    crate::errors::auth_sign_in_again("administrator session ended")
 }
 
 /// Invites `email`, `actor` acting: any pending invitation to the address is revoked, and the

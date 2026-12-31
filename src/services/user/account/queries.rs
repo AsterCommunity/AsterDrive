@@ -10,8 +10,8 @@ use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use std::collections::{HashMap, HashSet};
 
 use super::models::{
-    MePartialResponse, MeResponse, MeResponseFields, ReverifyMethod, UserInfo, UserListFilters,
-    UserSummary, user_core,
+    MePartialResponse, MeResponse, MeResponseFields, MeSessionHint, ReverifyMethod, UserInfo,
+    UserListFilters, UserSummary, user_core,
 };
 use super::preferences::parse_preferences;
 
@@ -97,13 +97,14 @@ pub async fn to_user_info(
     user: &user::Model,
     audience: profile::AvatarAudience,
 ) -> Result<UserInfo> {
-    let core = user_core(user);
+    let pending = pending_email_flags(state, std::slice::from_ref(&user.id)).await?;
+    let core = user_core(user, pending.get(&user.id).copied().unwrap_or(false));
     Ok(UserInfo {
         id: core.id,
         username: core.username,
         email: core.email,
         email_verified: core.email_verified,
-        pending_email: core.pending_email,
+        email_change_pending: core.email_change_pending,
         role: core.role,
         status: core.status,
         must_change_password: core.must_change_password,
@@ -116,6 +117,29 @@ pub async fn to_user_info(
     })
 }
 
+/// Whether each account has an email change awaiting confirmation, read from Forge's account
+/// projection.
+async fn pending_email_flags(
+    state: &impl SharedRuntimeState,
+    user_ids: &[i64],
+) -> Result<HashMap<i64, bool>> {
+    let account_ids: Vec<aster_forge_auth::AccountId> = user_ids
+        .iter()
+        .copied()
+        .map(aster_forge_auth::AccountId::new)
+        .collect();
+    let accounts = state
+        .account_store()
+        .find_many_in(state.reader_db(), &account_ids)
+        .await
+        .map_err(crate::errors::AsterError::from)?;
+    Ok(accounts
+        .items
+        .iter()
+        .map(|account| (account.id().get(), account.has_pending_email()))
+        .collect())
+}
+
 /// Builds full [`UserInfo`] for a batch of users, resolving profiles in one
 /// reader query.
 pub async fn to_user_infos(
@@ -125,32 +149,37 @@ pub async fn to_user_infos(
 ) -> Result<Vec<UserInfo>> {
     let profile_map = profile::get_profile_info_map(state, &users, audience).await?;
     let gravatar_base_url = profile::resolve_gravatar_base_url(state);
+    let user_ids: Vec<i64> = users.iter().map(|user| user.id).collect();
+    let pending = pending_email_flags(state, &user_ids).await?;
 
     Ok(users
         .into_iter()
-        .map(|user| UserInfo {
-            id: user.id,
-            username: user.username.clone(),
-            email: user.email.clone(),
-            email_verified: local::is_email_verified(&user),
-            pending_email: user.pending_email.clone(),
-            role: user.role,
-            status: user.status,
-            must_change_password: user.must_change_password,
-            storage_used: user.storage_used,
-            storage_quota: user.storage_quota,
-            policy_group_id: user.policy_group_id,
-            created_at: user.created_at,
-            updated_at: user.updated_at,
-            profile: profile_map.get(&user.id).cloned().unwrap_or_else(|| {
-                profile::build_profile_info(&user, None, audience, &gravatar_base_url)
-            }),
+        .map(|user| {
+            let email_change_pending = pending.get(&user.id).copied().unwrap_or(false);
+            UserInfo {
+                id: user.id,
+                username: user.username.clone(),
+                email: user.email.clone(),
+                email_verified: local::is_email_verified(&user),
+                email_change_pending,
+                role: user.role,
+                status: user.status,
+                must_change_password: user.must_change_password,
+                storage_used: user.storage_used,
+                storage_quota: user.storage_quota,
+                policy_group_id: user.policy_group_id,
+                created_at: user.created_at,
+                updated_at: user.updated_at,
+                profile: profile_map.get(&user.id).cloned().unwrap_or_else(|| {
+                    profile::build_profile_info(&user, None, audience, &gravatar_base_url)
+                }),
+            }
         })
         .collect())
 }
 
-/// Loads the user projection for `/auth/me` with the account's session hints: whether an
-/// access review is due and which factor can confirm the account in place.
+/// Loads the user projection for `/auth/me` with its pending-email state and the factor that
+/// can confirm the account in place.
 async fn load_me_user(
     state: &impl SharedRuntimeState,
     user_id: i64,
@@ -164,7 +193,7 @@ async fn load_me_user(
         .await
         .map_err(map_flow_error)?
         .into();
-    Ok((user, account.access_review_due(), reverify_method))
+    Ok((user, account.has_pending_email(), reverify_method))
 }
 
 /// Loads the complete `/auth/me` response for the current user, including
@@ -173,21 +202,24 @@ pub async fn get_me(
     state: &impl SharedRuntimeState,
     user_id: i64,
     access_token_expires_at: i64,
+    session: MeSessionHint,
 ) -> Result<MeResponse> {
-    let (user, access_review_required, reverify_method) = load_me_user(state, user_id).await?;
+    let (user, email_change_pending, reverify_method) = load_me_user(state, user_id).await?;
     let prefs = parse_preferences(&user);
-    let core = user_core(&user);
+    let core = user_core(&user, email_change_pending);
     Ok(MeResponse {
         id: core.id,
         username: core.username,
         email: core.email,
         email_verified: core.email_verified,
-        pending_email: core.pending_email,
+        email_change_pending: core.email_change_pending,
         role: core.role,
         status: core.status,
         must_change_password: core.must_change_password,
-        access_review_required,
+        session_status: session.status,
         reverify_method,
+        recent_until: session.recent_until,
+        now: session.now,
         storage_used: core.storage_used,
         storage_quota: core.storage_quota,
         policy_group_id: core.policy_group_id,
@@ -206,26 +238,29 @@ pub async fn get_me_partial(
     user_id: i64,
     access_token_expires_at: i64,
     fields: MeResponseFields,
+    session: MeSessionHint,
 ) -> Result<MePartialResponse> {
-    let (user, access_review_required, reverify_method) = load_me_user(state, user_id).await?;
+    let (user, email_change_pending, reverify_method) = load_me_user(state, user_id).await?;
     let prefs = fields.preferences.then(|| parse_preferences(&user));
     let profile = if fields.profile {
         Some(profile::get_profile_info(state, &user, profile::AvatarAudience::SelfUser).await?)
     } else {
         None
     };
-    let core = user_core(&user);
+    let core = user_core(&user, email_change_pending);
     Ok(MePartialResponse {
         id: core.id,
         username: core.username,
         email: core.email,
         email_verified: core.email_verified,
-        pending_email: core.pending_email,
+        email_change_pending: core.email_change_pending,
         role: core.role,
         status: core.status,
         must_change_password: core.must_change_password,
-        access_review_required,
+        session_status: session.status,
         reverify_method,
+        recent_until: session.recent_until,
+        now: session.now,
         policy_group_id: core.policy_group_id,
         created_at: core.created_at,
         updated_at: core.updated_at,
