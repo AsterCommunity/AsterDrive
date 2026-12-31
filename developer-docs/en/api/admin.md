@@ -563,7 +563,7 @@ Policy groups define storage policy selection for users and teams. A group confi
 | `GET` | `/admin/users/invitations` | Paginated user invitations |
 | `POST` | `/admin/users/invitations/{id}/revoke` | Revoke a pending invitation |
 
-User lists support keyword / role / status filtering, `sort_by` / `sort_order`, and cursor pagination: `limit` (default `50`, max `100`) with `after_value` / `after_id`; the response is a `CursorPage` (`next_cursor` is `{ "value": "...", "id": <id> }` or `null`). Avatar responses are raw binary and are not wrapped JSON.
+User lists support keyword / role / status / standing filtering, `sort_by` / `sort_order`, and cursor pagination: `limit` (default `50`, max `100`) with `after_value` / `after_id`; the response is a `CursorPage` (`next_cursor` is `{ "value": "...", "id": <id> }` or `null`). `standing` accepts `awaiting_activation`, `unchecked`, `assumed`, or `proven` and is passed to Forge's `AccountFilter`; the filtered total counts only matching users. User responses include `email_standing` and `email_verified_at` (the owner-proof time, set only for `proven` addresses); `email_verified` remains for compatibility and is `true` for both `assumed` and `proven`. Avatar responses are raw binary and are not wrapped JSON.
 
 `POST /admin/users` accepts an optional `password` and optional `must_change_password`. When `password` is omitted or blank, the server generates a 24-character temporary password, sets `must_change_password = true`, and returns the generated value once in `generated_password`. When a password is provided, `must_change_password` defaults to `false` unless the request explicitly sets it.
 

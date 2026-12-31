@@ -15,7 +15,7 @@ For how regular users join teams and switch workspaces, see [Workspaces and Team
 You can:
 
 - Create users
-- Search and filter users
+- Search and filter users (keyword, role, enabled status, email standing)
 - Adjust roles and enabled state
 - Change total quotas
 - Bind policy groups to users
@@ -30,6 +30,17 @@ From the user detail page, you can also:
 - View current space usage and quota
 
 The system protects the initial administrator account, so you cannot accidentally disable, demote, or delete the only administrator.
+
+### Filtering by Email Standing
+
+The user list can filter by email standing together with keyword, role, and status; the page total counts only the filtered result:
+
+- `Awaiting activation` (`awaiting_activation`): registered but not yet activated by mail; cannot sign in
+- `Unchecked` (`unchecked`): can sign in, but nobody vouched for the address
+- `Assumed` (`assumed`): the instance's rules accepted the address without a mailed proof (for example administrator-created accounts, disabled registration activation, or accepted invitations)
+- `Proven` (`proven`): the owner proved the address through a verification flow; the user detail page shows the verification time
+
+Both the list and the detail view show the standing. The `email_verified` boolean remains for existing clients and is `true` for both `assumed` and `proven`; `email_verified_at` is present only for `proven` addresses.
 
 ### Forced Password Change at Next Login
 

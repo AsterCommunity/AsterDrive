@@ -622,10 +622,11 @@ Remote policy 的 `remote_node_id`、`remote_storage_target_key` 和 `base_path`
 - `keyword`
 - `role`
 - `status`
+- `standing`：邮箱状态，取 `awaiting_activation`、`unchecked`、`assumed` 或 `proven`，与 `keyword` / `role` / `status` 组合使用，`total` 只统计筛选后的结果
 - `sort_by`
 - `sort_order`
 
-响应为 `CursorPage`：`items`、`total`、`limit`、`next_cursor`（`{ "value": "...", "id": <id> }` 或 `null`）。
+响应为 `CursorPage`：`items`、`total`、`limit`、`next_cursor`（`{ "value": "...", "id": <id> }` 或 `null`）。用户响应包含 `email_standing` 与 `email_verified_at`（仅 `proven` 地址有所有者验证时间）；`email_verified` 为兼容保留，对 `assumed` 和 `proven` 都是 `true`。
 
 `POST /admin/users` 的请求体与普通注册类似：
 

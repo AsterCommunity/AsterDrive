@@ -19,11 +19,13 @@ under the health check path. The output is Prometheus text exposition and covers
 ## Health Endpoints
 
 - `GET /health`: liveness check
-- `GET /health/ready`: readiness check
+- `GET /health/ready`: readiness check (database, cache, log output sink, and storage prerequisites; dropped log lines or refused writes return `503 Log output sink degraded`)
 - `GET /health/metrics`: requires the `metrics` Cargo feature and `[observability.prometheus].enabled = true`, see below
 - `GET /health/memory`: heap statistics, registered only in debug builds with the `openapi` feature (gated by `#[cfg(all(debug_assertions, feature = "openapi"))]` in the source); release builds never serve this route, whatever the configuration
 
 `/health/memory` is a development diagnostic used for debugging and OpenAPI export. Do not put it in production monitoring or readiness probes.
+
+The scheduled diagnostics health check also reports a `logging` component whose message carries the cumulative `dropped_lines` and `write_errors` counters; it degrades only while either counter grows since the previous diagnostics run and recovers automatically on the next run.
 
 ## Enable the Metrics Feature
 
