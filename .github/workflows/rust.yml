@@ -6,6 +6,7 @@ on:
       - '.nvmrc'
       - '**/*.rs'
       - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - '.config/nextest.toml'
@@ -15,6 +16,12 @@ on:
       - 'scripts/ci/check-file-length.py'
       - 'scripts/ci/test_check_file_length.py'
       - 'scripts/ci/file-length-allowlist.json'
+      - 'scripts/ci/check-crates-alone.py'
+      - 'scripts/ci/test_check_crates_alone.py'
+      - 'scripts/ci/check-layering.py'
+      - 'scripts/ci/test_check_layering.py'
+      - 'scripts/ci/check-route-doc-paths.py'
+      - 'scripts/ci/test_check_route_doc_paths.py'
       - 'scripts/coverage-summary.mjs'
       - '.github/workflows/rust.yml'
     branches: [master]
@@ -23,6 +30,7 @@ on:
       - '.nvmrc'
       - '**/*.rs'
       - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - '.config/nextest.toml'
@@ -32,6 +40,12 @@ on:
       - 'scripts/ci/check-file-length.py'
       - 'scripts/ci/test_check_file_length.py'
       - 'scripts/ci/file-length-allowlist.json'
+      - 'scripts/ci/check-crates-alone.py'
+      - 'scripts/ci/test_check_crates_alone.py'
+      - 'scripts/ci/check-layering.py'
+      - 'scripts/ci/test_check_layering.py'
+      - 'scripts/ci/check-route-doc-paths.py'
+      - 'scripts/ci/test_check_route_doc_paths.py'
       - 'scripts/coverage-summary.mjs'
       - '.github/workflows/rust.yml'
     branches: [master, develop]
@@ -74,6 +88,19 @@ jobs:
           python3 scripts/ci/test_check_file_length.py
           python3 scripts/ci/check-file-length.py
 
+      - name: Layering guard
+        run: |
+          python3 scripts/ci/test_check_layering.py
+          python3 scripts/ci/check-layering.py
+
+      - name: Route doc path guard
+        run: |
+          python3 scripts/ci/test_check_route_doc_paths.py
+          python3 scripts/ci/check-route-doc-paths.py
+
+      - name: Crates-alone guard self-test
+        run: python3 scripts/ci/test_check_crates_alone.py
+
       - name: Format check
         run: cargo fmt -- --check
 
@@ -87,6 +114,27 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  crates-alone:
+    # `--workspace` unifies features across members, so a member crate that forgets to enable
+    # a feature it uses still compiles there. Check every reusable member crate on its own:
+    # default features, none, and each feature alone, as a dependent would build it.
+    name: Each member crate on its own
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: crates-alone-v1
+
+      - name: Check each member crate on its own
+        run: python3 scripts/ci/check-crates-alone.py --locked
 
   msrv-clippy:
     # The workspace declares rust-version = 1.95.0. Lint on exactly that toolchain so the

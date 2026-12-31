@@ -116,7 +116,7 @@
     },
     {
       "name": "Rust CI",
-      "paths": [".nvmrc", "**/*.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".config/nextest.toml", "frontend-panel/package.json", "frontend-panel/src/services/api.generated.ts", "scripts/coverage-summary.mjs", ".github/workflows/rust.yml", "scripts/check-http-construction.py", "scripts/ci/check-file-length.py", "scripts/ci/test_check_file_length.py", "scripts/ci/file-length-allowlist.json"]
+      "paths": [".nvmrc", "**/*.rs", "Cargo.toml", "crates/*/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".config/nextest.toml", "frontend-panel/package.json", "frontend-panel/src/services/api.generated.ts", "scripts/coverage-summary.mjs", ".github/workflows/rust.yml", "scripts/check-http-construction.py", "scripts/ci/check-file-length.py", "scripts/ci/test_check_file_length.py", "scripts/ci/file-length-allowlist.json", "scripts/ci/check-crates-alone.py", "scripts/ci/test_check_crates_alone.py", "scripts/ci/check-layering.py", "scripts/ci/test_check_layering.py", "scripts/ci/check-route-doc-paths.py", "scripts/ci/test_check_route_doc_paths.py"]
     },
     { "name": "Frontend CI", "paths": [".nvmrc", "frontend-panel/**", "scripts/coverage-summary.mjs", "scripts/rewrite-frontend-lcov-paths.mjs", ".github/workflows/frontend.yml"] },
     { "name": "E2E", "paths": [".nvmrc", "frontend-panel/**", "src/**", "crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/frontend-e2e.yml"] },

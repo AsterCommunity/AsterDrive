@@ -101,6 +101,18 @@ format-check: ## Verify Rust formatting
 clippy: ## Run Clippy with the same strict settings as CI
 	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
 
+guards: ## Run the fast repository policy guards and their self-tests
+	python3 scripts/ci/test_check_file_length.py
+	python3 scripts/ci/check-file-length.py
+	python3 scripts/ci/test_check_layering.py
+	python3 scripts/ci/check-layering.py
+	python3 scripts/ci/test_check_route_doc_paths.py
+	python3 scripts/ci/check-route-doc-paths.py
+	python3 scripts/ci/test_check_crates_alone.py
+
+crates-alone: ## Build each reusable member crate standalone with its feature shapes
+	python3 scripts/ci/check-crates-alone.py --locked
+
 test: test-backend test-frontend ## Run the complete backend and frontend test suites
 
 test-backend: ## Run all Rust workspace tests
